@@ -94,10 +94,21 @@ async function closeBrowser({preserveProfile=false}={}){
  await stopDriver(b.driver);
  if(b.isolated&&!preserveProfile){try{fs.rmSync(b.profileDir,{recursive:true,force:true});}catch{throw fail('BROWSER_PROFILE_CLEANUP_FAILED');}}
 }
+function firefoxDohPrefs(doh){
+ if(doh===undefined||doh===null)return null;
+ if(doh.mode!==3||typeof doh.uri!=='string'||doh.uri.length>2048)
+  throw fail('BROWSER_DOH_PROVIDER_INVALID');
+ let url;try{url=new URL(doh.uri);}catch{throw fail('BROWSER_DOH_PROVIDER_INVALID');}
+ if(url.protocol!=='https:'||!url.hostname||url.username||url.password||url.port||
+    url.search||url.hash||url.pathname!=='/dns-query'||url.href!==doh.uri)
+  throw fail('BROWSER_DOH_PROVIDER_INVALID');
+ return {'network.trr.mode':3,'network.trr.uri':url.href};
+}
 async function startBrowser(req){
  if(browser)throw fail('BROWSER_SESSION_ALREADY_RUNNING');
  const executable=detectFirefox(req.executable),driverExecutable=detectGecko();
  if(!executable||!driverExecutable)throw fail('BROWSER_EXECUTABLE_NOT_FOUND');
+ const prefs=firefoxDohPrefs(req.firefoxDnsOverHttps);
  const profileDir=path.resolve(req.profileDir);fs.mkdirSync(profileDir,{recursive:true,mode:0o700});
  const port=await freePort();
  const driverArgs=['--host','127.0.0.1','--port',String(port)];
@@ -109,12 +120,13 @@ async function startBrowser(req){
   driverArgs.push('--profile-root',generatedRoot);
  }
  let driver;try{driver=spawn(driverExecutable,driverArgs,{stdio:'ignore',windowsHide:true,shell:false});}catch{throw fail('BROWSER_HELPER_START_FAILED');}
- browser={driver,port,sessionId:null,profileDir,isolated:req.isolated===true,executable,driverExecutable,product:null,headless:req.headless!==false};
+ browser={driver,port,sessionId:null,profileDir,isolated:req.isolated===true,executable,driverExecutable,product:null,headless:req.headless!==false,firefoxDnsOverHttps:req.firefoxDnsOverHttps??null};
  try{
   await waitDriver(driver,port);
   const args=['-profile',profileDir];
   if(req.headless!==false)args.unshift('-headless');
-  const created=await http('POST','/session',{capabilities:{alwaysMatch:{browserName:'firefox','moz:firefoxOptions':{args}}}},15000);
+  const options=prefs?{args,prefs}:{args};
+  const created=await http('POST','/session',{capabilities:{alwaysMatch:{browserName:'firefox','moz:firefoxOptions':options}}},15000);
   if(!created?.sessionId)throw fail('BROWSER_DEVTOOLS_UNAVAILABLE');
   browser.sessionId=created.sessionId;browser.product='Firefox '+String(created.capabilities?.browserVersion??'').trim();
   return {ok:true,background:browser.headless,headless:browser.headless,foreground:!browser.headless,userDesktopTouched:!browser.headless,
@@ -140,7 +152,7 @@ async function snapshot(req){
 async function relaunch(req){
  if(!browser)throw fail('BROWSER_SESSION_NOT_RUNNING');
  let resume=null;try{const u=new URL(await evaluate('location.href'));if(['http:','https:'].includes(u.protocol)&&!u.username&&!u.password)resume=u.href;}catch{}
- const prior={profileDir:browser.profileDir,isolated:browser.isolated,executable:browser.executable};
+ const prior={profileDir:browser.profileDir,isolated:browser.isolated,executable:browser.executable,firefoxDnsOverHttps:browser.firefoxDnsOverHttps};
  const headless=req.headless!==false;await closeBrowser({preserveProfile:true});
  let next;try{next=await startBrowser({...prior,headless});}catch(e){if(!headless)try{await startBrowser({...prior,headless:true});}catch{}throw e;}
  let resumeNavigationFailed=false;

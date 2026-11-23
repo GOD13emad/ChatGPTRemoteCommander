@@ -29,3 +29,42 @@ Chromium-based browsers do not safely permit two live processes to share one use
 ## IT and organizational controls
 
 Background-first means low-interference operation: no focus stealing, pointer movement or foreground typing unless explicitly approved. It does not mean bypassing organizational monitoring, access controls, endpoint policy, authentication, or administrator restrictions.
+
+
+
+## Optional Firefox DNS-over-HTTPS (QA candidate; disabled by default)
+
+When the host's ordinary DNS resolver is unavailable but HTTPS works, Firefox's
+built-in DNS-over-HTTPS can be used instead of changing host networking or
+installing a custom DNS proxy. Only the **Commander-owned Firefox** profile is
+affected. Mozilla's WebDriver `moz:firefoxOptions.prefs` is used (no profile
+patching or user Firefox session access).
+
+Example **explicit opt-in** within the existing
+`powerMode.browserControl` configuration object:
+
+```json
+{
+  "dnsOverHttps": {
+    "enabled": true,
+    "providerUrl": "https://1.1.1.1/dns-query"
+  }
+}
+```
+
+This selects Firefox strict mode (`network.trr.mode=3`); failed HTTPS DNS
+lookups do not silently fall back to the OS resolver. The endpoint must be a
+literal HTTPS `/dns-query` URI without user-info, query, fragment or a custom
+port. An invalid setting fails closed before browser launch. The default,
+absent or disabled setting sends **no custom DNS preference** to Firefox.
+
+**Privacy/owner policy:** DoH sends visited hostname lookups to the explicitly
+chosen DNS provider. It may conflict with enterprise DNS policy or local
+split-horizon names; do not set it fleet-wide by default. Obtain owner approval
+for the provider and privacy policy before enabling on a production profile.
+An accepted Browser configuration is not an Owner GUI/J01 authorization grant.
+
+Native scoped QA of Firefox/geckodriver on Ubuntu 26.04.1:
+`RCGUI_FIREFOX_DOH_NATIVE_OPTIN_PASS`, public navigation/DOM and local
+loopback health both PASS with an isolated temporary profile. This is scoped
+source/QA evidence, not stable release or installed-Core qualification.

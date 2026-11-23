@@ -51,6 +51,19 @@ function resolveProfileRoot(cfg){
  const raw=typeof cfg.profileRoot==='string'&&cfg.profileRoot.trim()?cfg.profileRoot.trim():defaultProfileRoot(cfg.executable);
  return path.resolve(raw.replace(/%([^%]+)%/g,(_,k)=>process.env[k]??process.env[k.toUpperCase()]??''));
 }
+// Explicit per-Commander-owned Firefox profile opt-in. Never change OS DNS or user profiles.
+function resolveFirefoxDoh(cfg){
+ const setting=cfg?.dnsOverHttps;
+ if(setting?.enabled!==true)return null;
+ if(!isFirefoxExecutable(cfg?.executable))throw browserError('BROWSER_DOH_FIREFOX_ONLY');
+ const raw=setting.providerUrl;
+ if(typeof raw!=='string'||raw.length>2048)throw browserError('BROWSER_DOH_PROVIDER_INVALID');
+ let url;try{url=new URL(raw);}catch{throw browserError('BROWSER_DOH_PROVIDER_INVALID');}
+ if(url.protocol!=='https:'||!url.hostname||url.username||url.password||url.port||
+    url.search||url.hash||url.pathname!=='/dns-query'||url.href!==raw)
+   throw browserError('BROWSER_DOH_PROVIDER_INVALID');
+ return {mode:3,uri:url.href};
+}
 export function reapBrowserOrphans(ctx){
  const cfg=ctx.config?.powerMode?.browserControl??{};
  const root=resolveProfileRoot(cfg),instance=instanceSegment(ctx.config?.instance?.profile??'default');
@@ -146,7 +159,9 @@ export function createBrowserController({invoke=defaultInvoke,closeInvoke=defaul
     const dir=mode==='isolated'
       ? path.join(root,instance,'isolated-'+Date.now().toString(36)+'-'+token().slice(0,12))
       : path.join(root,instance,safeSegment(profile));
-    const native=await invoke({action:'start',profileDir:dir,isolated:mode==='isolated',executable:cfg.executable});
+    const doh=resolveFirefoxDoh(cfg);
+    const native=await invoke({action:'start',profileDir:dir,isolated:mode==='isolated',executable:cfg.executable,
+      ...(doh?{firefoxDnsOverHttps:doh}:{})});
     const createdAt=wallNow(),expiresAt=createdAt+ttl*1000;
     try{
       writeBrowserLeaseMarker({profileDir:dir,instance:ctx.config?.instance?.profile??'default',isolated:mode==='isolated',createdAt,expiresAt,ownerPid:process.pid});
