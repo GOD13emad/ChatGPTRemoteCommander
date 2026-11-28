@@ -1,4 +1,9 @@
-# Release Train 0.12 — 0.12.0-dev.55 source candidate (NoPromote)
+# Release Train 0.12 — 0.12.0-dev.56 source candidate (NoPromote)
+
+## Dev.56 native, bounded Worker operation policy — NoPromote
+
+Adds one explicitly native-owner-confirmed, atomic collection of named tool/target permissions bound to an active signed Worker epoch, with revocation, expiry, distinct operation identities and no wildcard. Stores the scope in the existing v2 registry under a reserved policy operation identity, keeping user_version 3 and old exact grants compatible. A policy can only be changed by the owner-local trusted admin authorizer and only after current owner binding checks. This does not grant access automatically, update any installed system or finish the production Bootstrap/Worker renewal. Earlier dev.55 identity-contract evidence follows.
+
 
 ## Dev.55 pre-grant production operation identity — NoPromote
 

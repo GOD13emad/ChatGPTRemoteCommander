@@ -21,6 +21,7 @@ const WORKER_CONTEXT_FIELDS = Object.freeze([
   'tunnelIdHash','capabilityPolicyDigest'
 ]);
 const MAX_WORKER_GRANT_TTL_MS = 86_400_000;
+const OWNER_POLICY_OPERATION_ID='owner-policy-scope-v1';
 function exactRecord(value, fields, code) {
   if (!value || typeof value !== 'object' || Array.isArray(value) || isProxy(value)
     || ![Object.prototype, null].includes(Object.getPrototypeOf(value))) fail(code);
@@ -73,6 +74,36 @@ function workerToolScope(route,tool) {
   const r=normalizeV2Route(route);
   const base=scopeOf(r,tool);
   return [base[0],base[1],base[2],base[3],r.operationId,...base.slice(4)];
+}
+function ownerPolicyScopes(value){
+  if(!Array.isArray(value)||isProxy(value)||value.length<1||value.length>128
+    ||Object.getPrototypeOf(value)!==Array.prototype)
+    fail('V2_WORKER_POLICY_SCOPE_INVALID');
+  const scopes=[],seen=new Set();
+  for(const input of value){
+    const item=exactRecord(input,['tool','target'],'V2_WORKER_POLICY_SCOPE_INVALID');
+    if(typeof item.tool!=='string'||!TOOL.test(item.tool))
+      fail('V2_WORKER_POLICY_SCOPE_INVALID');
+    const target=exactRecord(item.target,['kind','id'],'V2_WORKER_POLICY_SCOPE_INVALID');
+    const route=normalizeV2Route({
+      hostId:'host',principalId:'owner',profileId:'profile',
+      conversationId:'session',operationId:OWNER_POLICY_OPERATION_ID,target
+    });
+    const key=JSON.stringify([item.tool,route.target.kind,route.target.id]);
+    if(seen.has(key))fail('V2_WORKER_POLICY_DUPLICATE_SCOPE');
+    seen.add(key);
+    scopes.push(Object.freeze({tool:item.tool,target:route.target}));
+  }
+  scopes.sort((a,b)=>JSON.stringify([a.tool,a.target.kind,a.target.id])
+    .localeCompare(JSON.stringify([b.tool,b.target.kind,b.target.id])));
+  return Object.freeze(scopes);
+}
+function ownerPolicyRoute(c,target){
+  return normalizeV2Route({
+    hostId:c.hostId,principalId:c.principalId,profileId:c.profileId,
+    conversationId:c.conversationId,
+    operationId:OWNER_POLICY_OPERATION_ID,target
+  });
 }
 function workerColumns(c) {
   return [c.hostId,c.principalId,c.profileId,c.conversationId,c.workerId,c.keyId,
@@ -371,6 +402,8 @@ export class V2GrantRegistry {
     const c=workerContextOf(workerContext);
     const r=normalizeV2Route(route);routeMatchesWorker(r,c);
     const scope=workerToolScope(r,tool);
+    if(r.operationId===OWNER_POLICY_OPERATION_ID)
+      fail('V2_WORKER_POLICY_REQUIRES_BATCH_OWNER_CONSENT');
     if(!ALLOWED.has(status))fail('V2_WORKER_TOOL_GRANT_STATUS_INVALID');
     if(!Number.isSafeInteger(expectedRevision)||expectedRevision<0)
       fail('V2_WORKER_TOOL_GRANT_EXPECTED_REVISION_REQUIRED');
@@ -448,6 +481,93 @@ export class V2GrantRegistry {
       return this.readWorkerToolGrant(r,c,tool);
     } catch(error){try{this.db.exec('ROLLBACK');}catch{}throw error;}
   }
+  // One native-owner consent authorizes a set of exact tools and targets
+  // across independent operation IDs. No wildcard or MCP endpoint for this.
+  async changeWorkerOperationPolicy({
+    workerContext,scopes,status,actor,reason,expiresAtMs
+  }={}){
+    const c=workerContextOf(workerContext);
+    const selections=ownerPolicyScopes(scopes);
+    if(!ALLOWED.has(status)||actor!==c.principalId||!safeId(actor)
+      ||typeof reason!=='string'||reason.trim().length<5||reason.length>400)
+      fail('V2_WORKER_POLICY_ADMIN_REQUEST_INVALID');
+    let now=this.now();
+    const parent=this.readWorkerGrant(c);
+    if(!Number.isSafeInteger(now)||now<0||!parent
+      ||parent.status!=='ACTIVE'||!ownerGrantMatchesContext(parent,c)
+      ||parent.expiresAtMs<=now)fail('V2_WORKER_POLICY_PARENT_INACTIVE');
+    if(status==='ENABLED'
+      ?!Number.isSafeInteger(expiresAtMs)||expiresAtMs<=now
+        ||expiresAtMs>parent.expiresAtMs
+      :expiresAtMs!==null)
+      fail('V2_WORKER_POLICY_EXPIRY_INVALID');
+    if(await this.authorizeAdministration({
+      kind:'worker-policy-grant',action:status,status,actor,
+      workerContext:c,scopes:selections,reason:reason.trim(),expiresAtMs
+    })!==true)fail('V2_WORKER_POLICY_NATIVE_OWNER_REQUIRED');
+    this.db.exec('BEGIN IMMEDIATE');
+    try{
+      now=this.now();
+      const currentParent=this.readWorkerGrant(c);
+      if(!Number.isSafeInteger(now)||currentParent?.status!=='ACTIVE'
+        ||!ownerGrantMatchesContext(currentParent,c)
+        ||currentParent.revision!==parent.revision
+        ||currentParent.expiresAtMs<=now
+        ||(status==='ENABLED'&&expiresAtMs<=now))
+        fail('V2_WORKER_POLICY_PARENT_CHANGED');
+      const stamp=new Date(now).toISOString();
+      const changed=[];
+      for(const selection of selections){
+        const r=ownerPolicyRoute(c,selection.target),scope=workerToolScope(r,selection.tool);
+        const current=this.db.prepare('SELECT * FROM v2_worker_tool_grants WHERE '+
+          'host=? AND principal=? AND profile=? AND conversation=? AND operation_id=? '+
+          'AND kind=? AND target=? AND tool=? AND worker_id=?').get(...scope,c.workerId);
+        if(current&&!workerStableMatches(current,c))
+          fail('V2_WORKER_POLICY_IDENTITY_CHANGED');
+        if(current?.status==='ENABLED'
+          &&current.binding_id!==c.bindingId
+          &&Number(current.expires_at_ms)>now)
+          fail('V2_WORKER_POLICY_ACTIVE_EPOCH_CONFLICT');
+        if(status==='REVOKED'&&(!current||current.status!=='ENABLED'
+          ||!workerExactMatches(current,c)))
+          fail('V2_WORKER_POLICY_NOT_ACTIVE');
+        if(status==='ENABLED'&&current?.status==='ENABLED'
+          &&workerExactMatches(current,c)&&Number(current.expires_at_ms)===expiresAtMs){
+          changed.push(Object.freeze({tool:selection.tool,target:selection.target,
+            revision:Number(current.revision),unchanged:true}));
+          continue;
+        }
+        const revision=Number(current?.revision??0)+1;
+        const issued=status==='ENABLED'?now:Number(current.issued_at_ms);
+        const expiry=status==='ENABLED'?expiresAtMs:Number(current.expires_at_ms);
+        this.db.prepare('INSERT INTO v2_worker_tool_grants '+
+          '(host,principal,profile,conversation,operation_id,kind,target,tool,worker_id,'+
+          'key_id,owner_sid_hash,device_provider,device_id_hash,tunnel_provider,tunnel_id_hash,'+
+          'capability_policy_digest,binding_id,status,revision,issued_at_ms,expires_at_ms,actor,updated_at) '+
+          'VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) '+
+          'ON CONFLICT(host,principal,profile,conversation,operation_id,kind,target,tool,worker_id) '+
+          'DO UPDATE SET key_id=excluded.key_id,owner_sid_hash=excluded.owner_sid_hash,'+
+          'device_provider=excluded.device_provider,device_id_hash=excluded.device_id_hash,'+
+          'tunnel_provider=excluded.tunnel_provider,tunnel_id_hash=excluded.tunnel_id_hash,'+
+          'capability_policy_digest=excluded.capability_policy_digest,binding_id=excluded.binding_id,'+
+          'status=excluded.status,revision=excluded.revision,issued_at_ms=excluded.issued_at_ms,'+
+          'expires_at_ms=excluded.expires_at_ms,actor=excluded.actor,updated_at=excluded.updated_at')
+          .run(...scope,c.workerId,c.keyId,c.ownerSidHash,c.deviceProvider,c.deviceIdHash,
+            c.tunnelProvider,c.tunnelIdHash,c.capabilityPolicyDigest,c.bindingId,status,
+            revision,issued,expiry,actor,stamp);
+        this.db.prepare('INSERT INTO v2_worker_tool_grant_events '+
+          '(host,principal,profile,conversation,operation_id,kind,target,tool,worker_id,'+
+          'binding_id,status,revision,issued_at_ms,expires_at_ms,actor,reason,occurred_at) '+
+          'VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+          .run(...scope,c.workerId,c.bindingId,status,revision,issued,expiry,actor,
+            reason.trim(),stamp);
+        changed.push(Object.freeze({tool:selection.tool,target:selection.target,
+          revision,unchanged:false}));
+      }
+      this.db.exec('COMMIT');
+      return Object.freeze(changed);
+    }catch(error){try{this.db.exec('ROLLBACK');}catch{}throw error;}
+  }
   workerToolGrantEvents(route,workerContext,tool) {
     const c=workerContextOf(workerContext);
     const r=normalizeV2Route(route);routeMatchesWorker(r,c);
@@ -470,9 +590,15 @@ export class V2GrantRegistry {
     if(!enrollment||enrollment.status!=='ACTIVE'||!ownerGrantMatchesContext(enrollment,c)
       ||enrollment.expiresAtMs<=now)return false;
     const grant=this.readWorkerToolGrant(r,c,tool);
-    if(!grant||grant.status!=='ENABLED'||grant.bindingId!==c.bindingId
-      ||grant.expiresAtMs<=now||grant.expiresAtMs>enrollment.expiresAtMs)return false;
-    const scope=workerToolScope(r,tool);
+    // Exact revocation is stronger than an approved broader scope.
+    if(grant?.status==='REVOKED')return false;
+    const candidate=grant?.status==='ENABLED'&&grant.bindingId===c.bindingId
+      &&grant.expiresAtMs>now&&grant.expiresAtMs<=enrollment.expiresAtMs
+      ?r:ownerPolicyRoute(c,r.target);
+    const approved=this.readWorkerToolGrant(candidate,c,tool);
+    if(!approved||approved.status!=='ENABLED'||approved.bindingId!==c.bindingId
+      ||approved.expiresAtMs<=now||approved.expiresAtMs>enrollment.expiresAtMs)return false;
+    const scope=workerToolScope(candidate,tool);
     const row=this.db.prepare('SELECT * FROM v2_worker_tool_grants '+
       'WHERE host=? AND principal=? AND profile=? AND conversation=? AND operation_id=? AND kind=? '+
       'AND target=? AND tool=? AND worker_id=?').get(...scope,c.workerId);

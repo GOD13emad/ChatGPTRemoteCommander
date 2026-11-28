@@ -74,6 +74,15 @@ function routeMatchesOwner(route,owner){
     &&route.principalId===owner.principalId
     &&route.conversationId===owner.conversationId;
 }
+function policyScopeSummary(scopes){
+  const groups=new Map();
+  for(const scope of scopes){
+    const k=scope.target.kind+'/'+scope.target.id;
+    if(!groups.has(k))groups.set(k,[]);
+    groups.get(k).push(scope.tool);
+  }
+  return [...groups].map(([key,tools])=>key+': '+tools.join(', ')).join('\n');
+}
 function normalizeRequest(value,now){
   if(!value||typeof value!=='object'||Array.isArray(value)||isProxy(value))fail('NATIVE_OWNER_ADMIN_REQUEST_INVALID');
   const kind=Object.getOwnPropertyDescriptor(value,'kind');
@@ -119,6 +128,45 @@ function normalizeRequest(value,now){
     return Object.freeze({kind:r.kind,actor:r.actor,status:r.status,
       reason:r.reason.trim(),expiresAtMs:r.expiresAtMs,workerContext,route,tool:r.tool});
   }
+  if(kind.value==='worker-policy-grant'){
+    const r=exact(value,[
+      'kind','action','status','actor','workerContext','scopes','reason','expiresAtMs'
+    ],'NATIVE_OWNER_ADMIN_REQUEST_INVALID');
+    const workerContext=workerOf(r.workerContext);
+    if(r.action!==r.status||!['ENABLED','REVOKED'].includes(r.status)
+      ||!safeId(r.actor)||r.actor!==workerContext.principalId
+      ||!safeReason(r.reason)
+      ||(r.status==='ENABLED'
+        ?!Number.isSafeInteger(r.expiresAtMs)||r.expiresAtMs<=now
+        :r.expiresAtMs!==null)
+      ||!Array.isArray(r.scopes)||isProxy(r.scopes)
+      ||Object.getPrototypeOf(r.scopes)!==Array.prototype
+      ||r.scopes.length<1||r.scopes.length>128)
+      fail('NATIVE_OWNER_ADMIN_REQUEST_INVALID');
+    const scopes=[],seen=new Set();
+    for(const item of r.scopes){
+      const x=exact(item,['tool','target'],'NATIVE_OWNER_ADMIN_REQUEST_INVALID');
+      if(typeof x.tool!=='string'||!TOOL.test(x.tool)
+        ||['worker.register','v2_private_owner_bind','v2_workflow_step'].includes(x.tool))
+        fail('NATIVE_OWNER_ADMIN_REQUEST_INVALID');
+      const route=normalizeV2Route({
+        hostId:workerContext.hostId,profileId:workerContext.profileId,
+        principalId:workerContext.principalId,
+        conversationId:workerContext.conversationId,
+        operationId:'owner-policy-scope-v1',target:x.target
+      });
+      const key=JSON.stringify([x.tool,route.target.kind,route.target.id]);
+      if(seen.has(key))fail('NATIVE_OWNER_ADMIN_REQUEST_INVALID');
+      seen.add(key);
+      scopes.push(Object.freeze({tool:x.tool,target:route.target}));
+    }
+    const summary=policyScopeSummary(scopes);
+    if(Buffer.byteLength(summary,'utf8')>3100)
+      fail('NATIVE_OWNER_ADMIN_POLICY_TOO_LARGE');
+    return Object.freeze({kind:r.kind,actor:r.actor,status:r.status,
+      reason:r.reason.trim(),expiresAtMs:r.expiresAtMs,
+      workerContext,route:null,tool:null,scopes:Object.freeze(scopes)});
+  }
   fail('NATIVE_OWNER_ADMIN_REQUEST_INVALID');
 }
 function promptFor(request,owner,snapshot){
@@ -138,6 +186,12 @@ function promptFor(request,owner,snapshot){
   if(request.route){
     lines.push('Operation: '+request.route.operationId);
     lines.push('Target: '+request.route.target.kind+'/'+request.route.target.id);
+  }
+  if(request.scopes){
+    lines.push('Explicit owner-approved policy: '+request.scopes.length+' tool/target pairs');
+    lines.push('Scope groups:\n'+policyScopeSummary(request.scopes));
+    lines.push('Allows future independently identified operations of these exact');
+    lines.push('tools and targets until expiry; not a blanket wildcard permission.');
   }
   if(request.tool)lines.push('Tool: '+request.tool);
   if(request.workerContext){

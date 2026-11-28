@@ -484,3 +484,73 @@ test('Linux V1-01 bootstrap composes native session binding and async owner-admi
     fs.rmSync(root,{recursive:true,force:true});
   }
 });
+
+test('native owner consent approves one explicit policy with exact tools and targets, rejects broad mismatches',async()=>{
+ let owner=ownerContext();
+ const prompts=[];
+ let approved=true;
+ const provider={
+  getOwnerSessionSnapshot:async()=>({
+   ownerSidHash:owner.ownerSidHash,osSessionId:'linux-logind-4',
+   seatId:'seat0',displayId:':0',sessionType:'x11',leaderPid:3519
+  }),
+  requestConsent:async request=>{prompts.push(request);return approved;}
+ };
+ const authorize=createNativeOwnerAdministrationAuthorizer({
+  ownerSessionProvider:provider,
+  nativeSessionBindings:{resolveNativeOwnerContext:async()=>owner}
+ });
+ const scopes=[
+  {tool:'system_status',target:{kind:'host-shell',id:'core-direct'}},
+  {tool:'run_shell',target:{kind:'host-shell',id:'core-direct'}}
+ ];
+ const req=()=>({
+  kind:'worker-policy-grant',action:'ENABLED',status:'ENABLED',
+  actor:'owner-1',workerContext:workerContext(),scopes,
+  reason:'Owner explicitly approves scoped tools',expiresAtMs:Date.now()+20000
+ });
+ assert.equal(await authorize(req()),true);
+ assert.equal(prompts.length,1);
+ assert.match(prompts[0].message,/2 tool\/target pairs/);
+ assert.match(prompts[0].message,/host-shell\/core-direct: system_status, run_shell/);
+ assert.match(prompts[0].message,/future independently identified operations/);
+ assert.match(prompts[0].message,/does not elevate OS privileges/);
+ approved=false;
+ assert.equal(await authorize(req()),false);
+ owner=ownerContext({bindingId:'9'.repeat(64)});
+ assert.equal(await authorize(req()),false);
+ owner=ownerContext();
+ assert.equal(await authorize({...req(),scopes:[...scopes,scopes[0]]}),false);
+ assert.equal(await authorize({...req(),scopes:[{
+  tool:'worker.register',target:{kind:'host-shell',id:'core-direct'}
+ }]}),false);
+ assert.equal(await authorize({...req(),expiresAtMs:owner.expiresAtMs+1}),false);
+});
+
+test('single native consent dialog keeps a broad 125-tool profile readable and bounded',async()=>{
+ const owner=ownerContext();
+ let shown='';
+ const authorize=createNativeOwnerAdministrationAuthorizer({
+  ownerSessionProvider:{
+   getOwnerSessionSnapshot:async()=>({
+    ownerSidHash:owner.ownerSidHash,osSessionId:'linux-logind-4',
+    seatId:'seat0',displayId:':0',sessionType:'x11',leaderPid:3519
+   }),
+   requestConsent:async request=>{shown=request.message;return true;}
+  },
+  nativeSessionBindings:{resolveNativeOwnerContext:async()=>owner}
+ });
+ const scopes=Array.from({length:125},(_,i)=>({
+  tool:'commander_tool_'+String(i).padStart(3,'0'),
+  target:{kind:'host-shell',id:'core-direct'}
+ }));
+ assert.equal(await authorize({
+  kind:'worker-policy-grant',action:'ENABLED',status:'ENABLED',
+  actor:'owner-1',workerContext:workerContext(),
+  scopes,reason:'Owner approves named tool capability profile',
+  expiresAtMs:Date.now()+10000
+ }),true);
+ assert.ok(shown.length<5000,shown.length);
+ assert.match(shown,/125 tool\/target pairs/);
+ assert.match(shown,/commander_tool_124/);
+});
