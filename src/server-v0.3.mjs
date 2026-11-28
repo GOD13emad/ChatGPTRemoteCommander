@@ -389,7 +389,10 @@ if(ownerBootstrapModule){
       // Only the already-constructed Core WorkflowStore may register an
       // owner-authorized signed Worker. Never accept a bootstrap-selected
       // second registry or user-provided database.
-      ownerWorkerRegistry:workflowTools?.ownerWorkerRegistry??null
+      ownerWorkerRegistry:workflowTools?.ownerWorkerRegistry??null,
+      // Installed Core, not MCP or a configuration file, owns the complete
+      // tool catalog consumed by the native Production policy.
+      coreToolCatalog:TOOLS,trustedOwnerRoots:roots
     }));
     if(!options||typeof options!=='object'||Array.isArray(options)
       ||!options.security||typeof options.security!=='object')

@@ -43,14 +43,18 @@ function ownerMatches(a,b){return OWNER_FIELDS.every(k=>a[k]===b[k]);}
  */
 export function createV012OwnerGrantAdministration({
   ownerStack,identity,resolveVerifiedWorkerKey,
-  resolvePinnedCanaryRoute,workerAuthority,resolveSignedWorkerEnvelope,
-  resolveTrustedOperationScopes,now=Date.now
+  resolvePinnedCanaryRoute,workerAuthority,workerRegistry=null,
+  resolveSignedWorkerEnvelope,resolveTrustedOperationScopes,
+  maxOwnerGrantMs=MAX_OWNER_CANARY_GRANT_MS,
+  signedAutoRenew=false,renewIntervalMs=15_000,now=Date.now
 }={}){
   if(!identity||![identity.hostId,identity.profileId,identity.principalId].every(id)
     ||![identity.expectedTunnelIdHash,identity.expectedOwnerSidHash].every(sha)
     ||typeof resolveVerifiedWorkerKey!=='function'
     ||typeof resolvePinnedCanaryRoute!=='function'
     ||typeof now!=='function'
+    ||!Number.isSafeInteger(maxOwnerGrantMs)
+    ||maxOwnerGrantMs<1000||maxOwnerGrantMs>3600000
     ||typeof ownerStack?.nativeSessionBindings?.resolveNativeOwnerContext!=='function'
     ||typeof ownerStack.nativeSessionBindings.resolveNativeRoute!=='function'
     ||typeof ownerStack?.resolveOwnerContext!=='function'
@@ -66,6 +70,13 @@ export function createV012OwnerGrantAdministration({
     &&(typeof workerAuthority?.registerSignedWorker!=='function'
       ||typeof resolveSignedWorkerEnvelope!=='function'))
     fail('V012_OWNER_GRANT_SIGNED_REGISTRATION_AUTHORITY_REQUIRED');
+  if(signedAutoRenew&&(typeof workerRegistry?.get!=='function'
+    ||typeof workerRegistry?.isRevoked!=='function'
+    ||typeof workerAuthority?.registerSignedWorker!=='function'
+    ||typeof resolveSignedWorkerEnvelope!=='function'
+    ||!Number.isSafeInteger(renewIntervalMs)
+    ||renewIntervalMs<1000||renewIntervalMs>30000))
+    fail('V012_OWNER_SIGNED_RENEWAL_BOOTSTRAP_REQUIRED');
   const pair=deriveV101PrivatePairSessionHandle({
     profileId:identity.profileId,expectedTunnelIdHash:identity.expectedTunnelIdHash,
     expectedOwnerSidHash:identity.expectedOwnerSidHash
@@ -139,7 +150,7 @@ export function createV012OwnerGrantAdministration({
       // It is not the lifetime of the owner-approved grant: a human native
       // confirmation may last longer than the attestation TTL. Every later
       // Worker action must freshly re-attest this exact owner+Tunnel+key.
-      expiresAtMs:Math.min(after.expiresAtMs,updated+MAX_OWNER_CANARY_GRANT_MS)});
+      expiresAtMs:Math.min(after.expiresAtMs,updated+maxOwnerGrantMs)});
   }
   function sameWorkerGrant(grant,c,t){
     return grant?.status==='ACTIVE'&&grant.bindingId===c.bindingId
@@ -170,7 +181,43 @@ export function createV012OwnerGrantAdministration({
       expiresAtMs:Math.min(e.expiresAtMs,parent.expiresAtMs)
     });
   }
-  return Object.freeze({
+  let autoRenewTimer=null;
+  let autoRenewFlight=null;
+  const controller=Object.freeze({
+    startSignedWorkerAutoRenewal(){
+      if(!signedAutoRenew)fail('V012_OWNER_SIGNED_RENEWAL_NOT_CONFIGURED');
+      if(autoRenewTimer)return false;
+      autoRenewTimer=setInterval(()=>{
+        if(autoRenewFlight)return;
+        autoRenewFlight=(async()=>{
+          // Never issue grants, consent dialogs or Worker registration
+          // before the owner explicitly approved and signed an enrollment.
+          const e=await evidence();
+          const parent=registry.readWorkerGrant(e.workerContext);
+          if(!sameWorkerGrant(parent,e.workerContext,clock())
+            ||registry.isWorkerAllowed(e.route,e.workerContext,'worker.register')!==true)
+            return;
+          const signed=await workerRegistry.get(e.workerContext.workerId);
+          if(!signed||signed.claims?.bindingId!==e.workerContext.bindingId
+            ||signed.claims?.grantRevision!==parent.revision
+            ||await workerRegistry.isRevoked(e.workerContext.workerId,
+              signed.claims.bindingId)
+            ||signed.claims.expiresAtMs>clock()+30_000)
+            return;
+          await controller.registerSignedWorker();
+        })().catch(()=>{
+          // Fail closed; no privilege change, no self-issued grant, no log
+          // of sensitive owner/tunnel/signer data on transient failure.
+        }).finally(()=>{autoRenewFlight=null;});
+      },renewIntervalMs);
+      autoRenewTimer.unref?.();
+      return true;
+    },
+    async stopSignedWorkerAutoRenewal(){
+      if(autoRenewTimer)clearInterval(autoRenewTimer);
+      autoRenewTimer=null;
+      await autoRenewFlight;
+    },
     async inspect(){
       const e=await evidence();
       const worker=registry.readWorkerGrant(e.workerContext);
@@ -345,6 +392,16 @@ export function createV012OwnerGrantAdministration({
       if(!sameWorkerGrant(parent,e.workerContext,clock())
         ||registry.isWorkerAllowed(e.route,e.workerContext,'worker.register')!==true)
         fail('V012_OWNER_GRANT_WORKER_REGISTER_APPROVAL_REQUIRED');
+      if(signedAutoRenew){
+        const current=await workerRegistry.get(e.workerContext.workerId);
+        if(current?.claims?.bindingId===e.workerContext.bindingId
+          &&current.claims.grantRevision===parent.revision
+          &&current.claims.expiresAtMs>clock()+30_000
+          &&await workerRegistry.isRevoked(e.workerContext.workerId,
+            current.claims.bindingId)===false)
+          return Object.freeze({registered:true,
+            expiresAtMs:current.claims.expiresAtMs,alreadyCurrent:true});
+      }
       const envelope=await resolveSignedWorkerEnvelope(Object.freeze({
         workerContext:e.workerContext,grantRevision:parent.revision,
         expiresAtMs:Math.min(e.expiresAtMs,parent.expiresAtMs,
@@ -363,4 +420,5 @@ export function createV012OwnerGrantAdministration({
         expiresAtMs:stored.claims.expiresAtMs});
     }
   });
+  return controller;
 }

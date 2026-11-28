@@ -25,11 +25,11 @@ function fixture(){
       lastPollAtMs:state.now-1000,expiresAtMs:state.now+4000
     })
   };
-  const make=()=>createLinuxOwnerWorkerKeyEvidence({
+  const make=(approvedOperationScopes=null)=>createLinuxOwnerWorkerKeyEvidence({
     home,profile:'qa-profile',hostId:'qa-host',
     resolveOwnerSidHash:async()=>state.ownerSidHash,
     resolveTransportIdentity:async()=>state.transport(),
-    now:()=>state.now,
+    approvedOperationScopes,now:()=>state.now,
     inspect:({profile,identity})=>{
       state.calls++;
       assert.equal(profile,'qa-profile');
@@ -85,4 +85,23 @@ test('wrong live OS owner, corrupted PIN and stale native Tunnel all fail closed
       await assert.rejects(f.make().resolveVerifiedWorkerKey(),undefined,mode);
     }finally{f.close();}
   }
+});
+
+test('production Worker digest covers exactly owner-approved tool/target set, not Canary policy', {skip:process.platform!=='linux'},async()=>{
+ const f=fixture();
+ try{
+  const a={tool:'system_status',target:{kind:'host-shell',id:'core-direct'}};
+  const b={tool:'run_shell',target:{kind:'host-shell',id:'core-direct'}};
+  const canary=(await f.make().resolveVerifiedWorkerKey()).capabilityPolicyDigest;
+  const first=(await f.make([a,b]).resolveVerifiedWorkerKey()).capabilityPolicyDigest;
+  const reordered=(await f.make([b,a]).resolveVerifiedWorkerKey()).capabilityPolicyDigest;
+  assert.notEqual(first,canary);
+  assert.equal(first,reordered);
+  assert.notEqual(first,(await f.make([a]).resolveVerifiedWorkerKey()).capabilityPolicyDigest);
+  assert.match(first,/^[a-f0-9]{64}$/);
+  assert.throws(()=>f.make([a,a]),{code:'RC012_OWNER_WORKER_POLICY_SCOPES_DUPLICATED'});
+  assert.throws(()=>f.make([{tool:'*',target:a.target}]),{code:'RC012_OWNER_WORKER_POLICY_SCOPES_INVALID'});
+  assert.throws(()=>f.make([{tool:'run_shell',target:{kind:'host-shell',id:'../other'}}]),
+   {code:'RC012_OWNER_WORKER_POLICY_SCOPES_INVALID'});
+ }finally{f.close();}
 });

@@ -42,10 +42,18 @@ test('native host/session/profile mismatch cannot construct any operation',()=>{
   }),{code:'RC012_PRODUCTION_ROUTE_NATIVE_OWNER_REQUIRED'});
  }
 });
-test('workflow without native canonical root is intentionally NOT granted',()=>{
- assert.throws(()=>route({
+test('workflow routes are fixed by owner-bootstrap root label, not caller-selected paths',()=>{
+ const r=route({
   nativeRoute:native,ownerContext:owner,tool:'workflow_status',arguments:{}
- }),{code:'RC012_PRODUCTION_WORKFLOW_ROOT_NOT_ENROLLED'});
+ });
+ assert.deepEqual(r.target,{
+   kind:'workflow-root',id:'owner-configured-workflow-roots'
+ });
+ assert.equal(createV012OwnerProductionRouteVerifier({
+  catalog,isMutation:()=>false
+ })({route:{...r,target:{kind:'workflow-root',id:'untrusted-root'}},
+   nativeRoute:native,ownerContext:owner,
+   tool:'workflow_status',arguments:{}}),false);
 });
 test('mutations require durable IDs, unknown tools reject',()=>{
  assert.throws(()=>route({

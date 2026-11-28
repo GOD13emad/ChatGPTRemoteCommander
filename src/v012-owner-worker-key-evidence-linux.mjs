@@ -5,6 +5,8 @@
 // runtime must still enforce independent OS filesystem isolation.
 import path from 'node:path';
 import {createHash} from 'node:crypto';
+import {isProxy} from 'node:util/types';
+import {normalizeV2Route} from './v2-routing-contract.mjs';
 import {inspectOwnerWorkerKeyCapsule}
   from '../tools/provision-owner-worker-key-linux.mjs';
 import {readLinuxOwnerTunnelPin,resolvePinnedOwnerTunnelDirectory}
@@ -16,7 +18,8 @@ const fail=code=>{throw Object.assign(new Error(code),{code});};
 const hash=x=>createHash('sha256').update(x).digest('hex');
 export function createLinuxOwnerWorkerKeyEvidence({
   home,profile,hostId,resolveOwnerSidHash,resolveTransportIdentity,
-  now=Date.now,inspect=inspectOwnerWorkerKeyCapsule
+  now=Date.now,inspect=inspectOwnerWorkerKeyCapsule,
+  approvedOperationScopes=null
 }={}){
   if(process.platform!=='linux'||typeof process.getuid!=='function'
     ||process.getuid()<1||typeof home!=='string'||!path.isAbsolute(home)
@@ -26,6 +29,45 @@ export function createLinuxOwnerWorkerKeyEvidence({
     ||typeof resolveTransportIdentity!=='function'
     ||typeof now!=='function'||typeof inspect!=='function')
     fail('RC012_OWNER_WORKER_KEY_EVIDENCE_CONFIG_INVALID');
+  // A production signed-worker identity must not claim the narrow
+  // read-only Canary digest when the owner approves a larger named policy.
+  // Scope values come exclusively from the installed Core bootstrap.
+  let operationPolicy=null;
+  if(approvedOperationScopes!==null){
+    if(!Array.isArray(approvedOperationScopes)
+      ||isProxy(approvedOperationScopes)
+      ||Object.getPrototypeOf(approvedOperationScopes)!==Array.prototype
+      ||approvedOperationScopes.length<1||approvedOperationScopes.length>128)
+      fail('RC012_OWNER_WORKER_POLICY_SCOPES_INVALID');
+    const keys=new Set(),rows=[];
+    for(const item of approvedOperationScopes){
+      if(!item||typeof item!=='object'||Array.isArray(item)||isProxy(item)
+        ||Object.getPrototypeOf(item)!==Object.prototype
+        ||Object.keys(item).sort().join(',')!=='target,tool'
+        ||typeof item.tool!=='string'
+        ||!/^[a-z][a-z0-9_]{0,79}$/.test(item.tool))
+        fail('RC012_OWNER_WORKER_POLICY_SCOPES_INVALID');
+      const target=item.target;
+      if(!target||typeof target!=='object'||Array.isArray(target)||isProxy(target)
+        ||Object.getPrototypeOf(target)!==Object.prototype
+        ||Object.keys(target).sort().join(',')!=='id,kind')
+        fail('RC012_OWNER_WORKER_POLICY_SCOPES_INVALID');
+      let route;
+      try{
+        route=normalizeV2Route({
+          hostId,profileId:profile,principalId:'owner',
+          conversationId:'owner',operationId:'policy',
+          target:{kind:target.kind,id:target.id}
+        });
+      }catch{fail('RC012_OWNER_WORKER_POLICY_SCOPES_INVALID');}
+      const entry=[item.tool,route.target.kind,route.target.id];
+      const key=JSON.stringify(entry);
+      if(keys.has(key))fail('RC012_OWNER_WORKER_POLICY_SCOPES_DUPLICATED');
+      keys.add(key);rows.push(Object.freeze(entry));
+    }
+    rows.sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b)));
+    operationPolicy=Object.freeze(rows);
+  }
   const uid=process.getuid();
   const pair=resolvePinnedOwnerTunnelDirectory({home,profile,ownerUid:uid});
   const parent=path.join(home,'.local','state','chatgpt-remote-commander');
@@ -72,10 +114,15 @@ export function createLinuxOwnerWorkerKeyEvidence({
       'commander.native-owner-key-store.device.v1',hostId,profile,
       beforeSid,pin.expectedClientLeafDerSha256,capsule.keyId
     ]));
-    const capabilityPolicyDigest=hash(JSON.stringify([
-      'commander.v012.read-only-canary.policy.v1',
-      hostId,profile,'system_status','host-shell','system-status'
-    ]));
+    const capabilityPolicyDigest=operationPolicy===null
+      ?hash(JSON.stringify([
+        'commander.v012.read-only-canary.policy.v1',
+        hostId,profile,'system_status','host-shell','system-status'
+      ]))
+      :hash(JSON.stringify([
+        'commander.v012.owner-approved-operations.policy.v1',
+        hostId,profile,operationPolicy
+      ]));
     return Object.freeze({
       source:'native-worker-key-attestor',hostId,profileId:profile,
       ownerSidHash:beforeSid,keyId:capsule.keyId,

@@ -129,7 +129,8 @@ export function createV012PrivateCoreRuntime({
       expectedTunnelIdHash:identity.expectedTunnelIdHash,
       expectedOwnerSidHash:identity.expectedOwnerSidHash,
       attestTransport,resolveOwnerRoute:security.resolveOwnerRoute,
-      ownerSessionOptions:security.ownerSessionOptions??{},now
+      ownerSessionOptions:security.ownerSessionOptions??{},
+      nativeBindingTtlMs:security.nativeBindingTtlMs??300000,now
     });
     // The factory may bind to the already verified native J01 state and
     // durable grant registry, avoiding a circular owner/worker dependency.
@@ -261,8 +262,12 @@ export function createV012PrivateCoreRuntime({
         try{
           const state=await protectedRuntime.start();
           await localOwnerSocket?.start();
+          if(security.productionOperationIdentity===true)
+            localOwnerAdministration?.startSignedWorkerAutoRenewal?.();
           return state;
         }catch(error){
+          await localOwnerAdministration?.stopSignedWorkerAutoRenewal?.()
+            .catch(()=>{});
           await localOwnerSocket?.close().catch(()=>{});
           await protectedRuntime.close().catch(()=>{});
           throw error;
@@ -272,6 +277,7 @@ export function createV012PrivateCoreRuntime({
         // Close the owner stack concurrently with the local socket, so a
         // pending approval cannot commit after this Core begins shutdown.
         const outcomes=await Promise.allSettled([
+          localOwnerAdministration?.stopSignedWorkerAutoRenewal?.(),
           localOwnerSocket?.close(),protectedRuntime.close()
         ]);
         const failed=outcomes.find(x=>x.status==='rejected');

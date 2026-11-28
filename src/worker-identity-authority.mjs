@@ -466,18 +466,35 @@ export function createWorkerIdentityAuthority({
       });
       const revoked=await registry.isRevoked(identity.workerId,old.claims.bindingId);
       const expired=old.claims.expiresAtMs<=getTime();
-      if(!revoked&&!expired){
-        if(existing.signature===req.envelope.signature
-          &&existing.keyId===signed.keyId
-          &&old.claims.bindingId===claims.bindingId
-          &&old.claims.grantRevision===grant.revision)
-          return existing;
-        fail('WORKER_IDENTITY_ACTIVE_BINDING_CONFLICT');
+      if(!revoked&&!expired
+        &&existing.signature===req.envelope.signature
+        &&existing.keyId===signed.keyId
+        &&old.claims.bindingId===claims.bindingId
+        &&old.claims.grantRevision===grant.revision)
+        return existing;
+      if(old.claims.bindingId===claims.bindingId){
+        // This can be called only through the same owner-attested,
+        // signed-Worker registration path. Never renew a revoked epoch,
+        // another signer, or a changed capability policy/revision.
+        if(revoked)fail('WORKER_IDENTITY_REENROLLMENT_EPOCH_REQUIRED');
+        if(!expired&&old.claims.expiresAtMs>getTime()+30_000)
+          fail('WORKER_IDENTITY_ACTIVE_BINDING_CONFLICT');
+        if(existing.keyId!==signed.keyId
+          ||old.claims.grantRevision!==claims.grantRevision
+          ||claims.issuedAtMs<=old.claims.issuedAtMs
+          ||claims.expiresAtMs<=old.claims.expiresAtMs
+          ||claims.nonce===old.claims.nonce
+          ||CLAIMS.some(k=>!['issuedAtMs','expiresAtMs','nonce'].includes(k)
+            &&old.claims[k]!==claims[k]))
+          fail('WORKER_IDENTITY_RENEWAL_IDENTITY_CHANGED');
+        expectedPreviousBindingId=old.claims.bindingId;
+        expectedPreviousState=expired?'EXPIRED_SAME_BINDING':'RENEWABLE';
+      }else{
+        if(!revoked&&!expired)
+          fail('WORKER_IDENTITY_ACTIVE_BINDING_CONFLICT');
+        expectedPreviousBindingId=old.claims.bindingId;
+        expectedPreviousState=revoked?'REVOKED':'EXPIRED';
       }
-      if(old.claims.bindingId===claims.bindingId)
-        fail('WORKER_IDENTITY_REENROLLMENT_EPOCH_REQUIRED');
-      expectedPreviousBindingId=old.claims.bindingId;
-      expectedPreviousState=revoked?'REVOKED':'EXPIRED';
     }
     const final=await stableRecheck(first,identity,grant);
     if((await readGrant(final,identity)).revision!==grant.revision

@@ -24,6 +24,9 @@ import {createLinuxOwnerWorkerKeyEvidence}
   from './v012-owner-worker-key-evidence-linux.mjs';
 import {createOwnerNativeSignedWorkerClient}
   from './v012-owner-worker-signer-client-linux.mjs';
+import {createV012OwnerProductionOperationRoute,
+  createV012OwnerProductionRouteVerifier,v012ProductionTargetForTool}
+  from './v012-production-operation-route.mjs';
 
 const ID=/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const HEX=/^[a-f0-9]{64}$/;
@@ -67,11 +70,15 @@ function acceptArguments(tool,args){
     &&args.tunnelProvider==='openai-secure-mcp-tunnel'
     &&Number.isSafeInteger(args.grantRevision)&&args.grantRevision>=1;
 }
-export async function createOwnerPrivatePairBootstrap({
-  profileId,configSha256,ownerWorkerRegistry
-}={}){
+// Shared pinned bootstrap internals; the production module MUST opt in
+// explicitly and remain distinct from the installed read-only Canary.
+export async function createPinnedOwnerPrivatePairBootstrap({
+  profileId,configSha256,ownerWorkerRegistry,coreToolCatalog,trustedOwnerRoots
+}={},production=false){
+  const requestedScope=production
+    ?'OWNER_PINNED_OPERATIONS_V1':'OWNER_PINNED_READ_ONLY_CANARY';
   if(process.platform!=='linux'||process.getuid?.()<1
-    ||process.env.RC012_OWNER_BOOTSTRAP_SCOPE!=='OWNER_PINNED_READ_ONLY_CANARY'
+    ||process.env.RC012_OWNER_BOOTSTRAP_SCOPE!==requestedScope
     ||!ident(profileId)||!sha(configSha256)
     ||!ownerWorkerRegistry
     ||['get','register','revoke','isRevoked']
@@ -98,6 +105,49 @@ export async function createOwnerPrivatePairBootstrap({
     ||principalId==='owner-not-enrolled'
     ||config.durableWorkflows?.enabled!==true)
     fail('RC012_CANARY_PROFILE_CONFIGURATION_INVALID');
+  if(production&&(config.capabilityProfile?.explicitlyAuthorized!==true
+    ||!['FULL_POWER','FULL_ACCESS'].includes(config.capabilityProfile?.tier)
+    ||config.powerMode?.enabled!==true
+    ||config.powerMode?.allowShell!==true
+    ||config.powerMode?.fullFilesystem!==true
+    ||!Array.isArray(coreToolCatalog)
+    ||coreToolCatalog.length<1||coreToolCatalog.length>512
+    ||!Array.isArray(trustedOwnerRoots)||trustedOwnerRoots.length<1))
+    fail('RC012_PRODUCTION_FULL_POWER_OWNER_REQUIRED');
+  const productionCatalog=production?coreToolCatalog.filter(item=>
+    typeof item?.name==='string'
+    &&item.name!=='worker.register'
+    &&/^[a-z][a-z0-9_]{0,79}$/.test(item.name)):[];
+  const isMutation=tool=>!(/^(operation_|delivery_|workflow_)/.test(tool))
+    &&productionCatalog.find(item=>item.name===tool)
+      ?.annotations?.readOnlyHint===false;
+  const plan=production?createV012OwnerProductionOperationRoute({
+    catalog:productionCatalog,isMutation
+  }):null;
+  const verify=production?createV012OwnerProductionRouteVerifier({
+    catalog:productionCatalog,isMutation
+  }):null;
+  const policyScopes=production?Object.freeze(
+    productionCatalog.flatMap(item=>{
+      const target=v012ProductionTargetForTool(item.name);
+      return target?[Object.freeze({tool:item.name,target})]:[];
+    })):null;
+  if(production&&(!policyScopes?.length||policyScopes.length>128))
+    fail('RC012_PRODUCTION_OWNER_SCOPE_CATALOG_INVALID');
+  const trustedWorkflowRoot=production?trustedOwnerRoots[0]:null;
+  if(production){
+    if(typeof trustedWorkflowRoot!=='string'
+      ||!path.isAbsolute(trustedWorkflowRoot)
+      ||fs.realpathSync.native(trustedWorkflowRoot)!==trustedWorkflowRoot
+      ||!fs.statSync(trustedWorkflowRoot).isDirectory())
+      fail('RC012_PRODUCTION_OWNER_WORKFLOW_ROOT_INVALID');
+  }
+  async function resolveProductionWorkflowRoot(route){
+    if(!production||route?.target?.kind!=='workflow-root'
+      ||route?.target?.id!=='owner-configured-workflow-roots')
+      fail('RC012_PRODUCTION_WORKFLOW_ROUTE_UNTRUSTED');
+    return trustedWorkflowRoot;
+  }
   const globalLease=config.durableWorkflows.rootLeaseDirectory;
   const commonLease=path.join(home,'.local/state/chatgpt-remote-commander/shared/root-leases');
   if(globalLease!==commonLease)
@@ -145,7 +195,8 @@ export async function createOwnerPrivatePairBootstrap({
   const keyAttestor=createLinuxOwnerWorkerKeyEvidence({
     home,profile:selected,hostId:enrolled.hostId,
     resolveOwnerSidHash:owner.resolveOwnerSidHash,
-    resolveTransportIdentity:signedBroker.resolveTransportIdentity
+    resolveTransportIdentity:signedBroker.resolveTransportIdentity,
+    ...(production?{approvedOperationScopes:policyScopes}:{})
   });
   const keyProof=await keyAttestor.resolveVerifiedWorkerKey();
   const signer=createOwnerNativeSignedWorkerClient({
@@ -178,10 +229,26 @@ export async function createOwnerPrivatePairBootstrap({
   async function trustedRoute({ownerContext,tool,arguments:args}={}){
     const context=await currentOwnerContext();
     if(!context||context.bindingId!==ownerContext?.bindingId
-      ||context.ownerSidHash!==ownerContext.ownerSidHash
-      ||!acceptArguments(tool,args))
+      ||context.ownerSidHash!==ownerContext.ownerSidHash)
+      fail('RC012_CANARY_TOOL_ROUTE_DENIED');
+    if(production&&tool!=='worker.register'){
+      return plan(Object.freeze({
+        nativeRoute:ownerRoute,ownerContext:context,tool,arguments:args
+      }));
+    }
+    if(!acceptArguments(tool,args))
       fail('RC012_CANARY_TOOL_ROUTE_DENIED');
     return canaryRoute;
+  }
+  async function verifyOperationRoute({route,ownerContext,tool,arguments:args}={}){
+    if(!production||tool==='worker.register')return false;
+    const current=await currentOwnerContext();
+    if(current.bindingId!==ownerContext?.bindingId
+      ||current.ownerSidHash!==ownerContext?.ownerSidHash)return false;
+    return verify(Object.freeze({
+      route,nativeRoute:ownerRoute,ownerContext:current,
+      tool,arguments:args
+    }))===true;
   }
   const securityFactory=createV012NativeOwnerWorkerSecurityFactory({
     issuer:'commander.local',audience:'remote-commander',
@@ -197,8 +264,13 @@ export async function createOwnerPrivatePairBootstrap({
       return (await keyAttestor.resolveVerifiedWorkerKey()).capabilityPolicyDigest;
     },
     resolveTrustedToolRoute:trustedRoute,
+    ...(production?{verifyTrustedOperationRoute:verifyOperationRoute}:{}),
     authorizeExactArguments:async({route,tool,arguments:args,ownerContext})=>{
       try{
+        if(production&&tool!=='worker.register')
+          return await verifyOperationRoute({
+            route,ownerContext,tool,arguments:args
+          });
         const expected=await trustedRoute({ownerContext,tool,arguments:args});
         return route.hostId===expected.hostId
           &&route.profileId===expected.profileId
@@ -209,8 +281,25 @@ export async function createOwnerPrivatePairBootstrap({
           &&route.target.id===expected.target.id;
       }catch{return false;}
     },
-    resolveCurrentOwnerRoute:async ownerContext=>
-      trustedRoute({ownerContext,tool:'system_status',arguments:{}}),
+    resolveCurrentOwnerRoute:async(ownerContext,scope)=>{
+      if(production&&scope){
+        if(await verifyOperationRoute({
+          route:scope.route,ownerContext,tool:scope.tool,
+          arguments:scope.arguments
+        })!==true)fail('RC012_PRODUCTION_CURRENT_ROUTE_DENIED');
+        return scope.route;
+      }
+      // Native worker enrollment still uses the original fixed control
+      // route. Preserve existing canary identity re-checks unchanged.
+      if(!production)return trustedRoute({
+        ownerContext,tool:'system_status',arguments:{}
+      });
+      const current=await currentOwnerContext();
+      if(current.bindingId!==ownerContext?.bindingId
+        ||current.ownerSidHash!==ownerContext?.ownerSidHash)
+        fail('RC012_PRODUCTION_CONTROL_ROUTE_OWNER_CHANGED');
+      return canaryRoute;
+    },
     resolveCurrentWorkerId:async ownerContext=>{
       const c=await currentOwnerContext();
       if(c.bindingId!==ownerContext?.bindingId)
@@ -239,11 +328,13 @@ export async function createOwnerPrivatePairBootstrap({
       expectedClientLeafDerSha256:clientSha
     }),
     security:Object.freeze({
+      productionOperationIdentity:production,
+      nativeBindingTtlMs:production?3600000:300000,
       directory:securityDir,
       ownerSessionOptions:Object.freeze({ownerIdentityMode:'host-uid-v2'}),
       issuer:'commander.local',audience:'remote-commander',
       nativeHostLeaseDirectory:commonLease,
-      resolveTrustedWorkflowRoot:none,
+      resolveTrustedWorkflowRoot:production?resolveProductionWorkflowRoot:none,
       resolveOwnerRoute:async handle=>{
         if(handle!==pairHandle)fail('RC012_CANARY_PAIR_ROUTE_MISMATCH');
         return ownerRoute;
@@ -256,8 +347,17 @@ export async function createOwnerPrivatePairBootstrap({
       createOwnerGrantAdministration:({ownerStack,identity,worker})=>
         createV012OwnerGrantAdministration({
           ownerStack,identity,workerAuthority:worker.workerAuthority,
+          ...(production?{workerRegistry:ownerWorkerRegistry,
+            signedAutoRenew:true,renewIntervalMs:15000}:{}),
           resolveVerifiedWorkerKey:keyAttestor.resolveVerifiedWorkerKey,
-          resolvePinnedCanaryRoute:trustedRoute,
+          resolvePinnedCanaryRoute:async({tool,arguments:args,ownerContext})=>{
+            // Keep the signed worker.register and native J01 enrollment
+            // route tied to the original fixed control-plane canary.
+            if(production&&tool==='system_status')return canaryRoute;
+            return trustedRoute({ownerContext,tool,arguments:args});
+          },
+          ...(production?{resolveTrustedOperationScopes:async()=>policyScopes,
+            maxOwnerGrantMs:3600000}:{}),
           resolveSignedWorkerEnvelope:({workerContext,grantRevision,expiresAtMs})=>
             signer.sign(Object.freeze({
               hostId:workerContext.hostId,profileId:workerContext.profileId,
@@ -273,4 +373,11 @@ export async function createOwnerPrivatePairBootstrap({
         })
     })
   });
+}
+
+// Existing installed Canary keeps its original strict mode and has no
+// broad policy callback. Only the explicit production bootstrap module uses
+// createPinnedOwnerPrivatePairBootstrap(...,true).
+export function createOwnerPrivatePairBootstrap(args){
+ return createPinnedOwnerPrivatePairBootstrap(args,false);
 }

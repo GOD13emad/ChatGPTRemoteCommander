@@ -1,4 +1,9 @@
-# Release Train 0.12 — 0.12.0-dev.58 source candidate (NoPromote)
+# Release Train 0.12 — 0.12.0-dev.59 source candidate (NoPromote)
+
+## Dev.59 native pinned Production Bootstrap and bounded signed Worker renewal — NoPromote
+
+Adds a separate opt-in owner-installed production bootstrap using the SAME private account/host mTLS Tunnel, native J01 session, Ed25519 Worker authority, SQLite owner grant registry, host-global lease and Core dispatch (no second core/gateway or fallback authentication). It derives the full 125-tool catalogue and trusted owner-configured Workflow root from the pinned Core configuration, exposes one native-owner approved tool/target policy and dynamically verified per-operation identities. Native owner production J01/parent grant are bounded to one hour; the original Canary stays at five minutes. Signed Worker enrollments remain capped at 120 seconds and are renewed under the SAME still-active owner-approved binding with unchanged key/policy/grant revision using an append-only, verified journal; refresh is guarded by existing exact registration permission and stops on grant expiry/revocation. A production-only 15s owner-local timer checks renewal need without issuing consent or new grants. All direct external HTTP remains mTLS protected; no OS elevation or unauthenticated Full Power endpoint. Real owner-pinned source Bootstrap preflight on Emad passed with 125 tools, one configured Workflow root and valid signed Tunnel; NO listener/OS grant was changed in that preflight. Actual ChatGPT Cutover, signed package install, first-host owner approval, stable GitHub release and fleet single-install remain OPEN. Prior dev.58 progress follows.
+
 
 ## Dev.58 exact dynamic signed Worker route / mutation Core identity — NoPromote
 

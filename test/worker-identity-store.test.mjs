@@ -400,3 +400,100 @@ test('durable registry works through the real authority contract across restart,
     f.dispose();
   }
 });
+
+test('signed same-binding Worker renewal preserves one Ed25519 identity and append-only journal',async()=>{
+ const f=fixture();
+ try{
+  const first=signedEnvelope(pair(),bindingA,35);
+  assert.equal(f.registry.register(first.envelope,{
+   expectedPreviousBindingId:null,expectedPreviousState:'EMPTY'
+  }),true);
+  await new Promise(resolve=>setTimeout(resolve,55));
+  const second=signedEnvelope(first.keys,bindingA,120_000);
+  assert.equal(f.registry.register(second.envelope,{
+   expectedPreviousBindingId:bindingA,expectedPreviousState:'EXPIRED_SAME_BINDING'
+  }),true);
+  assert.equal(f.registry.get(first.workerId).claims.bindingId,bindingA);
+  assert.equal(f.registry.get(first.workerId).signature,second.envelope.signature);
+  assert.equal(f.store.workerIdentityJournalStatus().eventCount,2);
+  const reopened=f.reopen();
+  try{
+   assert.equal(reopened.store.workerIdentityJournalStatus().eventCount,2);
+   assert.equal(reopened.registry.get(first.workerId).signature,second.envelope.signature);
+  }finally{reopened.store.close();}
+ }finally{f.dispose();}
+});
+test('early same-binding Worker renewal rejects reused proof and protects current signature',async()=>{
+ const f=fixture();
+ try{
+  const first=signedEnvelope(pair(),bindingA,2000);
+  assert.equal(f.registry.register(first.envelope,{
+   expectedPreviousBindingId:null,expectedPreviousState:'EMPTY'
+  }),true);
+  await new Promise(resolve=>setTimeout(resolve,20));
+  const second=signedEnvelope(first.keys,bindingA,120_000);
+  assert.equal(f.registry.register(second.envelope,{
+   expectedPreviousBindingId:bindingA,expectedPreviousState:'RENEWABLE'
+  }),true);
+  const third=signedEnvelope(first.keys,bindingA,120_000);
+  assert.equal(f.registry.register(third.envelope,{
+   expectedPreviousBindingId:bindingA,expectedPreviousState:'RENEWABLE'
+  }),false);
+  assert.equal(f.registry.register(first.envelope,{
+   expectedPreviousBindingId:bindingA,expectedPreviousState:'RENEWABLE'
+  }),false);
+  assert.equal(f.registry.get(first.workerId).signature,second.envelope.signature);
+  assert.equal(f.store.workerIdentityJournalStatus().eventCount,2);
+ }finally{f.dispose();}
+});
+
+test('real WorkerIdentityAuthority renews the same approved signed epoch after expiry',async()=>{
+ const f=fixture();
+ try{
+  const state={now:Date.now(),bindingId:bindingA,policyDigest:D,
+   allowedTools:new Set(['worker.register','worker.revoke','read_text'])};
+  const authority=authorityFor(f.store,state);
+  const first=signedEnvelope(pair(),bindingA,500);
+  const initial=await authority.registerSignedWorker({envelope:first.envelope});
+  assert.equal(initial.signature,first.envelope.signature);
+  await new Promise(resolve=>setTimeout(resolve,530));
+  state.now=Date.now();
+  const next=signedEnvelope(first.keys,bindingA,119_000);
+  const renewed=await authority.registerSignedWorker({envelope:next.envelope});
+  assert.equal(renewed.signature,next.envelope.signature);
+  assert.equal(renewed.claims.bindingId,bindingA);
+  assert.notEqual(renewed.signature,initial.signature);
+  assert.equal(f.store.workerIdentityJournalStatus().eventCount,2);
+  const permission=await authority.authorizeWorker({
+    workerId:first.workerId,
+    invocation:{tool:'read_text',arguments:{path:'README.md'}}
+  });
+  assert.equal(permission.authorized,true);
+  const again=await authority.registerSignedWorker({envelope:next.envelope});
+  assert.equal(again.signature,renewed.signature);
+  assert.equal(f.store.workerIdentityJournalStatus().eventCount,2);
+ }finally{f.dispose();}
+});
+test('early signed Worker refresh remains within owner-approved epoch and refuses immediately repeated rotations',async()=>{
+ const f=fixture();
+ try{
+  const state={now:Date.now(),bindingId:bindingA,policyDigest:D,
+   allowedTools:new Set(['worker.register','worker.revoke','read_text'])};
+  const authority=authorityFor(f.store,state);
+  const first=signedEnvelope(pair(),bindingA,2000);
+  await authority.registerSignedWorker({envelope:first.envelope});
+  await new Promise(resolve=>setTimeout(resolve,22));
+  state.now=Date.now();
+  // Leave room for fixture owner-context issuance jitter; production
+  // still enforces the original strict maximum from trusted owner state.
+  const fresh=signedEnvelope(first.keys,bindingA,119000);
+  await authority.registerSignedWorker({envelope:fresh.envelope});
+  assert.equal(f.store.workerIdentityJournalStatus().eventCount,2);
+  await new Promise(resolve=>setTimeout(resolve,5));
+  state.now=Date.now();
+  const replay=signedEnvelope(first.keys,bindingA,119000);
+  await assert.rejects(authority.registerSignedWorker({envelope:replay.envelope}),
+   {code:'WORKER_IDENTITY_ACTIVE_BINDING_CONFLICT'});
+  assert.equal(f.store.workerIdentityJournalStatus().eventCount,2);
+ }finally{f.dispose();}
+});

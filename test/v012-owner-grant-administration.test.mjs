@@ -13,7 +13,7 @@ import {createV012OwnerGrantAdministration}
 
 const OWNER='a'.repeat(64),TUNNEL='b'.repeat(64),KEY='c'.repeat(64),
   DEVICE='d'.repeat(64),POLICY='e'.repeat(64);
-function fixture({withSigner=false,withPolicy=false}={}){
+function fixture({withSigner=false,withPolicy=false,withAutoRenew=false}={}){
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-owner-admin-fixture-'));
   const identity={hostId:'qa-host',profileId:'qa-profile',principalId:'qa-owner',
     expectedTunnelIdHash:TUNNEL,expectedOwnerSidHash:OWNER};
@@ -26,6 +26,7 @@ function fixture({withSigner=false,withPolicy=false}={}){
     targetId:'system-status',ownerSidHash:OWNER,ownerExpiresAtMs:start+90000,
     keyTtlMs:80000,approvalDelayMs:0,onConsent:null,signerCalls:0,registrationCalls:0,
     lastRegistrationExpiryMs:null};
+  if(withAutoRenew)state.ownerExpiresAtMs=start+900000;
   const owner=()=>({
     source:'native-owner-attested',hostId:identity.hostId,
     profileId:identity.profileId,principalId:identity.principalId,
@@ -97,8 +98,16 @@ function fixture({withSigner=false,withPolicy=false}={}){
       workerAuthority:{
         registerSignedWorker:async({envelope})=>{
           state.registrationCalls++;
+          if(withAutoRenew)state.signedRecord=envelope;
           return envelope;
         }
+      }
+    }:{}),
+    ...(withAutoRenew?{
+      signedAutoRenew:true,renewIntervalMs:1000,
+      workerRegistry:{
+        get:async()=>state.signedRecord??null,
+        isRevoked:async()=>false
       }
     }:{}),
     ...(withPolicy?{
@@ -360,4 +369,31 @@ test('read-only canary owner controller refuses production policy activation',as
    code:'V012_OWNER_OPERATION_POLICY_NOT_CONFIGURED'
   });
  }finally{f.close();}
+});
+
+test('production signed Worker renewal continues only under an already owner-approved current epoch',async()=>{
+ const f=fixture({withSigner:true,withAutoRenew:true});
+ try{
+  await f.controller.approveWorker();
+  await f.controller.approveSignedRegistration();
+  const first=await f.controller.registerSignedWorker();
+  assert.equal(first.registered,true);
+  assert.equal(f.state.signerCalls,1);
+  assert.equal((await f.controller.registerSignedWorker()).alreadyCurrent,true);
+  assert.equal(f.state.signerCalls,1);
+  const prompts=f.state.prompts.length;
+  f.state.now=first.expiresAtMs-20000;
+  assert.equal(f.controller.startSignedWorkerAutoRenewal(),true);
+  assert.equal(f.controller.startSignedWorkerAutoRenewal(),false);
+  await new Promise(resolve=>setTimeout(resolve,1250));
+  await f.controller.stopSignedWorkerAutoRenewal();
+  assert.equal(f.state.signerCalls,2);
+  assert.equal(f.state.registrationCalls,2);
+  assert.ok(f.state.signedRecord.claims.expiresAtMs>first.expiresAtMs);
+  assert.equal(f.state.prompts.length,prompts,
+   'a renewal must never auto-consent or create another owner grant');
+ }finally{
+  await f.controller.stopSignedWorkerAutoRenewal();
+  f.close();
+ }
 });

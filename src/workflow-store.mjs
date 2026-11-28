@@ -137,6 +137,26 @@ function workerIdentityEnvelope(value) {
     signature: envelope.signature, expiresAtMs: claims.expiresAtMs
   });
 }
+// Same-binding renewal is allowed ONLY for a recently expiring or expired
+// signed Worker identity that remains byte-for-byte equivalent in every
+// authority-bearing claim. The issuer/signing key/owner/permissions cannot
+// rotate through renewal; those changes require a new native J01 epoch.
+const WORKER_SAME_BINDING_RENEW_WINDOW_MS=30_000;
+function workerSameBindingRenewalAllowed(prior,next,eventAtMs){
+ const a=prior.envelope,b=next.envelope;
+ if(prior.bindingId!==next.bindingId
+   ||prior.signature===next.signature
+   ||a.keyId!==b.keyId||a.publicKey!==b.publicKey
+   ||prior.expiresAtMs>eventAtMs+WORKER_SAME_BINDING_RENEW_WINDOW_MS
+   ||b.claims.issuedAtMs<=a.claims.issuedAtMs
+   ||next.expiresAtMs<=prior.expiresAtMs)return false;
+ for(const key of WORKER_CLAIM_FIELDS){
+   if(['issuedAtMs','expiresAtMs','nonce'].includes(key))continue;
+   if(a.claims[key]!==b.claims[key])return false;
+ }
+ return b.claims.nonce!==a.claims.nonce;
+}
+
 export const fail = code => { throw Object.assign(new Error(code), { workflowCode: code }); };
 export const hash = data => createHash('sha256').update(data).digest('hex');
 
@@ -719,8 +739,14 @@ export class WorkflowStore {
         const prior = latest.get(row.workerId);
         if (prior) {
           const expiredAtEvent = prior.expiresAtMs <= eventAtMs;
-          if (prior.bindingId === row.bindingId || (prior.state !== 'REVOKED' && !expiredAtEvent))
+          if (prior.bindingId === row.bindingId) {
+            const prevRecord=workerIdentityEnvelope(JSON.parse(prior.envelope));
+            if(prior.state==='REVOKED'
+              ||!workerSameBindingRenewalAllowed(prevRecord,record,eventAtMs))
+              fail('WORKER_IDENTITY_JOURNAL_CORRUPT');
+          }else if(prior.state !== 'REVOKED' && !expiredAtEvent){
             fail('WORKER_IDENTITY_JOURNAL_CORRUPT');
+          }
         }
         latest.set(row.workerId, {
           bindingId: record.bindingId, signature: record.signature,
@@ -808,7 +834,8 @@ export class WorkflowStore {
     const now=Date.now();
     if (record.expiresAtMs <= now || record.envelope.claims.issuedAtMs > now)
       fail('WORKER_IDENTITY_ENVELOPE_EXPIRED');
-    if (!['EMPTY','REVOKED','EXPIRED'].includes(expectedPreviousState)
+    if (!['EMPTY','REVOKED','EXPIRED',
+          'RENEWABLE','EXPIRED_SAME_BINDING'].includes(expectedPreviousState)
       || (expectedPreviousState === 'EMPTY'
         ? expectedPreviousBindingId !== null
         : typeof expectedPreviousBindingId !== 'string' || !WORKER_BINDING_RE.test(expectedPreviousBindingId)))
@@ -824,8 +851,17 @@ export class WorkflowStore {
         const prior = workerIdentityEnvelope(JSON.parse(old.envelope));
         const state = old.state === 'REVOKED' ? 'REVOKED'
           : prior.expiresAtMs <= now ? 'EXPIRED' : 'ACTIVE';
-        if (old.bindingId !== expectedPreviousBindingId || state !== expectedPreviousState
-          || prior.bindingId === record.bindingId) return false;
+        const renewal=expectedPreviousState==='RENEWABLE'
+          ||expectedPreviousState==='EXPIRED_SAME_BINDING';
+        const expectedState=expectedPreviousState==='RENEWABLE'?'ACTIVE'
+          :expectedPreviousState==='EXPIRED_SAME_BINDING'?'EXPIRED'
+          :expectedPreviousState;
+        if(old.bindingId!==expectedPreviousBindingId
+          ||state!==expectedState
+          ||(renewal
+            ?!workerSameBindingRenewalAllowed(prior,record,now)
+            :prior.bindingId===record.bindingId))
+          return false;
       }
       const eventSeq = this.#appendWorkerIdentityEvent('REGISTERED',record.workerId,record.bindingId,{
         envelope:record.envelope

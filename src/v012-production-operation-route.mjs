@@ -10,11 +10,17 @@ const fail=code=>{throw Object.assign(new Error(code),{code});};
 const category=tool=>{
  if(tool.startsWith('gui_'))return Object.freeze({kind:'desktop-seat',id:'current-owner'});
  if(tool.startsWith('browser_'))return Object.freeze({kind:'browser-target',id:'owner-browser'});
- // Files, shell, system and other non-GUI direct actions use Core effect;
- // workflow root operations need a separately enrolled canonical root.
- if(tool.startsWith('workflow_'))return null;
+ // The selected workflow root is one fixed *owner-bootstrap* label;
+ // actual source-verified root mapping is enforced by the host-wide root fence.
+ if(tool.startsWith('workflow_'))return Object.freeze({
+   kind:'workflow-root',id:'owner-configured-workflow-roots'
+ });
  return Object.freeze({kind:'host-shell',id:'core-direct'});
 };
+export function v012ProductionTargetForTool(tool){
+ if(typeof tool!=='string'||!TOOL.test(tool))return null;
+ return category(tool);
+}
 export function createV012OwnerProductionOperationRoute({
  catalog,isMutation,entropy=()=>randomBytes(16)
 }={}){
