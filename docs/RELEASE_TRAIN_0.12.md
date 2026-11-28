@@ -1,4 +1,9 @@
-# Release Train 0.12 — 0.12.0-dev.50 source candidate (NoPromote)
+# Release Train 0.12 — 0.12.0-dev.51 source candidate (NoPromote)
+
+## Dev.51 integrated native recovery source candidate (28 November 2026) — NoPromote
+
+The dev.51 source-only identity uniquely follows the dev.50 candidate after exact-head integration of the bounded signer PRECHECK (#681), independent Windows rollback qualification (#682), and Linux native Tunnel cold-start/same-owner recovery (#684) in the single Emad carrier. `#684` exact source CI completed 11 SUCCESS/2 SKIP/0 FAIL; its post-merge source QA on `0ebbc8b35a3bc5406c533d4e0d40c26a10a8a1d7` completed 26 PASS/0 FAIL/0 SKIP. This new version does not inherit package acceptance: the dev.51 exact-head CI, unique binary provenance, Native J01 and signed Worker, owner-approved protected cutover, eight-host/19-profile acceptance, parent #661 CodeQL, and Stable promotion remain OPEN. `publishApproved=false`, `autoupdateApproved=false` and `installedPromotionApproved=false` are preserved. Historical dev.50 evidence below remains explicitly predecessor-scoped.
+
 
 ## Dev.50 native signer diagnostic candidate (28 November 2026) — NoPromote
 
