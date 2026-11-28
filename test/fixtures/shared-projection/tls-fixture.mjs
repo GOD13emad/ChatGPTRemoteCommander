@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import {createProjectionTickRunner} from './core/src/shared-projection-tick.mjs';
+import {createWorkflowTools} from './core/src/workflow-tools.mjs';
 import {WorkflowStore} from './core/src/workflow-store.mjs';
 import {syncWorkflowProjection} from './core/src/shared-projection-relay.mjs';
 import {createPgCertificateTransport} from './core/src/shared-projection-pg-transport.mjs';
@@ -57,4 +58,34 @@ try{
  assert.deepEqual(fourth.results.map(x=>x.processed),[0,0]);
  assert.equal(s.get('sample').state.revision,4);assert.equal(s.get('sample_b').state.revision,4);
  console.log('REAL_TICK_MTLS_LOST_RECEIPT_SCOPE_AND_RESUME_PASS');
+
+ // Exercise the existing scheduler's private periodic path, not a second timer or manual tool.
+ const c='00000000-0000-4000-8000-000000000003';
+ let permit=false,lists=0,calls=0;
+ const delay=ms=>new Promise(r=>setTimeout(r,ms));
+ const wait=async predicate=>{const end=Date.now()+15000;while(Date.now()<end){if(await predicate())return;await delay(60);}throw Error('PERIODIC_FIXTURE_TIMEOUT');};
+ const counted={checkpoint:async id=>{calls++;return tx.checkpoint(id);},ingest:async event=>{calls++;return tx.ingest(event);}};
+ const api=createWorkflowTools({config:{durableWorkflows:{enabled:true,directory:path.join(root,'periodic-store'),scheduler:{enabled:true,intervalMs:1000}}},roots:[root],device:'periodic-fixture',configSha256:'2'.repeat(64),lookup:name=>({name,inputSchema:{type:'object'}}),validateSchema:()=>[],dispatch:async()=>{throw Error('UNEXPECTED_TOOL_DISPATCH');},
+ projectionEnrollment:{list:async()=>{lists++;return [{workflowId:'periodic',config:{streamId:c,key:Buffer.alloc(32,9)},transport:counted}];},authorize:scope=>permit&&scope.workflowId==='periodic'&&scope.streamId===c}});
+ try{
+  await api.execute('workflow_create',{id:'periodic',root,goal:'Synthetic periodic goal',acceptance:['Exact readback'],steps:[{id:'first',title:'Inspect'}]});
+  await api.execute('workflow_note',{id:'periodic',expectedRevision:1,kind:'fact',text:'synthetic periodic note'});
+  await api.execute('workflow_scheduler_tick',{origin:'periodic'});
+  assert.equal(calls,0);
+  await wait(()=>lists>=1);assert.equal(calls,0);assert.equal((await tx.checkpoint(c)).seq,0);
+  permit=true;
+  await wait(async()=> (await tx.checkpoint(c)).seq===2);
+  // Wait for that tick to finish before changing enrollment to isolate the next tick.
+  await wait(async()=> !(await api.schedulerTick()).skipped);
+  permit=false;
+  await api.execute('workflow_note',{id:'periodic',expectedRevision:2,kind:'fact',text:'synthetic after revoke'});
+  const before=lists,beforeCalls=calls;await wait(()=>lists>before);await delay(100);
+  assert.equal(calls,beforeCalls);assert.equal((await tx.checkpoint(c)).seq,2);
+  permit=true;
+  await wait(async()=> (await tx.checkpoint(c)).seq===3);
+  assert.equal((await api.execute('workflow_get',{id:'periodic'})).state.revision,3);
+  assert.equal((await tx.checkpoint(a)).seq,4);assert.equal((await bob.checkpoint(b)).seq,4);
+ }finally{await api.close();}
+ const stopped=calls;await delay(1150);assert.equal(calls,stopped);
+ console.log('EXISTING_PERIODIC_SCHEDULER_REAL_MTLS_ENROLL_REVOKE_RESUME_CLOSE_PASS');
 }finally{s.close();}
