@@ -38,13 +38,13 @@ for(const components of cases){
 }
 
 test('pilot send rejects an aliased transfer root before writing outside the configured pathname',
- {skip:process.platform==='win32'},()=>{
+ ()=>{
   const base=fs.mkdtempSync(path.join(os.tmpdir(),'ctmesh-root-alias-'));
   try{
    const actual=path.join(base,'actual'),alias=path.join(base,'alias');
    fs.mkdirSync(actual);
    fs.writeFileSync(path.join(actual,'node.json'),JSON.stringify({alias:'PC'}));
-   fs.symlinkSync(actual,alias,'dir');
+   fs.symlinkSync(actual,alias,process.platform==='win32'?'junction':'dir');
    const source=path.join(base,'sample.bin');
    fs.writeFileSync(source,'owner-owned test bytes');
    const result=spawnSync(process.execPath,[cli,'send','--peer','Linux','--path',source,'--id','root-alias-001'],{
