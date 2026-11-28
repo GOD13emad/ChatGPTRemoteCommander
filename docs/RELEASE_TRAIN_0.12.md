@@ -1,4 +1,9 @@
-# Release Train 0.12 — 0.12.0-dev.59 source candidate (NoPromote)
+# Release Train 0.12 — 0.12.0-dev.60 source candidate (NoPromote)
+
+## Dev.60 cross-platform clean-installer fixture source-closure repair — NoPromote
+
+Exact dev.59 source CI reported Server Install Canary failure on both Linux and Windows: the isolated agent extension HTTP test copied server-v0.3.mjs but omitted its new direct import v012-private-mutation-identity.mjs and that module’s dependency v2-routing-contract.mjs. Both files are now explicitly included in the existing minimal test fixture. This changes neither installed runtime privileges nor release controls; the source closure fix is verified by running the real child HTTP fixture, not by concealing or skipping a failing test. Dev.59 signed Worker and native Production source changes remain unchanged. The source must pass new exact-head hosted Windows and Linux CI before any promotion.
+
 
 ## Dev.59 native pinned Production Bootstrap and bounded signed Worker renewal — NoPromote
 
