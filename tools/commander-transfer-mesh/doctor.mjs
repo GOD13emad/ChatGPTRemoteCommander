@@ -55,7 +55,18 @@ export function isExpectedPeerFolder(folder,{localDeviceId,peerId,root,peerName}
  if(typeof localDeviceId!=='string'||typeof peerId!=='string'||localDeviceId===peerId
   ||!ids.includes(localDeviceId)||!ids.includes(peerId))return false;
  if(typeof folder.path!=='string'||typeof root!=='string'||typeof peerName!=='string')return false;
- try{return path.resolve(folder.path)===path.resolve(root,'pairs',peerName);}catch{return false;}
+ try{
+  const expected=path.resolve(root,'pairs',peerName);
+  if(path.resolve(folder.path)!==expected)return false;
+  // A lexical match is not enough: Syncthing follows directory symlinks.
+  // Never report an owner-scoped pair as safe if its root, pairs directory
+  // or peer leaf is absent, redirected, or not a real directory.
+  for(const directory of [path.resolve(root),path.resolve(root,'pairs'),expected]){
+    const stat=fs.lstatSync(directory);
+    if(!stat.isDirectory()||stat.isSymbolicLink())return false;
+  }
+  return fs.realpathSync(folder.path)===fs.realpathSync(expected);
+ }catch{return false;}
 }
 
 async function main(){

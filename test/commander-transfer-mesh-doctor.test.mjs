@@ -88,15 +88,20 @@ test('the doctor never launches the untrusted daemon binary in an environment-se
   }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
 test('peer folder membership binds both verified local and expected peer IDs to the exact pair root',()=>{
- const root=path.join(os.tmpdir(),'ctmesh-pair-audit');
- const options={localDeviceId:peers.PC,peerId:peers.MMZ,root,peerName:'MMZ'};
- const folder={paused:false,devices:[{deviceID:peers.PC},{deviceID:peers.MMZ}],path:path.join(root,'pairs','MMZ')};
- assert.equal(isExpectedPeerFolder(folder,options),true);
- assert.equal(isExpectedPeerFolder({...folder,devices:[{deviceID:peers.Amirreza},{deviceID:peers.MMZ}]},options),false);
- assert.equal(isExpectedPeerFolder({...folder,devices:[{deviceID:peers.PC},{deviceID:peers.PC}]},options),false);
- assert.equal(isExpectedPeerFolder({...folder,paused:true},options),false);
- assert.equal(isExpectedPeerFolder({...folder,path:path.join(root,'private')},options),false);
- assert.equal(isExpectedPeerFolder({...folder,devices:[null,{deviceID:peers.MMZ}]},options),false);
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'ctmesh-pair-audit-'));
+ try{
+  fs.mkdirSync(path.join(root,'pairs','MMZ'),{recursive:true});
+  const options={localDeviceId:peers.PC,peerId:peers.MMZ,root,peerName:'MMZ'};
+  const folder={paused:false,devices:[{deviceID:peers.PC},{deviceID:peers.MMZ}],path:path.join(root,'pairs','MMZ')};
+  assert.equal(isExpectedPeerFolder(folder,options),true);
+  assert.equal(isExpectedPeerFolder({...folder,devices:[{deviceID:peers.Amirreza},{deviceID:peers.MMZ}]},options),false);
+  assert.equal(isExpectedPeerFolder({...folder,devices:[{deviceID:peers.PC},{deviceID:peers.PC}]},options),false);
+  assert.equal(isExpectedPeerFolder({...folder,paused:true},options),false);
+  assert.equal(isExpectedPeerFolder({...folder,path:path.join(root,'private')},options),false);
+  assert.equal(isExpectedPeerFolder({...folder,devices:[null,{deviceID:peers.MMZ}]},options),false);
+  fs.rmSync(path.join(root,'pairs','MMZ'),{recursive:true,force:true});
+  assert.equal(isExpectedPeerFolder(folder,options),false,'missing peer folder cannot be accepted');
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
 
 test('authenticated Syncthing REST status and version preserve doctor identity and version semantics',()=>{
@@ -115,4 +120,26 @@ test('doctor rejects forged daemon identity, wrong alias and malformed version',
   ]){
     assert.throws(()=>assessDaemonIdentity({...valid,...changed}),/identity mismatch|Invalid Syncthing version/);
   }
+});
+test('Transfer Mesh Doctor refuses pair-root and peer-folder symlink redirection', {skip:process.platform!=='linux'},()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'ctmesh-doctor-pair-'));
+ const outside=fs.mkdtempSync(path.join(os.tmpdir(),'ctmesh-doctor-outside-'));
+ try{
+  fs.mkdirSync(path.join(root,'pairs'));
+  const leaf=path.join(root,'pairs','MMZ');
+  const real=path.join(outside,'real-data');
+  fs.mkdirSync(real);
+  fs.symlinkSync(real,leaf,'dir');
+  const options={localDeviceId:peers.PC,peerId:peers.MMZ,root,peerName:'MMZ'};
+  const folder={paused:false,devices:[{deviceID:peers.PC},{deviceID:peers.MMZ}],path:leaf};
+  assert.equal(isExpectedPeerFolder(folder,options),false,'symlinked peer root must not be trusted');
+  fs.unlinkSync(leaf);
+  fs.rmdirSync(path.join(root,'pairs'));
+  fs.mkdirSync(path.join(outside,'MMZ'));
+  fs.symlinkSync(outside,path.join(root,'pairs'),'dir');
+  assert.equal(isExpectedPeerFolder(folder,options),false,'symlinked pairs parent must not be trusted');
+ }finally{
+  fs.rmSync(root,{recursive:true,force:true});
+  fs.rmSync(outside,{recursive:true,force:true});
+ }
 });
