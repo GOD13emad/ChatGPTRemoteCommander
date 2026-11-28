@@ -1115,11 +1115,18 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-// The native owner socket is owned by the protected runtime. A default
-// SIGTERM would exit Node without invoking its inode-checked close routine.
-// Use a bounded shutdown for this opt-in runtime; never treat cleanup failure
-// as a successful stop or synthesize a new owner grant.
-if (protectedPrivateRuntime) {
+// Owner-local development IPC is opt-in and never an HTTP/Tunnel fallback.
+// The developer socket binds only under the current non-root OS user's private
+// runtime directory; normal Core tools still enforce FULL_POWER/OS-token policy.
+const ownerLocalDevRequested=process.env.REMOTE_COMMANDER_OWNER_LOCAL_DEV_IPC==='1';
+if (process.env.REMOTE_COMMANDER_OWNER_LOCAL_DEV_IPC !== undefined
+    && !['0','1'].includes(process.env.REMOTE_COMMANDER_OWNER_LOCAL_DEV_IPC)) {
+  throw Object.assign(new Error('RC012_DEV_IPC_MODE_INVALID'),
+    {code:'RC012_DEV_IPC_MODE_INVALID'});
+}
+let ownerLocalDevIpc=null;
+// Both protected runtime and local development socket need inode-safe cleanup.
+if (protectedPrivateRuntime || ownerLocalDevRequested) {
   let stopping = false;
   const stopProtectedCore = async () => {
     if (stopping) return;
@@ -1135,7 +1142,9 @@ if (protectedPrivateRuntime) {
         server.closeAllConnections();
       });
       const outcomes = await Promise.allSettled([
-        protectedPrivateRuntime.close(), httpClosed
+        ...(protectedPrivateRuntime ? [protectedPrivateRuntime.close()] : []),
+        ...(ownerLocalDevIpc ? [ownerLocalDevIpc.close()] : []),
+        httpClosed
       ]);
       if (outcomes.some(outcome => outcome.status === 'rejected')) {
         console.error('V012_PROTECTED_CORE_SHUTDOWN_FAILED');
@@ -1174,6 +1183,30 @@ server.listen(config.port, config.host, async () => {
       instance: { profile: config.instance?.profile ?? 'default', port: config.port },
       onError: error => console.error('BROWSER_COMPANION_MONITOR_FAILED', error)
     });
+  }
+  if (ownerLocalDevRequested) {
+    try {
+      const {startOwnerLocalDevelopmentIpc}=await import('./owner-local-development-ipc.mjs');
+      ownerLocalDevIpc=await startOwnerLocalDevelopmentIpc({
+        config,accessStatus:initialAccessStatus,
+        handleRpc:async(req,res)=>{
+          if(req.method!=='POST'||req.url!=='/mcp')
+            return sendJson(res,404,{error:'not_found'});
+          try{
+            const message=await readJsonBody(req);
+            const outcome=await handleMessage(req,message);
+            return sendJson(res,outcome.status,outcome.body);
+          }catch(error){
+            return sendJson(res,error.httpStatus??500,
+              rpcError(null,error.rpcCode??-32603,'local_dev_request_failed'));
+          }
+        }
+      });
+      console.log('RC012_OWNER_LOCAL_DEV_IPC_READY');
+    }catch(error){
+      console.error('RC012_OWNER_LOCAL_DEV_IPC_START_FAILED',error?.code??'ERROR');
+      process.exit(1);
+    }
   }
   console.log(`ChatGPT Remote Commander ${VERSION} listening at http://${config.host}:${config.port}/mcp`);
   console.log(`Allowed roots: ${roots.join(', ')}`);

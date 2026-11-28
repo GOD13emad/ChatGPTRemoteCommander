@@ -1,4 +1,9 @@
-# Release Train 0.12 — 0.12.0-dev.53 source candidate (NoPromote)
+# Release Train 0.12 — 0.12.0-dev.54 source candidate (NoPromote)
+
+## Dev.54 owner-local FULL_POWER developer transport — NoPromote
+
+Explicit non-root Linux Unix socket serves existing Core tools to the same owner under the already authorized FULL_POWER profile. No public listener, no privileged legacy HTTP, no root elevation, no native J01 bypass on the remote Tunnel. Private runtime directory, socket mode 0600, checked cleanup and stale-socket recovery. OS token, schemas and tool capability enforcement remain. Local development bypasses only the unfinished remote Worker canary workflow, not production authorization. Prior dev.53 integration history follows.
+
 
 ## Dev.53 local integrated development candidate — NoPromote
 
