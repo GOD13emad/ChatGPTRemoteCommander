@@ -3,7 +3,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
-import {parseNativeHealthPort,parseNativeLastPoll,parseNativeControlPlaneOrigin,chooseNativeRecovery,parseNativePollObservation,nativePollObservation}
+import os from 'node:os';
+import childProcess from 'node:child_process';
+import {syncBuiltinESMExports} from 'node:module';
+import {parseNativeHealthPort,parseNativeLastPoll,parseNativeControlPlaneOrigin,chooseNativeRecovery,parseNativePollObservation,nativePollObservation,nativeRecoveryCheck}
   from '../src/native-tunnel-supervisor-linux.mjs';
 
 const now=1_800_000_000_000;
@@ -187,4 +190,114 @@ test('degraded local HTTP 503 supplies bounded failed Poll evidence, other statu
     status=401;
     assert.equal(await nativePollObservation(port),null);
   }finally{await new Promise(resolve=>server.close(resolve));}
+});
+
+test('native recovery full check: WAN proof, fresh Poll recheck, shared lock and same-owner retry', {skip:process.platform!=='linux'},async(t)=>{
+  const home=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-recovery-test-'));
+  const originalHome=process.env.HOME;
+  const profiles=['owner-a','owner-b','owner-c'];
+  const servers=[];
+  const health=new Map(profiles.map(id=>[id,'cold']));
+  const ports=new Map();
+  const configDir=path.join(home,'profiles');
+  const stateDir=path.join(home,'.local','state','chatgpt-remote-commander','native-tunnel-watchdog');
+  const stateFile=path.join(stateDir,'state.json');
+  const guard=path.join(stateDir,'guard.lock');
+  const state=()=>JSON.parse(fs.readFileSync(stateFile,'utf8'));
+  const staleState=()=>{
+    const old=Date.now()-960000;
+    fs.writeFileSync(stateFile,JSON.stringify({schema:1,marker:{profile:'owner-a',at:old},restarts:{'owner-a':old}}),{mode:0o600});
+  };
+  let mode='deny',calls=0,release,entered;
+  try{
+    process.env.HOME=home;
+    assert.equal(os.homedir(),home);
+    fs.mkdirSync(configDir,{mode:0o700});
+    for(const id of profiles){
+      const server=http.createServer((req,res)=>{
+        if(req.url!=='/health/control-plane'){res.writeHead(404);res.end();return;}
+        const kind=health.get(id);
+        const stamp=kind==='fresh'?new Date(Date.now()-1000).toISOString():kind==='stale'?new Date(Date.now()-420000).toISOString():'0001-01-01T00:00:00Z';
+        const details={last_success:stamp,last_attempt:new Date(Date.now()-1000).toISOString(),
+          consecutive_failures:kind==='fresh'?0:kind==='weak'?1:3};
+        res.writeHead(kind==='fresh'?200:503,{'Content-Type':'application/json'});
+        res.end(JSON.stringify({component:'control-plane',status:kind==='fresh'?'ok':'degraded',details}));
+      });
+      servers.push(server);
+      await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+      const port=server.address().port;
+      ports.set(id,port);
+      fs.writeFileSync(path.join(configDir,id+'.yaml'),
+        'control_plane:\n  base_url: https://example.invalid\nhealth:\n  listen_addr: 127.0.0.1:'+port+'\n',{mode:0o600});
+    }
+    t.mock.method(childProcess,'execFile',(exe,args,options,callback)=>{
+      calls++;
+      // The TLS probe is mocked at the process boundary; no external request.
+      assert.equal(exe,'/usr/bin/curl');
+      assert.equal(args.at(-1),'https://example.invalid/v1/models');
+      assert.ok(args.includes('--tlsv1.2'));
+      assert.ok(!args.some(a=>/authorization|bearer|api.key/i.test(a)));
+      if(mode==='hold'){
+        release=()=>callback(null,'401 0','');
+        entered();
+      }else if(mode==='recover'){
+        health.set('owner-a','fresh');
+        callback(null,'401 0','');
+      }else callback(null,mode==='deny'?'403 0':'401 0','');
+    });
+    syncBuiltinESMExports();
+    const check=id=>nativeRecoveryCheck({profile:id,configDir,ownPort:ports.get(id),startedAt:Date.now()-600000});
+    health.set('owner-b','weak');
+    assert.equal(await check('owner-a'),false);
+    assert.equal(calls,0,'incomplete peer proof must not reach WAN probe');
+    assert.equal(fs.existsSync(guard),false);
+    health.set('owner-b','cold');
+    assert.equal(await check('owner-a'),false);
+    assert.equal(calls,1);
+    assert.equal(fs.existsSync(stateFile),false,'unverified WAN cannot reserve restart');
+    mode='recover';
+    assert.equal(await check('owner-a'),false);
+    assert.equal(calls,2);
+    assert.equal(fs.existsSync(stateFile),false,'fresh Poll cancels planned recycle');
+    health.set('owner-a','cold');
+    mode='hold';
+    const enteredProbe=new Promise(resolve=>{entered=resolve;});
+    const elected=check('owner-a');
+    await Promise.race([enteredProbe,elected.then(()=>{throw Error('EXPECTED_WAN_PROBE_MISSING');})]);
+    try{
+      assert.equal(fs.existsSync(guard),true);
+      assert.equal(await check('owner-b'),false);
+      assert.equal(calls,3,'second owner cannot acquire shared guard');
+    }finally{release();}
+    assert.equal(await elected,true);
+    assert.equal(fs.existsSync(guard),false);
+    const first=state();
+    assert.equal(first.marker.profile,'owner-a');
+    assert.equal(first.restarts['owner-a'],first.marker.at);
+    assert.equal(Object.keys(first.restarts).length,1);
+    assert.equal(fs.statSync(stateFile).mode&0o777,0o600);
+    mode='allow';
+    assert.equal(await check('owner-b'),false,'no cascade');
+    assert.equal(await check('owner-a'),false,'cooldown enforced');
+    assert.equal(calls,3);
+    staleState();
+    assert.equal(await check('owner-b'),false,'elapsed cooldown cannot transfer failed election');
+    assert.equal(calls,3);
+    assert.equal(await check('owner-a'),true,'same elected owner can retry after cooldown');
+    assert.equal(state().marker.profile,'owner-a');
+    assert.equal(calls,4);
+    // Previous owner successfully polled after its election: stage may advance.
+    staleState();
+    health.set('owner-a','fresh');
+    assert.equal(await check('owner-b'),true);
+    assert.equal(state().marker.profile,'owner-b');
+    assert.equal(calls,5);
+    assert.equal(fs.existsSync(guard),false);
+  }finally{
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+    if(originalHome===undefined)delete process.env.HOME;else process.env.HOME=originalHome;
+    for(const server of servers)await new Promise(resolve=>server.close(resolve));
+    fs.rmSync(home,{recursive:true,force:true});
+  }
 });
