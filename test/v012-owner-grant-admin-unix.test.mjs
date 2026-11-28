@@ -180,6 +180,10 @@ test('native inspect denial is opaque to socket client and logs bounded code onc
 test('bounded inspect Journal labels never leak unknown errors',()=>{
  assert.equal(boundedOwnerAdminInspectDenialLabel({code:'V012_OWNER_GRANT_NATIVE_J01_REQUIRED'}),
   'RC012_OWNER_ADMIN_INSPECT_DENIED V012_OWNER_GRANT_NATIVE_J01_REQUIRED');
+ assert.equal(boundedOwnerAdminInspectDenialLabel({code:'RC012_CANARY_J01_BINDING_CHANGED'}),
+  'RC012_OWNER_ADMIN_INSPECT_DENIED RC012_CANARY_J01_BINDING_CHANGED');
+ assert.equal(boundedOwnerAdminInspectDenialLabel({code:'RC012_CANARY_J01_BINDING_CHANGED_SECRET_BYTES'}),
+  'RC012_OWNER_ADMIN_INSPECT_DENIED UNCLASSIFIED');
  assert.equal(boundedOwnerAdminInspectDenialLabel(Error('SENSITIVE_PATH')),
   'RC012_OWNER_ADMIN_INSPECT_DENIED UNCLASSIFIED');
  assert.equal(boundedOwnerAdminInspectDenialLabel({get code(){throw Error('SECRET')}}),

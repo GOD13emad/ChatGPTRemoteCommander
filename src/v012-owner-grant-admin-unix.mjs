@@ -24,7 +24,16 @@ export function safeOwnerAdminDenialCode(error){
 // The same-owner Journal receives only this bounded stage and allowlisted code.
 // A private exception message, path, key, identity or stack never enters logs.
 export function boundedOwnerAdminInspectDenialLabel(error){
- return 'RC012_OWNER_ADMIN_INSPECT_DENIED '+safeOwnerAdminDenialCode(error);
+ const prefix='RC012_OWNER_ADMIN_INSPECT_DENIED ';
+ const bounded=safeOwnerAdminDenialCode(error);
+ if(bounded!=='UNCLASSIFIED')return prefix+bounded;
+ try{
+  const code=error?.code;
+  if(typeof code==='string'
+    &&/^RC012_CANARY_(?:OWNER_CHANGED|J01_BINDING_CHANGED|TOOL_ROUTE_DENIED|WORKER_OWNER_CHANGED|PAIR_ROUTE_MISMATCH|OWNER_STACK_NOT_READY|TUNNEL_NOT_READY)$/.test(code))
+    return prefix+code;
+ }catch{}
+ return prefix+'UNCLASSIFIED';
 }
 
 function checkSocketPath(socketPath){
