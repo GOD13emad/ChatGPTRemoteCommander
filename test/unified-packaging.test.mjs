@@ -249,7 +249,7 @@ test('immutable packaged source and restricted preview boot',async()=>{
    for(const s of [child.stdout,child.stderr])s.on('data',x=>{log=(log+x.toString()).slice(-2400);});
    try{
      const started=Date.now();let ok=false;
-     while(Date.now()-started<9000){
+     while(Date.now()-started<(process.platform==='win32'?30000:9000)){
        if(child.exitCode!==null)break;
        ok=await new Promise(resolve=>{
          const req=http.get('http://127.0.0.1:59315/health',res=>{res.resume();resolve(res.statusCode===200);});
@@ -467,8 +467,10 @@ test('hosted public native DEB path policy admits audited packaging files and re
       'sys.argv=["policy-test","old.deb","merged.deb"]',
       section[1]
     ].join('\n');
-    return spawnSync(process.platform==='win32'?'python':'python3',['-c',code,listing],{
-      cwd:repo,encoding:'utf8',timeout:12000,windowsHide:true});
+    const result=spawnSync(process.platform==='win32'?'python':'python3',['-c',code,listing],{
+      cwd:repo,encoding:'utf8',timeout:process.platform==='win32'?30000:12000,windowsHide:true});
+    assert.ifError(result.error); // A harness timeout must not pass as a policy rejection.
+    return result;
   };
   const allowed=execute(base);
   assert.equal(allowed.status,0,allowed.stderr);

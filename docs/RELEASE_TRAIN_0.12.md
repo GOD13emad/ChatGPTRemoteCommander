@@ -1,4 +1,9 @@
-# Release Train 0.12 — 0.12.0-dev.51 source candidate (NoPromote)
+# Release Train 0.12 — 0.12.0-dev.52 source candidate (NoPromote)
+
+## Dev.52 Windows hosted QA reliability correction (28 November 2026) — NoPromote
+
+Exact predecessor dev.51 SHA `483f7225c151a40a572684b5ed224445e6d654b7` exposed two isolated Windows source-pinned Installer test failures (hosted job `141049406229`): restricted preview Core `/health` did not become ready inside its previous fixed 9-second test budget; a repeated Python policy subprocess timed out after 12 seconds and returned status `null`. Native first-install/uninstall and core/Windows security preflight steps in that job passed. The regression fix changes only `test/unified-packaging.test.mjs`: Windows-only bounded preview readiness and Python process timeouts increase to 30s (Linux retains 9s/12s); the Python test now checks `result.error` before interpreting denial status. All existing allowlist, runtime /health, exact source SHA, native J01, path rejection and no-promotion assertions stay intact. Disposable Linux focused test 1 PASS/0 FAIL, diff check PASS. Dev.52 requires fresh exact-head Windows+Linux CI; performance-related hypothesis still requires Windows evidence. Previous dev.51 CI failure remains recorded rather than relabeled PASS. `publishApproved=false`, `autoupdateApproved=false` and `installedPromotionApproved=false` remain unchanged.
+
 
 ## Dev.51 integrated native recovery source candidate (28 November 2026) — NoPromote
 
