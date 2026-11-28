@@ -21,6 +21,8 @@ export async function syncWorkflowProjection(store,id,config,transport,{batchSiz
   if(!Number.isSafeInteger(batchSize)||batchSize<1||batchSize>256||
     typeof transport?.checkpoint!=='function'||typeof transport?.ingest!=='function')
     throw Error('PROJECTION_INVALID_RELAY_CONFIG');
+  // Check local authority, source and key before any transport call.
+  projectWorkflowEvents(store,id,{...config,after:0,limit:1});
   const first=validatedCheckpoint(await transport.checkpoint(config.streamId));
   verifyLocal(store,id,config,first);
   const batch=projectWorkflowEvents(store,id,{...config,after:first.seq,limit:batchSize});

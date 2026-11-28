@@ -6,15 +6,15 @@ export function projectWorkflowEvents(store, workflowId, {streamId, key, after=0
   if(typeof streamId!=='string'||!UUID.test(streamId)||!Buffer.isBuffer(key)||key.length!==32||
     !Number.isSafeInteger(after)||after<0||!Number.isSafeInteger(limit)||limit<1||limit>256)
     throw Error('PROJECTION_INVALID_CONFIG');
-  // The trusted local caller must verify enrollment and supply a stable private key.
-  // WorkflowStore.export verifies the chain, snapshot and coherent read transaction.
-  const {bundle}=store.export(workflowId);
-  if(bundle.state.id!==workflowId||bundle.events.length!==bundle.state.revision||after>bundle.state.revision)
+  // Trusted local enrollment/key input; never send raw event bodies or source paths.
+  const page=store.verifiedEventDigests(workflowId,{after,limit});
+  if(!Number.isSafeInteger(page.revision)||after>page.revision||!Array.isArray(page.events)||
+    page.events.length!==Math.min(limit,page.revision-after))
     throw Error('PROJECTION_SOURCE_OR_CURSOR_INVALID');
-  return bundle.events.slice(after,after+limit).map((e,i)=>{
+  return page.events.map((e,i)=>{
     const seq=after+i+1;
-    if(!HEX.test(e.sha256))throw Error('PROJECTION_INVALID_EVENT_DIGEST');
-    const commitment=createHmac('sha256',key).update(JSON.stringify(['rc-projection-v1',streamId,seq,e.sha256])).digest('hex');
+    if(e.seq!==seq||!HEX.test(e.digest))throw Error('PROJECTION_INVALID_EVENT_DIGEST');
+    const commitment=createHmac('sha256',key).update(JSON.stringify(['rc-projection-v1',streamId,seq,e.digest])).digest('hex');
     return {streamId,seq,commitment};
   });
 }

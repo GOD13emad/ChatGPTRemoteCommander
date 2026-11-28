@@ -15,7 +15,8 @@ export LD_LIBRARY_PATH="$d/pkg/usr/lib/x86_64-linux-gnu" PGHOST="$d/socket" PGPO
 cleanup(){ if test -f "$d/data/postmaster.pid"; then "$b/pg_ctl" -D "$d/data" -m fast -w stop >/dev/null || { echo CLEANUP_STOP_FAILED; return 1; }; fi; cd /; rm -rf -- "$d"; test ! -e "$d" && echo SCRATCH_CLEAN; }
 trap cleanup EXIT
 mkdir "$d/qa" "$d/pkg" "$d/socket"; chmod 700 "$d/socket"
-for f in schema.sql fixture.mjs run.sh shared-projection-events.mjs auth-revoke.py shared-projection-relay.mjs relay-fixture.mjs; do cp -- "$qa/$f" "$d/qa/$f"; done
+for f in schema.sql fixture.mjs run.sh auth-revoke.py relay-fixture.mjs; do cp -- "$qa/$f" "$d/qa/$f"; done
+for f in shared-projection-events.mjs shared-projection-relay.mjs; do cp -- "$(dirname -- "$src")/$f" "$d/qa/$f"; done
 cp -- "$baseline" "$d/qa/baseline.sql"
 sha256sum "$d/qa/"* "$src"
 v=18.6-0ubuntu0.26.04.1

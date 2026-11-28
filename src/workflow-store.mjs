@@ -2006,6 +2006,23 @@ export class WorkflowStore {
     identifier(id);
     return this.#db.prepare('SELECT operation_id AS operationId,step_id AS stepId,attempt_id AS attemptId,idempotency_key AS idempotencyKey,classification,status,tool,input_hash AS inputHash,pre_state_hash AS preStateHash,result_status AS resultStatus,exit_code AS exitCode,post_state_hash AS postStateHash,created_at AS createdAt,updated_at AS updatedAt FROM operations WHERE workflow=? ORDER BY created_at,operation_id').all(id).map(row=>({...row}));
   }
+  // Internal, owner-scoped projection read. No MCP route or export authority is added.
+  // The result is bounded; #load still verifies the complete journal/snapshot chain.
+  verifiedEventDigests(id, { after = 0, limit = 128 } = {}) {
+    if (!Number.isSafeInteger(after) || after < 0 ||
+        !Number.isSafeInteger(limit) || limit < 1 || limit > 256)
+      fail('WORKFLOW_PROJECTION_CURSOR_INVALID');
+    this.#db.exec('BEGIN');
+    try {
+      const { state, events } = this.#load(id);
+      this.#identity(state);
+      if (after > state.revision) fail('WORKFLOW_PROJECTION_CURSOR_INVALID');
+      const page = events.slice(after, after + limit)
+        .map(event => ({ seq: event.seq, digest: event.digest }));
+      this.#db.exec('COMMIT');
+      return { revision: state.revision, events: page };
+    } catch (e) { try { this.#db.exec('ROLLBACK'); } catch {} throw e; }
+  }
   export(id) {
     this.#db.exec('BEGIN');
     try {
