@@ -214,14 +214,16 @@ test('native recovery full check: WAN proof, fresh Poll recheck, shared lock and
     assert.equal(os.homedir(),home);
     fs.mkdirSync(configDir,{mode:0o700});
     for(const id of profiles){
-      const server=http.createServer((req,res)=>{
+      const server=http.createServer(async(req,res)=>{
         if(req.url!=='/health/control-plane'){res.writeHead(404);res.end();return;}
         const kind=health.get(id);
-        const stamp=kind==='fresh'?new Date(Date.now()-1000).toISOString():kind==='stale'?new Date(Date.now()-420000).toISOString():'0001-01-01T00:00:00Z';
+        if(kind==='fresh-now')await new Promise(resolve=>setTimeout(resolve,20));
+        const healthy=kind==='fresh'||kind==='fresh-now';
+        const stamp=healthy?new Date(Date.now()-(kind==='fresh'?1000:0)).toISOString():kind==='stale'?new Date(Date.now()-420000).toISOString():'0001-01-01T00:00:00Z';
         const details={last_success:stamp,last_attempt:new Date(Date.now()-1000).toISOString(),
-          consecutive_failures:kind==='fresh'?0:kind==='weak'?1:3};
-        res.writeHead(kind==='fresh'?200:503,{'Content-Type':'application/json'});
-        res.end(JSON.stringify({component:'control-plane',status:kind==='fresh'?'ok':'degraded',details}));
+          consecutive_failures:healthy?0:kind==='weak'?1:3};
+        res.writeHead(healthy?200:503,{'Content-Type':'application/json'});
+        res.end(JSON.stringify({component:'control-plane',status:healthy?'ok':'degraded',details}));
       });
       servers.push(server);
       await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
@@ -293,6 +295,18 @@ test('native recovery full check: WAN proof, fresh Poll recheck, shared lock and
     assert.equal(state().marker.profile,'owner-b');
     assert.equal(calls,5);
     assert.equal(fs.existsSync(guard),false);
+    // Two healthy peers finish their actual polls during the asynchronous read.
+    // Their success timestamps are later than check entry, not future data.
+    fs.unlinkSync(stateFile);
+    health.set('owner-a','stale');
+    health.set('owner-b','fresh-now');
+    health.set('owner-c','fresh-now');
+    // Keep own stale timestamp fixed across both own reads: use cold evidence
+    // instead, which also matches the first-start outage scenario.
+    health.set('owner-a','cold');
+    assert.equal(await check('owner-a'),true,'fresh peer polls during sampling must not be rejected');
+    assert.equal(state().marker.profile,'owner-a');
+    assert.equal(calls,6);
   }finally{
     t.mock.restoreAll();
     syncBuiltinESMExports();

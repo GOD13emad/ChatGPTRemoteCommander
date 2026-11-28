@@ -230,7 +230,11 @@ export async function nativeRecoveryCheck({
       peers.push({profile:id,...observation});
     }
     const state=readState(dir);
-    if(!chooseNativeRecovery({now,startedAt,ownLast:own.last,ownNever:own.never,profile,peers,
+    // Peer polls can complete while the bounded health reads are in flight.
+    // Evaluate freshness against the actual observation completion time,
+    // not the earlier check-entry timestamp.
+    const observedAt=Date.now();
+    if(!chooseNativeRecovery({now:observedAt,startedAt,ownLast:own.last,ownNever:own.never,profile,peers,
       marker:state.marker,previous:state.restarts[profile]}))return false;
     const config=fs.readFileSync(path.join(configDir,profile+'.yaml'),'utf8');
     if(!(await verifiedNetwork(parseNativeControlPlaneOrigin(config))))return false;
