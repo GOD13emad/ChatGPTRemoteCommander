@@ -7,10 +7,12 @@ CREATE TABLE rc_projection.streams(stream_id uuid PRIMARY KEY,last_seq bigint NO
 CREATE TABLE rc_projection.stream_acl(stream_id uuid NOT NULL REFERENCES rc_projection.streams, principal name NOT NULL, PRIMARY KEY(stream_id,principal));
 CREATE TABLE rc_projection.events(stream_id uuid NOT NULL REFERENCES rc_projection.streams,seq bigint NOT NULL CHECK(seq>0),commitment text NOT NULL CHECK(commitment ~ '^[0-9a-f]{64}$'),PRIMARY KEY(stream_id,seq));
 CREATE FUNCTION rc_projection.ingest(p_stream uuid,p_seq bigint,p_commitment text) RETURNS text
-LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,rc_projection AS $fn$
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,rc_projection,pg_temp AS $fn$
 DECLARE high bigint; old text;
 BEGIN
-  IF NOT EXISTS(SELECT 1 FROM rc_projection.stream_acl WHERE stream_id=p_stream AND principal=session_user) THEN
+  -- Serialize revocation with in-flight authorized requests; retain the ACL lock to transaction end.
+  PERFORM 1 FROM rc_projection.stream_acl WHERE stream_id=p_stream AND principal=session_user FOR KEY SHARE;
+  IF NOT FOUND THEN
     RAISE EXCEPTION 'PROJECTION_SCOPE_DENIED' USING ERRCODE='42501';
   END IF;
   IF p_seq IS NULL OR p_seq<1 OR p_commitment IS NULL OR p_commitment !~ '^[0-9a-f]{64}$' THEN
@@ -30,10 +32,12 @@ END
 $fn$;
 REVOKE ALL ON FUNCTION rc_projection.ingest(uuid,bigint,text) FROM PUBLIC;
 CREATE FUNCTION rc_projection.cursor(p_stream uuid) RETURNS bigint
-LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,rc_projection AS $fn$
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,rc_projection,pg_temp AS $fn$
 DECLARE high bigint;
 BEGIN
-  IF NOT EXISTS(SELECT 1 FROM rc_projection.stream_acl WHERE stream_id=p_stream AND principal=session_user) THEN
+  -- Serialize revocation with in-flight authorized requests; retain the ACL lock to transaction end.
+  PERFORM 1 FROM rc_projection.stream_acl WHERE stream_id=p_stream AND principal=session_user FOR KEY SHARE;
+  IF NOT FOUND THEN
     RAISE EXCEPTION 'PROJECTION_SCOPE_DENIED' USING ERRCODE='42501';
   END IF;
   SELECT last_seq INTO STRICT high FROM rc_projection.streams WHERE stream_id=p_stream;
