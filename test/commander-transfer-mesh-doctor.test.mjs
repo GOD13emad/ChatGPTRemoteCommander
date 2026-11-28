@@ -121,7 +121,7 @@ test('doctor rejects forged daemon identity, wrong alias and malformed version',
     assert.throws(()=>assessDaemonIdentity({...valid,...changed}),/identity mismatch|Invalid Syncthing version/);
   }
 });
-test('Transfer Mesh Doctor refuses pair-root and peer-folder symlink redirection', {skip:process.platform!=='linux'},()=>{
+test('Transfer Mesh Doctor refuses pair-root and peer-folder symlink or junction redirection',()=>{
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'ctmesh-doctor-pair-'));
  const outside=fs.mkdtempSync(path.join(os.tmpdir(),'ctmesh-doctor-outside-'));
  try{
@@ -129,14 +129,14 @@ test('Transfer Mesh Doctor refuses pair-root and peer-folder symlink redirection
   const leaf=path.join(root,'pairs','MMZ');
   const real=path.join(outside,'real-data');
   fs.mkdirSync(real);
-  fs.symlinkSync(real,leaf,'dir');
+  fs.symlinkSync(real,leaf,process.platform==='win32'?'junction':'dir');
   const options={localDeviceId:peers.PC,peerId:peers.MMZ,root,peerName:'MMZ'};
   const folder={paused:false,devices:[{deviceID:peers.PC},{deviceID:peers.MMZ}],path:leaf};
   assert.equal(isExpectedPeerFolder(folder,options),false,'symlinked peer root must not be trusted');
   fs.unlinkSync(leaf);
   fs.rmdirSync(path.join(root,'pairs'));
   fs.mkdirSync(path.join(outside,'MMZ'));
-  fs.symlinkSync(outside,path.join(root,'pairs'),'dir');
+  fs.symlinkSync(outside,path.join(root,'pairs'),process.platform==='win32'?'junction':'dir');
   assert.equal(isExpectedPeerFolder(folder,options),false,'symlinked pairs parent must not be trusted');
  }finally{
   fs.rmSync(root,{recursive:true,force:true});
