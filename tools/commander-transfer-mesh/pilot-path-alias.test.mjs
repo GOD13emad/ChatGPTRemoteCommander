@@ -36,3 +36,22 @@ for(const components of cases){
    }
  });
 }
+
+test('pilot send rejects an aliased transfer root before writing outside the configured pathname',
+ {skip:process.platform==='win32'},()=>{
+  const base=fs.mkdtempSync(path.join(os.tmpdir(),'ctmesh-root-alias-'));
+  try{
+   const actual=path.join(base,'actual'),alias=path.join(base,'alias');
+   fs.mkdirSync(actual);
+   fs.writeFileSync(path.join(actual,'node.json'),JSON.stringify({alias:'PC'}));
+   fs.symlinkSync(actual,alias,'dir');
+   const source=path.join(base,'sample.bin');
+   fs.writeFileSync(source,'owner-owned test bytes');
+   const result=spawnSync(process.execPath,[cli,'send','--peer','Linux','--path',source,'--id','root-alias-001'],{
+    encoding:'utf8',timeout:7000,env:{...process.env,COMMANDER_TRANSFER_HOME:alias}
+   });
+   assert.notEqual(result.status,0,'root alias bypassed internal path checks');
+   assert.match(result.stderr,/TRANSFER_ROOT_ALIAS_DENIED/);
+   assert.deepEqual(fs.readdirSync(actual),['node.json'],'alias target must remain unchanged');
+  }finally{fs.rmSync(base,{recursive:true,force:true,maxRetries:10,retryDelay:100});}
+});
