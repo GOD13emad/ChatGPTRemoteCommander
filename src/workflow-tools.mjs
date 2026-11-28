@@ -110,7 +110,7 @@ const DIRECT_SESSION_ONLY_GUI = new Set([
 
 export function createWorkflowTools({ config, roots, device, configSha256, lookup, validateSchema, dispatch, planner: injectedPlanner, deliveryStore = null, conversationController = null, physicalRootFence = null, projectionEnrollment = null }) {
   // Native caller injection only; configuration and MCP arguments cannot supply this authority.
-  if (projectionEnrollment !== null && (typeof projectionEnrollment?.list !== 'function' || typeof projectionEnrollment?.authorize !== 'function')) fail('WORKFLOW_PROJECTION_ENROLLMENT_INVALID');
+  if (projectionEnrollment !== null && (typeof projectionEnrollment?.list !== 'function' || typeof projectionEnrollment?.authorize !== 'function' || typeof projectionEnrollment?.loadKey !== 'function')) fail('WORKFLOW_PROJECTION_ENROLLMENT_INVALID');
   const disabledCapabilities = config.capabilityProfile?.disabledCapabilities;
   const engineExplicitlyDisabled = Array.isArray(disabledCapabilities) && disabledCapabilities.includes('workflow.project_engine');
   const runnerPolicy = injectedPlanner && !engineExplicitlyDisabled
@@ -248,15 +248,36 @@ export function createWorkflowTools({ config, roots, device, configSha256, looku
 
   let ticking=false, closing=false, activeTick=null, closeResult;
   const periodicOrigin=Symbol('owner-periodic-scheduler');
-  const projectionRunner=projectionEnrollment===null?null:createProjectionTickRunner({authorize:async scope=>!closing&&(await projectionEnrollment.authorize(scope))===true&&!closing});
+  const projectionAuthorize=async scope=>!closing&&(await projectionEnrollment.authorize(scope))===true&&!closing;
+  const projectionRunner=projectionEnrollment===null?null:createProjectionTickRunner({authorize:projectionAuthorize});
   async function projectEnrolled(){
     if(!projectionRunner||closing||schedulerPolicy.enabled!==true)return;
     try {
       const entries=await projectionEnrollment.list();
       if(closing)return;
       if(!Array.isArray(entries)||entries.length>8)throw Error('PROJECTION_TICK_JOBS_INVALID');
-      // Do not accept a replacement Store from enrollment, or use scheduler-discovered workflows.
-      await projectionRunner.tick(entries.map(e=>({workflowId:e?.workflowId,config:e?.config,transport:e?.transport,store})));
+      const streams=new Set(), jobs=[];
+      // Complete descriptor preflight before requesting any key. Enrollment is not a Store or secret source list.
+      for(const entry of entries){
+        const workflowId=entry?.workflowId,streamId=entry?.streamId,transport=entry?.transport;
+        if(typeof workflowId!=='string'||!/^[a-z][a-z0-9_-]{0,63}$/.test(workflowId)||
+           typeof streamId!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(streamId)||
+           streams.has(streamId)||typeof transport?.checkpoint!=='function'||typeof transport?.ingest!=='function'||
+           Object.hasOwn(entry,'key')||Object.hasOwn(entry,'config'))throw Error('PROJECTION_TICK_JOBS_INVALID');
+        streams.add(streamId);
+        jobs.push({scope:Object.freeze({workflowId,streamId}),transport});
+      }
+      for(const {scope,transport} of jobs){
+        let key;
+        try {
+          if(!await projectionAuthorize(scope))continue;
+          // loadKey transfers ownership of a fresh purpose-specific Buffer. Never borrow a Worker identity seed.
+          key=await projectionEnrollment.loadKey(scope);
+          if(!Buffer.isBuffer(key)||key.length!==32||!await projectionAuthorize(scope))continue;
+          await projectionRunner.tick([{workflowId:scope.workflowId,config:{streamId:scope.streamId,key},transport,store}]);
+        } catch { /* One unconfirmed or denied stream must not block other enrolled streams. */ }
+        finally { if(Buffer.isBuffer(key))key.fill(0); }
+      }
     } catch { /* No raw enrollment details in logs or MCP responses. Next periodic tick reconciles. */ }
   }
   let schedulerCursor='';
