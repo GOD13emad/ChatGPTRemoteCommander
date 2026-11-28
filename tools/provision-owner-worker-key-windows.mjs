@@ -48,9 +48,14 @@ function trustRecord(directory,profile,seat){
     fail('RC012_WINDOWS_OWNER_WORKER_TUNNEL_PIN_INVALID');
   return Object.freeze({root,hostId:pin.hostId,clientLeafSha256:leaf});
 }
+// Worker DPAPI receives a private seed over stdin. The interpreter path is
+// therefore a trust boundary: ignore inherited ProgramFiles and PATH, and
+// fail closed on unsupported nonstandard installations.
+export function ownerWorkerPowerShellBinary(){
+  return 'C:\\Program Files\\PowerShell\\7\\pwsh.exe';
+}
 function powershell(){
-  const candidate=path.join(process.env.ProgramFiles??'C:\\Program Files',
-    'PowerShell','7','pwsh.exe');
+  const candidate=ownerWorkerPowerShellBinary();
   const s=fs.lstatSync(candidate);
   if(!s.isFile()||s.isSymbolicLink()
     ||!fs.lstatSync(FILE).isFile()||fs.lstatSync(FILE).isSymbolicLink())
