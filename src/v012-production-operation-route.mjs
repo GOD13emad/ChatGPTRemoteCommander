@@ -71,3 +71,44 @@ export function createV012OwnerProductionOperationRoute({
   });
  };
 }
+
+/**
+ * Reverify a trusted-gateway route after async owner/Worker admission.
+ * A read operation carries an opaque unpredictable server-generated ID,
+ * while a mutation is bound to the exact owner epoch/tool/requestId.
+ * This verifier grants no privileges: native signed Worker policy remains
+ * independently required before invoking a Core effect.
+ */
+export function createV012OwnerProductionRouteVerifier({
+ catalog,isMutation
+}={}){
+ const plan=createV012OwnerProductionOperationRoute({
+  catalog,isMutation,entropy:()=>Buffer.alloc(16)
+ });
+ const known=new Set(catalog.map(x=>x.name));
+ return function verify({route,nativeRoute,ownerContext,tool,arguments:args}={}){
+  try{
+   if(typeof tool!=='string'||!known.has(tool)
+     ||!ownerContext||ownerContext.source!=='native-owner-attested'
+     ||ownerContext.expiresAtMs<=Date.now())return false;
+   const r=normalizeV2Route(route),n=normalizeV2Route(nativeRoute);
+   if(r.hostId!==n.hostId||r.profileId!==n.profileId
+     ||r.principalId!==n.principalId
+     ||r.conversationId!==n.conversationId
+     ||typeof ownerContext.bindingId!=='string'
+     ||!/^[a-f0-9]{32,64}$/.test(ownerContext.bindingId)
+     ||ownerContext.hostId!==n.hostId
+     ||ownerContext.profileId!==n.profileId
+     ||ownerContext.principalId!==n.principalId
+     ||ownerContext.conversationId!==n.conversationId)return false;
+   const target=category(tool);
+   if(!target||r.target.kind!==target.kind||r.target.id!==target.id)
+    return false;
+   if(isMutation(tool)){
+    const expected=plan({nativeRoute:n,ownerContext,tool,arguments:args});
+    return r.operationId===expected.operationId;
+   }
+   return /^op-[a-f0-9]{32}$/.test(r.operationId);
+  }catch{return false;}
+ };
+}

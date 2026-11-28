@@ -30,6 +30,7 @@ export function createV012NativeOwnerWorkerSecurityFactory({
   issuer,audience,workerRegistry,
   resolveDeviceIdentity,resolveCapabilityPolicyDigest,
   resolveTrustedToolRoute,authorizeExactArguments,
+  verifyTrustedOperationRoute=null,
   resolveCurrentOwnerRoute,resolveCurrentWorkerId,
   withLease,now=Date.now
 }={}){
@@ -40,7 +41,8 @@ export function createV012NativeOwnerWorkerSecurityFactory({
     ||[resolveDeviceIdentity,resolveCapabilityPolicyDigest,
       resolveTrustedToolRoute,authorizeExactArguments,
       resolveCurrentOwnerRoute,resolveCurrentWorkerId,withLease,now]
-      .some(fn=>!callable(fn)))
+      .some(fn=>!callable(fn))
+    ||(verifyTrustedOperationRoute!==null&&!callable(verifyTrustedOperationRoute)))
     fail('V012_NATIVE_WORKER_SECURITY_FACTORY_REQUIRED');
 
   return function bindWorkerToNativeOwner({
@@ -63,7 +65,8 @@ export function createV012NativeOwnerWorkerSecurityFactory({
     });
     const native=createV012PrivateNativeWorkerGrantAdapter({
       ownerStack,identity:identityScope,
-      resolveTrustedToolRoute,authorizeExactArguments,now
+      resolveTrustedToolRoute,authorizeExactArguments,
+      verifyTrustedOperationRoute,now
     });
     const workerAuthority=createWorkerIdentityAuthority({
       hostId:identity.hostId,profileId:identity.profileId,

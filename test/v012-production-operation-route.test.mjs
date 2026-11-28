@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createV012OwnerProductionOperationRoute} from '../src/v012-production-operation-route.mjs';
+import {createV012OwnerProductionOperationRoute,createV012OwnerProductionRouteVerifier} from '../src/v012-production-operation-route.mjs';
 const native=Object.freeze({
  hostId:'host1',profileId:'owner',principalId:'principal',conversationId:'pair-a',
  operationId:'owner-bind',target:{kind:'desktop-seat',id:'current-owner'}
@@ -64,4 +64,40 @@ test('invalid entropy and tool catalog fail closed',()=>{
  });
  assert.throws(()=>bad({nativeRoute:native,ownerContext:owner,
   tool:'system_status',arguments:{}}),{code:'RC012_PRODUCTION_ENTROPY_REQUIRED'});
+});
+
+test('trusted production route verifier binds mutations and opaque read IDs',async()=>{
+ const {createV012OwnerProductionRouteVerifier}=await import(
+  '../src/v012-production-operation-route.mjs');
+ const verify=createV012OwnerProductionRouteVerifier({
+  catalog,isMutation:tool=>tool==='run_shell'
+ });
+ const mutation={requestId:'once-unique-1',command:'pwd'};
+ const m=route({nativeRoute:native,ownerContext:owner,
+  tool:'run_shell',arguments:mutation});
+ assert.equal(verify({route:m,nativeRoute:native,ownerContext:owner,
+  tool:'run_shell',arguments:mutation}),true);
+ assert.equal(verify({route:m,nativeRoute:native,ownerContext:owner,
+  tool:'run_shell',arguments:{...mutation,requestId:'other'}}),false);
+ const r=route({nativeRoute:native,ownerContext:owner,
+  tool:'system_status',arguments:{}});
+ assert.equal(verify({route:r,nativeRoute:native,ownerContext:owner,
+  tool:'system_status',arguments:{}}),true);
+ assert.equal(verify({route:{...r,operationId:'untrusted'},nativeRoute:native,
+  ownerContext:owner,tool:'system_status',arguments:{}}),false);
+ assert.equal(verify({route:{...r,target:{kind:'browser-target',id:'owner-browser'}},
+  nativeRoute:native,ownerContext:owner,tool:'system_status',arguments:{}}),false);
+});
+
+test('trusted operation verifier rejects absent or invalid owner binding',()=>{
+ const verify=createV012OwnerProductionRouteVerifier({
+  catalog,isMutation:()=>false
+ });
+ const good=route({nativeRoute:native,ownerContext:owner,
+  tool:'system_status',arguments:{}});
+ for(const bindingId of [undefined,'bad','z'.repeat(32),'a'.repeat(31)]){
+  assert.equal(verify({nativeRoute:native,
+   ownerContext:{...owner,bindingId},route:good,
+   tool:'system_status',arguments:{}}),false);
+ }
 });

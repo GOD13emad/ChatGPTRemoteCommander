@@ -80,7 +80,10 @@ export function createV2PrivateSignedWorkerGrantAdapter({
         ||!/^[a-f0-9]{32,64}$/.test(owner.bindingId)
         ||!Number.isSafeInteger(owner.expiresAtMs)
         ||owner.expiresAtMs<=now())return false;
-      const current=normalizeV2Route(await resolveCurrentOwnerRoute(owner));
+      const routeScope=Object.freeze({
+        route:r,tool:req.tool,arguments:req.arguments
+      });
+      const current=normalizeV2Route(await resolveCurrentOwnerRoute(owner,routeScope));
       if(!sameRoute(r,current))return false;
       const workerId=await resolveCurrentWorkerId(owner);
       if(typeof workerId!=='string'||!WORKER.test(workerId))return false;
@@ -94,7 +97,8 @@ export function createV2PrivateSignedWorkerGrantAdapter({
         ||c.ownerSidHash!==expectedOwnerSidHash
         ||c.tunnelIdHash!==expectedTunnelIdHash)return false;
       const decision=await workerAuthority.authorizeWorker({
-        workerId,invocation:{tool:req.tool,arguments:req.arguments}
+        workerId,invocation:{tool:req.tool,arguments:req.arguments},
+        operationRoute:r
       });
       const d=readPlainFields(decision,[
         'authorized','workerId','keyId','bindingId',
@@ -106,7 +110,7 @@ export function createV2PrivateSignedWorkerGrantAdapter({
         ||d.grantRevision!==c.grantRevision
         ||d.expiresAtMs!==c.expiresAtMs||d.expiresAtMs<=now())return false;
       // Rule out route/worker switches while native authorization awaited.
-      const finalRoute=normalizeV2Route(await resolveCurrentOwnerRoute(owner));
+      const finalRoute=normalizeV2Route(await resolveCurrentOwnerRoute(owner,routeScope));
       const finalWorker=await resolveCurrentWorkerId(owner);
       const finalSigned=await workerRegistry.get(workerId);
       // A matching signature string alone is not proof that the final

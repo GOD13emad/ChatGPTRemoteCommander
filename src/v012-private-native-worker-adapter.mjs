@@ -70,7 +70,7 @@ const matchingGrant=(grant,c,revision,t)=>
  */
 export function createV012PrivateNativeWorkerGrantAdapter({
   ownerStack,identity,resolveTrustedToolRoute,
-  authorizeExactArguments,now=Date.now
+  authorizeExactArguments,verifyTrustedOperationRoute=null,now=Date.now
 }={}){
   const i=exact(identity,['hostId','profileId','principalId',
     'expectedTunnelIdHash','expectedOwnerSidHash']);
@@ -83,6 +83,8 @@ export function createV012PrivateNativeWorkerGrantAdapter({
     ||typeof ownerStack?.grantRegistry?.readWorkerGrant!=='function'
     ||typeof ownerStack?.grantRegistry?.isWorkerAllowed!=='function'
     ||typeof resolveTrustedToolRoute!=='function'
+    ||(verifyTrustedOperationRoute!==null
+      &&typeof verifyTrustedOperationRoute!=='function')
     ||typeof authorizeExactArguments!=='function'||typeof now!=='function')
     fail('V012_NATIVE_WORKER_TRUSTED_BOOTSTRAP_REQUIRED');
   const pair=deriveV101PrivatePairSessionHandle({
@@ -136,7 +138,7 @@ export function createV012PrivateNativeWorkerGrantAdapter({
     const after=await owner();
     return sameOwner(live.context,after.context)?grant:null;
   }
-  async function authorizeExactInvocation(rawRoute,rawCall,rawWorker){
+  async function authorizeExactInvocation(rawRoute,rawCall,rawWorker,operationRoute=null){
     try{
       const r=exact(rawRoute,['hostId','profileId','principalId','conversationId']);
       const call=exact(rawCall,['tool','arguments']);
@@ -157,9 +159,21 @@ export function createV012PrivateNativeWorkerGrantAdapter({
         return false;
       // Existing native registry must authorize the exact worker epoch and
       // exact operation/tool. No self-issued or blanket Full Access grants.
-      const route=normalizeV2Route(await resolveTrustedToolRoute(
-        Object.freeze({nativeRoute:first.nativeRoute,
-          ownerContext:first.context,tool:call.tool,arguments:call.arguments})));
+      const proposed=operationRoute===null?null:normalizeV2Route(operationRoute);
+      let route;
+      if(proposed&&verifyTrustedOperationRoute!==null){
+        if(await verifyTrustedOperationRoute(Object.freeze({
+          route:proposed,nativeRoute:first.nativeRoute,
+          ownerContext:first.context,tool:call.tool,
+          arguments:call.arguments
+        }))!==true)return false;
+        route=proposed;
+      }else{
+        route=normalizeV2Route(await resolveTrustedToolRoute(
+          Object.freeze({nativeRoute:first.nativeRoute,
+            ownerContext:first.context,tool:call.tool,arguments:call.arguments})));
+        if(proposed&&!sameRoute(proposed,route))return false;
+      }
       if(route.hostId!==first.context.hostId
         ||route.profileId!==first.context.profileId
         ||route.principalId!==first.context.principalId
@@ -173,9 +187,19 @@ export function createV012PrivateNativeWorkerGrantAdapter({
       const last=await owner();
       if(!sameOwner(first.context,last.context)
         ||!sameRoute(first.nativeRoute,last.nativeRoute))return false;
-      const currentRoute=normalizeV2Route(await resolveTrustedToolRoute(
-        Object.freeze({nativeRoute:last.nativeRoute,
-          ownerContext:last.context,tool:call.tool,arguments:call.arguments})));
+      let currentRoute;
+      if(proposed&&verifyTrustedOperationRoute!==null){
+        if(await verifyTrustedOperationRoute(Object.freeze({
+          route:proposed,nativeRoute:last.nativeRoute,
+          ownerContext:last.context,tool:call.tool,
+          arguments:call.arguments
+        }))!==true)return false;
+        currentRoute=proposed;
+      }else{
+        currentRoute=normalizeV2Route(await resolveTrustedToolRoute(
+          Object.freeze({nativeRoute:last.nativeRoute,
+            ownerContext:last.context,tool:call.tool,arguments:call.arguments})));
+      }
       const latest=registry.readWorkerGrant(c);
       return sameRoute(route,currentRoute)
         &&matchingGrant(latest,c,revision,clock())

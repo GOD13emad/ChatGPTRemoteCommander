@@ -21,12 +21,14 @@ import {deriveV101PrivatePairSessionHandle}
   from '../src/v101-private-pair-native-owner-stack.mjs';
 import {createV012NativeOwnerWorkerSecurityFactory}
   from '../src/v012-native-owner-worker-security-factory.mjs';
+import {createV012OwnerProductionOperationRoute,createV012OwnerProductionRouteVerifier}
+  from '../src/v012-production-operation-route.mjs';
 
 const OWNER='a'.repeat(64),TUNNEL='b'.repeat(64);
 const DEVICE='c'.repeat(64),POLICY='d'.repeat(64);
 const sha=data=>createHash('sha256').update(data).digest('hex');
 
-function fixture(){
+function fixture({dynamic=false}={}){
   // ALL consent and device/tunnel attestation fixtures below are synthetic.
   // Never claim this test enrolls the live ChatGPT account or OS key.
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-native-worker-'));
@@ -78,12 +80,23 @@ function fixture(){
     readCurrentOwnerSidHash:async()=>state.ownerSidHash,
     grantRegistry:grants
   };
+  const routeCatalog=[{name:'read_text'}];
+  const productionPlan=createV012OwnerProductionOperationRoute({
+    catalog:routeCatalog,isMutation:()=>false
+  });
+  const productionVerify=createV012OwnerProductionRouteVerifier({
+    catalog:routeCatalog,isMutation:()=>false
+  });
   const adapter=createV012PrivateNativeWorkerGrantAdapter({
     ownerStack:stack,identity,now:()=>state.now,
-    resolveTrustedToolRoute:async({nativeRoute:r})=>({
-      ...r,operationId:state.routeVersion===1?'qa-operation':'changed-operation',
-      target:{kind:'workflow-root',id:'qa-disposable-fixture'}
-    }),
+    resolveTrustedToolRoute:async({nativeRoute:r,ownerContext,tool,arguments:args})=>
+      dynamic&&tool==='read_text'
+        ?productionPlan({nativeRoute:r,ownerContext,tool,arguments:args})
+        :({
+          ...r,operationId:state.routeVersion===1?'qa-operation':'changed-operation',
+          target:{kind:'workflow-root',id:'qa-disposable-fixture'}
+        }),
+    ...(dynamic?{verifyTrustedOperationRoute:productionVerify}:{}),
     authorizeExactArguments:async({tool,arguments:args})=>
       state.allow&&['worker.register','worker.revoke','read_text'].includes(tool)
       &&(tool!=='read_text'||args.path==='qa-fixture.txt')
@@ -147,7 +160,8 @@ function fixture(){
     fs.rmSync(root,{recursive:true,force:true});
   };
   return {root,state,identity,stack,adapter,grants,workflow,workerRegistry,authority,
-    keys,workerId,workerContext,pair,route,enable,close};
+    keys,workerId,workerContext,pair,route,enable,close,
+    productionPlan,productionVerify,nativeRoute,owner};
 }
 
 test('one-Tunnel private pair registers a real Ed25519 worker in durable registry after exact native owner grants, then revokes',async()=>{
@@ -421,4 +435,58 @@ test('durable WorkerIdentityAuthority cannot authorize after revocation at final
     assert.equal(registration.claims.workerId,f.workerId);
     assert.equal(f.workflow.workerIdentityJournalStatus().eventCount,2);
   }finally{f.close();}
+});
+
+test('dynamic production route propagates across Ed25519 authority and private adapter with one policy scope',async()=>{
+ const f=fixture({dynamic:true});
+ try{
+  await f.enable();
+  await f.authority.registerWorker({privateKey:f.keys.privateKey});
+  await f.grants.changeWorkerOperationPolicy({
+   workerContext:f.workerContext,scopes:[
+    {tool:'read_text',target:{kind:'host-shell',id:'core-direct'}}
+   ],status:'ENABLED',actor:f.identity.principalId,
+   reason:'Synthetic native policy only',expiresAtMs:f.state.now+40000
+  });
+  const args={path:'qa-fixture.txt'};
+  const route=f.productionPlan({nativeRoute:f.nativeRoute(),
+   ownerContext:f.owner(),tool:'read_text',arguments:args});
+  const authorized=await f.authority.authorizeWorker({
+   workerId:f.workerId,operationRoute:route,
+   invocation:{tool:'read_text',arguments:args}
+  });
+  assert.equal(authorized.authorized,true);
+  const signedGrant=createV2PrivateSignedWorkerGrantAdapter({
+   ...f.identity,issuer:'commander.local',audience:'remote-commander',
+   workerAuthority:f.authority,workerRegistry:f.workerRegistry,
+   resolveCurrentWorkerId:async()=>f.workerId,
+   resolveCurrentOwnerRoute:async(owner,scope)=>{
+    if(!f.productionVerify({
+      nativeRoute:f.nativeRoute(),ownerContext:f.owner(),
+      route:scope.route,tool:scope.tool,arguments:scope.arguments
+    }))throw Error('PRODUCTION_ROUTE_CHANGED');
+    return scope.route;
+   },
+   now:()=>f.state.now
+  });
+  assert.equal(await signedGrant({
+   route,tool:'read_text',arguments:args,
+   ownerContext:await f.stack.resolveOwnerContext(f.pair)
+  }),true);
+  assert.equal(await signedGrant({
+   route:{...route,operationId:'caller-forged'},
+   tool:'read_text',arguments:args,
+   ownerContext:await f.stack.resolveOwnerContext(f.pair)
+  }),false);
+  await f.grants.changeWorkerOperationPolicy({
+   workerContext:f.workerContext,scopes:[
+    {tool:'read_text',target:{kind:'host-shell',id:'core-direct'}}
+   ],status:'REVOKED',actor:f.identity.principalId,
+   reason:'Synthetic owner policy revocation',expiresAtMs:null
+  });
+  assert.equal(await signedGrant({
+   route,tool:'read_text',arguments:args,
+   ownerContext:await f.stack.resolveOwnerContext(f.pair)
+  }),false);
+ }finally{f.close();}
 });

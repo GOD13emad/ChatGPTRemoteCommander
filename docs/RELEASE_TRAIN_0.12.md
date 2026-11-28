@@ -1,4 +1,9 @@
-# Release Train 0.12 — 0.12.0-dev.57 source candidate (NoPromote)
+# Release Train 0.12 — 0.12.0-dev.58 source candidate (NoPromote)
+
+## Dev.58 exact dynamic signed Worker route / mutation Core identity — NoPromote
+
+Trusted Native Owner produces a fresh operation identity per read and an exact owner/epoch/tool/requestId-scoped durable identity for each mutation. This identity is now propagated as an optional, validated operationRoute through the existing Ed25519 WorkerAuthority, native grant adapter, private signed verifier, and Core effect requestId mapper. The signed Worker and native J01 are still independently required; existing static Canary behaviour is unchanged. A synthetic, disposable Native Worker registration + approved specific target policy authorizes multiple operation IDs, rejects forged operations and revocation in tests. **Not a Production Bootstrap:** no live owner grant issued, no Worker renewal, no registered workflow roots, and no public or fleet cutover. Dev.54 owner-local FULL_POWER service remains the only deployed new developer Core; old 0.11 remains the connected ChatGPT runtime. Prior dev.57 admin history follows.
+
 
 ## Dev.57 explicit owner-local operation policy approval — NoPromote
 

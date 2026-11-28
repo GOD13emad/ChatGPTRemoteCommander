@@ -1,6 +1,7 @@
 import http from 'node:http';
 import {CORE_VERSION as VERSION} from './runtime-version.mjs';
 import { legacyPrivilegedMcpQuarantine, rejectLegacyPrivilegedMcp } from './full-access-http-quarantine.mjs';
+import {resolveV012PrivateMutationArguments} from './v012-private-mutation-identity.mjs';
 import { probeWindowsAdministrator } from './windows-admin-token.mjs';
 import { createAccessStatusReader } from './full-access-status.mjs';
 import { effectivePowerMode, hasEffectiveFullFilesystem } from './effective-power-mode.mjs';
@@ -444,11 +445,15 @@ if(ownerBootstrapModule){
             ||validateJsonSchema(args,definition.inputSchema).length!==0)
             throw Error('V012_PRIVATE_CORE_TOOL_DENIED');
           ctx.accessStatus=await readAccessStatus();
-          const runtimeArgs=isDirectMutationTool(name)
-            &&args.requestId===undefined
-            ?{...args,requestId:route.operationId}:args;
-          if(isDirectMutationTool(name)&&runtimeArgs.requestId!==route.operationId)
-            throw Error('V012_PRIVATE_OPERATION_ID_MISMATCH');
+          // A production native route binds the caller requestId to a
+          // separately signed/checked owner+tool+epoch operation identity.
+          // The mutation sink must use THAT durable ID, not the unscoped
+          // caller string. Canary keeps its original strict equality.
+          const runtimeArgs=resolveV012PrivateMutationArguments({
+            tool:name,args,route,isMutation:isDirectMutationTool,
+            productionOperationIdentity:
+              options.security.productionOperationIdentity===true
+          });
           const result=await executeTool(name,runtimeArgs,nativeAuthorization);
           await audit(ctx,{action:'private_pair_tool',tool:name,ok:true});
           extensionEventRelay.emitTool(name, { failed: result?.ok === false || result?.isError === true });

@@ -5,6 +5,7 @@ import {
   KeyObject, createHash, createPublicKey, randomBytes, randomUUID, sign, verify
 } from 'node:crypto';
 import { isProxy } from 'node:util/types';
+import {normalizeV2Route} from './v2-routing-contract.mjs';
 
 const DOMAIN='commander.worker.identity.v1';
 const CLAIMS=Object.freeze([
@@ -493,8 +494,15 @@ export function createWorkerIdentityAuthority({
     return persisted;
   }
   async function authorizeWorker(input){
-    const request=exact(input,['workerId','invocation'],'WORKER_IDENTITY_AUTHORIZE_REQUEST_INVALID');
+    const hasOperationRoute=!!input&&Object.hasOwn(input,'operationRoute');
+    const request=exact(input,hasOperationRoute
+      ?['workerId','invocation','operationRoute']
+      :['workerId','invocation'],'WORKER_IDENTITY_AUTHORIZE_REQUEST_INVALID');
     if(!safeId(request.workerId))fail('WORKER_IDENTITY_AUTHORIZE_REQUEST_INVALID');
+    // This route is NOT a grant; native exact-invocation callback must
+    // independently reverify it against the current attested owner context.
+    const operationRoute=hasOperationRoute
+      ?normalizeV2Route(request.operationRoute):null;
     const invocation=validateInvocation(request.invocation);
     const envelope=await registry.get(request.workerId);
     if(!envelope)fail('WORKER_IDENTITY_NOT_REGISTERED');
@@ -514,7 +522,8 @@ export function createWorkerIdentityAuthority({
     const grant=await readGrant(first,identity);
     if(grant.bindingId!==claims.bindingId||grant.revision!==claims.grantRevision)
       fail('WORKER_IDENTITY_OWNER_GRANT_CHANGED');
-    if(await authorizeExactInvocation(routeOf(first.context),invocation,authorizationContext(first.context,identity,grant.revision))!==true)
+    if(await authorizeExactInvocation(routeOf(first.context),invocation,
+      authorizationContext(first.context,identity,grant.revision),operationRoute)!==true)
       fail('WORKER_IDENTITY_ACTION_NOT_AUTHORIZED');
     await stableRecheck(first,identity,grant);
     if(await registry.isRevoked(request.workerId,claims.bindingId))
