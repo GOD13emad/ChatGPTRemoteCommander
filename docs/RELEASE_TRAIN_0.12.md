@@ -1,4 +1,9 @@
-# Release Train 0.12 — 0.12.0-dev.54 source candidate (NoPromote)
+# Release Train 0.12 — 0.12.0-dev.55 source candidate (NoPromote)
+
+## Dev.55 pre-grant production operation identity — NoPromote
+
+Source-only contract now prepares independently unique operation identities for approved direct-read invocations and deterministic per-request mutation IDs scoped to the exact attested owner, binding and tool. This is deliberately not the Production Bootstrap: signed Worker policy-grant renewal and enrolled canonical workflow roots remain unmet; no untrusted origin can automatically issue any grant. No installed service or Tunnel changed. Previous dev.54 owner-local developer state remains operational.
+
 
 ## Dev.54 owner-local FULL_POWER developer transport — NoPromote
 
