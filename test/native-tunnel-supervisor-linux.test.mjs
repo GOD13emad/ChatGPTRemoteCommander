@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import {parseNativeHealthPort,parseNativeLastPoll,parseNativeControlPlaneOrigin,chooseNativeRecovery}
+import http from 'node:http';
+import {parseNativeHealthPort,parseNativeLastPoll,parseNativeControlPlaneOrigin,chooseNativeRecovery,parseNativePollObservation,nativePollObservation}
   from '../src/native-tunnel-supervisor-linux.mjs';
 
 const now=1_800_000_000_000;
@@ -116,7 +117,7 @@ test('native package wires owner-pinned watchdog without side-channel secrets',(
   assert.match(builder,/exec \/usr\/lib\/chatgpt-remote-commander\/runtime\/node/);
   assert.doesNotMatch(builder,/export CONTROL_PLANE_API_KEY/);
   assert.match(src,/delete env\.OPENAI_API_KEY/);
-  assert.match(src,/if\(!last\)return false/);
+  assert.match(src,/if\(!observation\)return false/);
   assert.match(src,/verifiedNetwork\(parseNativeControlPlaneOrigin\(config\)\)/);
   assert.match(src,/child\.kill\('SIGTERM'\)/);
   assert.match(src,/return stopping\?0:75/);
@@ -135,4 +136,55 @@ test('native recovery validates the enrolled HTTPS Control Plane origin',()=>{
     'control_plane:\n  base_url: javascript:alert(1)',
     'bad'
   ])assert.equal(parseNativeControlPlaneOrigin(input),null,input);
+});
+
+test('cold start with no successful Poll requires repeated recent real failures',()=>{
+  const payload={component:'control-plane',status:'degraded',
+    details:{last_success:'0001-01-01T00:00:00Z',consecutive_failures:3,
+      last_attempt:new Date(now-1000).toISOString()}};
+  assert.deepEqual(parseNativePollObservation(payload,now),{last:null,never:true});
+  for(const d of [
+    {...payload.details,consecutive_failures:1},
+    {...payload.details,last_attempt:new Date(now-121000).toISOString()},
+    {...payload.details,last_attempt:new Date(now+1000).toISOString()},
+    {...payload.details,last_success:'malformed'}
+  ])assert.equal(parseNativePollObservation({...payload,details:d},now),null);
+  assert.equal(parseNativePollObservation({...payload,status:'ok'},now),null);
+  assert.equal(parseNativePollObservation(null,now),null);
+  const c={...baseline(),profile:'mmz-linux',ownLast:null,ownNever:true,
+    peers:[{profile:'emad-mmz',last:null,never:true},{profile:'saeid-mmz',last:null,never:true}]};
+  assert.equal(chooseNativeRecovery(c),true);
+  assert.equal(chooseNativeRecovery({...c,ownNever:false}),false);
+  assert.equal(chooseNativeRecovery({...c,startedAt:now-179999}),false);
+  assert.equal(chooseNativeRecovery({...c,peers:[{profile:'emad-mmz',last:null}]}),false);
+  assert.equal(chooseNativeRecovery({...c,peers:[{profile:'mmz-linux',last:null,never:true}]}),false);
+});
+
+test('failed elected recovery can retry same owner after cooldown without cascading',()=>{
+  const at=now-960000;
+  const c={...baseline(),profile:'mmz-linux',ownLast:null,ownNever:true,
+    marker:{profile:'mmz-linux',at},previous:at,
+    peers:[{profile:'emad-mmz',last:null,never:true},{profile:'saeid-mmz',last:null,never:true}]};
+  assert.equal(chooseNativeRecovery(c),true);
+  assert.equal(chooseNativeRecovery({...c,marker:{profile:'emad-mmz',at}}),false);
+  assert.equal(chooseNativeRecovery({...c,previous:null}),false);
+  assert.equal(chooseNativeRecovery({...c,marker:{profile:'mmz-linux',at:now-899999},previous:now-899999}),false);
+  assert.equal(chooseNativeRecovery({...c,peers:[{profile:'emad-mmz',last:null}]}),false);
+  assert.equal(chooseNativeRecovery({...c,ownLast:now-1000,ownNever:false}),false);
+});
+
+test('degraded local HTTP 503 supplies bounded failed Poll evidence, other statuses do not',async()=>{
+  let status=503;
+  const server=http.createServer((req,res)=>{
+    res.writeHead(status,{'Content-Type':'application/json'});
+    res.end(JSON.stringify({component:'control-plane',status:'degraded',
+      details:{last_success:null,consecutive_failures:2,last_attempt:new Date().toISOString()}}));
+  });
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  try{
+    const port=server.address().port;
+    assert.deepEqual(await nativePollObservation(port),{last:null,never:true});
+    status=401;
+    assert.equal(await nativePollObservation(port),null);
+  }finally{await new Promise(resolve=>server.close(resolve));}
 });
