@@ -1,6 +1,7 @@
 // Durable workflow adapter. Stored memory is data, never authority.
 // Autonomous scheduler may reconcile evidence automatically, but it never blind-replays mutations.
 import { WorkflowStore, fail } from './workflow-store.mjs';
+import { createProjectionTickRunner } from './shared-projection-tick.mjs';
 import {createWorkflowStoreWorkerIdentityRegistry} from './worker-identity-store.mjs';
 import { deriveCapabilitySet, FULL_WORKFLOW_EXECUTION_TOOLS } from './capability-profile.mjs';
 import path from 'node:path';
@@ -107,7 +108,9 @@ const DIRECT_SESSION_ONLY_GUI = new Set([
   'gui_type_text','gui_key_press','gui_focus_window'
 ]);
 
-export function createWorkflowTools({ config, roots, device, configSha256, lookup, validateSchema, dispatch, planner: injectedPlanner, deliveryStore = null, conversationController = null, physicalRootFence = null }) {
+export function createWorkflowTools({ config, roots, device, configSha256, lookup, validateSchema, dispatch, planner: injectedPlanner, deliveryStore = null, conversationController = null, physicalRootFence = null, projectionEnrollment = null }) {
+  // Native caller injection only; configuration and MCP arguments cannot supply this authority.
+  if (projectionEnrollment !== null && (typeof projectionEnrollment?.list !== 'function' || typeof projectionEnrollment?.authorize !== 'function')) fail('WORKFLOW_PROJECTION_ENROLLMENT_INVALID');
   const disabledCapabilities = config.capabilityProfile?.disabledCapabilities;
   const engineExplicitlyDisabled = Array.isArray(disabledCapabilities) && disabledCapabilities.includes('workflow.project_engine');
   const runnerPolicy = injectedPlanner && !engineExplicitlyDisabled
@@ -243,11 +246,32 @@ export function createWorkflowTools({ config, roots, device, configSha256, looku
     return {checked,queued,errors};
   }
 
-  let ticking=false;
+  let ticking=false, closing=false, activeTick=null, closeResult;
+  const periodicOrigin=Symbol('owner-periodic-scheduler');
+  const projectionRunner=projectionEnrollment===null?null:createProjectionTickRunner({authorize:async scope=>!closing&&(await projectionEnrollment.authorize(scope))===true&&!closing});
+  async function projectEnrolled(){
+    if(!projectionRunner||closing||schedulerPolicy.enabled!==true)return;
+    try {
+      const entries=await projectionEnrollment.list();
+      if(closing)return;
+      if(!Array.isArray(entries)||entries.length>8)throw Error('PROJECTION_TICK_JOBS_INVALID');
+      // Do not accept a replacement Store from enrollment, or use scheduler-discovered workflows.
+      await projectionRunner.tick(entries.map(e=>({workflowId:e?.workflowId,config:e?.config,transport:e?.transport,store})));
+    } catch { /* No raw enrollment details in logs or MCP responses. Next periodic tick reconciles. */ }
+  }
   let schedulerCursor='';
   const schedulerBatchSize=25;
-  async function schedulerTick({ includeDisabled = false } = {}) {
-    if (ticking) return {skipped:true,reason:'TICK_ALREADY_RUNNING'};
+  function schedulerTick(options={}) { return startSchedulerTick(options,null); }
+  function startSchedulerTick(options,origin){
+    if(closing)return Promise.resolve({skipped:true,reason:'SCHEDULER_CLOSING'});
+    if(ticking)return Promise.resolve({skipped:true,reason:'TICK_ALREADY_RUNNING'});
+    const pending=runSchedulerTick(options,origin);
+    activeTick=pending;
+    const clear=()=>{if(activeTick===pending)activeTick=null;};
+    pending.then(clear,clear);
+    return pending;
+  }
+  async function runSchedulerTick({ includeDisabled = false } = {},origin) {
     ticking=true;
     try {
       const page=store.schedulerBatch({after:schedulerCursor,limit:schedulerBatchSize,includeDisabled});
@@ -283,6 +307,7 @@ export function createWorkflowTools({ config, roots, device, configSha256, looku
       const execution=engine&&settings.runner.autoTick===true?await engine.tick():null;
       const delivery=engine?reconcileProjectDeliveries():null;
       const conversation=await reconcileWorkflowChatHandoffs();
+      if(origin===periodicOrigin)await projectEnrolled();
       return {recovered,reconciled,ready,blocked,delivery,conversation,runnerPolicyStatus:runnerPolicy.status,...(engine?{
         runnerConfigured:true,automaticExecution:schedulerPolicy.enabled===true&&settings.runner.autoTick===true,
         automaticContinuationScope:settings.runner.autoTick===true?'ENROLLED_PROJECT_EXECUTION':'RECOVERY_AND_MANUAL_RUN_TICKS',execution
@@ -294,7 +319,7 @@ export function createWorkflowTools({ config, roots, device, configSha256, looku
   if (schedulerPolicy?.enabled === true) {
     const interval = Number.isSafeInteger(Number(schedulerPolicy.intervalMs)) && Number(schedulerPolicy.intervalMs)>=1000
       ? Number(schedulerPolicy.intervalMs) : 5000;
-    timer=setInterval(()=>{ schedulerTick({includeDisabled:false}).catch(()=>{}); },interval);
+    timer=setInterval(()=>{ startSchedulerTick({includeDisabled:false},periodicOrigin).catch(()=>{}); },interval);
     timer.unref?.();
   }
 
@@ -304,7 +329,14 @@ export function createWorkflowTools({ config, roots, device, configSha256, looku
     // for signed registration, native revocation and append-only receipts.
     ownerWorkerRegistry:createWorkflowStoreWorkerIdentityRegistry(store),
     definitions: [...WORKFLOW_TOOL_DEFINITIONS, ...PROJECT_ENGINE_TOOL_DEFINITIONS],
-    close: () => { if(timer)clearInterval(timer); const pending=engine?.close(); if(pending?.then)return pending.then(()=>store.close());store.close(); },
+    close: () => {
+      if(closing)return closeResult;
+      closing=true;
+      if(timer)clearInterval(timer);
+      const finish=()=>{const pending=engine?.close();if(pending?.then)return pending.then(()=>store.close());store.close();};
+      closeResult=activeTick?activeTick.then(finish,finish):finish();
+      return closeResult;
+    },
     schedulerTick,
     async execute(name, args) {
       switch (name) {
