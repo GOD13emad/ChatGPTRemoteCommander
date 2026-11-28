@@ -22,7 +22,7 @@ test('durable transfer refuses a symlinked internal publication root', {skip:pro
  const home=path.join(base,'owner'),outside=path.join(base,'outside');
  const id='alias-reject-001';
  try{
-  fs.mkdirSync(home);fs.mkdirSync(outside);
+  fs.mkdirSync(home,{mode:0o700});fs.mkdirSync(outside,{mode:0o700});
   fs.writeFileSync(path.join(home,'node.json'),JSON.stringify({alias:'PC'}));
   const allowed=path.join(home,'allowed');fs.mkdirSync(allowed);
   const source=path.join(allowed,'payload.bin');fs.writeFileSync(source,'test payload');
@@ -57,7 +57,7 @@ for(const components of [
   const base=fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(),'ctmesh-alias-fixture-')));
   const home=path.join(base,'owner'),outside=path.join(base,'outside');
   try{
-   fs.mkdirSync(home);fs.mkdirSync(outside);
+   fs.mkdirSync(home,{mode:0o700});fs.mkdirSync(outside,{mode:0o700});
    fs.writeFileSync(path.join(home,'node.json'),JSON.stringify({alias:'PC'}));
    const allowed=path.join(home,'allowed');fs.mkdirSync(allowed);
    const source=path.join(allowed,'payload.bin');fs.writeFileSync(source,'confidential fixture');
@@ -76,7 +76,7 @@ test('durable transfer rejects an aliased configured root before inspecting queu
  const base=fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(),'ctmesh-root-alias-')));
  const home=path.join(base,'owner'),outside=path.join(base,'outside');
  try{
-  fs.mkdirSync(outside);installedCli(outside);fs.symlinkSync(outside,home,'dir');
+  fs.mkdirSync(outside,{mode:0o700});installedCli(outside);fs.symlinkSync(outside,home,'dir');
   assert.throws(()=>call(home,'job-status','--peer','Linux','--id','root-alias-001'),/TRANSFER_ROOT_MISMATCH|TRANSFER_ROOT_UNSAFE/);
   assert.deepEqual(fs.readdirSync(outside),['durable-send.mjs']);
  }finally{fs.rmSync(base,{recursive:true,force:true,maxRetries:10,retryDelay:100});}
@@ -87,7 +87,7 @@ test('durable transfer rejects an alias in the configured root ancestry',()=>{
  const base=fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(),'ctmesh-root-ancestor-')));
  const outside=path.join(base,'outside'),alias=path.join(base,'alias');
  try{
-  fs.mkdirSync(path.join(outside,'owner'),{recursive:true});installedCli(path.join(outside,'owner'));
+  fs.mkdirSync(path.join(outside,'owner'),{recursive:true,mode:0o700});installedCli(path.join(outside,'owner'));
   fs.symlinkSync(outside,alias,process.platform==='win32'?'junction':'dir');
   const home=path.join(alias,'owner');
   assert.equal(fs.lstatSync(home).isSymbolicLink(),false);
@@ -100,7 +100,7 @@ test('durable transfer rejects an alias in the configured root ancestry',()=>{
 test('durable transfer refuses an ambiguous relative configured root',()=>{
  const base=fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(),'ctmesh-relative-root-')));
  try{
-  const home=path.join(base,'owner');fs.mkdirSync(home);
+  const home=path.join(base,'owner');fs.mkdirSync(home,{mode:0o700});
   fs.mkdirSync(path.join(home,'jobs','Linux'),{recursive:true});
   fs.writeFileSync(path.join(home,'jobs','Linux','custody-001.json'),JSON.stringify({status:'PUBLISHED',bytes:1}));
   assert.throws(()=>execFileSync(process.execPath,[installedCli(home),'job-status','--peer','Linux','--id','custody-001'],{
@@ -112,7 +112,7 @@ test('durable transfer refuses an ambiguous relative configured root',()=>{
 test('durable transfer refuses a shared-writable configured root',{skip:process.platform==='win32'},()=>{
  const base=fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(),'ctmesh-owner-root-')));
  try{
-  const home=path.join(base,'owner');fs.mkdirSync(home);fs.chmodSync(home,0o777);
+  const home=path.join(base,'owner');fs.mkdirSync(home,{mode:0o700});fs.chmodSync(home,0o777);
   fs.mkdirSync(path.join(home,'jobs','Linux'),{recursive:true});
   fs.writeFileSync(path.join(home,'jobs','Linux','custody-002.json'),JSON.stringify({status:'PUBLISHED',bytes:1}));
   assert.throws(()=>call(home,'job-status','--peer','Linux','--id','custody-002'),/TRANSFER_ROOT_CUSTODY_UNSAFE/);
@@ -127,7 +127,7 @@ for(const [kind,rel] of [
  test('durable transfer refuses preexisting internal '+kind+' '+rel.at(-1),{skip:kind==='symlink'&&process.platform==='win32'},()=>{
   const base=fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(),'ctmesh-file-custody-')));
   try{
-   const home=path.join(base,'owner');fs.mkdirSync(home);
+   const home=path.join(base,'owner');fs.mkdirSync(home,{mode:0o700});
    const record=path.join(home,'jobs','Linux','custody-003.json');
    const outside=path.join(base,'synthetic.txt');
    const data=JSON.stringify({status:'PUBLISHED',bytes:1});
@@ -146,7 +146,7 @@ test('installed CLI cannot select another configured root',()=>{
  const base=fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(),'ctmesh-root-binding-')));
  try{
   const own=path.join(base,'own'),other=path.join(base,'other');
-  fs.mkdirSync(own);fs.mkdirSync(other);
+  fs.mkdirSync(own,{mode:0o700});fs.mkdirSync(other,{mode:0o700});
   const installed=path.join(own,'durable-send.mjs');
   fs.copyFileSync(cli,installed);
   fs.mkdirSync(path.join(other,'jobs','Linux'),{recursive:true});
@@ -164,7 +164,7 @@ test('installed CLI cannot select another configured root',()=>{
 test('installed CLI defaults to its own root without an environment override',()=>{
  const base=fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(),'ctmesh-own-root-')));
  try{
-  const own=path.join(base,'own');fs.mkdirSync(own);
+  const own=path.join(base,'own');fs.mkdirSync(own,{mode:0o700});
   const script=installedCli(own);
   fs.mkdirSync(path.join(own,'jobs','Linux'),{recursive:true});
   const record=path.join(own,'jobs','Linux','binding-002.json');
