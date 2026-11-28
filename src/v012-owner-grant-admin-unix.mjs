@@ -21,6 +21,12 @@ export function safeOwnerAdminDenialCode(error){
  }catch{return 'UNCLASSIFIED';}
 }
 
+// The same-owner Journal receives only this bounded stage and allowlisted code.
+// A private exception message, path, key, identity or stack never enters logs.
+export function boundedOwnerAdminInspectDenialLabel(error){
+ return 'RC012_OWNER_ADMIN_INSPECT_DENIED '+safeOwnerAdminDenialCode(error);
+}
+
 function checkSocketPath(socketPath){
   const uid=process.getuid?.(),runtime='/run/user/'+uid;
   if(process.platform!=='linux'||!Number.isSafeInteger(uid)||uid<1
@@ -68,6 +74,7 @@ export function createV012OwnerGrantAdminUnix({
     ||typeof administration?.approveReadOnlyCanary!=='function')
     fail('RC012_OWNER_ADMIN_METHODS_REQUIRED');
   let server=null,started=false,closed=false,inflight=false,inode=null;
+  let lastInspectDenialLabel=null;
   const peers=new Set();
   async function handle(socket){
     peers.add(socket);
@@ -122,11 +129,18 @@ export function createV012OwnerGrantAdminUnix({
           ||(action!=='inspect'&&action!=='register_signed_worker'
             &&action!=='revoke_canary_worker'&&response.approved!==true))
           fail('RC012_OWNER_ADMIN_ACTION_DENIED');
+        if(action==='inspect')lastInspectDenialLabel=null;
         socket.end(JSON.stringify(response)+'\n');
       }catch(error){
         // Only a sanitized code enters the same-owner service Journal.
         // The Unix client still sees the exact opaque deny response.
-        if(action==='register_signed_worker'){
+        if(action==='inspect'){
+          const label=boundedOwnerAdminInspectDenialLabel(error);
+          if(label!==lastInspectDenialLabel){
+            try{process.stderr.write(label+'\n');}catch{}
+            lastInspectDenialLabel=label;
+          }
+        }else if(action==='register_signed_worker'){
           try{process.stderr.write('RC012_OWNER_SIGNED_REGISTER_DENIED '+
             safeOwnerAdminDenialCode(error)+'\n');}catch{}
         }
