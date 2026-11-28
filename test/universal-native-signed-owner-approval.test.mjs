@@ -290,7 +290,8 @@ test('gh binary is checked before attestation process launch; rejects a substitu
  const files=f=>f===native;
  const regular=()=>({isFile:()=>true,isSymbolicLink:()=>false,
    nlink:1,size:40000000,mode:0o100755,uid:0});
- const sigOk=(binary,args)=>{
+ const sigOk=(binary,args,options)=>{
+   assert.equal(options.timeout,30000,'cold Windows-hosted module load needs a bounded 30s cap');
    assert.equal(binary,'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe');
    assert.equal(args[0],'-NoLogo');
    assert.ok(args.includes('-EncodedCommand'));
@@ -309,6 +310,10 @@ test('gh binary is checked before attestation process launch; rejects a substitu
  assert.throws(()=>assertTrustedGhVerifierExecutable(native,{
    platform:'win32',home,exists:files,lstat:regular,
    run:()=>({status:2,stdout:''})
+ }),/UNIVERSAL_NATIVE_GH_EXECUTABLE_UNTRUSTED/);
+ assert.throws(()=>assertTrustedGhVerifierExecutable(native,{
+   platform:'win32',home,exists:files,lstat:regular,
+   run:()=>({status:null,error:{code:'ETIMEDOUT'},stdout:'',stderr:''})
  }),/UNIVERSAL_NATIVE_GH_EXECUTABLE_UNTRUSTED/);
  assert.throws(()=>assertTrustedGhVerifierExecutable(native,{
    platform:'win32',home,exists:files,

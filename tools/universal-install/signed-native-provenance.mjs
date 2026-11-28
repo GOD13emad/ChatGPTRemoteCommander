@@ -138,7 +138,7 @@ export function assertTrustedGhVerifierExecutable(binary,{
       result=run(windowsNativePowerShell(),[
         '-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',
         Buffer.from(script,'utf16le').toString('base64')
-      ],{encoding:'utf8',windowsHide:true,timeout:12000,maxBuffer:2048});
+      ],{encoding:'utf8',windowsHide:true,timeout:30000,maxBuffer:2048});
     }catch{fail('UNIVERSAL_NATIVE_GH_EXECUTABLE_UNTRUSTED');}
     if(result?.error||result?.signal||result?.status!==0
       ||result?.stdout!=='RC012_GH_SIGNER_VALID'||result?.stderr!=='')
