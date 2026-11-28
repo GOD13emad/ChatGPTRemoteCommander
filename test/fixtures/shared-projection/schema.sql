@@ -45,5 +45,20 @@ BEGIN
 END
 $fn$;
 REVOKE ALL ON FUNCTION rc_projection.cursor(uuid) FROM PUBLIC;
+CREATE FUNCTION rc_projection.checkpoint(p_stream uuid) RETURNS TABLE(seq bigint,commitment text)
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,rc_projection,pg_temp AS $fn$
+DECLARE high bigint; digest text;
+BEGIN
+  PERFORM 1 FROM rc_projection.stream_acl WHERE stream_id=p_stream AND principal=session_user FOR KEY SHARE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'PROJECTION_SCOPE_DENIED' USING ERRCODE='42501'; END IF;
+  SELECT s.last_seq,e.commitment INTO STRICT high,digest FROM rc_projection.streams s
+    LEFT JOIN rc_projection.events e ON e.stream_id=s.stream_id AND e.seq=s.last_seq
+    WHERE s.stream_id=p_stream;
+  IF (high=0 AND digest IS NOT NULL) OR (high>0 AND digest IS NULL) THEN
+    RAISE EXCEPTION 'PROJECTION_CHECKPOINT_CORRUPT';
+  END IF;
+  RETURN QUERY SELECT high,digest;
+END
+$fn$;
+REVOKE ALL ON FUNCTION rc_projection.checkpoint(uuid) FROM PUBLIC;
 COMMIT;
-
