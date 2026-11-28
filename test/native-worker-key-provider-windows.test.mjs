@@ -117,7 +117,9 @@ test('DPAPI loader uses a fixed PowerShell executable, encoded non-shell script 
       assert.match(script,/ProtectedData\]::Unprotect/);
       assert.match(script,/DataProtectionScope\]::CurrentUser/);
       assert.match(script,/AreAccessRulesProtected/);
-      assert.match(script,/Get-Command -Name Get-Acl -CommandType Cmdlet/);
+      assert.match(script,/\[IO\.Directory\]::GetAccessControl/);
+      assert.match(script,/\[IO\.File\]::GetAccessControl/);
+      assert.doesNotMatch(script,/Import-Module Microsoft\.PowerShell\.Security/);
       assert.doesNotMatch(script,/AllowClobber/);
       assert.match(script,/ReparsePoint/);
       assert.match(script,/S-1-5-18/);

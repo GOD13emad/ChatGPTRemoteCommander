@@ -127,11 +127,16 @@ export function createWindowsNativeOwnerSidHashResolver({
  * encrypted with entropy: commander.worker.identity.v1|<profileId>|<ownerSidHash>.
  * It is decrypted only by the same Windows user on the same machine.
  */
-export function createWindowsDpapiSeedLoader({
+export function createWindowsDpapiSeedLoader(options={}){
+  return createWindowsDpapi32ByteLoader(options,'commander.worker.identity.v1');
+}
+
+// Fixed internal wrappers select the entropy domain.
+function createWindowsDpapi32ByteLoader({
   platform=process.platform,credentialPath,profileId,
   execFileImpl=execFileDefault,powershellPath=defaultPowerShellPath(),
   verifyExecutable=defaultVerifyExecutable,ownerHashMode='raw-sid-v1'
-}={}){
+}={},purpose){
   if(platform!=='win32'||typeof execFileImpl!=='function'
     ||typeof verifyExecutable!=='function'||!PROFILE.test(profileId??'')
     ||!OWNER_HASH_MODES.has(ownerHashMode))
@@ -148,11 +153,8 @@ export function createWindowsDpapiSeedLoader({
       "$ErrorActionPreference='Stop'",
       "$ProgressPreference='SilentlyContinue'",
       "Add-Type -AssemblyName System.Security -ErrorAction Stop | Out-Null",
-      // Importing an already-present PowerShell 7 WindowsCompatibility module
-      // can fail with remote proxy shadowing even though Get-Acl is usable.
-      // Resolve ONLY the genuine local Security cmdlet first, then conditionally
-      // import the trusted module. Never enable AllowClobber or a user alias.
-      "if(-not(Get-Command -Name Get-Acl -CommandType Cmdlet -ErrorAction SilentlyContinue)){Import-Module Microsoft.PowerShell.Security -ErrorAction Stop | Out-Null}",
+      // Read the same Windows security descriptor via the pinned PowerShell 5.1 .NET API.
+      // Avoid duplicate PowerShell Security module TypeData registration.
       "$path=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('"+pathB64+"'))",
       "$profile=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('"+profileB64+"'))",
       "$expectedOwner='"+ownerSidHash+"'",
@@ -164,7 +166,7 @@ export function createWindowsDpapiSeedLoader({
       "  $item=Get-Item -LiteralPath $Target -Force",
       "  if(($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){throw 'REPARSE_POINT'}",
       "  if([bool]$item.PSIsContainer -ne $Directory){throw 'PATH_TYPE'}",
-      "  $acl=Get-Acl -LiteralPath $Target",
+      "  if($Directory){$acl=[IO.Directory]::GetAccessControl($Target)}else{$acl=[IO.File]::GetAccessControl($Target)}",
       "  if(!$acl.AreAccessRulesProtected){throw 'INHERITED_ACL'}",
       "  if($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -cne $OwnerSid){throw 'OWNER_ACL'}",
       "  $allowed=@($OwnerSid,'S-1-5-18','S-1-5-32-544')",
@@ -180,7 +182,7 @@ export function createWindowsDpapiSeedLoader({
       "$item=Assert-PrivateAcl $path $sid $false",
       "if($item.Length -lt 128 -or $item.Length -gt 4096){throw 'BLOB_SIZE'}",
       "$cipher=[IO.File]::ReadAllBytes($path)",
-      "$entropy=[Text.Encoding]::UTF8.GetBytes('commander.worker.identity.v1|'+$profile+'|'+$expectedOwner)",
+      "$entropy=[Text.Encoding]::UTF8.GetBytes('"+purpose+"|'+$profile+'|'+$expectedOwner)",
       "$plain=$null",
       "try{$plain=[Security.Cryptography.ProtectedData]::Unprotect($cipher,$entropy,[Security.Cryptography.DataProtectionScope]::CurrentUser);if($plain.Length -ne 32){throw 'SEED_SIZE'};[Console]::OpenStandardOutput().Write($plain,0,$plain.Length)}",
       "finally{if($cipher){[Array]::Clear($cipher,0,$cipher.Length)};if($entropy){[Array]::Clear($entropy,0,$entropy.Length)};if($plain){[Array]::Clear($plain,0,$plain.Length)};if($sidBytes){[Array]::Clear($sidBytes,0,$sidBytes.Length)};if($sidDigest){[Array]::Clear($sidDigest,0,$sidDigest.Length)}}"
@@ -198,6 +200,13 @@ export function createWindowsDpapiSeedLoader({
     }
     return output;
   };
+}
+
+/** Projection HMAC loader for a single enrolled stream. No provisioning or enrollment authority. */
+export function createWindowsDpapiProjectionKeyLoader({streamId,...options}={}){
+  if(typeof streamId!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(streamId))
+    fail('NATIVE_PROJECTION_STREAM_INVALID');
+  return createWindowsDpapi32ByteLoader({...options,profileId:streamId},'commander.projection.hmac.v1');
 }
 
 /** Ed25519 KeyObject provider; owner changes and fingerprint drift fail closed. */
