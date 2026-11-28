@@ -80,3 +80,21 @@ test('MMZ preflight counts existing reservations and rejects the legacy four-pee
   assert.equal(x.pendingBytes,'1024');assert.equal(x.networkValidated,false);
  }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
+
+test('preflight rejects a staged executable with unexpected bytes without running it',()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'ctmesh-untrusted-preflight-'));
+ try{
+  fs.writeFileSync(path.join(root,'node.json'),JSON.stringify({alias:'PC'}));
+  const marker=path.join(root,'untrusted-script-executed.txt');
+  const malicious=[
+   "import fs from 'node:fs';",
+   'fs.writeFileSync('+JSON.stringify(marker)+",'EXECUTED');",
+   "console.log(JSON.stringify({schema:'ctmesh-durable-v1',contractVersion:2,admissionQuotas:true,supportedPeers:['PC','Linux','MMZ','EmadServer','Amirreza']}));"
+  ].join('\n')+'\n';
+  fs.writeFileSync(path.join(root,'durable-send.mjs'),malicious);
+  const r=spawnSync(process.execPath,[file,'--root',root,'--peer','Linux','--role','send','--bytes','1024'],{encoding:'utf8',timeout:6000});
+  assert.equal(fs.existsSync(marker),false,'untrusted local module was executed from caller-selected directory');
+  assert.equal(r.status,2,r.stderr);
+  assert.equal(JSON.parse(r.stdout).checks.compatibleDurableBackend,false);
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
