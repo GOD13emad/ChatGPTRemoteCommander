@@ -133,8 +133,21 @@ const ROUTE_STOPWORDS=new Set(['and','the','this','that','with','from','into','f
 function taskTokens(value) {
   return [...new Set(String(value ?? '').toLowerCase().match(/[\p{L}\p{N}][\p{L}\p{N}._:+-]{1,63}/gu) ?? [])];
 }
+// Review-only proposal: distinguish a pure language transformation from acting on its operand.
+// No subprocess, network or privilege operation is associated with this routing hint.
+function routeRelevantText(ext, task) {
+  const input=String(task??'');
+  const outside=input.replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|“[^”]*”|‘[^’]*’|«[^»]*»/gu,' ');
+  const command=outside.trim().toLowerCase();
+  const translates=/^(?:(?:please\s+)?translate\b|(?:could|can|would)\s+you\s+(?:please\s+)?translate\b|translation\s+request\b|in\s+(?:persian|farsi|english)\s*,?\s*translate\b)|ترجمه\s+(?:کن|کنید|بده|شود)(?=$|[\s.؛:])/iu.test(command);
+  const hasSecondAction=/\b(?:then|and|also|afterwards|after\s+that|next)\s+(?:also\s+)?(?:please\s+)?(?:report|file|check|run|execute|install|open|list|audit)\b|(?:سپس|بعد(?:ش)?|همچنین)\s*.{0,80}(?:گزارش|ثبت|اجرا|نصب|باز|فهرست|بررسی)/iu.test(command);
+  if(!translates||hasSecondAction)return input;
+  const isTranslationSkill=(ext.capabilities??[]).some(c=>/^(?:writing|translation)\./i.test(c))
+    ||(ext.triggers??[]).some(t=>/\btranslat(?:e|ion)\b|ترجمه/iu.test(t));
+  return isTranslationSkill?outside:'';
+}
 function routeScore(ext, task) {
-  const text=String(task??'').trim().toLowerCase();
+  const text=routeRelevantText(ext,task).trim().toLowerCase();
   if(!text)return {score:0,matchedTriggers:[],matchedTokens:[]};
   const tokens=taskTokens(text);
   const tokenSet=new Set(tokens);
