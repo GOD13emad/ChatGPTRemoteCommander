@@ -112,7 +112,7 @@ export function assertTrustedGhVerifierExecutable(binary,{
   if(platform==='linux'){
     // Only the system administrator or the current owner may replace the
     // verifier; group/other write access is forbidden.
-    if((st.mode&0o022)!==0||(st.uid!==0&&st.uid!==process.getuid()))
+    if((st.mode&0o022)!==0||(st.uid!==0&&st.uid!==(process.getuid?.()??-1)))
       fail('UNIVERSAL_NATIVE_GH_EXECUTABLE_UNTRUSTED');
   }else if(platform==='win32'){
     // Use the fixed Windows PowerShell 5.1 executable to inspect the REAL
@@ -122,8 +122,11 @@ export function assertTrustedGhVerifierExecutable(binary,{
     const encodedFile=Buffer.from(binary,'utf8').toString('base64');
     const script=[
       "$ErrorActionPreference='Stop'",
+      "$ProgressPreference='SilentlyContinue'",
       "$p=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('"+encodedFile+"'))",
       "$item=Get-Item -LiteralPath $p -Force -ErrorAction Stop",
+      "$module=Join-Path $PSHOME 'Modules\\Microsoft.PowerShell.Security\\Microsoft.PowerShell.Security.psd1'",
+      "Microsoft.PowerShell.Core\\Import-Module -Name $module -ErrorAction Stop",
       "if($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)){exit 2}",
       "$sig=Microsoft.PowerShell.Security\\Get-AuthenticodeSignature -LiteralPath $p",
       "if($sig.Status.ToString() -cne 'Valid' -or !$sig.SignerCertificate){exit 2}",

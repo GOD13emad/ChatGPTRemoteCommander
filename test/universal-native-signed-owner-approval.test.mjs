@@ -296,6 +296,9 @@ test('gh binary is checked before attestation process launch; rejects a substitu
    assert.ok(args.includes('-EncodedCommand'));
    const script=Buffer.from(args[args.indexOf('-EncodedCommand')+1],'base64').toString('utf16le');
    assert.match(script,/Get-AuthenticodeSignature/);
+   assert.match(script,/Import-Module/);
+   assert.match(script,/\$PSHOME/);
+   assert.doesNotMatch(script,/PSModulePath/);
    assert.match(script,/GitHub, Inc/);
    assert.doesNotMatch(script,/Invoke-Expression|Start-Process/);
    return {status:0,stdout:'RC012_GH_SIGNER_VALID',stderr:''};
