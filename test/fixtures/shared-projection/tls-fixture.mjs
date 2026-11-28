@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import {createProjectionTickRunner} from './core/src/shared-projection-tick.mjs';
 import {WorkflowStore} from './core/src/workflow-store.mjs';
 import {syncWorkflowProjection} from './core/src/shared-projection-relay.mjs';
 import {createPgCertificateTransport} from './core/src/shared-projection-pg-transport.mjs';
@@ -33,4 +34,27 @@ try{
  try{assert.throws(()=>createPgCertificateTransport(config),/KEY_PERMISSIONS/);}finally{fs.chmodSync(config.key,0o600);}
  console.log('TLS_CA_HOSTNAME_ROLE_SCOPE_AND_INPUT_NEGATIVES_PASS');
  console.log('REAL_RELAY_OVER_MTLS_PASS');
+ // Actual PostgreSQL transport and local WorkflowStore, two independently enrolled streams.
+ s.note({id:'sample',expectedRevision:2,kind:'fact',text:'synthetic-2'});
+ s.note({id:'sample',expectedRevision:3,kind:'fact',text:'synthetic-3'});
+ s.create({id:'sample_b',root,goal:'Synthetic independent goal',acceptance:['Exact readback'],steps:[{id:'first',title:'Inspect'}]});
+ for(let i=1;i<=3;i++)s.note({id:'sample_b',expectedRevision:i,kind:'fact',text:'synthetic-b-'+i});
+ let allowedA=true,loseOnce=true;
+ const runner=createProjectionTickRunner({batchSize:2,maxStreams:2,authorize:({workflowId,streamId})=>(workflowId==='sample'&&streamId===a&&allowedA)||(workflowId==='sample_b'&&streamId===b)});
+ const jobA={workflowId:'sample',config:projection,store:s,transport:{checkpoint:tx.checkpoint,ingest:async e=>{const r=await tx.ingest(e);if(loseOnce){loseOnce=false;throw Error('SYNTHETIC_LOST_RECEIPT');}return r;}}};
+ const jobB={workflowId:'sample_b',config:{streamId:b,key:Buffer.alloc(32,8)},store:s,transport:bob};
+ const first=await runner.tick([jobA,jobB]);
+ assert.deepEqual(first.results.map(x=>x.status),['UNCONFIRMED','CONFIRMED']);
+ assert.equal((await tx.checkpoint(a)).seq,3);assert.equal((await bob.checkpoint(b)).seq,2);
+ allowedA=false;jobA.transport=tx;
+ const second=await runner.tick([jobA,jobB]);
+ assert.deepEqual(second.results.map(x=>x.status),['DENIED','CONFIRMED']);
+ assert.equal((await tx.checkpoint(a)).seq,3);assert.equal((await bob.checkpoint(b)).seq,4);
+ allowedA=true;
+ const third=await runner.tick([jobA,jobB]);
+ assert.deepEqual(third.results.map(x=>[x.status,x.confirmedSeq,x.processed]),[['CONFIRMED',4,1],['CONFIRMED',4,0]]);
+ const fourth=await runner.tick([jobA,jobB]);
+ assert.deepEqual(fourth.results.map(x=>x.processed),[0,0]);
+ assert.equal(s.get('sample').state.revision,4);assert.equal(s.get('sample_b').state.revision,4);
+ console.log('REAL_TICK_MTLS_LOST_RECEIPT_SCOPE_AND_RESUME_PASS');
 }finally{s.close();}

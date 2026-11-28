@@ -40,7 +40,7 @@ p -c 'CREATE ROLE qa_projection_owner NOLOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS;
 p -c 'SET ROLE qa_projection_owner' -f "$root/schema.sql" -c 'RESET ROLE'
 p -c "GRANT USAGE ON SCHEMA rc_projection TO qa_projection_a,qa_projection_b; GRANT EXECUTE ON FUNCTION rc_projection.ingest(uuid,bigint,text),rc_projection.cursor(uuid),rc_projection.checkpoint(uuid) TO qa_projection_a,qa_projection_b; INSERT INTO rc_projection.streams(stream_id) VALUES('00000000-0000-4000-8000-000000000001'),('00000000-0000-4000-8000-000000000002'); INSERT INTO rc_projection.stream_acl VALUES('00000000-0000-4000-8000-000000000001','qa_projection_a'),('00000000-0000-4000-8000-000000000002','qa_projection_b');"
 "$node" "$root/tls-fixture.mjs" "$root" "$b/psql" "$port"
-test "$(p -c 'SELECT count(*) FROM rc_projection.events')" = 2
+test "$(p -c 'SELECT count(*) FROM rc_projection.events')" = 8
 if PGHOST=127.0.0.1 PGUSER=qa_projection_a PGSSLMODE=disable "$b/psql" -X -w -Atq -c 'SELECT 1' >"$root/plain" 2>&1; then echo PLAINTEXT_UNEXPECTED; exit 1; fi
 grep -q 'pg_hba.conf rejects connection' "$root/plain"
 echo PLAINTEXT_REJECT_PASS
