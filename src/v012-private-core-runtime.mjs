@@ -14,6 +14,8 @@ import {createV101G1PrivatePairRuntime}
   from './v101-g1-loopback-runtime.mjs';
 import {validateJsonSchema} from './schema-validator.mjs';
 import {createV012OwnerGrantAdminUnix} from './v012-owner-grant-admin-unix.mjs';
+import {createV012PrivateIngressOwnerRouteAdapter}
+  from './v012-private-ingress-owner-route-adapter.mjs';
 
 const fail=code=>{throw Object.assign(new Error(code),{code});};
 const ID=/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
@@ -241,7 +243,14 @@ export function createV012PrivateCoreRuntime({
           validateToolInput:async(tool,args)=>
             names.has(tool)
             &&validateJsonSchema(args,names.get(tool).inputSchema).length===0,
-          resolveTrustedToolRoute:worker.resolveTrustedToolRoute
+          // An ingress call carries a native-validated sessionHandle, while
+          // the canary Worker route requires a CURRENT native ownerContext.
+          // Resolve it only through the already-bound native owner stack.
+          resolveTrustedToolRoute:createV012PrivateIngressOwnerRouteAdapter({
+            resolveOwnerContext:sessionHandle=>
+              ownerStack.resolveOwnerContext(sessionHandle),
+            resolveTrustedToolRoute:worker.resolveTrustedToolRoute
+          })
         }
       }
     });

@@ -1,4 +1,9 @@
-# Release Train 0.12 — 0.12.0-dev.52 source candidate (NoPromote)
+# Release Train 0.12 — 0.12.0-dev.53 source candidate (NoPromote)
+
+## Dev.53 local integrated development candidate — NoPromote
+
+Local Emad integration of the pinned PR680 dev.52 carrier, PR685 Transfer Mesh root and preflight trust fixes, and PR686 native ownerContext route repair. This source candidate is not installed or released; production Bootstrap, owner approval, and end-to-end tool acceptance remain open. Previous source history follows unchanged.
+
 
 ## Dev.52 Windows hosted QA reliability correction (28 November 2026) — NoPromote
 

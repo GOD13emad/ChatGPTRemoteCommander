@@ -18,7 +18,16 @@ function hash(file){let h=crypto.createHash('sha256'),b=Buffer.allocUnsafe(10485
  finally{fs.closeSync(fd);}return h.digest('hex');}
 // Validate preexisting directories beneath the app-managed transfer root.
 // Peer and transfer ID validation alone cannot prevent symlinked ancestors.
+function checkTransferRoot(){
+ let cursor=path.parse(root).root;
+ for(const component of root.slice(cursor.length).split(path.sep).filter(Boolean)){
+  cursor=path.join(cursor,component);
+  const entry=fs.lstatSync(cursor);
+  if(!entry.isDirectory()||entry.isSymbolicLink())fail('TRANSFER_ROOT_ALIAS_DENIED');
+ }
+}
 function checkInternalTransferPaths(peer,id){
+ checkTransferRoot();
  const locations=[
   path.join(root,'pairs'),path.join(root,'pairs',peer),
   path.join(root,'pairs',peer,'transfers'),
@@ -130,6 +139,7 @@ function checkIncoming(peer,self,id){
  return {m,p};
 }
 try{
+ checkTransferRoot();
  const self=JSON.parse(fs.readFileSync(path.join(root,'node.json'),'utf8')).alias;
  if(!validAlias.test(self))fail('Unrecognized local device');
  if(cmd==='info'){json({schema:'ctmesh-v1',device:self,transport:'Syncthing 2.1.6',root});}
