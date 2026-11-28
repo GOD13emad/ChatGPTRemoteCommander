@@ -10,6 +10,7 @@ import path from 'node:path';
 
 const ACTIONS=new Set(['inspect','approve_worker','approve_system_status_canary',
   'approve_worker_registration','register_signed_worker',
+  'approve_operation_policy','revoke_operation_policy',
   'revoke_canary_worker']);
 const fail=code=>{throw Object.assign(new Error(code),{code});};
 export function safeOwnerAdminDenialCode(error){
@@ -100,7 +101,11 @@ export function createV012OwnerGrantAdminUnix({
                 ?await administration.approveSignedRegistration?.()
                 :action==='register_signed_worker'
                   ?await administration.registerSignedWorker?.()
-                  :await administration.revokeCanaryWorker?.();
+                  :action==='approve_operation_policy'
+                    ?await administration.approveOperationPolicy?.()
+                    :action==='revoke_operation_policy'
+                      ?await administration.revokeOperationPolicy?.()
+                      :await administration.revokeCanaryWorker?.();
         // Return only bounded non-secret outcome fields.
         const response=action==='inspect'
           ?{ok:true,nativeOwnerBound:result.nativeOwnerBound===true,
@@ -110,17 +115,23 @@ export function createV012OwnerGrantAdminUnix({
             readOnlyCanaryAllowed:result.readOnlyCanaryAllowed===true}
           :action==='register_signed_worker'
             ?{ok:true,registered:result?.registered===true}
-            :action==='revoke_canary_worker'
-              ?{ok:true,revoked:result?.revoked===true}
+            :action==='approve_operation_policy'
+              ?{ok:true,approved:result?.policyAllowed===true}
+              :action==='revoke_operation_policy'
+                ?{ok:true,revoked:result?.revoked===true}
+                :action==='revoke_canary_worker'
+                  ?{ok:true,revoked:result?.revoked===true}
               :{ok:true,approved:action==='approve_worker'
               ?Number.isSafeInteger(result?.revision)
               :action==='approve_worker_registration'
                 ?result?.registrationAllowed===true
                 :result?.canaryAllowed===true};
         if((action==='register_signed_worker'&&response.registered!==true)
-          ||(action==='revoke_canary_worker'&&response.revoked!==true)
+          ||(['revoke_canary_worker','revoke_operation_policy'].includes(action)
+            &&response.revoked!==true)
           ||(action!=='inspect'&&action!=='register_signed_worker'
-            &&action!=='revoke_canary_worker'&&response.approved!==true))
+            &&action!=='revoke_canary_worker'&&action!=='revoke_operation_policy'
+            &&response.approved!==true))
           fail('RC012_OWNER_ADMIN_ACTION_DENIED');
         socket.end(JSON.stringify(response)+'\n');
       }catch(error){

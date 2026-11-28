@@ -36,7 +36,9 @@ test('owner-local Unix endpoint sends fixed actions to actual native approval ca
         approveReadOnlyCanary:async()=>{prompts++;return {canaryAllowed:true,token:'SECRET'};},
         approveSignedRegistration:async()=>{prompts++;return {registrationAllowed:true};},
         registerSignedWorker:async()=>{prompts++;return {registered:true,privateKey:'NEVER_EXPOSE'};},
-        revokeCanaryWorker:async()=>{prompts++;return {revoked:true,secret:'NEVER_EXPOSE'};}
+        revokeCanaryWorker:async()=>{prompts++;return {revoked:true,secret:'NEVER_EXPOSE'};},
+        approveOperationPolicy:async()=>{prompts++;return {policyAllowed:true,secret:'NEVER_EXPOSE'};},
+        revokeOperationPolicy:async()=>{prompts++;return {revoked:true,secret:'NEVER_EXPOSE'};}
       }
     });
     const state=await controller.start();
@@ -60,6 +62,11 @@ test('owner-local Unix endpoint sends fixed actions to actual native approval ca
     assert.deepEqual(JSON.parse(revoked),{ok:true,revoked:true});
     assert.equal(revoked.includes('NEVER_EXPOSE'),false);
     assert.equal(prompts,5);
+    assert.deepEqual(JSON.parse(await call(socketPath,request('approve_operation_policy'))),
+      {ok:true,approved:true});
+    assert.deepEqual(JSON.parse(await call(socketPath,request('revoke_operation_policy'))),
+      {ok:true,revoked:true});
+    assert.equal(prompts,7);
     for(const text of [
       '{"schema":1,"action":"approve_worker","tool":"run_shell"}\n',
       '{"schema":1,"action":"approve_worker","action":"approve_system_status_canary"}\n',
@@ -67,7 +74,7 @@ test('owner-local Unix endpoint sends fixed actions to actual native approval ca
       '{"schema":1,"action":"run_shell"}\n',
       '{"schema":1,"action":"approve_worker","workerId":"fake"}\n'
     ])assert.deepEqual(JSON.parse(await call(socketPath,text)),{ok:false,code:'INVALID'});
-    assert.equal(prompts,5);
+    assert.equal(prompts,7);
   }finally{await controller?.close();fs.rmSync(dir,{recursive:true,force:true});}
 });
 test('existing socket, public runtime directory, alias and absent admin provider deny bind',

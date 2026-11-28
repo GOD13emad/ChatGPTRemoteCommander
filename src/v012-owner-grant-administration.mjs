@@ -44,7 +44,7 @@ function ownerMatches(a,b){return OWNER_FIELDS.every(k=>a[k]===b[k]);}
 export function createV012OwnerGrantAdministration({
   ownerStack,identity,resolveVerifiedWorkerKey,
   resolvePinnedCanaryRoute,workerAuthority,resolveSignedWorkerEnvelope,
-  now=Date.now
+  resolveTrustedOperationScopes,now=Date.now
 }={}){
   if(!identity||![identity.hostId,identity.profileId,identity.principalId].every(id)
     ||![identity.expectedTunnelIdHash,identity.expectedOwnerSidHash].every(sha)
@@ -59,6 +59,9 @@ export function createV012OwnerGrantAdministration({
     ||typeof ownerStack.grantRegistry.change!=='function'
     ||typeof ownerStack.grantRegistry.changeWorkerToolGrant!=='function')
     fail('V012_OWNER_GRANT_BOOTSTRAP_REQUIRED');
+  if(resolveTrustedOperationScopes!==undefined
+    &&typeof resolveTrustedOperationScopes!=='function')
+    fail('V012_OWNER_POLICY_SCOPE_PROVIDER_INVALID');
   if((workerAuthority!==undefined||resolveSignedWorkerEnvelope!==undefined)
     &&(typeof workerAuthority?.registerSignedWorker!=='function'
       ||typeof resolveSignedWorkerEnvelope!=='function'))
@@ -232,6 +235,77 @@ export function createV012OwnerGrantAdministration({
         ||registry.isWorkerAllowed(after.route,after.workerContext,'worker.register')!==false)
         fail('V012_OWNER_GRANT_REVOKE_POST_CONSENT_UNVERIFIED');
       return Object.freeze({revoked:true,alreadyInactive:false});
+    },
+    async approveOperationPolicy(){
+      if(typeof resolveTrustedOperationScopes!=='function'
+        ||typeof registry.changeWorkerOperationPolicy!=='function')
+        fail('V012_OWNER_OPERATION_POLICY_NOT_CONFIGURED');
+      const first=await evidence();
+      const parent=registry.readWorkerGrant(first.workerContext);
+      if(!sameWorkerGrant(parent,first.workerContext,clock()))
+        fail('V012_OWNER_GRANT_PARENT_APPROVAL_REQUIRED');
+      // The trusted bootstrap owns the complete operation policy. This
+      // interface accepts NO tool/route/target or grant request from IPC.
+      const scopes=await resolveTrustedOperationScopes(Object.freeze({
+        workerContext:first.workerContext,route:first.route
+      }));
+      if(!Array.isArray(scopes)||scopes.length<1)
+        fail('V012_OWNER_OPERATION_POLICY_EMPTY');
+      await registry.changeWorkerOperationPolicy({
+        workerContext:first.workerContext,scopes,status:'ENABLED',
+        actor:identity.principalId,
+        reason:'Owner approved one explicit Core operation capability policy',
+        expiresAtMs:Math.min(first.expiresAtMs,parent.expiresAtMs)
+      });
+      const after=await evidence();
+      if(!sameCanary(first,after))
+        fail('V012_OWNER_OPERATION_POLICY_OWNER_CHANGED');
+      for(const item of scopes){
+        const route=normalizeV2Route({
+          hostId:after.workerContext.hostId,
+          profileId:after.workerContext.profileId,
+          principalId:after.workerContext.principalId,
+          conversationId:after.workerContext.conversationId,
+          operationId:'owner-policy-audit-probe',
+          target:item.target
+        });
+        if(registry.isWorkerAllowed(route,after.workerContext,item.tool)!==true)
+          fail('V012_OWNER_OPERATION_POLICY_POST_APPROVAL_UNVERIFIED');
+      }
+      return Object.freeze({policyAllowed:true,toolCount:scopes.length});
+    },
+    async revokeOperationPolicy(){
+      if(typeof resolveTrustedOperationScopes!=='function'
+        ||typeof registry.changeWorkerOperationPolicy!=='function')
+        fail('V012_OWNER_OPERATION_POLICY_NOT_CONFIGURED');
+      const before=await evidence();
+      const scopes=await resolveTrustedOperationScopes(Object.freeze({
+        workerContext:before.workerContext,route:before.route
+      }));
+      if(!Array.isArray(scopes)||scopes.length<1)
+        fail('V012_OWNER_OPERATION_POLICY_EMPTY');
+      await registry.changeWorkerOperationPolicy({
+        workerContext:before.workerContext,scopes,status:'REVOKED',
+        actor:identity.principalId,
+        reason:'Owner revoked Core operation capability policy',
+        expiresAtMs:null
+      });
+      const after=await evidence();
+      if(!sameCanary(before,after))
+        fail('V012_OWNER_OPERATION_POLICY_OWNER_CHANGED');
+      for(const item of scopes){
+        const route=normalizeV2Route({
+          hostId:after.workerContext.hostId,
+          profileId:after.workerContext.profileId,
+          principalId:after.workerContext.principalId,
+          conversationId:after.workerContext.conversationId,
+          operationId:'owner-policy-audit-probe',
+          target:item.target
+        });
+        if(registry.isWorkerAllowed(route,after.workerContext,item.tool)!==false)
+          fail('V012_OWNER_OPERATION_POLICY_REVOKE_UNVERIFIED');
+      }
+      return Object.freeze({revoked:true,toolCount:scopes.length});
     },
     async approveReadOnlyCanary(){
       const e=await evidence();

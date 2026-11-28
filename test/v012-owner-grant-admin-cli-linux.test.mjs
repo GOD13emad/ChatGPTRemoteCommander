@@ -42,7 +42,9 @@ test('real child CLI uses one owner-local broker socket and fixed exact actions 
       approveReadOnlyCanary:async()=>{prompts++;return {canaryAllowed:true};},
       approveSignedRegistration:async()=>{prompts++;return {registrationAllowed:true};},
       registerSignedWorker:async()=>{prompts++;return {registered:true};},
-      revokeCanaryWorker:async()=>{prompts++;return {revoked:true};}
+      revokeCanaryWorker:async()=>{prompts++;return {revoked:true};},
+      approveOperationPolicy:async()=>{prompts++;return {policyAllowed:true};},
+      revokeOperationPolicy:async()=>{prompts++;return {revoked:true};}
     }});
     await controller.start();
     const inspected=await child(profile);
@@ -64,10 +66,17 @@ test('real child CLI uses one owner-local broker socket and fixed exact actions 
     assert.equal(revoked.code,0,revoked.stderr);
     assert.equal(JSON.parse(revoked.stdout).revoked,true);
     assert.equal(prompts,4);
+    const policy=await child(profile,'--approve-operation-policy');
+    assert.equal(policy.code,0,policy.stderr);
+    assert.equal(JSON.parse(policy.stdout).approved,true);
+    const revokePolicy=await child(profile,'--revoke-operation-policy');
+    assert.equal(revokePolicy.code,0,revokePolicy.stderr);
+    assert.equal(JSON.parse(revokePolicy.stdout).revoked,true);
+    assert.equal(prompts,6);
     await assert.rejects(runCli(['--grant-full-access','--profile',profile]),
       {code:'RC012_OWNER_ADMIN_CLI_ARGS_INVALID'});
     await assert.rejects(runCli(['--inspect','--profile','../other']),
       {code:'RC012_OWNER_ADMIN_CLI_ARGS_INVALID'});
-    assert.equal(prompts,4);
+    assert.equal(prompts,6);
   }finally{await controller?.close();fs.rmSync(dir,{recursive:true,force:true});}
 });

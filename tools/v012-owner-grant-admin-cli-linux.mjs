@@ -12,6 +12,8 @@ const MODES=Object.freeze({
   '--approve-system-status':'approve_system_status_canary',
   '--approve-registration':'approve_worker_registration',
   '--register-signed-worker':'register_signed_worker',
+  '--approve-operation-policy':'approve_operation_policy',
+  '--revoke-operation-policy':'revoke_operation_policy',
   '--revoke-canary-worker':'revoke_canary_worker'
 });
 const ID=/^[A-Za-z0-9][A-Za-z0-9._-]{0,40}$/;
@@ -83,7 +85,7 @@ export async function runCli(argv){
   }else if(Object.keys(result).length!==2
     ||(action==='register_signed_worker'
       ?result.registered!==true
-      :action==='revoke_canary_worker'
+      :['revoke_canary_worker','revoke_operation_policy'].includes(action)
         ?result.revoked!==true
         :result.approved!==true))
     fail('RC012_OWNER_ADMIN_CLI_RESPONSE_INVALID');

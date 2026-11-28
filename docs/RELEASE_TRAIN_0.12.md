@@ -1,4 +1,9 @@
-# Release Train 0.12 — 0.12.0-dev.56 source candidate (NoPromote)
+# Release Train 0.12 — 0.12.0-dev.57 source candidate (NoPromote)
+
+## Dev.57 explicit owner-local operation policy approval — NoPromote
+
+The native owner admin Unix socket and CLI now accept fixed actions for approval and revocation of one complete trusted tool/target policy. The policy scopes are supplied only by a trusted bootstrap callback, not MCP or caller JSON; the existing read-only Canary does not supply that callback and therefore rejects these new actions. The owner-bound registry requests a single real OS consent and checks current Worker/owner epoch before and after. No automatic issuance, activation, Tunnel change, or operating system elevation occurs. Runtime Production Bootstrap and renewal remain open.
+
 
 ## Dev.56 native, bounded Worker operation policy — NoPromote
 

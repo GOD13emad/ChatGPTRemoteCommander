@@ -13,7 +13,7 @@ import {createV012OwnerGrantAdministration}
 
 const OWNER='a'.repeat(64),TUNNEL='b'.repeat(64),KEY='c'.repeat(64),
   DEVICE='d'.repeat(64),POLICY='e'.repeat(64);
-function fixture({withSigner=false}={}){
+function fixture({withSigner=false,withPolicy=false}={}){
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-owner-admin-fixture-'));
   const identity={hostId:'qa-host',profileId:'qa-profile',principalId:'qa-owner',
     expectedTunnelIdHash:TUNNEL,expectedOwnerSidHash:OWNER};
@@ -100,6 +100,12 @@ function fixture({withSigner=false}={}){
           return envelope;
         }
       }
+    }:{}),
+    ...(withPolicy?{
+      resolveTrustedOperationScopes:async()=>[
+        {tool:'system_status',target:{kind:'host-shell',id:'core-direct'}},
+        {tool:'run_shell',target:{kind:'host-shell',id:'core-direct'}}
+      ]
     }:{})
   });
   return {root,identity,state,controller,grants,
@@ -331,4 +337,27 @@ test('wrong native device key, route target, missing J01 and stale key evidence 
       assert.equal(f.state.prompts.length,0,mode+' must fail before native consent');
     }finally{f.close();}
   }
+});
+
+test('one native consent grants and revokes trusted multi-operation policy without MCP arguments',async()=>{
+ const f=fixture({withPolicy:true});
+ try{
+  await f.controller.approveWorker();
+  const before=f.state.prompts.length;
+  const r=await f.controller.approveOperationPolicy();
+  assert.deepEqual(r,{policyAllowed:true,toolCount:2});
+  assert.equal(f.state.prompts.length,before+1);
+  assert.match(f.state.prompts.at(-1).message,/2 tool\/target pairs/);
+  const revoked=await f.controller.revokeOperationPolicy();
+  assert.deepEqual(revoked,{revoked:true,toolCount:2});
+  assert.equal(f.state.prompts.length,before+2);
+ }finally{f.close();}
+});
+test('read-only canary owner controller refuses production policy activation',async()=>{
+ const f=fixture();
+ try{
+  await assert.rejects(f.controller.approveOperationPolicy(),{
+   code:'V012_OWNER_OPERATION_POLICY_NOT_CONFIGURED'
+  });
+ }finally{f.close();}
 });
