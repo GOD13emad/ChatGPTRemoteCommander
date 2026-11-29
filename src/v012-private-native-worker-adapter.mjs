@@ -92,6 +92,18 @@ export function createV012PrivateNativeWorkerGrantAdapter({
     expectedOwnerSidHash:i.expectedOwnerSidHash
   });
   const registry=ownerStack.grantRegistry;
+  // Record only fixed boundary labels, once per distinct stage per process.
+  // Never log exception objects, native sessions, owner IDs or key material.
+  const ownerDenialsObserved=new Set();
+  const stageLabels=new Set(['SID_PRE','OWNER_SID','BINDING_READ',
+    'BINDING_SCHEMA','PAIR_CONTEXT_READ','ROUTE_READ','SID_POST',
+    'SID_CHANGED','BINDING_FIELDS','BINDING_EXPIRED','PAIR_CONTEXT',
+    'ROUTE_CONTEXT']);
+  function recordOwnerDenial(stage){
+    if(!stageLabels.has(stage)||ownerDenialsObserved.has(stage))return;
+    ownerDenialsObserved.add(stage);
+    try{process.stderr.write('RC012_NATIVE_WORKER_OWNER_DENIAL '+stage+'\n');}catch{}
+  }
   function clock(){
     const t=now();
     if(!Number.isSafeInteger(t)||t<0)
@@ -99,29 +111,49 @@ export function createV012PrivateNativeWorkerGrantAdapter({
     return t;
   }
   async function owner(){
-    const before=await ownerStack.readCurrentOwnerSidHash();
-    if(before!==i.expectedOwnerSidHash)
-      fail('V012_NATIVE_WORKER_OWNER_CHANGED');
-    const raw=await ownerStack.nativeSessionBindings
-      .resolveNativeOwnerContext(pair);
-    const o=exact(raw,OWNER_FIELDS);
-    const pairOwner=await ownerStack.resolveOwnerContext(pair);
-    const nativeRoute=normalizeV2Route(
-      await ownerStack.nativeSessionBindings.resolveNativeRoute(pair));
-    const after=await ownerStack.readCurrentOwnerSidHash();
-    if(after!==before||o.source!=='native-owner-attested'
-      ||o.hostId!==i.hostId||o.profileId!==i.profileId
-      ||o.principalId!==i.principalId||o.conversationId!==pair
-      ||!BINDING.test(o.bindingId)
-      ||o.ownerSidHash!==before||!Number.isSafeInteger(o.expiresAtMs)
-      ||o.expiresAtMs<=clock()
-      ||!pairOwner||pairOwner.tunnelIdHash!==i.expectedTunnelIdHash
-      ||!OWNER_FIELDS.every(key=>pairOwner[key]===o[key])
-      ||nativeRoute.hostId!==o.hostId||nativeRoute.profileId!==o.profileId
-      ||nativeRoute.principalId!==o.principalId
-      ||nativeRoute.conversationId!==o.conversationId)
-      fail('V012_NATIVE_WORKER_OWNER_CONTEXT_REQUIRED');
-    return Object.freeze({context:o,nativeRoute});
+    let stage='SID_PRE';
+    try{
+      const before=await ownerStack.readCurrentOwnerSidHash();
+      stage='OWNER_SID';
+      if(before!==i.expectedOwnerSidHash)
+        fail('V012_NATIVE_WORKER_OWNER_CHANGED');
+      stage='BINDING_READ';
+      const raw=await ownerStack.nativeSessionBindings
+        .resolveNativeOwnerContext(pair);
+      stage='BINDING_SCHEMA';
+      const o=exact(raw,OWNER_FIELDS);
+      stage='PAIR_CONTEXT_READ';
+      const pairOwner=await ownerStack.resolveOwnerContext(pair);
+      stage='ROUTE_READ';
+      const nativeRoute=normalizeV2Route(
+        await ownerStack.nativeSessionBindings.resolveNativeRoute(pair));
+      stage='SID_POST';
+      const after=await ownerStack.readCurrentOwnerSidHash();
+      stage='SID_CHANGED';
+      if(after!==before)fail('V012_NATIVE_WORKER_OWNER_CONTEXT_REQUIRED');
+      stage='BINDING_FIELDS';
+      if(o.source!=='native-owner-attested'
+        ||o.hostId!==i.hostId||o.profileId!==i.profileId
+        ||o.principalId!==i.principalId||o.conversationId!==pair
+        ||!BINDING.test(o.bindingId)
+        ||o.ownerSidHash!==before||!Number.isSafeInteger(o.expiresAtMs))
+        fail('V012_NATIVE_WORKER_OWNER_CONTEXT_REQUIRED');
+      stage='BINDING_EXPIRED';
+      if(o.expiresAtMs<=clock())fail('V012_NATIVE_WORKER_OWNER_CONTEXT_REQUIRED');
+      stage='PAIR_CONTEXT';
+      if(!pairOwner||pairOwner.tunnelIdHash!==i.expectedTunnelIdHash
+        ||!OWNER_FIELDS.every(key=>pairOwner[key]===o[key]))
+        fail('V012_NATIVE_WORKER_OWNER_CONTEXT_REQUIRED');
+      stage='ROUTE_CONTEXT';
+      if(nativeRoute.hostId!==o.hostId||nativeRoute.profileId!==o.profileId
+        ||nativeRoute.principalId!==o.principalId
+        ||nativeRoute.conversationId!==o.conversationId)
+        fail('V012_NATIVE_WORKER_OWNER_CONTEXT_REQUIRED');
+      return Object.freeze({context:o,nativeRoute});
+    }catch(error){
+      recordOwnerDenial(stage);
+      throw error;
+    }
   }
   function workerFromRequest(value){
     const raw=exact(value,[...OWNER_FIELDS,...EXTRA_FIELDS]);

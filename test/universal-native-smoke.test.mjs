@@ -141,3 +141,23 @@ test('CI minimal Ubuntu container retains TLS verification via host public CA an
  assert.match(workflow,/Signed-By: \/usr\/share\/keyrings\/ubuntu-archive-keyring\.gpg/);
  assert.doesNotMatch(workflow,/Acquire::https::Verify-Peer=false|allow-unauthenticated|no-check-certificate/);
 });
+
+test('Linux server canary Docker script is syntactically valid and retains exact CI identities',
+ {skip:process.platform!=='linux'},()=>{
+ const lines=fs.readFileSync(path.join(root,'.github/workflows/server-install-canary.yml'),'utf8').split('\n');
+ const start=lines.findIndex(line=>line.trim()==='- name: Exercise Linux bootstrap in clean Ubuntu container');
+ assert.ok(start>=0&&lines[start+2]?.trim()==='run: |');
+ const script=[];
+ for(const line of lines.slice(start+3)){
+  if(line.startsWith('          '))script.push(line.slice(10));
+  else if(line==='')script.push('');
+  else break;
+ }
+ const bash=script.join('\n')+'\n';
+ assert.match(bash,/\-e RC_SOURCE_REF="\$RC_SOURCE_REF"/);
+ assert.match(bash,/\-e RC_EXPECTED_COMMIT="\$RC_EXPECTED_COMMIT"/);
+ const result=spawnSync('/bin/bash',['-n'],{
+  input:bash,encoding:'utf8',timeout:4000
+ });
+ assert.equal(result.status,0,result.stderr);
+});
