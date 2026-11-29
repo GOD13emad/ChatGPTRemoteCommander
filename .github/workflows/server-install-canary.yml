@@ -143,13 +143,13 @@ jobs:
               test -f /etc/apt/sources.list.d/ubuntu.sources
               sed -i "s#http://archive.ubuntu.com/ubuntu#https://archive.ubuntu.com/ubuntu#g; s#http://security.ubuntu.com/ubuntu#https://security.ubuntu.com/ubuntu#g" /etc/apt/sources.list.d/ubuntu.sources
               grep -q "Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg" /etc/apt/sources.list.d/ubuntu.sources
-              # All APT invocations (including the installer) must use this CA.
-              # The config is confined to the disposable container; TLS and
-              # repository signature verification remain enabled.
+              # Persist the verified public CA for all APT invocations in this
+              # disposable container, including the later server bootstrap.
+              # A command-local option on update alone does not cover install.
               test -s /run/rc012-ci-host-ca.crt
-              printf "%s\n" "Acquire::https::CaInfo \"/run/rc012-ci-host-ca.crt\";" > /etc/apt/apt.conf.d/99rc012-ci-host-ca
-              apt-config dump | grep -F "Acquire::https::CaInfo \"/run/rc012-ci-host-ca.crt\";"
-              apt-get -o Acquire::Retries=3 -o Acquire::https::Timeout=45 -o APT::Update::Error-Mode=any update
+              printf "%s\n" "Acquire::https::CaInfo \"/run/rc012-ci-host-ca.crt\";" > /etc/apt/apt.conf.d/99-rc012-ci-host-ca
+              apt-config dump | grep -Fx "Acquire::https::CaInfo \"/run/rc012-ci-host-ca.crt\";"
+              apt-get -o Acquire::Retries=3 -o Acquire::https::Timeout=45 -o Acquire::https::CaInfo=/run/rc012-ci-host-ca.crt -o APT::Update::Error-Mode=any update
               DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 install --yes --no-install-recommends python3-gi gir1.2-glib-2.0
               python3 -c "import gi; from gi.repository import Gio, GLib; print(\"LINUX_PORTAL_GI_QA_PREREQUISITE_PASS\")"
               bash /src/server-install-linux.sh                 --source-ref "$RC_SOURCE_REF"                 --expected-commit "$RC_EXPECTED_COMMIT"                 --install-dir /opt/chatgpt-remote-commander/app                 --no-start

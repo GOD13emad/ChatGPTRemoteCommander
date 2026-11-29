@@ -136,17 +136,17 @@ test('CI minimal Ubuntu container retains TLS verification via host public CA an
  const workflow=fs.readFileSync(path.join(root,'.github/workflows/server-install-canary.yml'),'utf8');
  assert.match(workflow,/ca_args=\(--mount/);
  assert.match(workflow,/ca-certificates\.crt,target=\/run\/rc012-ci-host-ca\.crt,readonly/);
- const caSetting='Acquire::https::CaInfo \\"/run/rc012-ci-host-ca.crt\\";';
- const persist=workflow.split('\n').find(line=>line.includes(caSetting)&&line.includes('> /etc/apt/apt.conf.d/99rc012-ci-host-ca'));
- const effective=workflow.split('\n').find(line=>line.includes('apt-config dump | grep -F')&&line.includes(caSetting));
- assert.ok(persist,'CA must be persisted for all APT invocations, not just update');
- assert.ok(effective,'assert the actual APT configuration');
- const update=workflow.indexOf('APT::Update::Error-Mode=any update');
- const install=workflow.indexOf('install --yes --no-install-recommends python3-gi');
- const nested=workflow.indexOf('bash /src/server-install-linux.sh');
- assert.ok(workflow.indexOf(persist)<workflow.indexOf(effective)
-   &&workflow.indexOf(effective)<update&&update<install&&install<nested,
- 'CA configuration must precede update, install and nested installer');
+ assert.match(workflow,/Acquire::https::CaInfo=\/run\/rc012-ci-host-ca\.crt/);
+ // A per-command update option alone leaves later install and bootstrap
+ // invocations without a CA on the minimal container. Require a persistent
+ // container-local APT config before every HTTPS package-manager invocation.
+ const caSetup=workflow.indexOf('> /etc/apt/apt.conf.d/99-rc012-ci-host-ca');
+ const update=workflow.indexOf('apt-get -o Acquire::Retries=3 -o Acquire::https::Timeout=45');
+ const install=workflow.indexOf('DEBIAN_FRONTEND=noninteractive apt-get');
+ const bootstrap=workflow.indexOf('bash /src/server-install-linux.sh');
+ assert.ok(caSetup>=0 && caSetup<update && update<install && install<bootstrap);
+ assert.match(workflow,/Acquire::https::CaInfo.*rc012-ci-host-ca\.crt.*99-rc012-ci-host-ca/);
+ assert.match(workflow,/apt-config dump.*Acquire::https::CaInfo/);
  assert.match(workflow,/APT::Update::Error-Mode=any/);
  assert.match(workflow,/Signed-By: \/usr\/share\/keyrings\/ubuntu-archive-keyring\.gpg/);
  assert.doesNotMatch(workflow,/target=\/etc\/ssl\/certs\/ca-certificates\.crt/);
