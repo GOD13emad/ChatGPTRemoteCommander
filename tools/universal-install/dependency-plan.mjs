@@ -927,3 +927,70 @@ export function verifyStagedDependencyArtifact({artifact,filePath}={}){
   fail('DEPENDENCY_ARTIFACT_READ_FAILED');
  }finally{if(buffer)buffer.fill(0);if(fd!==undefined)fs.closeSync(fd);}
 }
+
+// Read-only verification of a declared provider set; no publisher or install authority.
+export function verifyStagedProviderArtifacts({base=root,target,stagingDirectory,platform,architecture='x64'}={}){
+ const graph=dependencyGraph({base,platform,architecture});
+ const provider=target?.provider,artifacts=target?.artifacts;
+ check(typeof provider==='string'&&graph.some(n=>n.requiredSoftware&&n.provider===provider)&&
+  target.platform===platform&&target.architecture===architecture&&
+  ['DISCOVERED_NOT_QUALIFIED','SOURCE_PIN_ONLY'].includes(target.status)&&
+  typeof target.version==='string'&&target.version.length>0&&target.version.length<=80&&
+  target.compatibilityQualified===false&&target.provenanceVerified===false&&target.executionAuthorized===false,
+  'DEPENDENCY_SET_TARGET_INVALID');
+ const expected=provider==='dotnet'?(platform==='windows'?4:3):provider==='codex-cli'?2:1;
+ check(Array.isArray(artifacts)&&artifacts.length===expected&&artifacts.every(a=>a&&typeof a.name==='string'&&
+  /^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$/.test(a.name))&&new Set(artifacts.map(a=>a.name.toLowerCase())).size===expected,
+  'DEPENDENCY_SET_MEMBERS_INVALID');
+ if(provider==='dotnet'){
+  const rid=(platform==='windows'?'win':'linux')+'-'+architecture,ext=platform==='windows'?'exe':'tar.gz';
+  const specs=[['os-dotnet-sdk','dotnet-sdk',target.sdkVersion],['os-dotnet-runtime','dotnet-runtime',target.version],
+   ['os-aspnet-runtime','aspnetcore-runtime',target.version]];
+  if(platform==='windows')specs.push(['os-dotnet-desktop','windowsdesktop-runtime',target.version]);
+  check(specs.every(([capability,prefix,version])=>plainVersion.test(version??'')&&artifacts.filter(a=>a.capability===capability&&
+   a.version===version&&a.name===prefix+'-'+version+'-'+rid+'.'+ext&&a.digestAlgorithm==='sha512').length===1),
+   'DEPENDENCY_SET_MEMBERS_INVALID');
+ }
+ if(provider==='codex-cli'){
+  const suffix=(platform==='windows'?'win32':'linux')+'-'+architecture;
+  check(plainVersion.test(target.version)&&[['wrapper',target.version],['native',target.version+'-'+suffix]].every(([role,version])=>
+   artifacts.filter(a=>a.role===role&&a.version===version&&a.name==='codex-'+version+'.tgz'&&a.digestAlgorithm==='sha512').length===1),
+   'DEPENDENCY_SET_MEMBERS_INVALID');
+ }
+ check(typeof stagingDirectory==='string'&&path.isAbsolute(stagingDirectory)&&path.normalize(stagingDirectory)===stagingDirectory,
+  'DEPENDENCY_SET_PATH_INVALID');
+ const limit=16n*1024n*1024n*1024n;
+ const same=(a,b)=>a.dev===b.dev&&a.ino===b.ino&&a.mode===b.mode&&a.nlink===b.nlink&&a.size===b.size&&a.mtimeNs===b.mtimeNs&&a.ctimeNs===b.ctimeNs;
+ const names=new Set(artifacts.map(a=>a.name));
+ function exactDirectory(){
+  const handle=fs.opendirSync(stagingDirectory);let count=0;
+  try{for(let entry;(entry=handle.readSync())!==null;){
+   check(++count<=expected&&entry.isFile()&&names.has(entry.name),'DEPENDENCY_SET_DIRECTORY_MISMATCH');
+  }}finally{handle.closeSync();}
+  check(count===expected,'DEPENDENCY_SET_DIRECTORY_MISMATCH');
+ }
+ try{
+  const before=fs.lstatSync(stagingDirectory,{bigint:true});
+  check(before.isDirectory()&&!before.isSymbolicLink()&&fs.realpathSync.native(stagingDirectory)===stagingDirectory,'DEPENDENCY_SET_PATH_INVALID');
+  exactDirectory();let total=0n;
+  const members=artifacts.map(artifact=>{
+   const filePath=path.join(stagingDirectory,artifact.name),stat=fs.lstatSync(filePath,{bigint:true});
+   check(stat.isFile()&&!stat.isSymbolicLink()&&stat.nlink===1n&&stat.size>0n,'DEPENDENCY_SET_MEMBER_UNSAFE');
+   total+=stat.size;check(total<=limit,'DEPENDENCY_SET_SIZE_LIMIT');
+   return {artifact,filePath,stat};
+  });
+  const receipts=members.map(({artifact,filePath,stat})=>{
+   const receipt=verifyStagedDependencyArtifact({artifact,filePath});
+   check(BigInt(receipt.bytes)===stat.size,'DEPENDENCY_SET_CHANGED');return receipt;
+  });
+  exactDirectory();
+  check(same(before,fs.lstatSync(stagingDirectory,{bigint:true}))&&fs.realpathSync.native(stagingDirectory)===stagingDirectory&&
+   members.every(m=>same(m.stat,fs.lstatSync(m.filePath,{bigint:true}))),'DEPENDENCY_SET_CHANGED');
+  return Object.freeze({schema:'rc-staged-provider-byte-verification-v1',provider,platform,architecture,version:target.version,
+   declaredArtifactsVerified:true,artifactCount:expected,bytes:Number(total),artifacts:Object.freeze(receipts),
+   independentProvenanceVerified:false,compatibilityQualified:false,executionAuthorized:false,changesApplied:false});
+ }catch(error){
+  if(typeof error?.code==='string'&&/^DEPENDENCY_(?:SET|ARTIFACT)_[A-Z_]+$/.test(error.code))throw error;
+  throw Object.assign(Error('DEPENDENCY_SET_READ_FAILED'),{code:'DEPENDENCY_SET_READ_FAILED'});
+ }
+}
