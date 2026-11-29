@@ -32,7 +32,7 @@ function mock(installed,candidate){
  const calls=[];
  const run=(cmd,args)=>{
   calls.push([cmd,args]);
-  if(cmd==='/usr/bin/dpkg-query')return installed===null?{code:1,stdout:'',stderr:'no packages found matching curl'}:{code:0,stdout:'install ok installed|'+installed};
+  if(cmd==='/usr/bin/dpkg-query')return installed===null?{code:1,stdout:'',stderr:'no packages found matching curl'}:{code:0,stdout:args.at(-1)+'|all|install ok installed|'+installed+'\n'};
   if(cmd==='/usr/bin/apt-cache')return {code:0,stdout:'  Candidate: '+(candidate??'(none)')+'\n'};
   assert.equal(cmd,'/usr/bin/dpkg');assert.equal(args[0],'--compare-versions');
   const a=Number(args[1]),b=Number(args[3]);
@@ -45,11 +45,11 @@ for(const [installed,candidate,state] of [[null,'8.0','MISSING'],['7.60','8.0','
   const m=mock(installed,candidate);
   assert.equal(observeOsPackage(node,m.run).state,state);
   assert.ok(m.calls.every(([cmd])=>['/usr/bin/dpkg-query','/usr/bin/apt-cache','/usr/bin/dpkg'].includes(cmd)));
-  assert.equal(m.calls[0][1][1],'-f=${Status}|${Version}');
+  assert.equal(m.calls[0][1][1],'-f=${Package}|${Architecture}|${Status}|${Version}\n');
  });
 }
 test('partial dpkg records and failed probes do not count as installed',()=>{
- assert.equal(observeOsPackage(node,()=>({code:0,stdout:'deinstall ok config-files|8.0'})).state,'REPAIR_REQUIRED');
+ assert.equal(observeOsPackage(node,()=>({code:0,stdout:'curl|all|deinstall ok config-files|8.0\n'})).state,'REPAIR_REQUIRED');
  assert.equal(observeOsPackage(node,()=>({code:1,stdout:'',stderr:'database failure'})).state,'INVENTORY_UNAVAILABLE');
  assert.equal(observeOsPackage(node,()=>({code:null,unavailable:true})).state,'INVENTORY_UNAVAILABLE');
 });
@@ -131,7 +131,7 @@ test('fixed path inventory refuses user-writable or non-system resolved paths',(
 });
 test('dpkg unknown not-installed record is missing rather than damaged',()=>{
  const m=mock(null,'8.0');
- const r=observeOsPackage(node,(cmd,args)=>cmd==='/usr/bin/dpkg-query'?{code:0,stdout:'unknown ok not-installed|'}:m.run(cmd,args));
+ const r=observeOsPackage(node,(cmd,args)=>cmd==='/usr/bin/dpkg-query'?{code:0,stdout:'curl||unknown ok not-installed|\n'}:m.run(cmd,args));
  assert.equal(r.state,'MISSING');
 });
 
@@ -581,4 +581,34 @@ test('native dependency CLI includes the native solver receipt without authorizi
  assert.equal(s.installationAuthorized,false);
  assert.equal(s.completeDependencyClosureAccepted,false);
  assert.equal(p.installationAuthorized,false);
+});
+
+test('native dpkg inventory selects only the requested architecture or all, never a foreign package',()=>{
+ const pkg={mode:'os-package',package:'libc6',minimum:'2.31'};
+ const observe=(rows,architecture='x64',target='2.43')=>{
+  const calls=[];
+  const m=mock('2.43',target);
+  const result=observeOsPackage(pkg,(cmd,args)=>{
+   calls.push([cmd,args]);
+   if(cmd==='/usr/bin/dpkg-query')return {code:0,stdout:rows.join('\n')+'\n'};
+   return m.run(cmd,args);
+  },architecture);
+  return {result,calls};
+ };
+ const native='libc6|amd64|install ok installed|2.43';
+ const foreign='libc6|i386|install ok installed|9.99';
+ const arm='libc6|arm64|install ok installed|2.42';
+ const universal='libc6|all|install ok installed|2.43';
+ const a=observe([foreign,native]);
+ assert.equal(a.result.state,'CURRENT_OR_NEWER');
+ assert.equal(a.result.installedVersion,'2.43');
+ assert.deepEqual(a.calls.find(([cmd])=>cmd==='/usr/bin/apt-cache')[1],['policy','libc6:amd64']);
+ assert.equal(observe([foreign]).result.state,'MISSING');
+ assert.equal(observe([universal]).result.state,'CURRENT_OR_NEWER');
+ const b=observe([native,arm],'arm64');
+ assert.equal(b.result.installedVersion,'2.42');
+ assert.equal(b.result.state,'UPDATE_AVAILABLE');
+ assert.deepEqual(b.calls.find(([cmd])=>cmd==='/usr/bin/apt-cache')[1],['policy','libc6:arm64']);
+ for(const rows of [[native,native],[native,universal],[native,'unexpected|i386|install ok installed|2.43'],[native,'malformed']])
+  assert.equal(observe(rows).result.state,'INVENTORY_UNAVAILABLE');
 });
