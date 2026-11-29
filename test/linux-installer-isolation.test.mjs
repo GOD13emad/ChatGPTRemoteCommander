@@ -267,3 +267,27 @@ test('existing custom Linux install is preserved when a later dependency fails',
   assert.equal(fs.readdirSync(f.root).filter(name => name.startsWith('custom-install.failed-install-')).length, 0);
   assert.equal(fs.existsSync(f.effects), false);
 });
+
+
+test('portable Node bootstrap rejects wrong keyring even inside a shell conditional',linuxOnly,t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rc-node-bootstrap-reject-'));
+ t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const source=fs.readFileSync(path.join(repository,'install.sh'),'utf8');
+ const body=source.slice(source.indexOf('node_version_patched() {'),source.indexOf('ensure_node_path() {'));
+ write(path.join(dir,'functions.sh'),body);
+ const pin=fs.readFileSync(path.join(repository,'tools/node-release-keyring.json'),'utf8');
+ write(path.join(dir,'tools/node-release-keyring.json'),pin);
+ write(path.join(dir,'.runtime/previous/marker'),'old');
+ fs.symlinkSync('previous',path.join(dir,'.runtime/node-current'));
+ const output=run('bash',['-c',[
+ 'set -euo pipefail','source "$1/functions.sh"','INSTALL_DIR="$1"','INSTALL_PREREQS=1',
+ 'need(){ [[ "$1" != node ]]; }',
+ 'curl_fetch(){ case "$1" in */index.json) printf \'[{"version":"v22.23.5","lts":"Jod","files":["linux-x64","linux-arm64"]}]\';; */pubring.kbx) printf wrong > "$3";; *) printf unexpected > "$INSTALL_DIR/unexpected"; return 5;; esac; }',
+ 'if install_portable_node; then exit 42; fi',
+ 'test "$(readlink "$INSTALL_DIR/.runtime/node-current")" = previous',
+ 'test ! -e "$INSTALL_DIR/unexpected"','test -z "$(find "$INSTALL_DIR/.runtime" -maxdepth 1 -name ".node-stage.*" -print)"',
+ 'echo REJECT_PASS'
+ ].join('\n'),'bash',dir]);
+ assert.match(output,/REJECT_PASS/);
+ assert.equal(fs.readFileSync(path.join(dir,'.runtime/previous/marker'),'utf8'),'old');
+});
