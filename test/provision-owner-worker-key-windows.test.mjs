@@ -42,3 +42,13 @@ test('Windows key custody binds CurrentUser DPAPI, protects owner ACL and never 
   assert.doesNotMatch(p,/DataProtectionScope\]::LocalMachine/);
   assert.doesNotMatch(p,/Set-ExecutionPolicy|Start-Process\s+-Verb\s+RunAs/);
 });
+
+// RC012_OWNED_PWSH_FIXED_BINARY_REGRESSION
+test('Worker DPAPI provisioning never resolves its PowerShell executable from mutable ProgramFiles',async()=>{
+  const candidate=await import('../tools/provision-owner-worker-key-windows.mjs');
+  assert.equal(candidate.ownerWorkerPowerShellBinary(),
+    'C:\\Program Files\\PowerShell\\7\\pwsh.exe');
+  const source=fs.readFileSync(enroll,'utf8');
+  assert.doesNotMatch(source,/process\.env\.ProgramFiles/);
+  assert.match(source,/const candidate=ownerWorkerPowerShellBinary\(\);/);
+});

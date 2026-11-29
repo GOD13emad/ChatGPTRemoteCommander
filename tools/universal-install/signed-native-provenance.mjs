@@ -69,18 +69,82 @@ function hashBoundNativeCandidate(file,expected){
 }
 
 
+const WINDOWS_GH_SYSTEM='C:\\Program Files\\GitHub CLI\\gh.exe';
+const WINDOWS_GH_WINGET_SUFFIX=[
+  'AppData','Local','Microsoft','WinGet','Packages',
+  'GitHub.cli_Microsoft.Winget.Source_8wekyb3d8bbwe','bin','gh.exe'
+];
+// The owner profile here is supplied by the OS, not by USERPROFILE, HOME or
+// LOCALAPPDATA. A WinGet "Links" alias is a reparse point and is never run.
 export function officialNativeVerifierBinary({
-  platform=process.platform,env=process.env,exists=fs.existsSync
+  platform=process.platform,home=os.userInfo().homedir,exists=fs.existsSync
 }={}){
-  // Microsoft's WinGet user-scope portable GitHub CLI exposes a verified
-  // package through a user-local command alias. Fresh remote sessions and
-  // scheduled tasks may not inherit WinGet's updated PATH immediately.
-  if(platform==='win32'&&typeof env.LOCALAPPDATA==='string'){
-    const userCli=path.join(env.LOCALAPPDATA,'Microsoft','WinGet',
-      'Links','gh.exe');
-    if(exists(userCli))return userCli;
+  if(typeof home!=='string'||home.length<3||home.includes('\0'))
+    fail('UNIVERSAL_NATIVE_GH_EXECUTABLE_UNAVAILABLE');
+  const candidates=platform==='win32'&&path.win32.isAbsolute(home)
+    ?[WINDOWS_GH_SYSTEM,path.win32.join(home,...WINDOWS_GH_WINGET_SUFFIX)]
+    :platform==='linux'&&path.posix.isAbsolute(home)
+      ?['/usr/bin/gh','/usr/local/bin/gh',
+        path.posix.join(home,'.local','bin','gh')]:[];
+  for(const file of candidates){
+    if(exists(file))return file;
   }
-  return 'gh';
+  fail('UNIVERSAL_NATIVE_GH_EXECUTABLE_UNAVAILABLE');
+}
+// The executable doing cryptographic verification must itself be trusted.
+// An attacker-supplied gh in PATH or LOCALAPPDATA could spoof both --version
+// and the JSON "verified" output, defeating exact Sigstore source pinning.
+// This check is NOT a guarantee against a malicious same-owner process that
+// can replace a binary after inspection; native OS actor isolation applies.
+export function assertTrustedGhVerifierExecutable(binary,{
+  platform=process.platform,home=os.userInfo().homedir,exists=fs.existsSync,
+  lstat=fs.lstatSync,run=spawnSync
+}={}){
+  if(typeof binary!=='string')fail('UNIVERSAL_NATIVE_GH_EXECUTABLE_UNTRUSTED');
+  let expected,st;
+  try{
+    expected=officialNativeVerifierBinary({platform,home,exists});
+    st=lstat(binary);
+  }catch{fail('UNIVERSAL_NATIVE_GH_EXECUTABLE_UNTRUSTED');}
+  if(binary!==expected||!st.isFile()||st.isSymbolicLink()
+    ||st.nlink!==1||st.size<1024*1024||st.size>256*1024*1024)
+    fail('UNIVERSAL_NATIVE_GH_EXECUTABLE_UNTRUSTED');
+  if(platform==='linux'){
+    // Only the system administrator or the current owner may replace the
+    // verifier; group/other write access is forbidden.
+    if((st.mode&0o022)!==0||(st.uid!==0&&st.uid!==(process.getuid?.()??-1)))
+      fail('UNIVERSAL_NATIVE_GH_EXECUTABLE_UNTRUSTED');
+  }else if(platform==='win32'){
+    // Use the fixed Windows PowerShell 5.1 executable to inspect the REAL
+    // WinGet package or Program Files gh.exe. No script argument or shell
+    // interpolation can redirect it. Authenticode status and GitHub Inc.
+    // publisher identity are both mandatory.
+    const encodedFile=Buffer.from(binary,'utf8').toString('base64');
+    const script=[
+      "$ErrorActionPreference='Stop'",
+      "$ProgressPreference='SilentlyContinue'",
+      "$p=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('"+encodedFile+"'))",
+      "$item=Get-Item -LiteralPath $p -Force -ErrorAction Stop",
+      "$module=Join-Path $PSHOME 'Modules\\Microsoft.PowerShell.Security\\Microsoft.PowerShell.Security.psd1'",
+      "Microsoft.PowerShell.Core\\Import-Module -Name $module -ErrorAction Stop",
+      "if($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)){exit 2}",
+      "$sig=Microsoft.PowerShell.Security\\Get-AuthenticodeSignature -LiteralPath $p",
+      "if($sig.Status.ToString() -cne 'Valid' -or !$sig.SignerCertificate){exit 2}",
+      "if($sig.SignerCertificate.Subject -notmatch '(?:^|, )O=\"?GitHub, Inc\\.'){exit 2}",
+      "[Console]::Out.Write('RC012_GH_SIGNER_VALID')"
+    ].join(';');
+    let result;
+    try{
+      result=run(windowsNativePowerShell(),[
+        '-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',
+        Buffer.from(script,'utf16le').toString('base64')
+      ],{encoding:'utf8',windowsHide:true,timeout:30000,maxBuffer:2048});
+    }catch{fail('UNIVERSAL_NATIVE_GH_EXECUTABLE_UNTRUSTED');}
+    if(result?.error||result?.signal||result?.status!==0
+      ||result?.stdout!=='RC012_GH_SIGNER_VALID'||result?.stderr!=='')
+      fail('UNIVERSAL_NATIVE_GH_EXECUTABLE_UNTRUSTED');
+  }else fail('UNIVERSAL_NATIVE_GH_EXECUTABLE_UNTRUSTED');
+  return binary;
 }
 // GitHub CLI v2.51.0–v2.101.0 accepted workflow-name prefixes; the
 // pinned --signer-workflow flag is not an adequate policy check on those builds.
@@ -174,6 +238,7 @@ function verifyNativeRelease({
     '--source-digest',expectedCommit,'--signer-workflow',WORKFLOW,
     '--deny-self-hosted-runners','--format','json'];
   const ghBinary=officialNativeVerifierBinary();
+  assertTrustedGhVerifierExecutable(ghBinary);
   assertSafeGhAttestationVersion(ghBinary,{run});
   const result=run(ghBinary,args,{encoding:'utf8',windowsHide:true,
     timeout:90000,maxBuffer:512*1024});

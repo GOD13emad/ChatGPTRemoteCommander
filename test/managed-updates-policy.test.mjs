@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {compareReleaseVersions,approvedRelease,expectedArtifact,discoverApprovedUpdate,publicGitHubJson,downloadPublicReleaseAsset}
+import {compareReleaseVersions,approvedRelease,expectedArtifact,discoverApprovedUpdate,publicGitHubJson,publicGitHubBackoffStore,
+ githubApiRateLimitMs,downloadPublicReleaseAsset}
  from '../tools/universal-install/managed-updates.mjs';
 import fs from 'node:fs';
 const base=JSON.parse(fs.readFileSync(new URL('../docs/release-train-0.12.json',import.meta.url)));
@@ -226,4 +227,97 @@ test('asset download persists every byte under short writes and rejects zero pro
    mockWrite.mock.restore();mockOpen.mock.restore();
    fs.rmSync(root,{recursive:true,force:true});
  }
+});
+
+
+test('anonymous primary 403 uses reset header and persists fail-closed backoff across process attempts',async()=>{
+ const os=await import('node:os'),path=await import('node:path');
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-api-quota-'));
+ const api='releases?per_page=30';
+ const now=2000000000000,until=now+120000;
+ const quota=publicGitHubBackoffStore({file:path.join(root,'quota.json')});
+ let fetches=0;
+ try{
+   const denied=async()=>{fetches++;return {status:403,headers:new Headers({
+     'x-ratelimit-remaining':'0','x-ratelimit-reset':String(until/1000)
+   })};};
+   await assert.rejects(publicGitHubJson(api,{fetcher:denied,quota,now:()=>now}),
+     error=>error.code==='RC012_AUTO_UPDATE_PUBLIC_API_RATE_LIMITED'
+       &&error.retryAt===new Date(until).toISOString());
+   assert.equal(fetches,1);
+   assert.equal(quota.read(now+1000),until);
+   await assert.rejects(publicGitHubJson(api,{fetcher:denied,
+     quota:publicGitHubBackoffStore({file:path.join(root,'quota.json')}),
+     now:()=>now+1000}),/RC012_AUTO_UPDATE_PUBLIC_API_RATE_LIMITED/);
+   assert.equal(fetches,1,'backoff cannot trigger a second network request');
+   assert.deepEqual(await publicGitHubJson(api,{quota,now:()=>until+1,
+     fetcher:async()=>{fetches++;return {status:200,text:async()=>JSON.stringify([])};}}),[]);
+   assert.equal(fetches,2,'resume after explicit reset');
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
+test('anonymous secondary limit enforces bounded Retry-After and 403 without quota headers stays denied',async()=>{
+ const os=await import('node:os'),path=await import('node:path');
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-api-quota-'));
+ const quota=publicGitHubBackoffStore({file:path.join(root,'quota.json')});
+ const now=2000000000000;
+ try{
+   assert.equal(githubApiRateLimitMs({status:429,headers:new Headers({'retry-after':'120'})},{now}),120000);
+   assert.equal(githubApiRateLimitMs({status:429,headers:new Headers()},{now}),60000);
+   assert.equal(githubApiRateLimitMs({status:403,headers:new Headers()},{now}),null);
+   assert.equal(githubApiRateLimitMs({status:401,headers:new Headers({'retry-after':'30'})},{now}),null);
+   await assert.rejects(publicGitHubJson('releases?per_page=30',{
+     quota,now:()=>now,fetcher:async()=>({status:429,headers:new Headers({'retry-after':'180'})})
+   }),/PUBLIC_API_RATE_LIMITED/);
+   assert.equal(quota.read(now+500),now+180000);
+   let called=false;
+   await assert.rejects(publicGitHubJson('releases?per_page=30',{
+     quota,now:()=>now+1000,fetcher:async()=>{called=true;throw Error('unexpected');}
+   }),/PUBLIC_API_RATE_LIMITED/);
+   assert.equal(called,false);
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
+test('quota store is a private regular file; a symlink cannot control staged release discovery',async()=>{
+ const os=await import('node:os'),path=await import('node:path');
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-api-unsafe-'));
+ const original=path.join(root,'real.json'),link=path.join(root,'quota.json');
+ fs.writeFileSync(original,'{"schema":1,"until":2000000400000}');
+ fs.symlinkSync(original,link);
+ const quota=publicGitHubBackoffStore({file:link}),now=2000000000000;
+ try{
+   let queried=false;
+   await assert.rejects(publicGitHubJson('releases?per_page=30',{
+     quota,now:()=>now,fetcher:async()=>{queried=true;return {status:200,text:async()=>JSON.stringify([])};}
+   }),/PUBLIC_API_BACKOFF_STATE_UNTRUSTED/);
+   assert.equal(queried,false);
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
+
+test('quota exhaustion never becomes NO_APPROVED_NEW_RELEASE or a signed promotion',async()=>{
+ const os=await import('node:os'),path=await import('node:path');
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-rate-train-'));
+ const quota=publicGitHubBackoffStore({file:path.join(root,'quota.json')});
+ const now=2000000000000;
+ let calls=0;
+ try{
+   await assert.rejects(discoverApprovedUpdate({
+     readInstalled:()=> '0.12.0-dev.50',
+     api:async endpoint=>publicGitHubJson(endpoint,{
+       quota,now:()=>now,
+       fetcher:async()=>{calls++;return {status:403,headers:new Headers({
+         'x-ratelimit-remaining':'0','x-ratelimit-reset':String((now+3600000)/1000)
+       })};}
+     })
+   }),/RC012_AUTO_UPDATE_PUBLIC_API_RATE_LIMITED/);
+   assert.equal(calls,1,'the updater cannot stage a candidate under API quota exhaustion');
+   await assert.rejects(discoverApprovedUpdate({
+     readInstalled:()=> '0.12.0-dev.50',
+     api:async endpoint=>publicGitHubJson(endpoint,{
+       quota,now:()=>now+1000,fetcher:async()=>{calls++;throw Error('blocked');}
+     })
+   }),/RC012_AUTO_UPDATE_PUBLIC_API_RATE_LIMITED/);
+   assert.equal(calls,1,'persistent quota stops all further discovery calls');
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
