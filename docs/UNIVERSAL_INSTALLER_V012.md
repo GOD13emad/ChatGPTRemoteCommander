@@ -469,3 +469,16 @@ https://manpages.ubuntu.com/manpages/noble/man8/apt-get.8.html and WinGet
 https://learn.microsoft.com/en-us/windows/package-manager/configuration/ .
 The one native transaction coordinator remains the sole product effects authority.
 No live promotion or authorization flag changes.
+
+
+### Shared public GitHub quota handling
+
+The discovery CLI reuses the existing native updater's owner-local public GitHub backoff record. GitHub metadata reads are serialized per invocation; a quota denial or last successful quota response persists the next eligible time. Subsequent sequential invocations honor the same record, while independent vendor sources continue. Untrusted/unavailable quota state blocks GitHub discovery rather than bypassing the restriction. The record contains only the retry timestamp, not credentials or package data. No automatic retry, credential switching, installation or permission effects are authorized. This does not provide a distributed lock for concurrent processes or guarantee catalog availability. Source: https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api .
+
+
+### Node.js signed staged artifact evidence (Linux verification host)
+
+`--dependency-verify-node-vendor '<target row JSON>' <staging-directory> <signed-checksum-file> <keyring-file>` reuses the existing staged-byte verifier and OS GnuPG `gpgv` with a private temporary keyring and a source-pinned official active-release keyring. The signed manifest must contain the exact target filename and digest. Candidate pin: nodejs/release-keys commit 481637f813e912c4aa3622d7964ab426c97b8e8d, SHA256 140f2ad5260fd62773b6243ce8e1d3009645d558f121b8262c55e383dc285932. Rotation requires reviewed source change. No new cryptographic implementation, no caller-selected trust root, no download or installation within the verifier. Linux can verify staged Windows archive identities as well, but Windows verifier-host support and all OS-native install/rollback effects remain unqualified. Evidence is tied to bytes checked at verification time; rebind before effects. Reference https://github.com/nodejs/release-keys .
+
+
+Node.js index metadata may list `win-arm64-zip` without `win-arm64-msi` even when the exact MSI exists in the official checksum manifest. For Windows ARM64 only, the ZIP marker is a candidate-discovery hint; the resolver still requires the unique exact MSI SHA256 row, never substitutes a ZIP, and does not grant provenance or installation. The signed-manifest verifier remains the independent admission evidence.

@@ -5,7 +5,8 @@ import path from 'node:path';
 import os from 'node:os';
 import {createHash} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
-import {orderDependencies,dependencyGraph,createDependencyPlan,observeOsPackage,observeWindowsMachineTool,observeLinuxMachineTool,probeLinuxMachinePath,observeLinuxDotnet,observeWindowsAdditionalTools,groupRequiredProviders,discoverProviderTargets,selectGithubArtifact,resolveLlamaStableArtifact,exactNodeChecksum,selectDotnetArtifacts,selectPythonArtifact,selectCodexArtifacts,exactSourceChecksum,verifyStagedDependencyArtifact,verifyStagedProviderArtifacts,resolveNativeOsPrerequisites} from '../tools/universal-install/dependency-plan.mjs';
+import {orderDependencies,dependencyGraph,createDependencyPlan,observeOsPackage,observeWindowsMachineTool,observeLinuxMachineTool,probeLinuxMachinePath,observeLinuxDotnet,observeWindowsAdditionalTools,groupRequiredProviders,discoverProviderTargets,selectGithubArtifact,resolveLlamaStableArtifact,exactNodeChecksum,selectDotnetArtifacts,selectPythonArtifact,selectCodexArtifacts,exactSourceChecksum,verifyStagedDependencyArtifact,verifyStagedProviderArtifacts,resolveNativeOsPrerequisites,verifyNodeVendorProvenance} from '../tools/universal-install/dependency-plan.mjs';
+import {publicGitHubBackoffStore} from '../tools/universal-install/managed-updates.mjs';
 const root=path.resolve(import.meta.dirname,'..');
 const read=f=>fs.readFileSync(path.join(root,f),'utf8');
 test('dependency graph rejects cycles, unknowns and duplicate ids',()=>{
@@ -639,4 +640,95 @@ test('llama stable release uses only its digest-bound same-commit upstream build
   {status:302,headers:{get:()=>cdn}}:{ok:true,url,status:200,redirected:false,body:(async function*(){yield body;})()}});
  assert.equal(redirected.name,builds[0]);
  await assert.rejects(()=>resolveLlamaStableArtifact({...args,request:async url=>url===api+'/releases/tags/'+tag?{...nightly,assets:[]}:request(url)}),/DEPENDENCY_LLAMA_BUILD_ASSET_UNAVAILABLE/);
+});
+
+test('provider discovery stops queued GitHub requests on rate limit, but continues independent catalogs',async()=>{
+ const calls=[];
+ const p=await discoverProviderTargets({platform:'linux',fetcher:async(url,opt)=>{
+  calls.push(url);
+  if(new URL(url).origin==='https://api.github.com'){
+   return {status:403,ok:false,headers:{get:k=>k==='x-ratelimit-remaining'?'0':k==='x-ratelimit-reset'?String(Math.floor(Date.now()/1000)+600):null}};
+  }
+  if(url.includes('registry.npmjs.org'))return catalogFixture(url,{name:'@openai/codex',version:'1.2.3',dist:{integrity:'sha512-'+Buffer.alloc(64).toString('base64')}});
+  return catalogFixture(url,{});
+ }});
+ assert.equal(calls.filter(u=>u.startsWith('https://api.github.com/')).length,1);
+ assert.ok(calls.some(u=>u.includes('registry.npmjs.org')));
+ assert.equal(p.ordered.find(r=>r.provider==='codex-cli').status,'DISCOVERED_NOT_QUALIFIED');
+ assert.ok(p.ordered.filter(r=>r.status==='CATALOG_RATE_LIMITED').length>1);
+ assert.ok(Date.parse(p.githubRetryAt)>Date.now());
+ assert.equal(p.installationAuthorized,false);
+});
+test('provider discovery serializes GitHub metadata body consumption and stops after successful final quota request',async()=>{
+ let active=0,peak=0,githubCalls=0;
+ const p=await discoverProviderTargets({platform:'linux',fetcher:async(url)=>{
+  if(!url.startsWith('https://api.github.com/'))return catalogFixture(url,{});
+  githubCalls++;active++;peak=Math.max(peak,active);
+  const body=url.includes('/git/git/tags')?[{name:'v2.56.1'}]:{draft:false,prerelease:false,tag_name:'v1.2.3'};
+  const n=githubCalls;
+  return {ok:true,status:200,url,redirected:false,headers:{get:k=>k==='x-ratelimit-remaining'?(n===2?'0':'1'):k==='x-ratelimit-reset'?String(Math.floor(Date.now()/1000)+600):null},body:(async function*(){try{await new Promise(r=>setImmediate(r));yield Buffer.from(JSON.stringify(body));}finally{active--;}})()};
+ }});
+ assert.equal(githubCalls,2);assert.equal(peak,1);assert.ok(p.githubRetryAt);
+ assert.ok(p.ordered.some(r=>r.status==='DISCOVERED_NOT_QUALIFIED'));
+ assert.ok(p.ordered.some(r=>r.status==='CATALOG_RATE_LIMITED'));
+ assert.equal(p.allTargetsQualified,false);
+});
+
+test('discovery reuses durable updater quota state across separate invocations without contacting GitHub early',async()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rc-dependency-quota-'));
+ try{
+  const file=path.join(dir,'public-github-api-backoff.json');
+  let time=1800000000000,calls=0,other=0;
+  const run=()=>discoverProviderTargets({platform:'linux',now:()=>time,githubQuota:publicGitHubBackoffStore({file}),fetcher:async url=>{
+   if(new URL(url).origin==='https://api.github.com'){
+    calls++;
+    return {status:429,ok:false,headers:{get:k=>k==='retry-after'?'120':null}};
+   }
+   other++;return catalogFixture(url,{});
+  }});
+  const a=await run();
+  assert.equal(calls,1);assert.equal(Date.parse(a.githubRetryAt),time+120000);
+  assert.equal(publicGitHubBackoffStore({file}).read(time),time+120000);
+  time+=60000;const b=await run();
+  assert.equal(calls,1);assert.equal(a.githubRetryAt,b.githubRetryAt);
+  assert.ok(other>0);assert.equal(b.installationAuthorized,false);
+  time+=60001;await run();assert.equal(calls,2);
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
+test('untrusted quota state blocks GitHub without blocking other vendor catalogs',async()=>{
+ let github=0,other=0;
+ const p=await discoverProviderTargets({platform:'linux',githubQuota:{read(){throw Error('untrusted');}},fetcher:async url=>{
+  if(new URL(url).origin==='https://api.github.com')github++;else other++;
+  return catalogFixture(url,{});
+ }});
+ assert.equal(github,0);assert.ok(other>0);
+ assert.equal(p.githubBackoffStateUnavailable,true);
+ assert.ok(p.ordered.some(x=>x.status==='CATALOG_BACKOFF_UNAVAILABLE'));
+ assert.equal(p.installationAuthorized,false);
+});
+
+test('Node vendor verifier rejects wrong target and unpinned keyring without invoking GPG',{skip:process.platform!=='linux'},()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rc-node-vendor-test-'));
+ try{
+  const keyringPath=path.join(dir,'untrusted.kbx'),signaturePath=path.join(dir,'SHASUMS256.txt.asc');
+  fs.writeFileSync(keyringPath,'not the official keyring');fs.writeFileSync(signaturePath,'unsigned');
+  const target={provider:'nodejs',platform:'linux',architecture:'x64',version:'26.13.1',
+   artifacts:[{name:'node-v26.13.1-linux-x64.tar.xz',digestAlgorithm:'sha256',digest:'a'.repeat(64)}]};
+  assert.throws(()=>verifyNodeVendorProvenance({target:{...target,provider:'git'},stagingDirectory:dir,signaturePath,keyringPath}),/DEPENDENCY_NODE_TARGET_INVALID/);
+  assert.throws(()=>verifyNodeVendorProvenance({target,stagingDirectory:dir,signaturePath,keyringPath}),/DEPENDENCY_NODE_KEYRING_PIN_MISMATCH/);
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
+
+test('Windows ARM64 Node index ZIP marker is only a candidate hint; exact MSI checksum is mandatory',async()=>{
+ const version='26.13.1',asset='node-v'+version+'-arm64.msi',digest='a'.repeat(64);
+ const run=body=>discoverProviderTargets({platform:'windows',architecture:'arm64',fetcher:async url=>{
+  if(url.endsWith('/SHASUMS256.txt'))return {ok:true,redirected:false,url,headers:{get:()=>null},body:(async function*(){yield Buffer.from(body);})()};
+  return catalogFixture(url,url.includes('nodejs.org')?[{version:'v'+version,lts:'Lithium',npm:'11.20.0',files:['win-arm64-zip']}]:{});
+ }});
+ const good=(await run(digest+'  '+asset+'\n')).ordered.find(r=>r.provider==='nodejs');
+ assert.equal(good.version,version);assert.equal(good.artifacts.length,1);assert.equal(good.artifact.name,asset);
+ assert.equal(good.artifact.digest,digest);assert.equal(good.artifact.independentProvenanceVerified,false);
+ assert.equal(good.executionAuthorized,false);
+ const absent=(await run(digest+'  node-v'+version+'-win-arm64.zip\n')).ordered.find(r=>r.provider==='nodejs');
+ assert.equal(absent.artifacts.length,0);assert.equal(absent.executionAuthorized,false);
 });

@@ -1,10 +1,12 @@
 // Read-only preflight for the single native installer. Never installs packages.
 import fs from 'node:fs';
+import os from 'node:os';
 import {createHash} from 'node:crypto';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {spawnSync} from 'node:child_process';
 import {windowsNativePowerShell} from './signed-native-provenance.mjs';
+import {githubApiRateLimitMs} from './managed-updates.mjs';
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../..');
 const schema='rc-native-dependency-plan-v1';
 const check=(v,code)=>{if(!v)throw Object.assign(Error(code),{code});};
@@ -554,7 +556,8 @@ function nodeCandidate(value,platform,architecture){
  const file=platform==='linux'?'linux-'+architecture:'win-'+architecture+'-msi';
  const rows=value.filter(r=>r&&typeof r.version==='string'&&r.version.startsWith('v')
   &&plainVersion.test(r.version.slice(1))&&typeof r.lts==='string'&&r.lts.length>0&&r.lts.length<=80
-  &&typeof r.npm==='string'&&plainVersion.test(r.npm)&&Array.isArray(r.files)&&r.files.includes(file)
+  &&typeof r.npm==='string'&&plainVersion.test(r.npm)&&Array.isArray(r.files)&&
+   (r.files.includes(file)||(platform==='windows'&&architecture==='arm64'&&r.files.includes('win-arm64-zip')))
   &&Number(r.version.split('.')[0].slice(1))>=22);
  rows.sort((a,b)=>comparePlain(b.version.slice(1),a.version.slice(1)));
  check(rows.length>0,'DEPENDENCY_NODE_CATALOG_NO_TARGET');
@@ -840,12 +843,55 @@ async function additionalProviderArtifacts({provider,candidate,metadata,platform
  }
  return [];
 }
-export async function discoverProviderTargets({base=root,platform,architecture='x64',fetcher=globalThis.fetch}={}){
+export async function discoverProviderTargets({base=root,platform,architecture='x64',fetcher=globalThis.fetch,githubQuota=null,now=Date.now}={}){
  const graph=dependencyGraph({base,platform,architecture});
  const providers=[...new Set(graph.filter(n=>n.requiredSoftware).map(n=>n.provider))];
  const requests=new Map();
+ // GitHub's public API quota is shared across the upstream repositories.
+ // Serialize complete API metadata reads; reuse the updater's established
+ // rate-limit parser. A quota denial stops this scan's remaining GitHub API
+ // reads (not unrelated vendors); never retry early or substitute credentials.
+ let githubTail=Promise.resolve(),githubRetryAt=null,githubBackoffStateUnavailable=false;
+ function quotaUnavailable(){
+  githubBackoffStateUnavailable=true;
+  return Object.assign(Error('DEPENDENCY_GITHUB_BACKOFF_UNAVAILABLE'),{code:'DEPENDENCY_GITHUB_BACKOFF_UNAVAILABLE'});
+ }
+ function limited(){return Object.assign(Error('DEPENDENCY_GITHUB_RATE_LIMITED'),{code:'DEPENDENCY_GITHUB_RATE_LIMITED'});}
+ function rememberLimit(at,delay){
+  const until=at+delay;
+  githubRetryAt=new Date(until).toISOString();
+  if(githubQuota){try{githubQuota.write(until,at);}catch{throw quotaUnavailable();}}
+ }
  function request(url){
-  if(!requests.has(url))requests.set(url,readReleaseMetadata(url,fetcher));
+  if(!requests.has(url)){
+   const isGithub=new URL(url).origin==='https://api.github.com';
+   const read=()=>readReleaseMetadata(url,fetcher);
+   if(!isGithub)requests.set(url,read());
+   else{
+    const queued=githubTail.then(async()=>{
+     if(githubBackoffStateUnavailable)throw quotaUnavailable();
+     if(githubRetryAt!==null)throw limited();
+     if(githubQuota){
+      let until;
+      try{until=githubQuota.read(now());}catch{throw quotaUnavailable();}
+      if(until!==null){githubRetryAt=new Date(until).toISOString();throw limited();}
+     }
+     return readReleaseMetadata(url,async(input,options)=>{
+      const response=await fetcher(input,options);
+      const at=now(),delay=githubApiRateLimitMs(response,{now:at});
+      if(delay!==null){rememberLimit(at,delay);throw limited();}
+      // A successful last request also consumes the quota.
+      if(response?.ok&&response.headers?.get?.('x-ratelimit-remaining')==='0'){
+       const wait=githubApiRateLimitMs({status:403,headers:response.headers},{now:at});
+       if(wait!==null)rememberLimit(at,wait);
+      }
+      return response;
+     });
+    });
+    githubTail=queued.catch(()=>{});
+    requests.set(url,queued);
+   }
+  }
   return requests.get(url);
  }
  const rows=new Array(providers.length);
@@ -889,8 +935,8 @@ export async function discoverProviderTargets({base=root,platform,architecture='
      if(artifacts.length===1)artifact=artifacts[0];
     }catch{ /* Keep a valid release candidate, without a qualified artifact identity. */ }
     rows[i]={...common,...v,status:'DISCOVERED_NOT_QUALIFIED',source:source.url,artifact,artifacts};
-   }catch{
-    rows[i]={...common,status:'CATALOG_UNAVAILABLE_OR_INVALID',source:source.url,version:null,artifact:null,artifacts:[]};
+   }catch(error){
+    rows[i]={...common,status:error?.code==='DEPENDENCY_GITHUB_RATE_LIMITED'?'CATALOG_RATE_LIMITED':error?.code==='DEPENDENCY_GITHUB_BACKOFF_UNAVAILABLE'?'CATALOG_BACKOFF_UNAVAILABLE':'CATALOG_UNAVAILABLE_OR_INVALID',source:source.url,version:null,artifact:null,artifacts:[]};
    }
   }
  }
@@ -902,7 +948,7 @@ export async function discoverProviderTargets({base=root,platform,architecture='
   artifactCount:rows.reduce((sum,r)=>sum+(r.artifacts?.length??0),0),
   sourceBuildProviders:rows.filter(r=>r.artifacts?.some(a=>a.delivery==='source-build-required')).map(r=>r.provider),
   allTargetsQualified:false,changesApplied:false,
-  installationAuthorized:false,ordered:rows};
+  githubRetryAt,githubBackoffStateUnavailable,installationAuthorized:false,ordered:rows};
 }
 
 // Native APT is the solver for the OS-owned part of the dependency graph.
@@ -1087,4 +1133,54 @@ export function verifyStagedProviderArtifacts({base=root,target,stagingDirectory
   if(typeof error?.code==='string'&&/^DEPENDENCY_(?:SET|ARTIFACT)_[A-Z_]+$/.test(error.code))throw error;
   throw Object.assign(Error('DEPENDENCY_SET_READ_FAILED'),{code:'DEPENDENCY_SET_READ_FAILED'});
  }
+}
+
+// Candidate trust pin from the official Node.js release-keys repository.
+// Rotate by reviewed source change, never by accepting a caller's keyring digest.
+const nodeReleaseKeyring=Object.freeze({
+ commit:'481637f813e912c4aa3622d7964ab426c97b8e8d',
+ sha256:'140f2ad5260fd62773b6243ce8e1d3009645d558f121b8262c55e383dc285932'
+});
+function readNodeEvidence(file,limit){
+ check(typeof file==='string'&&path.isAbsolute(file)&&path.normalize(file)===file,
+  'DEPENDENCY_NODE_EVIDENCE_PATH_INVALID');
+ let fd;
+ try{
+  const first=fs.lstatSync(file,{bigint:true});
+  check(first.isFile()&&!first.isSymbolicLink()&&first.nlink===1n&&first.size>0n&&first.size<=BigInt(limit)&&fs.realpathSync.native(file)===file,'DEPENDENCY_NODE_EVIDENCE_UNSAFE');
+  const same=(a,b)=>a.dev===b.dev&&a.ino===b.ino&&a.mode===b.mode&&a.nlink===b.nlink&&a.size===b.size&&a.mtimeNs===b.mtimeNs&&a.ctimeNs===b.ctimeNs;
+  fd=fs.openSync(file,fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW??0)|(fs.constants.O_NONBLOCK??0));
+  check(same(first,fs.fstatSync(fd,{bigint:true})),'DEPENDENCY_NODE_EVIDENCE_CHANGED');
+  const data=Buffer.alloc(Number(first.size));let offset=0;
+  while(offset<data.length){const n=fs.readSync(fd,data,offset,data.length-offset,null);check(n>0,'DEPENDENCY_NODE_EVIDENCE_CHANGED');offset+=n;}
+  check(same(first,fs.fstatSync(fd,{bigint:true}))&&same(first,fs.lstatSync(file,{bigint:true})),'DEPENDENCY_NODE_EVIDENCE_CHANGED');
+  return data;
+ }finally{if(fd!==undefined)fs.closeSync(fd);}
+}
+// Linux verification host can verify signed checksums for any of the four
+// target platforms. This is evidence only, not a native install or a release grant.
+export function verifyNodeVendorProvenance({target,stagingDirectory,signaturePath,keyringPath}={}){
+ check(process.platform==='linux','DEPENDENCY_NODE_VERIFIER_HOST_UNSUPPORTED');
+ const {platform,architecture,version}=target??{};
+ checkTarget(platform,architecture);
+ check(target.provider==='nodejs'&&plainVersion.test(version)&&target.artifacts?.length===1,'DEPENDENCY_NODE_TARGET_INVALID');
+ const asset=target.artifacts[0],name='node-v'+version+'-'+(platform==='linux'?'linux-'+architecture+'.tar.xz':architecture+'.msi');
+ check(asset.name===name&&asset.digestAlgorithm==='sha256'&&hashPattern.test(asset.digest),'DEPENDENCY_NODE_TARGET_INVALID');
+ const keyring=readNodeEvidence(keyringPath,2*1024*1024);
+ check(createHash('sha256').update(keyring).digest('hex')===nodeReleaseKeyring.sha256,'DEPENDENCY_NODE_KEYRING_PIN_MISMATCH');
+ const signed=readNodeEvidence(signaturePath,128*1024);
+ const scratch=fs.mkdtempSync(path.join(os.tmpdir(),'rc-node-gpgv-'));
+ try{
+  const key=path.join(scratch,'pubring.kbx');
+  fs.writeFileSync(key,keyring,{flag:'wx',mode:0o600});
+  const result=spawnSync('/usr/bin/gpgv',['--homedir',scratch,'--keyring',key,'--output','-'],{
+   input:signed,encoding:'utf8',timeout:15000,maxBuffer:128*1024,windowsHide:true});
+  check(!result.error&&result.status===0&&typeof result.stdout==='string','DEPENDENCY_NODE_SIGNATURE_INVALID');
+  check(exactNodeChecksum(result.stdout,name)===asset.digest,'DEPENDENCY_NODE_SIGNED_DIGEST_MISMATCH');
+  const receipt=verifyStagedProviderArtifacts({target,stagingDirectory,platform,architecture});
+  return Object.freeze({...receipt,schema:'rc-node-vendor-proof-v1',vendorSignatureVerified:true,
+   keyringCommit:nodeReleaseKeyring.commit,keyringSha256:nodeReleaseKeyring.sha256,
+   signedChecksumDigest:asset.digest,independentProvenanceVerified:true,
+   compatibilityQualified:false,executionAuthorized:false,changesApplied:false});
+ }finally{fs.rmSync(scratch,{recursive:true,force:true});}
 }
