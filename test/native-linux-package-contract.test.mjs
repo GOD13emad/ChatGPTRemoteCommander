@@ -281,6 +281,22 @@ linuxOnlyTest('native and merged dpkg builders strip group-write bits and verify
     verify=spawnSync('python3',[verifier,output],{encoding:'utf8',timeout:12000});
     assert.equal(verify.status,0,verify.stderr);
     assert.match(verify.stdout,/RC012_PACKAGE_CONTENT_PERMISSIONS_PASS/);
+    // An untrusted PATH may never substitute an executable for dpkg-deb.
+    const fakeBin=path.join(tmp,'untrusted-bin'),marker=path.join(tmp,'hijack-mark');
+    fs.mkdirSync(fakeBin);
+    const attacker=path.join(fakeBin,'dpkg-deb');
+    fs.writeFileSync(attacker,'#!/bin/sh\\nprintf exploited > "'+marker+'"\\nexit 88\\n'.replaceAll('\\n','\n'));
+    fs.chmodSync(attacker,0o755);
+    verify=spawnSync('python3',[verifier,output],{
+      encoding:'utf8',timeout:12000,env:{...process.env,PATH:fakeBin+path.delimiter+process.env.PATH}
+    });
+    assert.equal(verify.status,0,verify.stderr);
+    assert.equal(fs.existsSync(marker),false,'untrusted PATH executable ran');
+    const alias=path.join(tmp,'alias.deb');
+    fs.symlinkSync(output,alias);
+    verify=spawnSync('python3',[verifier,alias],{encoding:'utf8',timeout:12000});
+    assert.notEqual(verify.status,0,'symlinked archive accepted');
+    assert.match(verify.stderr,/RC012_PACKAGE_PERMISSIONS_ARCHIVE_INVALID/);
   }finally{fs.rmSync(tmp,{recursive:true,force:true});}
 });
 

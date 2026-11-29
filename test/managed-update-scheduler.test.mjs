@@ -46,6 +46,30 @@ test('one cross-platform source refresh is atomic, rerunnable and retains one pr
 });
 
 
+test('updater source deployment rejects aliased parents before any outside-root mutation',async()=>{
+ const fs=await import('node:fs');
+ const os=await import('node:os');
+ const path=await import('node:path');
+ const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-updater-parent-alias-'));
+ try{
+  const src=path.join(tmp,'source'),outside=path.join(tmp,'outside');
+  fs.mkdirSync(src);fs.mkdirSync(outside);
+  for(const name of ['release-admission-0.12.mjs','signed-native-provenance.mjs','managed-updates.mjs'])
+    fs.writeFileSync(path.join(src,name),'safe content'.repeat(32));
+  const alias=path.join(tmp,'alias');
+  fs.symlinkSync(outside,alias,process.platform==='win32'?'junction':'dir');
+  for(const args of [
+   {sourceDir:src,destinationDir:path.join(alias,'updater')},
+   {sourceDir:src,destinationDir:alias+'/../outside/updater'},
+   {sourceDir:path.join(alias,'reviewed'),destinationDir:path.join(tmp,'updater')}
+  ]){
+   assert.throws(()=>deployManagedUpdaterSources(args),/ALIAS_DENIED/);
+  }
+  assert.deepEqual(fs.readdirSync(outside),[]);
+  assert.equal(fs.existsSync(path.join(tmp,'updater')),false);
+ }finally{fs.rmSync(tmp,{recursive:true,force:true});}
+});
+
 test('Linux staging unit preserves spaces and literal specifiers without shell expansion',()=>{
  const s=linuxUnitFiles({nodeBinary:'/opt/Node Runtime/node',
    ghBinary:'/opt/GitHub CLI/gh',
