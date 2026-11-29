@@ -821,7 +821,7 @@ export async function discoverProviderTargets({base=root,platform,architecture='
     }catch{ /* Keep a valid release candidate, without a qualified artifact identity. */ }
     rows[i]={...common,...v,status:'DISCOVERED_NOT_QUALIFIED',source:source.url,artifact,artifacts};
    }catch{
-    rows[i]={...common,status:'CATALOG_UNAVAILABLE_OR_INVALID',source:source.url,version:null};
+    rows[i]={...common,status:'CATALOG_UNAVAILABLE_OR_INVALID',source:source.url,version:null,artifact:null,artifacts:[]};
    }
   }
  }

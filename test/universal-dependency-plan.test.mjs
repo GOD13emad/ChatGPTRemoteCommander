@@ -303,6 +303,9 @@ test('release discovery rejects redirects, prereleases, invalid metadata and ove
  assert.equal(p.ordered.find(r=>r.provider==='nodejs').status,'CATALOG_UNAVAILABLE_OR_INVALID');
  assert.equal(p.ordered.find(r=>r.provider==='dotnet').status,'CATALOG_UNAVAILABLE_OR_INVALID');
  assert.equal(p.ordered.find(r=>r.provider==='codex-cli').status,'CATALOG_UNAVAILABLE_OR_INVALID');
+ assert.ok(p.ordered.every(r=>Array.isArray(r.artifacts)));
+ assert.deepEqual(p.ordered.find(r=>r.provider==='codex-cli').artifacts,[]);
+ assert.equal(p.ordered.find(r=>r.provider==='codex-cli').artifact,null);
  assert.ok(p.ordered.every(r=>!r.executionAuthorized));
 });
 
