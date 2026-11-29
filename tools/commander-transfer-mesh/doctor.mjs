@@ -78,6 +78,18 @@ export function isExpectedPeerFolder(folder,{localDeviceId,peerId,root,peerName}
  }catch{return false;}
 }
 
+export function findDuplicateMeshFolderIds(folders){
+ if(!Array.isArray(folders))throw Error('Invalid folder response');
+ const seen=new Set(),duplicates=new Set();
+ for(const folder of folders){
+  const id=folder?.id;
+  if(typeof id!=='string'||!(id.startsWith('ctmesh-v1-')||id==='ctmesh-pilot-20261013'))continue;
+  if(seen.has(id))duplicates.add(id);
+  seen.add(id);
+ }
+ return [...duplicates].sort();
+}
+
 async function main(){
 try {
  const node=JSON.parse(fs.readFileSync(path.join(root,'node.json'),'utf8'));
@@ -112,6 +124,7 @@ try {
   peerId:id, peerName:name
  }));
  const scoped=folders.filter(f=>f.id?.startsWith('ctmesh-v1-'));
+ for(const duplicateId of findDuplicateMeshFolderIds(folders))err(new Error('Duplicate Mesh folder '+duplicateId));
  for(const exp of expected){
   const f=scoped.find(x=>x.id===exp.id);
   if(!isExpectedPeerFolder(f,{localDeviceId:node.deviceID,peerId:exp.peerId,root,peerName:exp.peerName}))
@@ -120,9 +133,10 @@ try {
  }
  output.staleMisconfiguredActive=scoped.filter(f=>!expected.some(x=>x.id===f.id)&&!f.paused).length;
  if(output.staleMisconfiguredActive)err(new Error('Unexpected active shared folders'));
- const broadcast=folders.find(x=>x.id==='ctmesh-pilot-20261013');
+ const broadcasts=folders.filter(x=>x.id==='ctmesh-pilot-20261013');
  // A fresh fifth peer has no historical broadcast folder; absence is safe.
- output.legacyBroadcastPaused=!broadcast || broadcast.paused===true;
+ // All entries must be paused; a duplicate active entry cannot be hidden by find().
+ output.legacyBroadcastPaused=broadcasts.every(x=>x.paused===true);
  if(!output.legacyBroadcastPaused)err(new Error('Legacy broadcast not paused'));
  const connectivity=evaluatePeerConnectivity(connected,node.alias);
  output.connectedPeers=connectivity.connectedPeers;
