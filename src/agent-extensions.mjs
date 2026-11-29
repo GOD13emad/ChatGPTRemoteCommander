@@ -141,9 +141,14 @@ function routeRelevantText(ext, task) {
   const command=outside.trim().toLowerCase();
   const translates=/^(?:(?:please\s+)?translate\b|(?:could|can|would)\s+you\s+(?:please\s+)?translate\b|translation\s+request\b|in\s+(?:persian|farsi|english)\s*,?\s*translate\b)|ترجمه\s+(?:کن|کنید|بده|شود)(?=$|[\s.؛:])/iu.test(command);
   const hasSecondAction=/\b(?:then|and|also|afterwards|after\s+that|next)\s+(?:also\s+)?(?:please\s+)?(?:report|file|check|run|execute|install|open|list|audit)\b|(?:سپس|بعد(?:ش)?|همچنین)\s*.{0,80}(?:گزارش|ثبت|اجرا|نصب|باز|فهرست|بررسی)/iu.test(command);
-  if(!translates||hasSecondAction)return input;
   const isTranslationSkill=(ext.capabilities??[]).some(c=>/^(?:writing|translation)\./i.test(c))
     ||(ext.triggers??[]).some(t=>/\btranslat(?:e|ion)\b|ترجمه/iu.test(t));
+  // Restore quoted error data only for an affirmative diagnostic/report request.
+  // Data-only summaries must not activate a capability-gap route.
+  const errorAction=/\b(?:report|file|check|diagnose|investigate|triage|audit)\b|(?:گزارش|ثبت|بررسی)\s*(?:بده|کن|کنید)?/iu.test(command);
+  const negatedErrorAction=/\b(?:do\s+not|don't|never|without)\s+(?:please\s+)?(?:report|file|check|diagnose|investigate|triage|audit)\b|(?:گزارش\s+نده|گزارش\s+نکن|بررسی\s+نکن|ثبت\s+نکن)/iu.test(command);
+  if(!translates||hasSecondAction)
+    return !isTranslationSkill&&(hasSecondAction||(errorAction&&!negatedErrorAction))?input:outside;
   return isTranslationSkill?outside:'';
 }
 function routeScore(ext, task) {
