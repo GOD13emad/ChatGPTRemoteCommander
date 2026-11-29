@@ -10,6 +10,15 @@ const fail=code=>{throw Object.assign(new Error(code),{code});};
 const ID=/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const HASH=/^[a-f0-9]{64}$/;
 const digest=b=>createHash('sha256').update(b).digest('hex');
+// Transient contention is never accepted as identity. Every retry obtains
+// an independent nonce and rechecks the exact pin, native owner and signature.
+const NATIVE_WITNESS_ATTEMPTS=3;
+export function isTransientNativeWitnessFailure(error){
+ try{return ['RC012_NATIVE_WITNESS_BUSY','RC012_NATIVE_WITNESS_TIMEOUT']
+   .includes(error?.code??error?.message);}
+ catch{return false;}
+}
+
 function privateOwnerPath(file,uid,kind,max=8192){
   if(typeof file!=='string'||!path.isAbsolute(file)||file.includes('\0'))
     fail('RC012_NATIVE_WITNESS_PATH_INVALID');
@@ -29,11 +38,14 @@ function proofRequest(socketPath,nonce,profileId){
   return new Promise((resolve,reject)=>{
     let length=0,body='',done=false;
     const req=http.request({
-      socketPath,path:'/attest',method:'POST',timeout:3300,
+      socketPath,path:'/attest',method:'POST',timeout:5500,
       headers:{'content-type':'application/json','accept':'application/json'}
     },res=>{
       if(res.statusCode!==200){
-        res.resume();return reject(Error('RC012_NATIVE_WITNESS_DENIED'));
+        // 429 means the single-owner witness was legitimately occupied.
+        // Do NOT retry 403 or any other authentication failure.
+        res.resume();return reject(Error(res.statusCode===429
+          ?'RC012_NATIVE_WITNESS_BUSY':'RC012_NATIVE_WITNESS_DENIED'));
       }
       res.on('data',chunk=>{
         length+=chunk.length;
@@ -80,15 +92,32 @@ export async function createLinuxSignedBrokerTransport({
     const ownerBefore=await resolveOwnerSidHash();
     if(ownerBefore!==expectedOwnerSidHash)
       fail('RC012_NATIVE_WITNESS_OWNER_CHANGED');
-    const nonce=randomBytes(32).toString('hex');
-    const packet=await proofRequest(socketPath,nonce,profileId);
-    const claims=verifyLinuxNativeTunnelProof({
-      packet,publicKeyPem:trustedKey,
-      expected:{nonce,...expected},now:now()
-    });
-    if(await resolveOwnerSidHash()!==ownerBefore)
-      fail('RC012_NATIVE_WITNESS_OWNER_CHANGED');
-    return claims;
+    for(let attempt=1;attempt<=NATIVE_WITNESS_ATTEMPTS;attempt++){
+      // The nonce is generated anew, even after timeout where the Broker
+      // might have completed a previous proof that we must never reuse.
+      const nonce=randomBytes(32).toString('hex');
+      try{
+        const packet=await proofRequest(socketPath,nonce,profileId);
+        const claims=verifyLinuxNativeTunnelProof({
+          packet,publicKeyPem:trustedKey,
+          expected:{nonce,...expected},now:now()
+        });
+        if(await resolveOwnerSidHash()!==ownerBefore)
+          fail('RC012_NATIVE_WITNESS_OWNER_CHANGED');
+        return claims;
+      }catch(error){
+        if(!isTransientNativeWitnessFailure(error)
+          ||attempt===NATIVE_WITNESS_ATTEMPTS)throw error;
+        // Verify that every prerequisite is still pinned before another
+        // attempt. A changed owner or enrollment never receives a retry.
+        if(digest(privateOwnerPath(pinFile,uid,'file',4096))!==trustedPin)
+          fail('RC012_NATIVE_WITNESS_PIN_CHANGED');
+        if(await resolveOwnerSidHash()!==ownerBefore)
+          fail('RC012_NATIVE_WITNESS_OWNER_CHANGED');
+        await new Promise(resolve=>setTimeout(resolve,125));
+      }
+    }
+    fail('RC012_NATIVE_WITNESS_TIMEOUT');
   }
   const first=await fetchWitness();
   const expectedTunnelIdHash=first.tunnelIdHash;

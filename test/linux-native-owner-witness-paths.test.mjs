@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import http from 'node:http';
 import {createHash,generateKeyPairSync} from 'node:crypto';
-import {createLinuxSignedBrokerTransport}
+import {createLinuxSignedBrokerTransport,isTransientNativeWitnessFailure}
   from '../src/linux-native-tunnel-broker-client.mjs';
 import {createLinuxNativeTunnelClaims,signLinuxNativeTunnelProof}
   from '../src/linux-native-tunnel-broker-proof.mjs';
@@ -20,6 +20,16 @@ const publicKeyPath=path.join(home,'.local/state/chatgpt-remote-commander',
 const good=()=>({
   home,uid,profile,socketPath:'/run/user/'+uid+'/private-attestor/proof.sock',
   publicKeyPath
+});
+
+test('only BUSY or TIMEOUT may be retried; pin and identity denial remain final',()=>{
+ for(const c of ['RC012_NATIVE_WITNESS_BUSY','RC012_NATIVE_WITNESS_TIMEOUT'])
+   assert.equal(isTransientNativeWitnessFailure(new Error(c)),true);
+ for(const c of ['RC012_NATIVE_WITNESS_DENIED','RC012_NATIVE_WITNESS_PIN_CHANGED',
+   'RC012_NATIVE_WITNESS_OWNER_CHANGED','RC012_NATIVE_WITNESS_TUNNEL_INSTANCE_CHANGED',
+   'RC012_NATIVE_WITNESS_RESPONSE_INVALID','ECONNRESET'])
+   assert.equal(isTransientNativeWitnessFailure(new Error(c)),false);
+ assert.equal(isTransientNativeWitnessFailure({get code(){throw Error('secret')}}),false);
 });
 
 test('native signer accepts any enrolled profile using ONLY explicit canonical owner witness paths',
@@ -74,7 +84,7 @@ test('pinned native Witness serializes independent fresh challenges and fails cl
   fs.writeFileSync(pinFile,'{"test":"fixed-owner-pin"}',{mode:0o600});
   const pinSha256=createHash('sha256').update(fs.readFileSync(pinFile))
     .digest('hex');
-  let busy=false,denied=false,collisions=0,successes=0;
+  let busy=false,denied=false,collisions=0,successes=0,oneTimeBusy=false,nonces=[];
   const server=http.createServer(async(req,res)=>{
     if(req.method!=='POST'||req.url!=='/attest'){
       res.writeHead(403);res.end();return;
@@ -87,6 +97,11 @@ test('pinned native Witness serializes independent fresh challenges and fails cl
       let data='';
       for await(const chunk of req)data+=chunk.toString('utf8');
       const {nonce,profile}=JSON.parse(data);
+      nonces.push(nonce);
+      if(oneTimeBusy){
+        oneTimeBusy=false;
+        res.writeHead(429);res.end();return;
+      }
       await new Promise(resolve=>setTimeout(resolve,25));
       if(denied||profile!==profileId){
         res.writeHead(403);res.end();return;
@@ -128,6 +143,10 @@ test('pinned native Witness serializes independent fresh challenges and fails cl
     assert.equal(item.authenticated,true);
     assert.equal(item.tunnelIdHash,tunnelIdHash);
   }
+  oneTimeBusy=true;
+  assert.equal((await client.resolveTransportIdentity()).authenticated,true);
+  assert.notEqual(nonces.at(-1),nonces.at(-2),
+    'retry must obtain a new signed challenge');
   denied=true;
   await assert.rejects(client.resolveTransportIdentity(),
     /RC012_NATIVE_WITNESS_DENIED/);
