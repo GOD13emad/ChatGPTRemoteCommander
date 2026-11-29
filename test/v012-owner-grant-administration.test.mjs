@@ -8,7 +8,7 @@ import {createNativeOwnerAdministrationAuthorizer}
   from '../src/native-owner-administration-authorizer.mjs';
 import {deriveV101PrivatePairSessionHandle}
   from '../src/v101-private-pair-native-owner-stack.mjs';
-import {createV012OwnerGrantAdministration}
+import {createV012OwnerGrantAdministration,safeSignedWorkerRenewalFailureCode}
   from '../src/v012-owner-grant-administration.mjs';
 
 const OWNER='a'.repeat(64),TUNNEL='b'.repeat(64),KEY='c'.repeat(64),
@@ -369,6 +369,18 @@ test('read-only canary owner controller refuses production policy activation',as
    code:'V012_OWNER_OPERATION_POLICY_NOT_CONFIGURED'
   });
  }finally{f.close();}
+});
+
+test('renewal journal classifier redacts arbitrary error text and accepts exact stable code',()=>{
+ assert.equal(safeSignedWorkerRenewalFailureCode(
+   new Error('RC012_WORKER_KEY_SYSTEMD_CREDS_FAILED')),
+  'RC012_WORKER_KEY_SYSTEMD_CREDS_FAILED');
+ assert.equal(safeSignedWorkerRenewalFailureCode({grantCode:'V2_GRANT_REQUIRED'}),
+  'V2_GRANT_REQUIRED');
+ assert.equal(safeSignedWorkerRenewalFailureCode({code:'ECONNRESET'}),
+  'UNCLASSIFIED');
+ assert.equal(safeSignedWorkerRenewalFailureCode(new Error('private /tmp/file')),
+  'UNCLASSIFIED');
 });
 
 test('production signed Worker renewal continues only under an already owner-approved current epoch',async()=>{

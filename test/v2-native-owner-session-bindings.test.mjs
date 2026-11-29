@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createV2NativeOwnerSessionBindings } from '../src/v2-native-owner-session-bindings.mjs';
+import { createV2NativeOwnerSessionBindings,safeNativeOwnerBindingLossCode } from '../src/v2-native-owner-session-bindings.mjs';
 
 const OWNER='a'.repeat(64),OTHER='b'.repeat(64),TOKEN_SHA='c'.repeat(64);
 const route={
@@ -24,6 +24,17 @@ function fixture(overrides={}){
   });
   return{state,bindings,close:()=>bindings.close()};
 }
+
+test('native binding loss diagnostics only emit safe fixed codes',()=>{
+ assert.equal(safeNativeOwnerBindingLossCode({code:'NATIVE_OWNER_SESSION_NOT_ACTIVE'}),
+  'NATIVE_OWNER_SESSION_NOT_ACTIVE');
+ assert.equal(safeNativeOwnerBindingLossCode(new Error('V2_SESSION_OWNER_CHANGED')),
+  'V2_SESSION_OWNER_CHANGED');
+ assert.equal(safeNativeOwnerBindingLossCode(new Error('credential /private/key')),
+  'UNKNOWN_CAUSE');
+ assert.equal(safeNativeOwnerBindingLossCode({get code(){throw Error('secret')}}),
+  'UNKNOWN_CAUSE');
+});
 
 test('native owner binding projects a fresh binding epoch and OS owner SID hash',async()=>{
   const f=fixture();

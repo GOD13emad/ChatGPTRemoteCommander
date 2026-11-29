@@ -16,6 +16,15 @@ const MAX_OWNER_CANARY_GRANT_MS=5*60_000; // bounded by the exact native J01 epo
 const MAX_SIGNED_WORKER_REGISTRATION_MS=120_000;
 // Conservative lead for the separately attested native signer path.
 const SIGNED_WORKER_RENEW_BEFORE_MS=75_000;
+// Fixed machine code even for legacy Error(message) throw sites.
+export function safeSignedWorkerRenewalFailureCode(error){
+ try{
+  const c=error?.code??error?.workerIdentityCode??error?.workflowCode
+    ??error?.grantCode??error?.message;
+  return typeof c==='string'&&/^(?:RC012_|V012_|WORKER_IDENTITY_|V2_|WORKFLOW_|NATIVE_OWNER_|ERR_SQLITE_)[A-Z0-9_]{0,80}$/.test(c)
+    ?c:'UNCLASSIFIED';
+ }catch{return 'UNCLASSIFIED';}
+}
 const OWNER_FIELDS=['source','hostId','profileId','principalId',
   'conversationId','bindingId','ownerSidHash','expiresAtMs'];
 const EVIDENCE_FIELDS=['source','hostId','profileId','ownerSidHash',
@@ -193,11 +202,7 @@ export function createV012OwnerGrantAdministration({
     try{process.stderr.write('RC012_SIGNED_WORKER_RENEWAL '+code+'\n');}catch{}
   }
   function renewalFailureClass(error){
-    try{
-      const c=error?.code??error?.workerIdentityCode??error?.workflowCode;
-      return typeof c==='string'&&/^(?:RC012_|V012_|WORKER_IDENTITY_|V2_|WORKFLOW_|NATIVE_OWNER_)[A-Z0-9_]{0,80}$/.test(c)
-        ?c:'UNCLASSIFIED';
-    }catch{return 'UNCLASSIFIED';}
+    return safeSignedWorkerRenewalFailureCode(error);
   }
   const controller=Object.freeze({
     startSignedWorkerAutoRenewal(){
