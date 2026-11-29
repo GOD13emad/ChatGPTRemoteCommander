@@ -1,4 +1,8 @@
-# Release Train 0.12 — 0.12.0-dev.77 source candidate (NoPromote)
+# Release Train 0.12 — 0.12.0-dev.78 source candidate (NoPromote)
+
+## Dev.78 exact-head Linux CI regression reconciliation (2026-11-29)
+
+Hosted Linux `dev.77` full test and clean-container qualification each failed in the *same test-only* historical assertion in `test/v101-private-pair-native-owner-stack.test.mjs` (test 86, `owner-pair J01 binding does not enable signed Worker, native lease or Core effect`). That test was still scanning the individual platform source files for owner consent text that is now centralized in `native-owner-consent-summary.mjs`. The new regression verifies the shared consent content and both platform callers while retaining the hard-deny bootstrap checks; targeted native owner-pair J01 test PASS. No grant, signer TTL, native owner authority, installed package, service or tunnel behavior is changed by the CI regression fix. The exact dev.78 source remains NoPromote until hosted Linux/Windows tests and live signed Worker continuity pass.
 
 ## Dev.77 compact cross-platform J01 owner consent and no-op policy authorization (2026-11-29)
 
