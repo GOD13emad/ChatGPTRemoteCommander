@@ -482,3 +482,12 @@ The discovery CLI reuses the existing native updater's owner-local public GitHub
 
 
 Node.js index metadata may list `win-arm64-zip` without `win-arm64-msi` even when the exact MSI exists in the official checksum manifest. For Windows ARM64 only, the ZIP marker is a candidate-discovery hint; the resolver still requires the unique exact MSI SHA256 row, never substitutes a ZIP, and does not grant provenance or installation. The signed-manifest verifier remains the independent admission evidence.
+
+
+Linux source bootstrap uses the same reviewed Node release keyring pin before Node is available: system gpgv/gpgv2 and Python 3, signed checksum validation, exact archive hash and Node/npm/npx smoke in a private same-filesystem stage before atomically switching node-current. Existing version directories are never overwritten; earlier runtime remains on pre-promotion failure. Debian APT installs gpgv; other distributions must supply the trusted system verifier. The existing supported Node 22 bootstrap track is retained. This is a source-bootstrap safety improvement, not system-wide dependency installation or full transaction rollback.
+
+
+Windows Server pre-Node bootstrap retains the existing native `msiexec` and Authenticode checks. The Node 22.23.5 x64 and arm64 MSI digests are source-pinned from the independently GnuPG-verified official signed manifest using the same reviewed candidate keyring. No unsigned checksum fetch is used for MSI admission. After a new installation, exact Node version/architecture and bundled npm/npx version must pass before the bootstrap can continue. Existing supported installations retain their prior reuse policy. A source-reviewed pin update is required for a later release. Windows Installer handles its own transaction rollback; this does not prove restoration after a successful MSI followed by a later failure, nor all-provider rollback.
+
+
+Debian-family source bootstrap uses native APT to refresh trusted catalogs (bounded retries), simulate the explicit bootstrap package set, reject removals, then invoke one native no-remove/no-recommends install and verify each named package is installed via dpkg-query. A failed or uncertain effect is not retried automatically; reconcile native package state before continuing. The `gpgv` verifier is now part of the declared OS dependency graph. This is the bootstrap package subset only, not a claim that all shared provider effects or rollback are implemented.

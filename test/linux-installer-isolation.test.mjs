@@ -267,3 +267,64 @@ test('existing custom Linux install is preserved when a later dependency fails',
   assert.equal(fs.readdirSync(f.root).filter(name => name.startsWith('custom-install.failed-install-')).length, 0);
   assert.equal(fs.existsSync(f.effects), false);
 });
+
+
+test('portable Node bootstrap rejects wrong keyring even inside a shell conditional',linuxOnly,t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rc-node-bootstrap-reject-'));
+ t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const source=fs.readFileSync(path.join(repository,'install.sh'),'utf8');
+ const body=source.slice(source.indexOf('node_version_patched() {'),source.indexOf('ensure_node_path() {'));
+ write(path.join(dir,'functions.sh'),body);
+ const pin=fs.readFileSync(path.join(repository,'tools/node-release-keyring.json'),'utf8');
+ write(path.join(dir,'tools/node-release-keyring.json'),pin);
+ write(path.join(dir,'.runtime/previous/marker'),'old');
+ fs.symlinkSync('previous',path.join(dir,'.runtime/node-current'));
+ const output=run('bash',['-c',[
+ 'set -euo pipefail','source "$1/functions.sh"','INSTALL_DIR="$1"','INSTALL_PREREQS=1',
+ 'need(){ [[ "$1" != node ]]; }',
+ 'curl_fetch(){ case "$1" in */index.json) printf \'[{"version":"v22.23.5","lts":"Jod","files":["linux-x64","linux-arm64"]}]\';; */pubring.kbx) printf wrong > "$3";; *) printf unexpected > "$INSTALL_DIR/unexpected"; return 5;; esac; }',
+ 'if install_portable_node; then exit 42; fi',
+ 'test "$(readlink "$INSTALL_DIR/.runtime/node-current")" = previous',
+ 'test ! -e "$INSTALL_DIR/unexpected"','test -z "$(find "$INSTALL_DIR/.runtime" -maxdepth 1 -name ".node-stage.*" -print)"',
+ 'echo REJECT_PASS'
+ ].join('\n'),'bash',dir]);
+ assert.match(output,/REJECT_PASS/);
+ assert.equal(fs.readFileSync(path.join(dir,'.runtime/previous/marker'),'utf8'),'old');
+});
+
+
+test('APT bootstrap delegates safe planning, applies once and verifies package status',linuxOnly,t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rc-apt-bootstrap-test-'));
+ t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const source=fs.readFileSync(path.join(repository,'install.sh'),'utf8');
+ const server=fs.readFileSync(path.join(repository,'server-install-linux.sh'),'utf8');
+ const shellBlock=source.slice(source.indexOf('    # APT owns dependency resolution'),source.indexOf('  elif need dnf; then',source.indexOf('    # APT owns dependency resolution')));
+ const serverBlock=server.slice(server.indexOf('    # APT owns dependency resolution'),server.indexOf('  elif need dnf; then',server.indexOf('    # APT owns dependency resolution')));
+ assert.equal(serverBlock,shellBlock.replaceAll('$sudo_cmd ','as_root '),'standalone bootstrap APT policies must stay aligned');
+ write(path.join(dir,'functions.sh'),source.slice(source.indexOf('install_os_packages() {'),source.indexOf('invoke_existing_safe_update() {')));
+ const script=[
+ 'set -euo pipefail','source "$1/functions.sh"','INSTALL_PREREQS=1','scenario="$2"','export scenario',
+ 'id(){ printf "0\\n"; }','need(){ [[ "$1" == apt-get ]]; }','sleep(){ :; }',
+ 'apt-get(){ printf "%s\\n" "$*" >> "$QA_LOG"; if [[ "$*" == *" update" ]]; then [[ "$scenario" != refresh ]]; elif [[ "$*" == *--simulate* ]]; then if [[ "$scenario" == remove ]]; then echo "Remv curl"; elif [[ "$scenario" == solver ]]; then return 100; else echo "0 to remove"; fi; else [[ "$scenario" != effect ]]; fi; }',
+ 'env(){ shift; "$@"; }',
+ 'dpkg(){ [[ "$*" == --print-architecture ]] && printf "amd64\\n"; }',
+ 'dpkg-query(){ local p="${@: -1}"; case "$scenario" in post) printf "%s|amd64|install ok unpacked|1\\n" "$p";; mixed) printf "%s|amd64|install ok installed|1\\n%s|i386|install ok installed|1\\n" "$p" "$p";; foreign) printf "%s|i386|install ok installed|1\\n" "$p";; all) printf "%s|all|install ok installed|1\\n" "$p";; ambiguous) printf "%s|amd64|install ok installed|1\\n%s|all|install ok installed|1\\n" "$p" "$p";; duplicate) printf "%s|amd64|install ok installed|1\\n%s|amd64|install ok installed|1\\n" "$p" "$p";; malformed) printf "%s|amd64|install ok installed|1|unexpected\\n" "$p";; *) printf "%s|amd64|install ok installed|1\\n" "$p";; esac; }',
+ 'export QA_LOG="$1/log"'
+ ].join('\n');
+ // Use a normal named environment variable; mock only the package manager
+ // boundary and never touch the real package database.
+ const fixed=script;
+ for(const scenario of ['ok','refresh','remove','solver','effect','post','mixed','foreign','all','ambiguous','duplicate','malformed']){
+  fs.writeFileSync(path.join(dir,'log'),'');
+  const output=run('bash',['-c',fixed+'\nif install_os_packages; then echo SUCCESS; else echo REJECT; fi','bash',dir,scenario]);
+  const calls=fs.readFileSync(path.join(dir,'log'),'utf8').trim().split('\n');
+  const effects=calls.filter(x=>x.includes('install -y'));
+  assert.equal(effects.length,['ok','effect','post','mixed','foreign','all','ambiguous','duplicate','malformed'].includes(scenario)?1:0,scenario);
+  assert.equal(calls.filter(x=>x.endsWith(' update')).length,scenario==='refresh'?3:1);
+  assert.match(output,['ok','mixed','all'].includes(scenario)?/SUCCESS/:/REJECT/);
+  for(const line of calls.filter(x=>x.includes(' install '))){
+   assert.match(line,/--no-remove --no-install-recommends/);
+   assert.match(line,/\bgpgv\b/);
+  }
+ }
+});

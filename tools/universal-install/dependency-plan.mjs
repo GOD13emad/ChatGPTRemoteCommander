@@ -1137,10 +1137,8 @@ export function verifyStagedProviderArtifacts({base=root,target,stagingDirectory
 
 // Candidate trust pin from the official Node.js release-keys repository.
 // Rotate by reviewed source change, never by accepting a caller's keyring digest.
-const nodeReleaseKeyring=Object.freeze({
- commit:'481637f813e912c4aa3622d7964ab426c97b8e8d',
- sha256:'140f2ad5260fd62773b6243ce8e1d3009645d558f121b8262c55e383dc285932'
-});
+const nodeReleaseKeyring=Object.freeze(json(root,'tools/node-release-keyring.json'));
+check(/^[a-f0-9]{40}$/.test(nodeReleaseKeyring.commit)&&hashPattern.test(nodeReleaseKeyring.sha256),'DEPENDENCY_NODE_KEYRING_PIN_INVALID');
 function readNodeEvidence(file,limit){
  check(typeof file==='string'&&path.isAbsolute(file)&&path.normalize(file)===file,
   'DEPENDENCY_NODE_EVIDENCE_PATH_INVALID');

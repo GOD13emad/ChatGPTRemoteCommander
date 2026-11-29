@@ -67,7 +67,7 @@ function Add-ArtifactEvidence([string]$Name,[string]$Path,[string]$Source,[strin
 }
 
 function Invoke-Msi([string]$Path) {
-  $p = Start-Process -FilePath 'msiexec.exe' -ArgumentList @('/i', $Path, '/qn', '/norestart') -Wait -PassThru
+  $p = Start-Process -FilePath 'msiexec.exe' -ArgumentList @('/i', ('"{0}"' -f $Path), '/qn', '/norestart') -Wait -PassThru
   if ($p.ExitCode -eq 3010) {
     $script:RebootRecommended = $true
     return
@@ -123,6 +123,19 @@ function Test-PatchedNodeVersion([string]$Version) {
   }
 }
 
+# SHA256 pins taken from the official Node.js v22.23.5 signed SHASUMS256.txt.asc,
+# verified against nodejs/release-keys 481637f813e912c4aa3622d7964ab426c97b8e8d.
+# This standalone pre-Node bootstrap cannot depend on a downloaded verifier.
+function Get-NodeMsiTarget([string]$Arch) {
+  $version = '22.23.5'
+  switch ($Arch) {
+    'x64' { $expected = '963a110509eca7e0d6cc009095ccb4117e26d59287876a056b79293ae3fef238' }
+    'arm64' { $expected = 'e01778455a929fa3b88ba102cca9527a9b39ca1c9fad1426c216e5e6d81b1a5a' }
+    default { throw 'NODE_MSI_ARCH_UNSUPPORTED' }
+  }
+  return [ordered]@{version=$version;asset="node-v$version-$Arch.msi";sha256=$expected;npmVersion='10.9.9'}
+}
+
 function Ensure-Node([string]$Arch) {
   $cmd = Get-Command node.exe -ErrorAction SilentlyContinue
   if ($cmd) {
@@ -148,15 +161,12 @@ function Ensure-Node([string]$Arch) {
     }
   }
 
-  $version = '22.23.4'
-  $asset = if ($Arch -eq 'x64') { "node-v$version-x64.msi" } else { "node-v$version-arm64.msi" }
+  $target = Get-NodeMsiTarget $Arch
+  $version = $target.version
+  $asset = $target.asset
+  $expected = $target.sha256
   $base = "https://nodejs.org/dist/v$version"
-  $sumsPath = Join-Path $Downloads 'node-SHASUMS256.txt'
   $msiPath = Join-Path $Downloads $asset
-  Invoke-Download "$base/SHASUMS256.txt" $sumsPath
-  $line = Get-Content -LiteralPath $sumsPath | Where-Object { $_ -match ('\s' + [regex]::Escape($asset) + '$') } | Select-Object -First 1
-  if (-not $line -or $line -notmatch '^([0-9a-fA-F]{64})\s+') { throw "Node SHA256 entry not found for $asset" }
-  $expected = $Matches[1]
   Invoke-Download "$base/$asset" $msiPath
   $sha = Assert-Sha256 $msiPath $expected
   $signer = Assert-Authenticode $msiPath
@@ -165,6 +175,17 @@ function Ensure-Node([string]$Arch) {
   Refresh-Path
   $candidate = Join-Path $env:ProgramFiles 'nodejs\node.exe'
   if (-not (Test-Path -LiteralPath $candidate -PathType Leaf)) { throw 'Node.js installation completed but node.exe was not found.' }
+  $actualVersion = (& $candidate --version).Trim()
+  if ($LASTEXITCODE -ne 0 -or $actualVersion -cne "v$version") { throw 'NODE_MSI_VERSION_SMOKE_FAILED' }
+  $actualArch = (& $candidate -p 'process.arch').Trim()
+  if ($LASTEXITCODE -ne 0 -or $actualArch -cne $Arch) { throw 'NODE_MSI_ARCH_SMOKE_FAILED' }
+  $nodeRoot = Split-Path -Parent $candidate
+  foreach ($tool in @('npm.cmd','npx.cmd')) {
+    $toolPath = Join-Path $nodeRoot $tool
+    if (-not (Test-Path -LiteralPath $toolPath -PathType Leaf)) { throw "NODE_MSI_TOOL_MISSING: $tool" }
+    $actualToolVersion = (& $toolPath --version).Trim()
+    if ($LASTEXITCODE -ne 0 -or $actualToolVersion -cne $target.npmVersion) { throw "NODE_MSI_TOOL_SMOKE_FAILED: $tool" }
+  }
   return $candidate
 }
 

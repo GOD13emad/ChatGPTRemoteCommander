@@ -73,22 +73,46 @@ install_os_packages() {
     sudo_cmd="sudo"
   fi
   if need apt-get; then
-    # Refresh package metadata between bounded retries when archive/security
-    # mirrors change package versions after the current index was fetched.
+    # APT owns dependency resolution and effects. Retry only catalog refresh,
+    # never a possibly partial package transaction. Native sudo is retained.
+    local native_arch
+    native_arch="$(dpkg --print-architecture)" || return 1
+    [[ "$native_arch" =~ ^[a-z0-9][a-z0-9-]{0,31}$ && "$native_arch" != all ]] || return 1
     local attempt=1
-    while (( attempt <= 3 )); do
-      if $sudo_cmd apt-get -o Acquire::Retries=3 update &&
-         $sudo_cmd apt-get -o Acquire::Retries=3 install -y git curl unzip tar xz-utils ca-certificates python3 libx11-6 libxi6 libxkbcommon0; then
-        return 0
-      fi
+    local -a packages=(git curl unzip tar xz-utils ca-certificates python3 gpgv libx11-6 libxi6 libxkbcommon0)
+    while ! $sudo_cmd apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update; do
       if (( attempt == 3 )); then
-        echo 'APT_BOOTSTRAP_PREREQUISITES_FAILED_AFTER_3_ATTEMPTS' >&2
+        echo 'APT_BOOTSTRAP_CATALOG_REFRESH_FAILED' >&2
         return 1
       fi
-      echo "APT_BOOTSTRAP_RETRY attempt=$attempt/3" >&2
-      sleep "$((attempt * 4))"
+      sleep "$((attempt * 4))" || return 1
       attempt=$((attempt + 1))
     done
+    local plan
+    plan="$($sudo_cmd env LC_ALL=C apt-get --simulate --no-remove --no-install-recommends install -- "${packages[@]}")" || return 1
+    if grep -Eq '^(Remv|Purg)[[:space:]]' <<< "$plan"; then
+      echo 'APT_BOOTSTRAP_REMOVAL_REJECTED' >&2
+      return 1
+    fi
+    if ! $sudo_cmd apt-get -o Acquire::Retries=3 --no-remove --no-install-recommends install -y -- "${packages[@]}"; then
+      echo 'APT_BOOTSTRAP_EFFECT_RECONCILIATION_REQUIRED' >&2
+      return 1
+    fi
+    local pkg rows
+    for pkg in "${packages[@]}"; do
+      rows="$(dpkg-query -W -f='${Package}|${Architecture}|${Status}|${Version}\n' -- "$pkg")" || return 1
+      # Select exactly one native or architecture-independent record; foreign
+      # instances cannot satisfy readiness. Reject malformed or ambiguous rows.
+      if ! awk -F '|' -v name="$pkg" -v native="$native_arch" '
+        NF != 4 || $1 != name || $2 !~ /^[a-z0-9][a-z0-9-]*$/ || length($2) > 32 || seen[$2]++ || $3 == "" { bad=1; next }
+        $2 == native || $2 == "all" { count++; if ($3 != "install ok installed" || $4 !~ /^[A-Za-z0-9.+:~_-]+$/ || length($4) > 128) bad=1 }
+        END { exit (bad || count != 1) }
+      ' <<< "$rows"; then
+        echo "APT_BOOTSTRAP_POSTCONDITION_FAILED: $pkg" >&2
+        return 1
+      fi
+    done
+    return 0
   elif need dnf; then
     $sudo_cmd dnf install -y git curl unzip tar xz ca-certificates python3
   elif need yum; then
@@ -234,24 +258,52 @@ install_portable_node() {
     aarch64|arm64) node_arch="arm64" ;;
     *) echo "Unsupported Linux architecture for portable Node: $machine" >&2; exit 1 ;;
   esac
-  local index version asset base tmp expected actual
-  index="$(curl_fetch https://nodejs.org/dist/index.json)"
-  version="$(printf '%s' "$index" | grep -oE '"version"[[:space:]]*:[[:space:]]*"v22\.[^"]+"' | head -n1 | sed -E 's/.*"(v22\.[^"]+)"/\1/')"
-  [[ -n "$version" ]] || { echo "Could not resolve latest Node 22 release" >&2; exit 1; }
+  local index version
+  index="$(curl_fetch https://nodejs.org/dist/index.json)" || return 1
+  version="$(printf '%s' "$index" | python3 -c 'import json, re, sys; rows=json.load(sys.stdin); print(next(r["version"] for r in rows if re.fullmatch(r"v22\.\d+\.\d+", r.get("version","")) and isinstance(r.get("lts"),str) and sys.argv[1] in r.get("files",[])))' "linux-$node_arch")" || return 1
   node_version_patched "$version" || { echo "Upstream Node 22 release is below the minimum security patch" >&2; exit 1; }
-  asset="node-${version}-linux-${node_arch}.tar.xz"
-  base="https://nodejs.org/dist/${version}"
-  tmp="$(mktemp -d)"
-  curl_fetch "$base/$asset" -o "$tmp/$asset"
-  curl_fetch "$base/SHASUMS256.txt" -o "$tmp/SHASUMS256.txt"
-  expected="$(awk -v f="$asset" '$2==f {print $1}' "$tmp/SHASUMS256.txt")"
-  actual="$(sha256sum "$tmp/$asset" | awk '{print $1}')"
-  [[ -n "$expected" && "$actual" == "$expected" ]] || { echo "Node SHA-256 verification failed" >&2; exit 1; }
-  mkdir -p "$INSTALL_DIR/.runtime"
-  rm -rf "$INSTALL_DIR/.runtime/node-${version}-linux-${node_arch}" "$INSTALL_DIR/.runtime/node-current"
-  tar -xJf "$tmp/$asset" -C "$INSTALL_DIR/.runtime"
-  ln -s "node-${version}-linux-${node_arch}" "$INSTALL_DIR/.runtime/node-current"
-  rm -rf "$tmp"
+  # Reuse the same official Node keyring pin as the post-bootstrap CLI.
+  # A private stage plus a same-filesystem atomic link switch preserves the
+  # prior runtime if download, signature verification or smoke checks fail.
+  (
+    set -euo pipefail
+    local asset stem base tmp expected pin_commit pin_hash gpgv_bin runtime
+    gpgv_bin=/usr/bin/gpgv
+    [[ -x "$gpgv_bin" ]] || gpgv_bin=/usr/bin/gpgv2
+    [[ -x "$gpgv_bin" ]] || { echo 'NODE_BOOTSTRAP_GPGV_REQUIRED' >&2; exit 1; }
+    read -r pin_commit pin_hash < <(python3 -c 'import json,re,sys; p=json.load(open(sys.argv[1])); assert set(p)=={"commit","sha256"} and re.fullmatch("[a-f0-9]{40}",p["commit"]) and re.fullmatch("[a-f0-9]{64}",p["sha256"]); print(p["commit"],p["sha256"])' "$INSTALL_DIR/tools/node-release-keyring.json") || exit 1
+    [[ "$pin_commit" =~ ^[a-f0-9]{40}$ && "$pin_hash" =~ ^[a-f0-9]{64}$ ]] || exit 1
+    stem="node-$version-linux-$node_arch"
+    asset="$stem.tar.xz"
+    base="https://nodejs.org/dist/$version"
+    runtime="$INSTALL_DIR/.runtime"
+    mkdir -p -- "$runtime" || exit 1
+    [[ -d "$runtime" && ! -L "$runtime" ]] || exit 1
+    [[ ! -e "$runtime/node-current" || -L "$runtime/node-current" ]] || { echo 'NODE_BOOTSTRAP_CURRENT_CONFLICT' >&2; exit 1; }
+    [[ ! -e "$runtime/$stem" && ! -L "$runtime/$stem" ]] || { echo 'NODE_BOOTSTRAP_VERSION_CONFLICT' >&2; exit 1; }
+    tmp="$(mktemp -d "$runtime/.node-stage.XXXXXX")" || exit 1
+    trap 'rm -rf -- "$tmp"' EXIT
+    mkdir -m 700 "$tmp/gnupg" || exit 1
+    curl_fetch "https://raw.githubusercontent.com/nodejs/release-keys/$pin_commit/gpg-only-active-keys/pubring.kbx" -o "$tmp/pubring.kbx" || exit 1
+    printf '%s  %s\n' "$pin_hash" "$tmp/pubring.kbx" | sha256sum -c --status || exit 1
+    curl_fetch "$base/SHASUMS256.txt.asc" -o "$tmp/SHASUMS256.txt.asc" || exit 1
+    "$gpgv_bin" --homedir "$tmp/gnupg" --keyring "$tmp/pubring.kbx" --output "$tmp/SHASUMS256.txt" < "$tmp/SHASUMS256.txt.asc" || exit 1
+    expected="$(awk -v f="$asset" '$2==f {if ($1 !~ /^[a-f0-9]+$/ || length($1)!=64) exit 1; count++; h=$1} END {if(count!=1) exit 1; print h}' "$tmp/SHASUMS256.txt")" || exit 1
+    curl_fetch "$base/$asset" -o "$tmp/$asset" || exit 1
+    printf '%s  %s\n' "$expected" "$tmp/$asset" | sha256sum -c --status || exit 1
+    tar --no-same-owner --no-same-permissions -xJf "$tmp/$asset" -C "$tmp" || exit 1
+    local actual_node
+    actual_node="$("$tmp/$stem/bin/node" --version)" || exit 1
+    test "$actual_node" = "$version" || exit 1
+    local npm_version npx_version
+    npm_version="$(PATH="$tmp/$stem/bin:$PATH" "$tmp/$stem/bin/npm" --version)" || exit 1
+    npx_version="$(PATH="$tmp/$stem/bin:$PATH" "$tmp/$stem/bin/npx" --version)" || exit 1
+    [[ "$npm_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$npm_version" == "$npx_version" ]] || exit 1
+    mv -T --no-clobber -- "$tmp/$stem" "$runtime/$stem" || exit 1
+    [[ ! -e "$tmp/$stem" && -d "$runtime/$stem" ]] || exit 1
+    ln -s "$stem" "$tmp/node-current" || exit 1
+    mv -Tf -- "$tmp/node-current" "$runtime/node-current" || exit 1
+  ) || return 1
   export PATH="$INSTALL_DIR/.runtime/node-current/bin:$PATH"
   echo "Portable Node installed: $(node --version)"
 }

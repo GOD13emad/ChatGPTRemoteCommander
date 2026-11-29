@@ -556,7 +556,7 @@ test('native APT solver consumes only declared OS-owned prerequisites, once, wit
  assert.deepEqual(calls[0],calls[1]);
  assert.equal(calls[0].cmd,'/usr/bin/apt-get');
  assert.deepEqual(calls[0].args.slice(0,5),['--simulate','--no-remove','--no-install-recommends','install','--']);
- for(const name of ['libc6','ca-certificates','curl','libx11-6','python3-gi'])assert.ok(first.packages.includes(name),name);
+ for(const name of ['libc6','ca-certificates','gpgv','curl','libx11-6','python3-gi'])assert.ok(first.packages.includes(name),name);
  for(const name of ['nodejs','npm','git','python3'])assert.ok(!first.packages.includes(name),name);
  assert.equal(new Set(first.packages).size,first.packages.length);
 });
