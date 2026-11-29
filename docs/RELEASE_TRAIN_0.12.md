@@ -1,4 +1,8 @@
-# Release Train 0.12 — 0.12.0-dev.73 source candidate (NoPromote)
+# Release Train 0.12 — 0.12.0-dev.74 source candidate (NoPromote)
+
+## Dev.74 integrated MMZ Transfer Mesh / Doctor QA (2026-11-29)
+
+Merged the exact MMZ candidate `e9c67328519aa46c4c73af449d08938b0a5ef6a1` with the dev.73 Signed Worker source in a separate integration worktree. Preserves original parentage and tests of both contributors. Release remains `NoPromote`: merging source does not approve native owner J01, signed live Worker admission, fleet installations or Stable publication. Exact-head integrated tests and package provenance are separate acceptance gates.
 
 ## Dev.73 signed-registry renewal consistency (2026-11-29)
 

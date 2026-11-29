@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {execFileSync} from 'node:child_process';
-import {fileURLToPath} from 'node:url';
+import {fileURLToPath,pathToFileURL} from 'node:url';
 
 // Keep synthetic owner roots private independently of the developer's shell umask.
 process.umask(0o077);
@@ -184,4 +184,30 @@ test('installed CLI defaults to its own root without an environment override',()
   assert.equal(fs.existsSync(env.LOCALAPPDATA),false);
   assert.equal(fs.existsSync(env.HOME),false);
  }finally{fs.rmSync(base,{recursive:true,force:true});}
+});
+
+test('durable status re-observes an atomically replaced regular file with transient zero links',()=>{
+ const base=fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(),'ctmesh-stat-replace-')));
+ try{
+  const home=path.join(base,'owner');fs.mkdirSync(home);
+  const record=path.join(home,'jobs','Linux','custody-race-001.json');
+  fs.mkdirSync(path.dirname(record),{recursive:true});
+  const data=JSON.stringify({id:'custody-race-001',peer:'Linux',status:'PUBLISHED',bytes:1});
+  fs.writeFileSync(record,data);
+  const shim=path.join(base,'stat-fixture.mjs');
+  // Model an observed POSIX lstat snapshot during atomic replacement.
+  // Never alter real filesystem security or the actual inode.
+  fs.writeFileSync(shim,[
+    "import fs from 'node:fs';",
+    "const target="+JSON.stringify(record)+";",
+    "let seen=0;const actual=fs.lstatSync;",
+    "fs.lstatSync=function(file,...args){const st=actual.call(this,file,...args);if(file===target&&(process.env.CTMESH_TEST_PERSISTENT_ZERO==='1'||seen++===0))st.nlink=0;return st;};"
+  ].join('\n'));
+  const invoke=persistent=>execFileSync(process.execPath,['--import',pathToFileURL(shim).href,installedCli(home),'job-status','--peer','Linux','--id','custody-race-001'],{
+    env:{...process.env,COMMANDER_TRANSFER_HOME:home,CTMESH_TEST_PERSISTENT_ZERO:persistent?'1':'0'},encoding:'utf8',timeout:6000
+  });
+  assert.throws(()=>invoke(true),/TRANSFER_FILE_UNSAFE/,'persistent zero-link snapshot must still fail closed');
+  assert.equal(JSON.parse(invoke(false)).status,'PUBLISHED');
+  assert.equal(fs.readFileSync(record,'utf8'),data);
+ }finally{fs.rmSync(base,{recursive:true,force:true,maxRetries:10,retryDelay:100});}
 });

@@ -55,7 +55,39 @@ export function isExpectedPeerFolder(folder,{localDeviceId,peerId,root,peerName}
  if(typeof localDeviceId!=='string'||typeof peerId!=='string'||localDeviceId===peerId
   ||!ids.includes(localDeviceId)||!ids.includes(peerId))return false;
  if(typeof folder.path!=='string'||typeof root!=='string'||typeof peerName!=='string')return false;
- try{return path.resolve(folder.path)===path.resolve(root,'pairs',peerName);}catch{return false;}
+ try{
+  const expected=path.resolve(root,'pairs',peerName);
+  if(path.resolve(folder.path)!==expected)return false;
+  // A lexical match is not enough: Syncthing follows directory symlinks.
+  // Never report an owner-scoped pair as safe if its root, pairs directory
+  // or peer leaf is absent, redirected, or not a real directory.
+  // A leaf lstat follows a symlink in an ancestor: validate the entire
+  // lexical owner-root lineage before trusting Syncthing's pair directory.
+  for(let directory=path.resolve(root);;){
+    const stat=fs.lstatSync(directory);
+    if(!stat.isDirectory()||stat.isSymbolicLink())return false;
+    const parent=path.dirname(directory);
+    if(parent===directory)break;
+    directory=parent;
+  }
+  for(const directory of [path.resolve(root,'pairs'),expected]){
+    const stat=fs.lstatSync(directory);
+    if(!stat.isDirectory()||stat.isSymbolicLink())return false;
+  }
+  return fs.realpathSync(folder.path)===fs.realpathSync(expected);
+ }catch{return false;}
+}
+
+export function findDuplicateMeshFolderIds(folders){
+ if(!Array.isArray(folders))throw Error('Invalid folder response');
+ const seen=new Set(),duplicates=new Set();
+ for(const folder of folders){
+  const id=folder?.id;
+  if(typeof id!=='string'||!(id.startsWith('ctmesh-v1-')||id==='ctmesh-pilot-20261013'))continue;
+  if(seen.has(id))duplicates.add(id);
+  seen.add(id);
+ }
+ return [...duplicates].sort();
 }
 
 async function main(){
@@ -92,6 +124,7 @@ try {
   peerId:id, peerName:name
  }));
  const scoped=folders.filter(f=>f.id?.startsWith('ctmesh-v1-'));
+ for(const duplicateId of findDuplicateMeshFolderIds(folders))err(new Error('Duplicate Mesh folder '+duplicateId));
  for(const exp of expected){
   const f=scoped.find(x=>x.id===exp.id);
   if(!isExpectedPeerFolder(f,{localDeviceId:node.deviceID,peerId:exp.peerId,root,peerName:exp.peerName}))
@@ -100,9 +133,10 @@ try {
  }
  output.staleMisconfiguredActive=scoped.filter(f=>!expected.some(x=>x.id===f.id)&&!f.paused).length;
  if(output.staleMisconfiguredActive)err(new Error('Unexpected active shared folders'));
- const broadcast=folders.find(x=>x.id==='ctmesh-pilot-20261013');
+ const broadcasts=folders.filter(x=>x.id==='ctmesh-pilot-20261013');
  // A fresh fifth peer has no historical broadcast folder; absence is safe.
- output.legacyBroadcastPaused=!broadcast || broadcast.paused===true;
+ // All entries must be paused; a duplicate active entry cannot be hidden by find().
+ output.legacyBroadcastPaused=broadcasts.every(x=>x.paused===true);
  if(!output.legacyBroadcastPaused)err(new Error('Legacy broadcast not paused'));
  const connectivity=evaluatePeerConnectivity(connected,node.alias);
  output.connectedPeers=connectivity.connectedPeers;

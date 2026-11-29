@@ -30,6 +30,13 @@ export function validateEndpoint(value) {
   return new URL(scheme + '://' + pinnedHost + ':' + Number(url.port) + '/mcp');
 }
 
+function validateTimeoutMs(value) {
+  if (!Number.isInteger(value) || value < 500 || value > 30000) {
+    throw new Error('--timeout-ms must be an integer between 500 and 30000');
+  }
+  return value;
+}
+
 export function parseArgs(argv) {
   const out = { endpoint: DEFAULT_ENDPOINT, expectedDevice: null, expectedVersion: null, configPath: null, json: false, expectAnonymousQuarantine: false, timeoutMs: DEFAULT_TIMEOUT_MS };
   for (let i = 0; i < argv.length; i += 1) {
@@ -43,9 +50,7 @@ export function parseArgs(argv) {
     else if (arg === '--timeout-ms') out.timeoutMs = Number(argv[++i]);
     else throw new Error(`unknown argument: ${arg}`);
   }
-  if (!Number.isInteger(out.timeoutMs) || out.timeoutMs < 500 || out.timeoutMs > 30000) {
-    throw new Error('--timeout-ms must be an integer between 500 and 30000');
-  }
+  out.timeoutMs = validateTimeoutMs(out.timeoutMs);
   validateEndpoint(out.endpoint);
   return out;
 }
@@ -53,14 +58,30 @@ export function parseArgs(argv) {
 async function readBounded(response) {
   const declared = Number(response.headers.get('content-length') || 0);
   if (declared > MAX_RESPONSE_BYTES) throw new Error('response too large');
-  const text = await response.text();
-  if (Buffer.byteLength(text, 'utf8') > MAX_RESPONSE_BYTES) throw new Error('response too large');
-  return text;
+  if (!response.body) return '';
+  const reader = response.body.getReader();
+  const chunks = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > MAX_RESPONSE_BYTES) {
+        void reader.cancel().catch(() => {});
+        throw new Error('response too large');
+      }
+      chunks.push(Buffer.from(value));
+    }
+    return new TextDecoder().decode(Buffer.concat(chunks, size));
+  } finally {
+    reader.releaseLock();
+  }
 }
 
 async function requestJson(url, init, timeoutMs) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const timer = setTimeout(() => controller.abort(), validateTimeoutMs(timeoutMs));
   try {
     const response = await fetch(url, { ...init, signal: controller.signal, redirect: 'error' });
     const text = await readBounded(response);
@@ -68,6 +89,7 @@ async function requestJson(url, init, timeoutMs) {
     return text ? JSON.parse(text) : null;
   } finally {
     clearTimeout(timer);
+    controller.abort();
   }
 }
 
@@ -111,7 +133,7 @@ export async function runDoctor(options = {}) {
   const pkg = JSON.parse(await readFile(packagePath, 'utf8'));
   const endpoint = validateEndpoint(options.endpoint || DEFAULT_ENDPOINT);
   const expectedVersion = options.expectedVersion || pkg.version;
-  const timeoutMs = options.timeoutMs || DEFAULT_TIMEOUT_MS;
+  const timeoutMs = validateTimeoutMs(options.timeoutMs === undefined ? DEFAULT_TIMEOUT_MS : options.timeoutMs);
   const checks = [];
   const warnings = [];
   const quarantineOnly = options.expectAnonymousQuarantine === true;

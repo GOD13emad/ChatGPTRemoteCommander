@@ -44,7 +44,8 @@ function openssl(args,cwd){
 }
 function fixture(){
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rc-v012-tunnel-mtls-'));
-  const cfg=process.platform==='win32'?'NUL':'/dev/null';
+  const cfg='fixture-empty.cnf';
+  fs.writeFileSync(path.join(dir,cfg),'');
   try{
     const req=(name,ca)=>openssl([
       'req','-x509','-newkey','rsa:2048','-nodes','-sha256',

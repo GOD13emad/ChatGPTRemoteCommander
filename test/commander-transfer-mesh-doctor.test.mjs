@@ -5,7 +5,7 @@ import path from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import assert from 'node:assert/strict';
-import {evaluatePeerConnectivity,assessDaemonIdentity,isExpectedPeerFolder} from '../tools/commander-transfer-mesh/doctor.mjs';
+import {evaluatePeerConnectivity,assessDaemonIdentity,isExpectedPeerFolder,findDuplicateMeshFolderIds} from '../tools/commander-transfer-mesh/doctor.mjs';
 
 const peers={
  PC:'EFE6R4U-O3B6JVV-N4OKZFL-7X4U24W-A5GFD4G-TM4OPRK-AXBDALA-OCJUBQ6',
@@ -15,6 +15,21 @@ const peers={
  Amirreza:'X6EKTD2-6ZF3WUF-L2AQAHU-VYIQACY-A5BXTIP-F5U5UJE-AT6EREF-2PG6UA6'
 };
 const online=()=>Object.fromEntries(Object.values(peers).map(id=>[id,{connected:true,type:'relay-client'}]));
+test('duplicate pair IDs and mixed paused/active legacy broadcast cannot pass the folder inventory guard',()=>{
+ const record=(id,paused=false)=>({id,paused});
+ assert.deepEqual(findDuplicateMeshFolderIds([
+  record('ctmesh-v1-mmz-pc'),record('ctmesh-v1-pc-linux'),
+  record('ctmesh-v1-mmz-pc'),record('ctmesh-pilot-20261013',true),
+  record('ctmesh-pilot-20261013'),record('unrelated-folder'),record('unrelated-folder')
+ ]),['ctmesh-pilot-20261013','ctmesh-v1-mmz-pc']);
+ assert.deepEqual(findDuplicateMeshFolderIds([
+  record('ctmesh-v1-mmz-pc'),record('ctmesh-pilot-20261013',true),
+  record('unrelated-folder')
+ ]),[]);
+ for(const malformed of [null,{},'folders'])assert.throws(
+  ()=>findDuplicateMeshFolderIds(malformed),/Invalid folder response/);
+});
+
 test('four exact expected remote peers give readiness without counting self',()=>{
  const x=evaluatePeerConnectivity({connections:online()},'MMZ');
  assert.deepEqual({ready:x.allConnected,connected:x.connectedPeers,expected:x.expectedPeers,offline:x.disconnectedPeers},
@@ -88,15 +103,20 @@ test('the doctor never launches the untrusted daemon binary in an environment-se
   }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
 test('peer folder membership binds both verified local and expected peer IDs to the exact pair root',()=>{
- const root=path.join(os.tmpdir(),'ctmesh-pair-audit');
- const options={localDeviceId:peers.PC,peerId:peers.MMZ,root,peerName:'MMZ'};
- const folder={paused:false,devices:[{deviceID:peers.PC},{deviceID:peers.MMZ}],path:path.join(root,'pairs','MMZ')};
- assert.equal(isExpectedPeerFolder(folder,options),true);
- assert.equal(isExpectedPeerFolder({...folder,devices:[{deviceID:peers.Amirreza},{deviceID:peers.MMZ}]},options),false);
- assert.equal(isExpectedPeerFolder({...folder,devices:[{deviceID:peers.PC},{deviceID:peers.PC}]},options),false);
- assert.equal(isExpectedPeerFolder({...folder,paused:true},options),false);
- assert.equal(isExpectedPeerFolder({...folder,path:path.join(root,'private')},options),false);
- assert.equal(isExpectedPeerFolder({...folder,devices:[null,{deviceID:peers.MMZ}]},options),false);
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'ctmesh-pair-audit-'));
+ try{
+  fs.mkdirSync(path.join(root,'pairs','MMZ'),{recursive:true});
+  const options={localDeviceId:peers.PC,peerId:peers.MMZ,root,peerName:'MMZ'};
+  const folder={paused:false,devices:[{deviceID:peers.PC},{deviceID:peers.MMZ}],path:path.join(root,'pairs','MMZ')};
+  assert.equal(isExpectedPeerFolder(folder,options),true);
+  assert.equal(isExpectedPeerFolder({...folder,devices:[{deviceID:peers.Amirreza},{deviceID:peers.MMZ}]},options),false);
+  assert.equal(isExpectedPeerFolder({...folder,devices:[{deviceID:peers.PC},{deviceID:peers.PC}]},options),false);
+  assert.equal(isExpectedPeerFolder({...folder,paused:true},options),false);
+  assert.equal(isExpectedPeerFolder({...folder,path:path.join(root,'private')},options),false);
+  assert.equal(isExpectedPeerFolder({...folder,devices:[null,{deviceID:peers.MMZ}]},options),false);
+  fs.rmSync(path.join(root,'pairs','MMZ'),{recursive:true,force:true});
+  assert.equal(isExpectedPeerFolder(folder,options),false,'missing peer folder cannot be accepted');
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
 
 test('authenticated Syncthing REST status and version preserve doctor identity and version semantics',()=>{
@@ -115,4 +135,45 @@ test('doctor rejects forged daemon identity, wrong alias and malformed version',
   ]){
     assert.throws(()=>assessDaemonIdentity({...valid,...changed}),/identity mismatch|Invalid Syncthing version/);
   }
+});
+test('Transfer Mesh Doctor refuses pair-root and peer-folder symlink or junction redirection',()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'ctmesh-doctor-pair-'));
+ const outside=fs.mkdtempSync(path.join(os.tmpdir(),'ctmesh-doctor-outside-'));
+ try{
+  fs.mkdirSync(path.join(root,'pairs'));
+  const leaf=path.join(root,'pairs','MMZ');
+  const real=path.join(outside,'real-data');
+  fs.mkdirSync(real);
+  fs.symlinkSync(real,leaf,process.platform==='win32'?'junction':'dir');
+  const options={localDeviceId:peers.PC,peerId:peers.MMZ,root,peerName:'MMZ'};
+  const folder={paused:false,devices:[{deviceID:peers.PC},{deviceID:peers.MMZ}],path:leaf};
+  assert.equal(isExpectedPeerFolder(folder,options),false,'symlinked peer root must not be trusted');
+  fs.unlinkSync(leaf);
+  fs.rmdirSync(path.join(root,'pairs'));
+  fs.mkdirSync(path.join(outside,'MMZ'));
+  fs.symlinkSync(outside,path.join(root,'pairs'),process.platform==='win32'?'junction':'dir');
+  assert.equal(isExpectedPeerFolder(folder,options),false,'symlinked pairs parent must not be trusted');
+ }finally{
+  fs.rmSync(root,{recursive:true,force:true});
+  fs.rmSync(outside,{recursive:true,force:true});
+ }
+});
+
+
+test('Transfer Mesh Doctor rejects an ancestor symlink above the owner root',()=>{
+ const scratch=fs.mkdtempSync(path.join(os.tmpdir(),'ctmesh-doctor-ancestor-'));
+ try{
+  const real=path.join(scratch,'real'),alias=path.join(scratch,'alias');
+  const normalRoot=path.join(real,'pilot');
+  fs.mkdirSync(path.join(normalRoot,'pairs','MMZ'),{recursive:true});
+  fs.symlinkSync(real,alias,process.platform==='win32'?'junction':'dir');
+  const redirectedRoot=path.join(alias,'pilot');
+  const folder={paused:false,devices:[{deviceID:peers.PC},{deviceID:peers.MMZ}],
+   path:path.join(redirectedRoot,'pairs','MMZ')};
+  const options={localDeviceId:peers.PC,peerId:peers.MMZ,root:redirectedRoot,peerName:'MMZ'};
+  assert.equal(isExpectedPeerFolder(folder,options),false,
+   'a symlinked ancestor of an otherwise regular owner root must fail closed');
+  assert.equal(isExpectedPeerFolder({...folder,path:path.join(normalRoot,'pairs','MMZ')},
+   {...options,root:normalRoot}),true,'canonical normal parent path remains accepted');
+ }finally{fs.rmSync(scratch,{recursive:true,force:true});}
 });
