@@ -233,7 +233,7 @@ export function assertUnaliasedDirectoryChain(directory,code='RC012_AUTO_UPDATE_
  if(typeof directory!=='string'||!path.isAbsolute(directory)||directory.includes('\0'))
    fail(code);
  let cursor=path.parse(directory).root;
- const parts=directory.slice(cursor.length).split(path.sep).filter(Boolean);
+ const parts=directory.slice(cursor.length).split(process.platform==='win32'?/[\\/]/:/\//).filter(Boolean);
  if(parts.some(part=>part==='.'||part==='..'))
    fail(code);
  for(const part of parts){
