@@ -5,7 +5,7 @@ import path from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import assert from 'node:assert/strict';
-import {evaluatePeerConnectivity,assessDaemonIdentity,isExpectedPeerFolder} from '../tools/commander-transfer-mesh/doctor.mjs';
+import {evaluatePeerConnectivity,assessDaemonIdentity,isExpectedPeerFolder,findDuplicateMeshFolderIds} from '../tools/commander-transfer-mesh/doctor.mjs';
 
 const peers={
  PC:'EFE6R4U-O3B6JVV-N4OKZFL-7X4U24W-A5GFD4G-TM4OPRK-AXBDALA-OCJUBQ6',
@@ -15,6 +15,21 @@ const peers={
  Amirreza:'X6EKTD2-6ZF3WUF-L2AQAHU-VYIQACY-A5BXTIP-F5U5UJE-AT6EREF-2PG6UA6'
 };
 const online=()=>Object.fromEntries(Object.values(peers).map(id=>[id,{connected:true,type:'relay-client'}]));
+test('duplicate pair IDs and mixed paused/active legacy broadcast cannot pass the folder inventory guard',()=>{
+ const record=(id,paused=false)=>({id,paused});
+ assert.deepEqual(findDuplicateMeshFolderIds([
+  record('ctmesh-v1-mmz-pc'),record('ctmesh-v1-pc-linux'),
+  record('ctmesh-v1-mmz-pc'),record('ctmesh-pilot-20261013',true),
+  record('ctmesh-pilot-20261013'),record('unrelated-folder'),record('unrelated-folder')
+ ]),['ctmesh-pilot-20261013','ctmesh-v1-mmz-pc']);
+ assert.deepEqual(findDuplicateMeshFolderIds([
+  record('ctmesh-v1-mmz-pc'),record('ctmesh-pilot-20261013',true),
+  record('unrelated-folder')
+ ]),[]);
+ for(const malformed of [null,{},'folders'])assert.throws(
+  ()=>findDuplicateMeshFolderIds(malformed),/Invalid folder response/);
+});
+
 test('four exact expected remote peers give readiness without counting self',()=>{
  const x=evaluatePeerConnectivity({connections:online()},'MMZ');
  assert.deepEqual({ready:x.allConnected,connected:x.connectedPeers,expected:x.expectedPeers,offline:x.disconnectedPeers},
