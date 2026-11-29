@@ -1,5 +1,6 @@
 // Read-only preflight for the single native installer. Never installs packages.
 import fs from 'node:fs';
+import {createHash} from 'node:crypto';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {spawnSync} from 'node:child_process';
@@ -886,4 +887,43 @@ export function createDependencyPlan({base=root,platform,architecture='x64',run=
    notApplicable:platform==='linux'?[{id:'os-dotnet-desktop',name:'.NET Desktop Runtime',reason:'WINDOWS_ONLY_FRAMEWORK'}]:[]},
   providerPlan:groupRequiredProviders(result),
   allDeclaredReady:result.every(x=>x.readyForNextStage),ordered:result};
+}
+
+// Verify bytes of one locally staged dependency; publisher trust is separate.
+export function verifyStagedDependencyArtifact({artifact,filePath}={}){
+ const limit=16n*1024n*1024n*1024n;
+ const fail=code=>{throw Object.assign(Error(code),{code});};
+ const algorithm=artifact?.digestAlgorithm;
+ const pattern=algorithm==='sha256'?/^[a-f0-9]{64}$/:algorithm==='sha512'?/^[a-f0-9]{128}$/:null;
+ if(!artifact||typeof artifact.name!=='string'||!/^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$/.test(artifact.name)||
+  !pattern||typeof artifact.digest!=='string'||!pattern.test(artifact.digest)||
+  (Object.hasOwn(artifact,'size')&&(!Number.isSafeInteger(artifact.size)||artifact.size<=0||BigInt(artifact.size)>limit)))
+  fail('DEPENDENCY_ARTIFACT_IDENTITY_INVALID');
+ if(typeof filePath!=='string'||!path.isAbsolute(filePath)||path.normalize(filePath)!==filePath||path.basename(filePath)!==artifact.name)
+  fail('DEPENDENCY_ARTIFACT_PATH_INVALID');
+ const same=(a,b)=>a.dev===b.dev&&a.ino===b.ino&&a.mode===b.mode&&a.nlink===b.nlink&&a.size===b.size&&a.mtimeNs===b.mtimeNs&&a.ctimeNs===b.ctimeNs;
+ let fd,buffer;
+ try{
+  const before=fs.lstatSync(filePath,{bigint:true});
+  if(!before.isFile()||before.isSymbolicLink()||before.nlink!==1n||before.size<=0n||before.size>limit||fs.realpathSync.native(filePath)!==filePath)
+   fail('DEPENDENCY_ARTIFACT_FILE_UNSAFE');
+  if(Object.hasOwn(artifact,'size')&&before.size!==BigInt(artifact.size))fail('DEPENDENCY_ARTIFACT_SIZE_MISMATCH');
+  fd=fs.openSync(filePath,fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW??0)|(fs.constants.O_NONBLOCK??0));
+  if(!same(before,fs.fstatSync(fd,{bigint:true})))fail('DEPENDENCY_ARTIFACT_CHANGED');
+  const hash=createHash(algorithm);buffer=Buffer.alloc(64*1024);
+  let remaining=Number(before.size);
+  while(remaining>0){
+   const n=fs.readSync(fd,buffer,0,Math.min(remaining,buffer.length),null);
+   if(n===0)fail('DEPENDENCY_ARTIFACT_CHANGED');
+   hash.update(buffer.subarray(0,n));remaining-=n;
+  }
+  if(!same(before,fs.fstatSync(fd,{bigint:true}))||!same(before,fs.lstatSync(filePath,{bigint:true}))||fs.realpathSync.native(filePath)!==filePath)
+   fail('DEPENDENCY_ARTIFACT_CHANGED');
+  if(hash.digest('hex')!==artifact.digest)fail('DEPENDENCY_ARTIFACT_DIGEST_MISMATCH');
+  return Object.freeze({name:artifact.name,digestAlgorithm:algorithm,digest:artifact.digest,bytes:Number(before.size),
+   artifactBytesVerified:true,independentProvenanceVerified:false,executionAuthorized:false});
+ }catch(error){
+  if(typeof error?.code==='string'&&/^DEPENDENCY_ARTIFACT_[A-Z_]+$/.test(error.code))throw error;
+  fail('DEPENDENCY_ARTIFACT_READ_FAILED');
+ }finally{if(buffer)buffer.fill(0);if(fd!==undefined)fs.closeSync(fd);}
 }

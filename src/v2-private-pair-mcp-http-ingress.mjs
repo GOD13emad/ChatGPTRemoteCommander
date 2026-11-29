@@ -237,6 +237,14 @@ export function createV2PrivatePairMcpIngress({
   const names=new Set([...RESERVED,...catalog.map(x=>x.name)]);
   const availableTools=Object.freeze([...TOOLS,...catalog]);
   let diagnosticCount=0;
+  let ownerBindDiagnosticCount=0;
+  const OWNER_BIND_STAGES=new Set(['RECEIVED','APPROVED','DENIED']);
+  function noteOwnerBind(stage){
+    if(!OWNER_BIND_STAGES.has(stage)||ownerBindDiagnosticCount++>=18)return;
+    // Only fixed labels after independent mTLS + conversation proof.
+    // Never log actor, request, OS owner, sessionHandle or private witnesses.
+    try{process.stderr.write('RC012_OWNER_BIND_STAGE '+stage+'\n');}catch{}
+  }
   function noteDenial(label){
     if(diagnosticCount++>=32)return;
     // Constant labels / strict class names ONLY, in same-owner Core Journal.
@@ -344,7 +352,14 @@ export function createV2PrivatePairMcpIngress({
           ||Object.keys(message.params.arguments).length!==0){
           json(res,200,error(id,modern));return;
         }
-        await ownerStack.requestOwnerBinding({request:req,sessionHandle:session});
+        noteOwnerBind('RECEIVED');
+        try{
+          await ownerStack.requestOwnerBinding({request:req,sessionHandle:session});
+          noteOwnerBind('APPROVED');
+        }catch(error){
+          noteOwnerBind('DENIED');
+          throw error;
+        }
         json(res,200,rpc(id,{isError:false,content:[
           {type:'text',text:'Native owner session approved. Exact tool grants are still required.'}
         ]},modern));return;

@@ -1,4 +1,10 @@
-# Release Train 0.12 — 0.12.0-dev.85 source candidate (NoPromote)
+# Release Train 0.12 — 0.12.0-dev.86 source candidate (NoPromote)
+
+## Dev.86 latest MMZ artifact bytes, remote J01 Bind ingress instrumentation (2026-11-29)
+
+This dev.86 source candidate merges MMZ PR #699 exact head `57f8a80a3418f448856c79049670f37b7bd052a9` on top of owner PR #703 dev.85 CI-only source `fe1f8aceeccce1a64ecb5aee2d61e2da6572a5f4`. The read-only installer planner adds local staged artifact SHA-256/SHA-512 and size/TOCTOU checks with fail-closed symlink, hardlink and path handling; independent publisher provenance and installation authorization remain separate and false. Both sets of conflicting assertions, including Ubuntu Noble signed sources, are retained; targeted tests require PASS.
+
+Trial31 on Emad Labtop installed native Debian dev.85 and completed owner-approved guarded tunnel apply, but the original ChatGPT connector did NOT complete native owner J01 Bind (`RC012_J01_BIND_NOT_OBSERVED`). Native ingress logged `V2_SESSION_NOT_BOUND`; worker registration/renewal were not exercised, so no Stable cutover is accepted. Automatic original-route rollback was verified, with protected production override and rollback timers reverted. Independent exact local pinned mTLS `initialize`/`tools/list` both returned HTTP 200 at port 52933; the latter listed 127 tools including `v2_private_owner_bind`; a protected `system_status` call with no J01 was refused (HTTP 503). The new ingress logs only bounded fixed `RC012_OWNER_BIND_STAGE RECEIVED|APPROVED|DENIED` after independent mTLS + trusted conversation checks, never request IDs, session labels, OS owner IDs or keys, and does not issue authorization or change failure behavior. Synthetic transport/argument denial, successful binding and failed native consent tests included. This isolates whether ChatGPT's owner Bind request reaches the new Core in a future safely rolled-back trial; no repeat blind cutover is authorized solely by local readiness. Draft/NoPromote, all historical release safety and owner policies remain unchanged.
 
 ## Dev.84 installer CI Ubuntu source parity repair (2026-11-29)
 
