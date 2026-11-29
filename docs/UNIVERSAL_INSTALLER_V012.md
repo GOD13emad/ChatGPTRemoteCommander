@@ -482,3 +482,6 @@ The discovery CLI reuses the existing native updater's owner-local public GitHub
 
 
 Node.js index metadata may list `win-arm64-zip` without `win-arm64-msi` even when the exact MSI exists in the official checksum manifest. For Windows ARM64 only, the ZIP marker is a candidate-discovery hint; the resolver still requires the unique exact MSI SHA256 row, never substitutes a ZIP, and does not grant provenance or installation. The signed-manifest verifier remains the independent admission evidence.
+
+
+Linux source bootstrap uses the same reviewed Node release keyring pin before Node is available: system gpgv/gpgv2 and Python 3, signed checksum validation, exact archive hash and Node/npm/npx smoke in a private same-filesystem stage before atomically switching node-current. Existing version directories are never overwritten; earlier runtime remains on pre-promotion failure. Debian APT installs gpgv; other distributions must supply the trusted system verifier. The existing supported Node 22 bootstrap track is retained. This is a source-bootstrap safety improvement, not system-wide dependency installation or full transaction rollback.

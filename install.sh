@@ -78,7 +78,7 @@ install_os_packages() {
     local attempt=1
     while (( attempt <= 3 )); do
       if $sudo_cmd apt-get -o Acquire::Retries=3 update &&
-         $sudo_cmd apt-get -o Acquire::Retries=3 install -y git curl unzip tar xz-utils ca-certificates python3 libx11-6 libxi6 libxkbcommon0; then
+         $sudo_cmd apt-get -o Acquire::Retries=3 install -y git curl unzip tar xz-utils ca-certificates python3 gpgv libx11-6 libxi6 libxkbcommon0; then
         return 0
       fi
       if (( attempt == 3 )); then
@@ -234,24 +234,50 @@ install_portable_node() {
     aarch64|arm64) node_arch="arm64" ;;
     *) echo "Unsupported Linux architecture for portable Node: $machine" >&2; exit 1 ;;
   esac
-  local index version asset base tmp expected actual
+  local index version
   index="$(curl_fetch https://nodejs.org/dist/index.json)"
-  version="$(printf '%s' "$index" | grep -oE '"version"[[:space:]]*:[[:space:]]*"v22\.[^"]+"' | head -n1 | sed -E 's/.*"(v22\.[^"]+)"/\1/')"
-  [[ -n "$version" ]] || { echo "Could not resolve latest Node 22 release" >&2; exit 1; }
+  version="$(printf '%s' "$index" | python3 -c 'import json, re, sys; rows=json.load(sys.stdin); print(next(r["version"] for r in rows if re.fullmatch(r"v22\.\d+\.\d+", r.get("version","")) and isinstance(r.get("lts"),str) and sys.argv[1] in r.get("files",[])))' "linux-$node_arch")"
   node_version_patched "$version" || { echo "Upstream Node 22 release is below the minimum security patch" >&2; exit 1; }
-  asset="node-${version}-linux-${node_arch}.tar.xz"
-  base="https://nodejs.org/dist/${version}"
-  tmp="$(mktemp -d)"
-  curl_fetch "$base/$asset" -o "$tmp/$asset"
-  curl_fetch "$base/SHASUMS256.txt" -o "$tmp/SHASUMS256.txt"
-  expected="$(awk -v f="$asset" '$2==f {print $1}' "$tmp/SHASUMS256.txt")"
-  actual="$(sha256sum "$tmp/$asset" | awk '{print $1}')"
-  [[ -n "$expected" && "$actual" == "$expected" ]] || { echo "Node SHA-256 verification failed" >&2; exit 1; }
-  mkdir -p "$INSTALL_DIR/.runtime"
-  rm -rf "$INSTALL_DIR/.runtime/node-${version}-linux-${node_arch}" "$INSTALL_DIR/.runtime/node-current"
-  tar -xJf "$tmp/$asset" -C "$INSTALL_DIR/.runtime"
-  ln -s "node-${version}-linux-${node_arch}" "$INSTALL_DIR/.runtime/node-current"
-  rm -rf "$tmp"
+  # Reuse the same official Node keyring pin as the post-bootstrap CLI.
+  # A private stage plus a same-filesystem atomic link switch preserves the
+  # prior runtime if download, signature verification or smoke checks fail.
+  (
+    set -euo pipefail
+    local asset stem base tmp expected pin_commit pin_hash gpgv_bin runtime
+    gpgv_bin=/usr/bin/gpgv
+    [[ -x "$gpgv_bin" ]] || gpgv_bin=/usr/bin/gpgv2
+    [[ -x "$gpgv_bin" ]] || { echo 'NODE_BOOTSTRAP_GPGV_REQUIRED' >&2; exit 1; }
+    read -r pin_commit pin_hash < <(python3 -c 'import json,re,sys; p=json.load(open(sys.argv[1])); assert set(p)=={"commit","sha256"} and re.fullmatch("[a-f0-9]{40}",p["commit"]) and re.fullmatch("[a-f0-9]{64}",p["sha256"]); print(p["commit"],p["sha256"])' "$INSTALL_DIR/tools/node-release-keyring.json")
+    [[ "$pin_commit" =~ ^[a-f0-9]{40}$ && "$pin_hash" =~ ^[a-f0-9]{64}$ ]]
+    stem="node-$version-linux-$node_arch"
+    asset="$stem.tar.xz"
+    base="https://nodejs.org/dist/$version"
+    runtime="$INSTALL_DIR/.runtime"
+    mkdir -p -- "$runtime"
+    [[ -d "$runtime" && ! -L "$runtime" ]] || exit 1
+    [[ ! -e "$runtime/node-current" || -L "$runtime/node-current" ]] || { echo 'NODE_BOOTSTRAP_CURRENT_CONFLICT' >&2; exit 1; }
+    [[ ! -e "$runtime/$stem" && ! -L "$runtime/$stem" ]] || { echo 'NODE_BOOTSTRAP_VERSION_CONFLICT' >&2; exit 1; }
+    tmp="$(mktemp -d "$runtime/.node-stage.XXXXXX")"
+    trap 'rm -rf -- "$tmp"' EXIT
+    mkdir -m 700 "$tmp/gnupg"
+    curl_fetch "https://raw.githubusercontent.com/nodejs/release-keys/$pin_commit/gpg-only-active-keys/pubring.kbx" -o "$tmp/pubring.kbx"
+    printf '%s  %s\n' "$pin_hash" "$tmp/pubring.kbx" | sha256sum -c --status
+    curl_fetch "$base/SHASUMS256.txt.asc" -o "$tmp/SHASUMS256.txt.asc"
+    "$gpgv_bin" --homedir "$tmp/gnupg" --keyring "$tmp/pubring.kbx" --output "$tmp/SHASUMS256.txt" "$tmp/SHASUMS256.txt.asc"
+    expected="$(awk -v f="$asset" '$2==f {if ($1 !~ /^[a-f0-9]+$/ || length($1)!=64) exit 1; count++; h=$1} END {if(count!=1) exit 1; print h}' "$tmp/SHASUMS256.txt")"
+    curl_fetch "$base/$asset" -o "$tmp/$asset"
+    printf '%s  %s\n' "$expected" "$tmp/$asset" | sha256sum -c --status
+    tar --no-same-owner --no-same-permissions -xJf "$tmp/$asset" -C "$tmp"
+    test "$("$tmp/$stem/bin/node" --version)" = "$version"
+    local npm_version npx_version
+    npm_version="$(PATH="$tmp/$stem/bin:$PATH" "$tmp/$stem/bin/npm" --version)"
+    npx_version="$(PATH="$tmp/$stem/bin:$PATH" "$tmp/$stem/bin/npx" --version)"
+    [[ "$npm_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$npm_version" == "$npx_version" ]]
+    mv -T --no-clobber -- "$tmp/$stem" "$runtime/$stem"
+    [[ ! -e "$tmp/$stem" && -d "$runtime/$stem" ]]
+    ln -s "$stem" "$tmp/node-current"
+    mv -Tf -- "$tmp/node-current" "$runtime/node-current"
+  )
   export PATH="$INSTALL_DIR/.runtime/node-current/bin:$PATH"
   echo "Portable Node installed: $(node --version)"
 }
