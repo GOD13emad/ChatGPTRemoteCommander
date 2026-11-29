@@ -287,7 +287,7 @@ export function createLinuxNativeOwnerSessionProvider({
       const args=dialog===ZENITY?[
         '--question','--title',request.title,'--text',request.message,
         '--ok-label=Approve','--cancel-label=Deny','--default-cancel',
-        '--no-markup','--no-wrap'
+        '--no-markup','--width=480','--height=300'
       ]:(()=>{
         // KDialog does not provide Zenity's default-cancel contract.
         // Require deliberate typing of a fresh code in an initially empty input.

@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 import {isProxy} from 'node:util/types';
 import {normalizeV2Route} from './v2-routing-contract.mjs';
 
@@ -169,43 +170,34 @@ function normalizeRequest(value,now){
   }
   fail('NATIVE_OWNER_ADMIN_REQUEST_INVALID');
 }
-function promptFor(request,owner,snapshot){
+// The native approval dialog is intentionally compact. Actual authority still
+// checks the complete exact owner/worker/route/scopes before and after consent.
+// The policy fingerprint commits to every member of the approved scope list.
+export function compactNativeOwnerGrantPrompt(request,owner,snapshot){
   const lines=[
-    'Approve this exact Commander authorization change?',
-    'Kind: '+request.kind,
-    'Action: '+request.status,
-    'Actor: '+request.actor,
-    'Host: '+owner.hostId,
+    'Commander access request',
+    'Action: '+request.status+' / '+request.kind,
+    'Device: '+owner.hostId,
     'Profile: '+owner.profileId,
-    'Principal: '+owner.principalId,
-    'Conversation: '+owner.conversationId,
-    'OS session: '+snapshot.osSessionId+' / '+snapshot.seatId,
-    'Owner binding: '+owner.bindingId.slice(0,12),
-    'Owner identity: '+owner.ownerSidHash.slice(0,12)
+    'OS seat: '+snapshot.seatId,
+    'Owner binding: '+owner.bindingId.slice(0,12)
   ];
-  if(request.route){
-    lines.push('Operation: '+request.route.operationId);
-    lines.push('Target: '+request.route.target.kind+'/'+request.route.target.id);
-  }
   if(request.scopes){
-    lines.push('Explicit owner-approved policy: '+request.scopes.length+' tool/target pairs');
-    lines.push('Scope groups:\n'+policyScopeSummary(request.scopes));
-    lines.push('Allows future independently identified operations of these exact');
-    lines.push('tools and targets until expiry; not a blanket wildcard permission.');
+    lines.push('Exact allowed operations: '+request.scopes.length);
+    // Consistent fingerprint: no truncation of the authorization scope itself.
+    const fingerprint=createHash('sha256').update(
+      JSON.stringify(request.scopes.map(x=>[x.tool,x.target.kind,x.target.id]))
+    ).digest('hex');
+    lines.push('Scope fingerprint: '+fingerprint.slice(0,16));
   }
+  if(request.route)lines.push('Operation: '+request.route.operationId.slice(0,64));
   if(request.tool)lines.push('Tool: '+request.tool);
-  if(request.workerContext){
-    const w=request.workerContext;
-    lines.push('Worker: '+w.workerId);
-    lines.push('Key: '+w.keyId.slice(0,12));
-    lines.push('Device: '+w.deviceProvider+' '+w.deviceIdHash.slice(0,12));
-    lines.push('Tunnel: '+w.tunnelProvider+' '+w.tunnelIdHash.slice(0,12));
-    lines.push('Policy: '+w.capabilityPolicyDigest.slice(0,12));
-  }
-  if(request.expiresAtMs!==null)lines.push('Expires at (UTC ms): '+request.expiresAtMs);
-  if(request.reason)lines.push('Reason: '+request.reason);
-  lines.push('','This is an app-level grant only; it does not elevate OS privileges.',
-    'Deny if you did not initiate this exact change.');
+  if(request.workerContext)
+    lines.push('Signed Worker: '+request.workerContext.workerId.slice(0,15));
+  if(request.expiresAtMs!==null)
+    lines.push('Expires (UTC): '+new Date(request.expiresAtMs).toISOString().slice(0,16));
+  lines.push('This does not grant OS administrator privileges.',
+    'Deny if you did not request this access.');
   return lines.join('\n');
 }
 
@@ -240,7 +232,7 @@ export function createNativeOwnerAdministrationAuthorizer({
       if(request.expiresAtMs!==null&&request.expiresAtMs>before.expiresAtMs)return false;
       const approved=await ownerSessionProvider.requestConsent({
         title:'Commander — Confirm exact access grant',
-        message:promptFor(request,before,snapshot),
+        message:compactNativeOwnerGrantPrompt(request,before,snapshot),
         expectedOwnerSidHash:before.ownerSidHash,
         expectedOsSessionId:snapshot.osSessionId
       });

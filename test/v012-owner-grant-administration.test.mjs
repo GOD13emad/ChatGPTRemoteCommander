@@ -141,7 +141,7 @@ test('live J01 and fresh native owner consent are required for exact read-only c
     const enrolled=await f.controller.approveWorker();
     assert.equal(enrolled.revision,1);
     assert.equal(f.state.prompts.length,2);
-    assert.match(f.state.prompts.at(-1).message,/read-only Core migration canary/);
+    assert.match(f.state.prompts.at(-1).message,/Action: ACTIVE \/ worker-enrollment-grant/);
     const approved=await f.controller.approveReadOnlyCanary();
     assert.equal(approved.canaryAllowed,true);
     assert.equal(f.state.prompts.length,4,'base and exact worker tool require distinct native approvals');
@@ -356,7 +356,7 @@ test('one native consent grants and revokes trusted multi-operation policy witho
   const r=await f.controller.approveOperationPolicy();
   assert.deepEqual(r,{policyAllowed:true,toolCount:2});
   assert.equal(f.state.prompts.length,before+1);
-  assert.match(f.state.prompts.at(-1).message,/2 tool\/target pairs/);
+  assert.match(f.state.prompts.at(-1).message,/Exact allowed operations: 2/);
   const revoked=await f.controller.revokeOperationPolicy();
   assert.deepEqual(revoked,{revoked:true,toolCount:2});
   assert.equal(f.state.prompts.length,before+2);

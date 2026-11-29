@@ -1,4 +1,8 @@
-# Release Train 0.12 — 0.12.0-dev.75 source candidate (NoPromote)
+# Release Train 0.12 — 0.12.0-dev.76 source candidate (NoPromote)
+
+## Dev.76 native consent usability (2026-11-29)
+
+The owner reported native approval dialogs extending beyond the display and excessive confirmation prompts when operating the remote commander. Native Linux grant approval now displays a bounded summary: host, profile, exact action, scope count, scope fingerprint, abbreviated Worker identity and UTC expiration, not the 125 raw operation names. Actual validation of all exact operations and hashes is unchanged. Zenity is width 480 and height 300 with wrapping and default denial, not `--no-wrap`. Windows consumes the same short approval body. Targeted Linux owner provider + streamed-dialog tests: 59 PASS. No unattended authority is inferred from the display change. A future owner-approved **limited-scope, time-bounded delegated session** must be separately developed and tested, with one initial consent bound to the real native owner, exact host/route/capability digest, expiration, revocation and full audit log; no OS privilege elevation and no acceptance of cross-host authorization solely from chat text. Until proven, native consent for new grants remains required. Live `dev.74` stays installed with legacy Tunnel; this is source-only NoPromote.
 
 ## Dev.75 bounded Signed Worker renewal diagnostics (2026-11-29)
 
