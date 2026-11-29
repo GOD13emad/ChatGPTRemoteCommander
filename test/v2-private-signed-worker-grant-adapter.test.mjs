@@ -207,3 +207,58 @@ test('revocation while final trusted route resolves never admits a signed worker
   assert.equal(await check(f.request()),false,
     'revocation after the initial native authorization must block final admission');
 });
+
+
+test('overlapping signed renewal between first and final registry reads rechecks the new signature',async()=>{
+  const f=fixture();
+  let reads=0;
+  f.dependency.workerRegistry.get=async()=>{
+    reads++;
+    if(reads===2)f.state.envelope=f.register({nonce:'1'.repeat(32)});
+    return f.state.envelope;
+  };
+  const verify=createV2PrivateSignedWorkerGrantAdapter(f.dependency);
+  assert.equal(await verify(f.request()),true);
+  assert.equal(f.state.calls,2,'a new owner authorization must be obtained');
+  assert.equal(reads,4,'two full signed registry read pairs');
+});
+
+test('repeated signed renewal never exceeds one full reauthorization retry',async()=>{
+  const f=fixture();
+  let reads=0;
+  f.dependency.workerRegistry.get=async()=>{
+    reads++;
+    if(reads===2)f.state.envelope=f.register({nonce:'1'.repeat(32)});
+    if(reads===4)f.state.envelope=f.register({nonce:'2'.repeat(32)});
+    return f.state.envelope;
+  };
+  const verify=createV2PrivateSignedWorkerGrantAdapter(f.dependency);
+  assert.equal(await verify(f.request()),false);
+  assert.equal(f.state.calls,2);
+  assert.equal(reads,4);
+});
+
+test('renewal with altered owner grant revision stays denied',async()=>{
+  const f=fixture();let reads=0;
+  f.dependency.workerRegistry.get=async()=>{
+    reads++;
+    if(reads===2)f.state.envelope=f.register({grantRevision:2,nonce:'1'.repeat(32)});
+    return f.state.envelope;
+  };
+  const verify=createV2PrivateSignedWorkerGrantAdapter(f.dependency);
+  assert.equal(await verify(f.request()),false);
+  assert.equal(f.state.calls,1);
+});
+
+test('renewal concurrent with revocation stays denied',async()=>{
+  const f=fixture();let reads=0;
+  f.dependency.workerRegistry.get=async()=>{
+    reads++;
+    if(reads===2)f.state.envelope=f.register({nonce:'1'.repeat(32)});
+    return f.state.envelope;
+  };
+  f.dependency.workerRegistry.isRevoked=async()=>true;
+  const verify=createV2PrivateSignedWorkerGrantAdapter(f.dependency);
+  assert.equal(await verify(f.request()),false);
+  assert.equal(f.state.calls,1);
+});

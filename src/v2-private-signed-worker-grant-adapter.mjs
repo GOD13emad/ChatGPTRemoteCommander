@@ -59,6 +59,10 @@ export function createV2PrivateSignedWorkerGrantAdapter({
 
   return async function verifyExactNativeGrant(input){
     try{
+      // An authenticated renewal can replace the signed registration between
+      // the initial and final reads. Re-run the ENTIRE admission once against
+      // the new registration; do not reuse an old authorization decision.
+      for(let attempt=0;attempt<2;attempt++){
       const req=readPlainFields(input,
         ['route','tool','arguments','ownerContext']);
       if(!req||!record(req.arguments)||typeof req.tool!=='string'
@@ -126,14 +130,27 @@ export function createV2PrivateSignedWorkerGrantAdapter({
       // bytes remain valid even after the independent registry revokes.
       // Recheck revocation at the last asynchronous admission boundary.
       const finalRevoked=await workerRegistry.isRevoked(workerId,c.bindingId);
+      if(finalSigned.signature!==signed.signature){
+        // Both envelopes have passed signature validation. A single bounded
+        // complete recheck is permitted only for the SAME owner-bound Worker,
+        // route and grant epoch; revocation or unstable renewal still denies.
+        if(attempt===0&&finalRevoked===false
+          &&sameRoute(r,finalRoute)&&finalWorker===workerId
+          &&finalVerified.keyId===verified.keyId
+          &&finalVerified.claims.workerId===workerId
+          &&finalVerified.claims.bindingId===c.bindingId
+          &&finalVerified.claims.grantRevision===c.grantRevision)continue;
+        return false;
+      }
       return finalRevoked===false
         &&sameRoute(r,finalRoute)&&finalWorker===workerId
-        &&finalSigned.signature===signed.signature
         &&finalVerified.keyId===verified.keyId
         &&finalVerified.claims.workerId===workerId
         &&finalVerified.claims.bindingId===c.bindingId
         &&finalVerified.claims.grantRevision===c.grantRevision
         &&Math.min(owner.expiresAtMs,d.expiresAtMs)>now();
+      }
+      return false;
     }catch{return false;}
   };
 }
