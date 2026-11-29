@@ -491,6 +491,7 @@ const releaseRepos=Object.freeze({
  'beszel-hub':'henrygd/beszel',
  'beszel-agent':'henrygd/beszel',
  'llama-cpp':'ggml-org/llama.cpp',
+ tailscale:'tailscale/tailscale',
  ollama:'ollama/ollama'
 });
 const plainVersion=/^(0|[1-9]\d{0,7})\.(0|[1-9]\d{0,7})\.(0|[1-9]\d{0,7})$/;
@@ -500,6 +501,8 @@ function comparePlain(a,b){
  return 0;
 }
 const officialNodeIndex='https://nodejs.org/dist/index.json';
+const officialPythonIndex='https://www.python.org/api/v2/downloads/release/';
+const officialGitTags='https://api.github.com/repos/git/git/tags?per_page=100';
 const officialDotnetIndex='https://builds.dotnet.microsoft.com/dotnet/release-metadata/releases-index.json';
 const officialCodexIndex='https://registry.npmjs.org/@openai%2fcodex/latest';
 const maxMetadataBytes=4*1024*1024;
@@ -555,12 +558,30 @@ function dotnetCandidate(value){
 function githubCandidate(value,provider){
  check(value&&value.draft===false&&value.prerelease===false&&typeof value.tag_name==='string','DEPENDENCY_RELEASE_NOT_STABLE');
  const tag=value.tag_name,version=tag.startsWith('v')?tag.slice(1):tag;
- check(provider==='llama-cpp'?/^b[1-9]\d{0,8}$/.test(tag):
+ check(provider==='llama-cpp'?(/^b[1-9]\d{0,8}$/.test(tag)||plainVersion.test(version)):
   provider==='git'?/^\d{1,8}\.\d{1,8}\.\d{1,8}\.windows\.[1-9]\d{0,7}$/.test(version):
   plainVersion.test(version),'DEPENDENCY_RELEASE_TAG_INVALID');
  // Upstream release identity is distinct from an exact OS artifact.
- return {version:provider==='llama-cpp'?tag:version,releaseTag:tag,
+ return {version:provider==='llama-cpp'&&tag.startsWith('b')?tag:version,releaseTag:tag,
   versionPolicy:'upstream-latest-full-release',assetDigest:null};
+}
+function pythonCandidate(value){
+ check(Array.isArray(value)&&value.length<=5000,'DEPENDENCY_PYTHON_CATALOG_INVALID');
+ const rows=value.filter(r=>r&&r.is_published===true&&r.pre_release===false&&r.version===3
+  &&typeof r.name==='string'&&r.name.startsWith('Python ')&&plainVersion.test(r.name.slice(7))
+  &&r.name.startsWith('Python 3.'));
+ rows.sort((a,b)=>comparePlain(b.name.slice(7),a.name.slice(7)));
+ check(rows.length>0,'DEPENDENCY_PYTHON_CATALOG_NO_TARGET');
+ return {version:rows[0].name.slice(7),versionPolicy:'highest-listed-published-python3-release',
+  assetDigest:null};
+}
+function gitSourceCandidate(value){
+ check(Array.isArray(value)&&value.length<=100,'DEPENDENCY_GIT_TAGS_INVALID');
+ const tags=value.filter(r=>r&&typeof r.name==='string'&&r.name.startsWith('v')&&plainVersion.test(r.name.slice(1)))
+  .map(r=>r.name.slice(1)).sort((a,b)=>comparePlain(b,a));
+ check(tags.length>0,'DEPENDENCY_GIT_TAGS_NO_TARGET');
+ return {version:tags[0],releaseTag:'v'+tags[0],
+  versionPolicy:'highest-stable-tag-in-first-upstream-page',assetDigest:null};
 }
 function codexCandidate(value){
  check(value?.name==='@openai/codex'&&plainVersion.test(value.version)&&
@@ -581,6 +602,8 @@ export async function discoverProviderTargets({base=root,platform,architecture='
  let next=0;
  const sourceFor=provider=>{
   if(provider==='nodejs')return {url:officialNodeIndex,select:v=>nodeCandidate(v,platform,architecture)};
+  if(provider==='python')return {url:officialPythonIndex,select:pythonCandidate};
+  if(provider==='git'&&platform==='linux')return {url:officialGitTags,select:gitSourceCandidate};
   if(provider==='dotnet')return {url:officialDotnetIndex,select:dotnetCandidate};
   if(provider==='codex-cli')return {url:officialCodexIndex,select:codexCandidate};
   const repo=provider==='git'&&platform==='windows'?'git-for-windows/git':releaseRepos[provider];

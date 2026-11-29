@@ -263,6 +263,8 @@ test('fresh target discovery is bounded, deduplicated and never qualifies metada
    {version:'v26.1.0',lts:'LTS',npm:'11.1.0',files:['linux-arm64']},
    {version:'v24.10.0',lts:'LTS',npm:'11.0.0',files:['linux-x64']},
    {version:'v24.9.0',lts:'LTS',npm:'10.0.0',files:['linux-x64']}];
+  if(url.includes('python.org'))body=[{name:'Python 3.15.0',version:3,is_published:true,pre_release:true},{name:'Python 3.14.10',version:3,is_published:true,pre_release:false},{name:'Python 3.14.9',version:3,is_published:true,pre_release:false}];
+  if(url.includes('/git/git/tags'))body=[{name:'v2.99.0-rc1'},{name:'v2.56.1'},{name:'v2.56.0'}];
   if(url.includes('microsoft.com'))body={'releases-index':[
    {'release-type':'sts','support-phase':'active','channel-version':'11.0','latest-release':'11.0.1','latest-sdk':'11.0.101'},
    {'release-type':'lts','support-phase':'eol','channel-version':'8.0','latest-release':'8.0.99','latest-sdk':'8.0.999'},
@@ -272,7 +274,7 @@ test('fresh target discovery is bounded, deduplicated and never qualifies metada
   return catalogFixture(url,body);
  }});
  assert.equal(p.providerCount,17);
- assert.equal(p.discovered,12);
+ assert.equal(p.discovered,15);
  assert.equal(calls.filter(u=>u.includes('henrygd/beszel')).length,1);
  assert.ok(options.every(o=>o.redirect==='error'&&o.credentials==='omit'&&o.cache==='no-store'));
  const byId=id=>p.ordered.find(r=>r.provider===id);
@@ -281,7 +283,10 @@ test('fresh target discovery is bounded, deduplicated and never qualifies metada
  assert.equal(byId('dotnet').version,'10.0.2');
  assert.equal(byId('dotnet').sdkVersion,'10.0.102');
  assert.equal(byId('llama-cpp').version,'b1234');
- assert.equal(byId('git').status,'RELEASE_SOURCE_UNQUALIFIED');
+ assert.equal(byId('git').version,'2.56.1');
+ assert.equal(byId('git').versionPolicy,'highest-stable-tag-in-first-upstream-page');
+ assert.equal(byId('python').version,'3.14.10');
+ assert.equal(byId('tailscale').version,'1.2.3');
  assert.equal(byId('openai-tunnel-bundle').status,'SOURCE_PIN_ONLY');
  assert.ok(p.ordered.every(r=>!r.executionAuthorized&&!r.compatibilityQualified&&!r.provenanceVerified));
  assert.equal(p.allTargetsQualified,false);assert.equal(p.installationAuthorized,false);
@@ -299,4 +304,11 @@ test('release discovery rejects redirects, prereleases, invalid metadata and ove
  assert.equal(p.ordered.find(r=>r.provider==='dotnet').status,'CATALOG_UNAVAILABLE_OR_INVALID');
  assert.equal(p.ordered.find(r=>r.provider==='codex-cli').status,'CATALOG_UNAVAILABLE_OR_INVALID');
  assert.ok(p.ordered.every(r=>!r.executionAuthorized));
+});
+
+test('llama semver release is accepted without dropping historical build tag support',async()=>{
+ const p=await discoverProviderTargets({platform:'linux',fetcher:async(url)=>catalogFixture(url,
+  {draft:false,prerelease:false,tag_name:'v1.1.0'})});
+ assert.equal(p.ordered.find(r=>r.provider==='llama-cpp').version,'1.1.0');
+ assert.equal(p.ordered.find(r=>r.provider==='llama-cpp').compatibilityQualified,false);
 });
