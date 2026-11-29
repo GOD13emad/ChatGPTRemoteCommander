@@ -272,7 +272,7 @@ test('fresh target discovery is bounded, deduplicated and never qualifies metada
   return catalogFixture(url,body);
  }});
  assert.equal(p.providerCount,17);
- assert.equal(p.discovered,11);
+ assert.equal(p.discovered,12);
  assert.equal(calls.filter(u=>u.includes('henrygd/beszel')).length,1);
  assert.ok(options.every(o=>o.redirect==='error'&&o.credentials==='omit'&&o.cache==='no-store'));
  const byId=id=>p.ordered.find(r=>r.provider===id);
