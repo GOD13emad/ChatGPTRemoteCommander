@@ -77,7 +77,8 @@ const WINDOWS_GH_WINGET_SUFFIX=[
 // The owner profile here is supplied by the OS, not by USERPROFILE, HOME or
 // LOCALAPPDATA. A WinGet "Links" alias is a reparse point and is never run.
 export function officialNativeVerifierBinary({
-  platform=process.platform,home=os.userInfo().homedir,exists=fs.existsSync
+  platform=process.platform,home=os.userInfo().homedir,exists=fs.existsSync,
+  lstat=fs.lstatSync
 }={}){
   if(typeof home!=='string'||home.length<3||home.includes('\0'))
     fail('UNIVERSAL_NATIVE_GH_EXECUTABLE_UNAVAILABLE');
@@ -87,7 +88,18 @@ export function officialNativeVerifierBinary({
       ?['/usr/bin/gh','/usr/local/bin/gh',
         path.posix.join(home,'.local','bin','gh')]:[];
   for(const file of candidates){
-    if(exists(file))return file;
+    if(!exists(file))continue;
+    if(platform==='linux'){
+      // OS-installed wrappers may be symlinks (e.g. /usr/local/bin/gh).
+      // Never execute the link; try the next fixed canonical candidate.
+      let st;
+      try{st=lstat(file);}catch{continue;}
+      if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1
+        ||st.size<1024*1024||st.size>256*1024*1024
+        ||(st.mode&0o022)!==0
+        ||(st.uid!==0&&st.uid!==(process.getuid?.()??-1)))continue;
+    }
+    return file;
   }
   fail('UNIVERSAL_NATIVE_GH_EXECUTABLE_UNAVAILABLE');
 }
@@ -103,7 +115,7 @@ export function assertTrustedGhVerifierExecutable(binary,{
   if(typeof binary!=='string')fail('UNIVERSAL_NATIVE_GH_EXECUTABLE_UNTRUSTED');
   let expected,st;
   try{
-    expected=officialNativeVerifierBinary({platform,home,exists});
+    expected=officialNativeVerifierBinary({platform,home,exists,lstat});
     st=lstat(binary);
   }catch{fail('UNIVERSAL_NATIVE_GH_EXECUTABLE_UNTRUSTED');}
   if(binary!==expected||!st.isFile()||st.isSymbolicLink()

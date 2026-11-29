@@ -278,7 +278,8 @@ test('official gh verifier selects only OS-anchored absolute executables, never 
    platform:'win32',home,env:unsafeEnv,exists:f=>f===poisonedAlias
  }),/UNIVERSAL_NATIVE_GH_EXECUTABLE_UNAVAILABLE/);
  assert.equal(officialNativeVerifierBinary({
-   platform:'linux',home:'/home/owner',env:unsafeEnv,exists:f=>f==='/home/owner/.local/bin/gh'
+   platform:'linux',home:'/home/owner',env:unsafeEnv,exists:f=>f==='/home/owner/.local/bin/gh',
+   lstat:()=>({isFile:()=>true,isSymbolicLink:()=>false,nlink:1,size:40000000,mode:0o100755,uid:0})
  }),'/home/owner/.local/bin/gh');
  assert.throws(()=>officialNativeVerifierBinary({
    platform:'linux',home:'/home/owner',env:unsafeEnv,exists:()=>false
@@ -341,6 +342,17 @@ test('Linux official gh executable is OS-path anchored and not group/other writa
    else process.env.PATH=oldPath;
  }
 });
+test('Linux verifier selects next canonical regular file when an earlier system path is a symlink',()=>{
+ const home='/home/owner',local='/home/owner/.local/bin/gh',system='/usr/local/bin/gh';
+ const files=f=>f===system||f===local;
+ const regular=()=>({isFile:()=>true,isSymbolicLink:()=>false,
+   nlink:1,size:40000000,mode:0o100755,uid:0});
+ const st=f=>f===system?{...regular(),isFile:()=>false,isSymbolicLink:()=>true}:regular();
+ const options={platform:'linux',home,exists:files,lstat:st};
+ assert.equal(officialNativeVerifierBinary(options),local);
+ assert.equal(assertTrustedGhVerifierExecutable(local,options),local);
+});
+
 test('Linux gh executable rejects writable, symlink or non-owner substitution',()=>{
  const home='/home/owner';
  const executable='/home/owner/.local/bin/gh';
