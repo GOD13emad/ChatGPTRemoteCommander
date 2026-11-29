@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import net from 'node:net';
-import {createV012OwnerGrantAdminUnix,safeOwnerAdminDenialCode}
+import {createV012OwnerGrantAdminUnix,safeOwnerAdminDenialCode,boundedOwnerAdminInspectDenialLabel}
   from '../src/v012-owner-grant-admin-unix.mjs';
 
 function call(socketPath,text){
@@ -150,6 +150,60 @@ test('owner Journal denial categories are bounded and never disclose exception t
  assert.equal(safeOwnerAdminDenialCode({code:'PRIVATE_SECRET'}),'UNCLASSIFIED');
  assert.equal(safeOwnerAdminDenialCode(new Proxy({},{get(){throw Error('SECRET');}})),'UNCLASSIFIED');
 });
+test('native inspect denial is opaque to socket client and logs bounded code once per failure streak',
+  {skip:process.platform!=='linux'},async()=>{
+ const uid=process.getuid();
+ if(!fs.existsSync('/run/user/'+uid))return;
+ const dir=fs.mkdtempSync('/run/user/'+uid+'/rc012-inspect-denial-');
+ const socketPath=path.join(dir,'admin.sock');
+ const originalWrite=process.stderr.write;
+ let server,attempts=0;
+ const journal=[];
+ try{
+  server=createV012OwnerGrantAdminUnix({socketPath,administration:{
+   inspect:async()=>{
+    attempts++;
+    if(attempts===3)return {nativeOwnerBound:true,workerActive:false,
+      exactBaseEnabled:false,exactWorkerToolEnabled:false,readOnlyCanaryAllowed:false};
+    const error=Error('PRIVATE_SECRET_OWNERSHIP_DETAILS');
+    error.code='V012_OWNER_GRANT_NATIVE_J01_REQUIRED';throw error;
+   },
+   approveWorker:async()=>({revision:1}),
+   approveReadOnlyCanary:async()=>({canaryAllowed:true})
+  }});
+  process.stderr.write=chunk=>{journal.push(String(chunk));return true;};
+  await server.start();
+  const msg=JSON.stringify({schema:1,action:'inspect'})+'\n';
+  for(let i=0;i<2;i++){
+   const denied=JSON.parse(await call(socketPath,msg));
+   assert.deepEqual(denied,{ok:false,code:'OWNER_DENIED'});
+  }
+  assert.deepEqual(journal,['RC012_OWNER_ADMIN_INSPECT_DENIED V012_OWNER_GRANT_NATIVE_J01_REQUIRED\n']);
+  const success=JSON.parse(await call(socketPath,msg));
+  assert.equal(success.ok,true);
+  assert.equal(success.nativeOwnerBound,true);
+  assert.deepEqual(JSON.parse(await call(socketPath,msg)),{ok:false,code:'OWNER_DENIED'});
+  assert.equal(journal.length,2);
+  assert.equal(journal.join('').includes('PRIVATE_SECRET_OWNERSHIP_DETAILS'),false);
+ }finally{
+  process.stderr.write=originalWrite;
+  await server?.close();
+  fs.rmSync(dir,{recursive:true,force:true});
+ }
+});
+test('bounded inspect Journal labels never leak unknown errors',()=>{
+ assert.equal(boundedOwnerAdminInspectDenialLabel({code:'V012_OWNER_GRANT_NATIVE_J01_REQUIRED'}),
+  'RC012_OWNER_ADMIN_INSPECT_DENIED V012_OWNER_GRANT_NATIVE_J01_REQUIRED');
+ assert.equal(boundedOwnerAdminInspectDenialLabel({code:'RC012_CANARY_J01_BINDING_CHANGED'}),
+  'RC012_OWNER_ADMIN_INSPECT_DENIED RC012_CANARY_J01_BINDING_CHANGED');
+ assert.equal(boundedOwnerAdminInspectDenialLabel({code:'RC012_CANARY_J01_BINDING_CHANGED_SECRET_BYTES'}),
+  'RC012_OWNER_ADMIN_INSPECT_DENIED UNCLASSIFIED');
+ assert.equal(boundedOwnerAdminInspectDenialLabel(Error('SENSITIVE_PATH')),
+  'RC012_OWNER_ADMIN_INSPECT_DENIED UNCLASSIFIED');
+ assert.equal(boundedOwnerAdminInspectDenialLabel({get code(){throw Error('SECRET')}}),
+  'RC012_OWNER_ADMIN_INSPECT_DENIED UNCLASSIFIED');
+});
+
 test('native Worker denial remains opaque on local owner Unix socket',
  {skip:process.platform!=='linux'},async()=>{
  const uid=process.getuid();if(!fs.existsSync('/run/user/'+uid))return;

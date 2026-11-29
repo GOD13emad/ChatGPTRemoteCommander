@@ -22,6 +22,17 @@ export function safeOwnerAdminDenialCode(error){
  }catch{return 'UNCLASSIFIED';}
 }
 
+// The same-owner Journal receives only this bounded stage and allowlisted code.
+// A private exception message, path, key, identity or stack never enters logs.
+export function boundedOwnerAdminInspectDenialLabel(error){
+ const prefix='RC012_OWNER_ADMIN_INSPECT_DENIED ';
+ try{
+  const code=error?.code;
+  if(typeof code==='string' && /^(?:V012_OWNER_GRANT_(?:BOOTSTRAP_REQUIRED|CLOCK_INVALID|EXACT_CANARY_REQUIRED|NATIVE_J01_REQUIRED|OWNER_CHANGED|PARENT_APPROVAL_REQUIRED|POST_APPROVAL_UNVERIFIED|RECORD_INVALID|REVOKE_NO_CURRENT_WORKER|REVOKE_POST_CONSENT_UNVERIFIED|SIGNED_REGISTRATION_AUTHORITY_REQUIRED|SIGNED_REGISTRATION_INVALID|WORKER_REGISTER_APPROVAL_REQUIRED)|RC012_CANARY_(?:OWNER_CHANGED|J01_BINDING_CHANGED|TOOL_ROUTE_DENIED|WORKER_OWNER_CHANGED|PAIR_ROUTE_MISMATCH|OWNER_STACK_NOT_READY|TUNNEL_NOT_READY))$/.test(code)) return prefix+code;
+ }catch{}
+ return prefix+'UNCLASSIFIED';
+}
+
 function checkSocketPath(socketPath){
   const uid=process.getuid?.(),runtime='/run/user/'+uid;
   if(process.platform!=='linux'||!Number.isSafeInteger(uid)||uid<1
@@ -69,6 +80,7 @@ export function createV012OwnerGrantAdminUnix({
     ||typeof administration?.approveReadOnlyCanary!=='function')
     fail('RC012_OWNER_ADMIN_METHODS_REQUIRED');
   let server=null,started=false,closed=false,inflight=false,inode=null;
+  let lastInspectDenialLabel=null;
   const peers=new Set();
   async function handle(socket){
     peers.add(socket);
@@ -133,11 +145,18 @@ export function createV012OwnerGrantAdminUnix({
             &&action!=='revoke_canary_worker'&&action!=='revoke_operation_policy'
             &&response.approved!==true))
           fail('RC012_OWNER_ADMIN_ACTION_DENIED');
+        if(action==='inspect')lastInspectDenialLabel=null;
         socket.end(JSON.stringify(response)+'\n');
       }catch(error){
         // Only a sanitized code enters the same-owner service Journal.
         // The Unix client still sees the exact opaque deny response.
-        if(action==='register_signed_worker'
+        if(action==='inspect'){
+          const label=boundedOwnerAdminInspectDenialLabel(error);
+          if(label!==lastInspectDenialLabel){
+            try{process.stderr.write(label+'\n');}catch{}
+            lastInspectDenialLabel=label;
+          }
+        }else if(action==='register_signed_worker'
           ||action==='approve_operation_policy'){
           try{process.stderr.write((action==='register_signed_worker'
             ?'RC012_OWNER_SIGNED_REGISTER_DENIED '
