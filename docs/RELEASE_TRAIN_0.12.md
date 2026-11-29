@@ -1,4 +1,12 @@
-# Release Train 0.12 — 0.12.0-dev.82 source candidate (NoPromote)
+# Release Train 0.12 — 0.12.0-dev.83 source candidate (NoPromote)
+
+## Dev.83 unified MMZ provider closures, native proof attribution and CI Ubuntu matrix correction (2026-11-29)
+
+The exact MMZ PR #699 snapshot `30093d9fb41fb80f741a6f82a6e799a84c276b9c` is integrated via non-force two-parent merge with prior owner dev.82. Its read-only dependency discovery now includes official .NET/Codex platform artifact sets and conservatively retains empty artifact arrays after discovery errors; no system-wide updates or implicit install authority.
+
+Native dev.82 Trial29 registered J01 and exact Worker grants, made four valid Signed Worker auto-renewal passes but still intermittently rejected protected operations (`V2_GRANT_REQUIRED`, transport attestation and missing mutation requestId) and recorded `RC012_EVIDENCE_WORKER_KEY_UNCLASSIFIED`. Stable E2E failed and local rollback to original 0.11 ChatGPT Tunnel and native read-only scope passed. Dev.83 adds only redacted, finite component-stage error codes within the independently enforced native Worker key evidence path (OS owner pre/post, pinned Tunnel, sealed capsule, Tunnel witness) and fail-closed regression, without leaking secrets or changing granted capabilities.
+
+GitHub unified installer Ubuntu CI on dev.82 used `ubuntu-latest` (actually Ubuntu 26.04 runner image) but hard-coded signed `noble` (24.04) APT sources. It failed twice in apt index network (`select (11: Resource temporarily unavailable)`) then missing packages; the Windows job passed. Dev.83 pins only the installer Ubuntu matrix leg to `ubuntu-24.04`, asserts OS id/version/codename before Signed-By keyring checks and maintains unchanged signature policy. This is a CI runner/base-image correction, not a product release or Stable proof. Exact-head CI and live native E2E must pass separately. Labtop native dev.82 installed, original 0.11 route healthy.
 
 ## Dev.82 MMZ latest installer provenance and Signed Worker evidence-path diagnosis (2026-11-29)
 

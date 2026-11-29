@@ -34,7 +34,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-24.04, windows-latest]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -82,6 +82,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # Noble packages belong only on the matching Noble hosted image;
+          # ubuntu-latest advanced to 26.04 and is not a stable OS contract.
+          . /etc/os-release
+          test "${ID:-}" = ubuntu
+          test "${VERSION_ID:-}" = 24.04
+          test "${VERSION_CODENAME:-}" = noble
           test -f /usr/share/keyrings/ubuntu-archive-keyring.gpg
           test -n "${RUNNER_TEMP:-}"
           cat > "$RUNNER_TEMP/rc012-official-ubuntu.sources" <<'SOURCES'

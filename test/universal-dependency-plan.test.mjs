@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
-import {orderDependencies,dependencyGraph,createDependencyPlan,observeOsPackage,observeWindowsMachineTool,observeLinuxMachineTool,probeLinuxMachinePath,observeLinuxDotnet,observeWindowsAdditionalTools,groupRequiredProviders,discoverProviderTargets,selectGithubArtifact,exactNodeChecksum} from '../tools/universal-install/dependency-plan.mjs';
+import {orderDependencies,dependencyGraph,createDependencyPlan,observeOsPackage,observeWindowsMachineTool,observeLinuxMachineTool,probeLinuxMachinePath,observeLinuxDotnet,observeWindowsAdditionalTools,groupRequiredProviders,discoverProviderTargets,selectGithubArtifact,exactNodeChecksum,selectDotnetArtifacts,selectPythonArtifact,selectCodexArtifacts,exactSourceChecksum} from '../tools/universal-install/dependency-plan.mjs';
 const root=path.resolve(import.meta.dirname,'..');
 const read=f=>fs.readFileSync(path.join(root,f),'utf8');
 test('dependency graph rejects cycles, unknowns and duplicate ids',()=>{
@@ -303,6 +303,9 @@ test('release discovery rejects redirects, prereleases, invalid metadata and ove
  assert.equal(p.ordered.find(r=>r.provider==='nodejs').status,'CATALOG_UNAVAILABLE_OR_INVALID');
  assert.equal(p.ordered.find(r=>r.provider==='dotnet').status,'CATALOG_UNAVAILABLE_OR_INVALID');
  assert.equal(p.ordered.find(r=>r.provider==='codex-cli').status,'CATALOG_UNAVAILABLE_OR_INVALID');
+ assert.ok(p.ordered.every(r=>Array.isArray(r.artifacts)));
+ assert.deepEqual(p.ordered.find(r=>r.provider==='codex-cli').artifacts,[]);
+ assert.equal(p.ordered.find(r=>r.provider==='codex-cli').artifact,null);
  assert.ok(p.ordered.every(r=>!r.executionAuthorized));
 });
 
@@ -347,4 +350,67 @@ test('live discovery contract preserves source pins and checksum metadata withou
  assert.equal(p.artifactIdentities,3);
  assert.equal(p.ordered.find(r=>r.provider==='openai-tunnel-bundle').artifact.cloudflaredDigest.length,64);
  assert.equal(p.installationAuthorized,false);
+});
+
+test('dotnet binds all applicable SDK and framework artifacts to exact release metadata',()=>{
+ const candidate={version:'10.0.15',sdkVersion:'10.0.404',channel:'10.0'};
+ for(const platform of ['linux','windows'])for(const architecture of ['x64','arm64']){
+  const rid=(platform==='linux'?'linux':'win')+'-'+architecture,ext=platform==='linux'?'tar.gz':'exe';
+  const rows=[['sdk','dotnet-sdk','Sdk',candidate.sdkVersion],['runtime','dotnet-runtime','Runtime',candidate.version],
+   ['aspnetcore-runtime','aspnetcore-runtime','aspnetcore/Runtime',candidate.version],['windowsdesktop','windowsdesktop-runtime','WindowsDesktop',candidate.version]];
+  const release={'release-version':candidate.version};
+  for(const [key,prefix,dir,version] of rows){
+   release[key]={version,files:[{rid,name:prefix+'-'+rid+'.'+ext,
+    url:'https://builds.dotnet.microsoft.com/dotnet/'+dir+'/'+version+'/'+prefix+'-'+version+'-'+rid+'.'+ext,hash:'a'.repeat(128)}]};
+  }
+  const value={'channel-version':'10.0',releases:[release]},args={value,candidate,platform,architecture};
+  const a=selectDotnetArtifacts(args);
+  assert.equal(a.length,platform==='linux'?3:4);
+  assert.equal(new Set(a.map(x=>x.capability)).size,a.length);
+  assert.ok(a.every(x=>x.digestAlgorithm==='sha512'&&!x.executionAuthorized&&!x.independentProvenanceVerified));
+  const bad=structuredClone(value);bad.releases[0].runtime.files[0].url='https://example.com/file';
+  assert.throws(()=>selectDotnetArtifacts({...args,value:bad}),/DEPENDENCY_DOTNET_ASSET_INVALID/);
+  const missing=structuredClone(value);delete missing.releases[0].runtime;
+  assert.throws(()=>selectDotnetArtifacts({...args,value:missing}),/DEPENDENCY_DOTNET_COMPONENT_INVALID/);
+ }
+});
+test('python source archives are not installers and Windows artifact identity is architecture-specific',()=>{
+ const candidate={version:'3.15.2',releaseId:'1170'},release='https://www.python.org/api/v2/downloads/release/1170/';
+ for(const [platform,architecture,name] of [['linux','x64','Python-3.15.2.tar.xz'],['windows','x64','python-3.15.2-amd64.exe'],['windows','arm64','python-3.15.2-arm64.exe']]){
+  const url='https://www.python.org/ftp/python/3.15.2/'+name;
+  const a={url,release,is_source:platform==='linux',sha256_sum:'a'.repeat(64),filesize:123,sigstore_bundle_file:url+'.sigstore'};
+  const args={value:[a],candidate,platform,architecture},r=selectPythonArtifact(args);
+  assert.equal(r.name,name);assert.equal(r.delivery,platform==='linux'?'source-build-required':'native-installer');
+  assert.equal(r.executionAuthorized,false);
+  assert.throws(()=>selectPythonArtifact({...args,value:[a,a]}),/DEPENDENCY_PYTHON_ASSET_NOT_UNIQUE/);
+ }
+});
+test('codex requires both exact wrapper and platform-native alias with matching SRI',()=>{
+ const v='0.172.0',nativeVersion=v+'-win32-arm64',integrity='sha512-'+Buffer.alloc(64).toString('base64');
+ const pkg=version=>({name:'@openai/codex',version,dist:{tarball:'https://registry.npmjs.org/@openai/codex/-/codex-'+version+'.tgz',integrity}});
+ const wrapper={...pkg(v),optionalDependencies:{'@openai/codex-win32-arm64':'npm:@openai/codex@'+nativeVersion}};
+ const native={...pkg(nativeVersion),os:['win32'],cpu:['arm64']};
+ const args={wrapper,native,candidate:{version:v},platform:'windows',architecture:'arm64'};
+ const a=selectCodexArtifacts(args);
+ assert.deepEqual(a.map(x=>x.role),['wrapper','native']);
+ assert.ok(a.every(x=>x.digest.length===128&&!x.executionAuthorized));
+ assert.throws(()=>selectCodexArtifacts({...args,native:{...native,cpu:['x64']}}),/DEPENDENCY_CODEX_NATIVE_INVALID/);
+ assert.throws(()=>selectCodexArtifacts({...args,wrapper:{...wrapper,optionalDependencies:{}}}),/DEPENDENCY_CODEX_ALIAS_INVALID/);
+ assert.throws(()=>selectCodexArtifacts({...args,native:{...native,dist:{...native.dist,tarball:'https://example.com/f.tgz'}}}),/DEPENDENCY_CODEX_ASSET_INVALID/);
+});
+test('git exact source checksums are unique and never imply signed-manifest verification',()=>{
+ const name='git-2.56.1.tar.xz',line='a'.repeat(64)+'  '+name;
+ assert.equal(exactSourceChecksum(line,name),'a'.repeat(64));
+ assert.throws(()=>exactSourceChecksum(line+'\n'+line,name),/DEPENDENCY_GIT_CHECKSUM_NOT_UNIQUE/);
+ assert.throws(()=>exactSourceChecksum(line,'../'+name),/DEPENDENCY_GIT_CHECKSUM_INVALID/);
+});
+
+test('signed Ubuntu installer CI uses the same Noble runner as its package repositories',()=>{
+ const y=read('.github/workflows/unified-installer-pilot.yml');
+ assert.match(y,/os: \[ubuntu-24\.04, windows-latest\]/);
+ assert.doesNotMatch(y,/os: \[ubuntu-latest, windows-latest\]/);
+ assert.match(y,/test "\$\{VERSION_ID:-\}" = 24\.04/);
+ assert.match(y,/test "\$\{VERSION_CODENAME:-\}" = noble/);
+ assert.match(y,/Suites: noble noble-updates noble-backports/);
+ assert.match(y,/Signed-By: \/usr\/share\/keyrings\/ubuntu-archive-keyring\.gpg/);
 });

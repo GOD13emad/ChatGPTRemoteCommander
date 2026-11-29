@@ -27,10 +27,11 @@ function fixture(){
   };
   const make=(approvedOperationScopes=null)=>createLinuxOwnerWorkerKeyEvidence({
     home,profile:'qa-profile',hostId:'qa-host',
-    resolveOwnerSidHash:async()=>state.ownerSidHash,
-    resolveTransportIdentity:async()=>state.transport(),
+    resolveOwnerSidHash:async()=>{if(state.ownerError)throw state.ownerError;return state.ownerSidHash;},
+    resolveTransportIdentity:async()=>{if(state.transportError)throw state.transportError;return state.transport();},
     approvedOperationScopes,now:()=>state.now,
     inspect:({profile,identity})=>{
+      if(state.capsuleError)throw state.capsuleError;
       state.calls++;
       assert.equal(profile,'qa-profile');
       assert.equal(identity.hostId,'qa-host');
@@ -122,4 +123,20 @@ test('production Worker digest covers exactly owner-approved tool/target set, no
   assert.throws(()=>f.make([{tool:'run_shell',target:{kind:'host-shell',id:'../other'}}]),
    {code:'RC012_OWNER_WORKER_POLICY_SCOPES_INVALID'});
  }finally{f.close();}
+});
+
+test('unclassified owner, capsule and Tunnel witness read errors are stage-only and deny access',
+ {skip:process.platform!=='linux'},async()=>{
+ const cases=[['ownerError','OWNER_PRE'],['capsuleError','CAPSULE'],
+   ['transportError','TUNNEL']];
+ for(const [field,phase] of cases){
+  const f=fixture();
+  try{
+   f.state[field]=new Error('private /home/owner/.secret token bytes');
+   await assert.rejects(f.make().resolveVerifiedWorkerKey(),
+     {code:'RC012_OWNER_KEY_'+phase+'_UNCLASSIFIED'});
+   f.state[field]=null;
+   assert.equal((await f.make().resolveVerifiedWorkerKey()).verified,true);
+  }finally{f.close();}
+ }
 });

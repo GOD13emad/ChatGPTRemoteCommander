@@ -573,7 +573,8 @@ function pythonCandidate(value){
   &&r.name.startsWith('Python 3.'));
  rows.sort((a,b)=>comparePlain(b.name.slice(7),a.name.slice(7)));
  check(rows.length>0,'DEPENDENCY_PYTHON_CATALOG_NO_TARGET');
- return {version:rows[0].name.slice(7),versionPolicy:'highest-listed-published-python3-release',
+ const releaseId=/^https:\/\/www\.python\.org\/api\/v2\/downloads\/release\/([1-9]\d{0,7})\/$/.exec(rows[0].resource_uri??'')?.[1]??null;
+ return {version:rows[0].name.slice(7),releaseId,versionPolicy:'highest-listed-published-python3-release',
   assetDigest:null};
 }
 function gitSourceCandidate(value){
@@ -660,6 +661,117 @@ function sourcePinnedArtifact(base,provider,platform,architecture){
   identitySource:'source-pinned-contract',upstreamCommit:pin.upstreamCommit,
   artifactBytesVerified:false,independentProvenanceVerified:false,executionAuthorized:false};
 }
+// Resolve complete artifact sets atomically: a missing member leaves the
+// provider's artifact set unresolved, never partially installation-ready.
+const identityFlags=()=>({artifactBytesVerified:false,independentProvenanceVerified:false,executionAuthorized:false});
+const sha512Hex=/^[a-f0-9]{128}$/;
+const validSRI=v=>typeof v==='string'&&/^sha512-[A-Za-z0-9+/]{86}==$/.test(v)&&
+ Buffer.from(v.slice(7),'base64').toString('base64')===v.slice(7);
+const checkTarget=(platform,architecture)=>check(['linux','windows'].includes(platform)&&['x64','arm64'].includes(architecture),'DEPENDENCY_PLATFORM_UNSUPPORTED');
+export function selectDotnetArtifacts({value,candidate,platform,architecture}){
+ checkTarget(platform,architecture);
+ check(plainVersion.test(candidate.version)&&plainVersion.test(candidate.sdkVersion)&&
+  /^\d{1,3}\.\d{1,3}$/.test(candidate.channel)&&candidate.version.startsWith(candidate.channel+'.')&&
+  candidate.sdkVersion.startsWith(candidate.channel+'.'),'DEPENDENCY_DOTNET_TARGET_INVALID');
+ check(value?.['channel-version']===candidate.channel&&Array.isArray(value.releases)&&value.releases.length<=1000,
+  'DEPENDENCY_DOTNET_DETAIL_INVALID');
+ const rows=value.releases.filter(r=>r?.['release-version']===candidate.version);
+ check(rows.length===1,'DEPENDENCY_DOTNET_RELEASE_NOT_UNIQUE');
+ const r=rows[0],rid=(platform==='linux'?'linux':'win')+'-'+architecture,ext=platform==='linux'?'tar.gz':'exe';
+ const specs=[
+  ['os-dotnet-sdk','sdk','dotnet-sdk','Sdk',candidate.sdkVersion],
+  ['os-dotnet-runtime','runtime','dotnet-runtime','Runtime',candidate.version],
+  ['os-aspnet-runtime','aspnetcore-runtime','aspnetcore-runtime','aspnetcore/Runtime',candidate.version]
+ ];
+ if(platform==='windows')specs.push(['os-dotnet-desktop','windowsdesktop','windowsdesktop-runtime','WindowsDesktop',candidate.version]);
+ return specs.map(([capability,key,prefix,dir,version])=>{
+  const component=r[key];
+  check(component?.version===version&&Array.isArray(component.files)&&component.files.length<=1000,
+   'DEPENDENCY_DOTNET_COMPONENT_INVALID');
+  const label=prefix+'-'+rid+'.'+ext,name=prefix+'-'+version+'-'+rid+'.'+ext;
+  const url='https://builds.dotnet.microsoft.com/dotnet/'+dir+'/'+version+'/'+name;
+  const hits=component.files.filter(a=>a?.name===label&&a.rid===rid);
+  check(hits.length===1&&hits[0].url===url&&sha512Hex.test(hits[0].hash??''),'DEPENDENCY_DOTNET_ASSET_INVALID');
+  return {name,url,digestAlgorithm:'sha512',digest:hits[0].hash,version,capability,
+   delivery:platform==='linux'?'runtime-archive':'native-installer',identitySource:'official-dotnet-release-metadata',...identityFlags()};
+ });
+}
+export function selectPythonArtifact({value,candidate,platform,architecture}){
+ checkTarget(platform,architecture);
+ check(plainVersion.test(candidate.version)&&candidate.version.startsWith('3.')&&/^[1-9]\d{0,7}$/.test(candidate.releaseId??''),
+  'DEPENDENCY_PYTHON_TARGET_INVALID');
+ check(Array.isArray(value)&&value.length<=500,'DEPENDENCY_PYTHON_FILES_INVALID');
+ const linux=platform==='linux',v=candidate.version;
+ const name=linux?'Python-'+v+'.tar.xz':'python-'+v+'-'+(architecture==='x64'?'amd64':'arm64')+'.exe';
+ const url='https://www.python.org/ftp/python/'+v+'/'+name;
+ const release='https://www.python.org/api/v2/downloads/release/'+candidate.releaseId+'/';
+ const rows=value.filter(x=>x?.url===url&&x.release===release);
+ check(rows.length===1,'DEPENDENCY_PYTHON_ASSET_NOT_UNIQUE');
+ const a=rows[0];
+ check(a.is_source===linux&&hashPattern.test(a.sha256_sum??'')&&Number.isSafeInteger(a.filesize)&&a.filesize>0&&a.filesize<=1024*1024*1024,
+  'DEPENDENCY_PYTHON_ASSET_INVALID');
+ return {name,url,digestAlgorithm:'sha256',digest:a.sha256_sum,size:a.filesize,
+  delivery:linux?'source-build-required':'native-installer',identitySource:'official-python-release-file-metadata',
+  ...(a.sigstore_bundle_file===url+'.sigstore'?{signatureSource:a.sigstore_bundle_file}:{}),...identityFlags()};
+}
+export function selectCodexArtifacts({wrapper,native,candidate,platform,architecture}){
+ checkTarget(platform,architecture);
+ const v=candidate.version,os=platform==='windows'?'win32':'linux',suffix=os+'-'+architecture;
+ check(plainVersion.test(v),'DEPENDENCY_CODEX_TARGET_INVALID');
+ const nativeVersion=v+'-'+suffix,alias='@openai/codex-'+suffix;
+ check(wrapper?.name==='@openai/codex'&&wrapper.version===v&&wrapper.optionalDependencies?.[alias]==='npm:@openai/codex@'+nativeVersion,
+  'DEPENDENCY_CODEX_ALIAS_INVALID');
+ check(native?.name==='@openai/codex'&&native.version===nativeVersion&&Array.isArray(native.os)&&native.os.length===1&&native.os[0]===os
+  &&Array.isArray(native.cpu)&&native.cpu.length===1&&native.cpu[0]===architecture,'DEPENDENCY_CODEX_NATIVE_INVALID');
+ return [[wrapper,v,'wrapper'],[native,nativeVersion,'native']].map(([pkg,version,role])=>{
+  const name='codex-'+version+'.tgz',url='https://registry.npmjs.org/@openai/codex/-/'+name;
+  check(pkg.dist?.tarball===url&&validSRI(pkg.dist.integrity),'DEPENDENCY_CODEX_ASSET_INVALID');
+  const attestation='https://registry.npmjs.org/-/npm/v1/attestations/@openai%2fcodex@'+version;
+  return {name,url,digestAlgorithm:'sha512',digest:Buffer.from(pkg.dist.integrity.slice(7),'base64').toString('hex'),
+   registryIntegrity:pkg.dist.integrity,version,role,delivery:'npm-package',identitySource:'npm-registry-version-metadata',
+   ...(pkg.dist.attestations?.url===attestation?{attestationSource:attestation}:{}),...identityFlags()};
+ });
+}
+export function exactSourceChecksum(body,name){
+ check(typeof body==='string'&&Buffer.byteLength(body)<=512*1024&&/^git-\d{1,8}\.\d{1,8}\.\d{1,8}\.tar\.xz$/.test(name),
+  'DEPENDENCY_GIT_CHECKSUM_INVALID');
+ const rows=body.split(/\r?\n/).map(line=>/^([a-f0-9]{64})  ([A-Za-z0-9._-]+)$/.exec(line)).filter(m=>m&&m[2]===name);
+ check(rows.length===1,'DEPENDENCY_GIT_CHECKSUM_NOT_UNIQUE');
+ return rows[0][1];
+}
+async function additionalProviderArtifacts({provider,candidate,metadata,platform,architecture,fetcher,request}){
+ if(provider==='dotnet'){
+  const url='https://builds.dotnet.microsoft.com/dotnet/release-metadata/'+candidate.channel+'/releases.json';
+  return selectDotnetArtifacts({value:await request(url),candidate,platform,architecture});
+ }
+ if(provider==='python'){
+  check(/^[1-9]\d{0,7}$/.test(candidate.releaseId??''),'DEPENDENCY_PYTHON_TARGET_INVALID');
+  const url='https://www.python.org/api/v2/downloads/release_file/?release='+candidate.releaseId;
+  return [selectPythonArtifact({value:await request(url),candidate,platform,architecture})];
+ }
+ if(provider==='codex-cli'){
+  const suffix=(platform==='windows'?'win32':'linux')+'-'+architecture;
+  const url='https://registry.npmjs.org/@openai%2fcodex/'+candidate.version+'-'+suffix;
+  return selectCodexArtifacts({wrapper:metadata,native:await request(url),candidate,platform,architecture});
+ }
+ if(provider==='git'&&platform==='linux'){
+  const base='https://www.kernel.org/pub/software/scm/git/',name='git-'+candidate.version+'.tar.xz';
+  const checksum=base+'sha256sums.asc';
+  const body=await readReleaseBody(checksum,fetcher,{accept:'text/plain',limit:512*1024});
+  return [{name,url:base+name,digestAlgorithm:'sha256',digest:exactSourceChecksum(body,name),
+   delivery:'source-build-required',checksumSource:checksum,identitySource:'unverified-kernelorg-signed-checksum-metadata',...identityFlags()}];
+ }
+ if(provider==='tailscale'){
+  const a=architecture==='x64'?'amd64':'arm64',name=platform==='linux'
+   ?'tailscale_'+candidate.version+'_'+a+'.tgz':'tailscale-setup-'+candidate.version+'-'+a+'.msi';
+  const url='https://pkgs.tailscale.com/stable/'+name,checksum=url+'.sha256';
+  const digest=(await readReleaseBody(checksum,fetcher,{accept:'text/plain',limit:256})).trim();
+  check(hashPattern.test(digest),'DEPENDENCY_TAILSCALE_CHECKSUM_INVALID');
+  return [{name,url,digestAlgorithm:'sha256',digest,delivery:platform==='linux'?'runtime-archive':'native-installer',
+   checksumSource:checksum,identitySource:'official-unsigned-checksum-metadata',...identityFlags()}];
+ }
+ return [];
+}
 export async function discoverProviderTargets({base=root,platform,architecture='x64',fetcher=globalThis.fetch}={}){
  const graph=dependencyGraph({base,platform,architecture});
  const providers=[...new Set(graph.filter(n=>n.requiredSoftware).map(n=>n.provider))];
@@ -693,19 +805,23 @@ export async function discoverProviderTargets({base=root,platform,architecture='
     rows[i]={...common,status:pin?'SOURCE_PIN_ONLY':'RELEASE_SOURCE_UNQUALIFIED',
      version:pin?pinned.version:null,source:pin?'source-pinned-contract':null,
      artifact:pin?sourcePinnedArtifact(base,provider,platform,architecture):null};
+    rows[i].artifacts=rows[i].artifact?[rows[i].artifact]:[];
     continue;
    }
    try{
     const metadata=await request(source.url),v=source.select(metadata);
-    let artifact=null;
+    let artifact=null,artifacts=[];
     try{
      if(provider==='nodejs')artifact=await nodeArtifact(v,fetcher);
      else if(source.repo)artifact=selectGithubArtifact({value:metadata,provider,platform,architecture,
       version:v.version,tag:v.releaseTag,repo:source.repo});
+     if(artifact)artifacts=[artifact];
+     else artifacts=await additionalProviderArtifacts({provider,candidate:v,metadata,platform,architecture,fetcher,request});
+     if(artifacts.length===1)artifact=artifacts[0];
     }catch{ /* Keep a valid release candidate, without a qualified artifact identity. */ }
-    rows[i]={...common,...v,status:'DISCOVERED_NOT_QUALIFIED',source:source.url,artifact};
+    rows[i]={...common,...v,status:'DISCOVERED_NOT_QUALIFIED',source:source.url,artifact,artifacts};
    }catch{
-    rows[i]={...common,status:'CATALOG_UNAVAILABLE_OR_INVALID',source:source.url,version:null};
+    rows[i]={...common,status:'CATALOG_UNAVAILABLE_OR_INVALID',source:source.url,version:null,artifact:null,artifacts:[]};
    }
   }
  }
@@ -713,7 +829,9 @@ export async function discoverProviderTargets({base=root,platform,architecture='
  return {schema:'rc-native-provider-target-discovery-v1',platform,architecture,
   targetPolicy:'latest-compatible-qualified',observedAt:new Date().toISOString(),
   discovered:rows.filter(r=>r.status==='DISCOVERED_NOT_QUALIFIED').length,
-  providerCount:rows.length,artifactIdentities:rows.filter(r=>r.artifact).length,
+  providerCount:rows.length,artifactIdentities:rows.filter(r=>r.artifacts?.length).length,
+  artifactCount:rows.reduce((sum,r)=>sum+(r.artifacts?.length??0),0),
+  sourceBuildProviders:rows.filter(r=>r.artifacts?.some(a=>a.delivery==='source-build-required')).map(r=>r.provider),
   allTargetsQualified:false,changesApplied:false,
   installationAuthorized:false,ordered:rows};
 }

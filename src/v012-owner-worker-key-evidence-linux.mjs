@@ -72,28 +72,41 @@ export function createLinuxOwnerWorkerKeyEvidence({
   const pair=resolvePinnedOwnerTunnelDirectory({home,profile,ownerUid:uid});
   const parent=path.join(home,'.local','state','chatgpt-remote-commander');
   const credentialDir=path.join(parent,'private-pair-security-'+profile,'worker-identity');
+  // Identify the precise failed read boundary, not the native witness or
+  // filesystem data. Keep existing fixed security-denial codes unchanged.
+  async function qualifiedRead(stage,read){
+    try{return await read();}
+    catch(error){
+      const code=error?.code??error?.workerIdentityCode??error?.message;
+      if(typeof code==='string'
+        &&/^(?:RC012_|V2_|NATIVE_OWNER_|WORKER_IDENTITY_)[A-Z0-9_]{1,80}$/.test(code))
+        throw error;
+      fail('RC012_OWNER_KEY_'+stage+'_UNCLASSIFIED');
+    }
+  }
   async function resolveVerifiedWorkerKey(){
     const initial=now();
     if(!Number.isSafeInteger(initial)||initial<0)
       fail('RC012_OWNER_WORKER_KEY_EVIDENCE_CLOCK_INVALID');
-    const beforeSid=await resolveOwnerSidHash();
+    const beforeSid=await qualifiedRead('OWNER_PRE',()=>resolveOwnerSidHash());
     if(typeof beforeSid!=='string'||!HEX.test(beforeSid))
       fail('RC012_OWNER_WORKER_KEY_EVIDENCE_OWNER_INVALID');
-    const pin=readLinuxOwnerTunnelPin({directory:pair,ownerUid:uid,nowMs:initial});
+    const pin=await qualifiedRead('PIN',()=>readLinuxOwnerTunnelPin({
+      directory:pair,ownerUid:uid,nowMs:initial}));
     if(pin.profileId!==profile||pin.hostId!==hostId||pin.ownerSidHash!==beforeSid)
       fail('RC012_OWNER_WORKER_KEY_EVIDENCE_TUNNEL_SCOPE_INVALID');
-    const capsule=await inspect({
+    const capsule=await qualifiedRead('CAPSULE',()=>inspect({
       directory:credentialDir,profile,
       identity:{
         hostId,profileId:profile,expectedOwnerSidHash:beforeSid,
         expectedClientLeafDerSha256:pin.expectedClientLeafDerSha256
       },ownerUid:uid
-    });
+    }));
     if(capsule.verified!==true||capsule.profileId!==profile
       ||!HEX.test(capsule.keyId)||capsule.receiptSchema!==2)
       fail('RC012_OWNER_WORKER_KEY_EVIDENCE_CAPSULE_INVALID');
-    const transport=await resolveTransportIdentity();
-    const afterSid=await resolveOwnerSidHash();
+    const transport=await qualifiedRead('TUNNEL',()=>resolveTransportIdentity());
+    const afterSid=await qualifiedRead('OWNER_POST',()=>resolveOwnerSidHash());
     const time=now();
     if(!Number.isSafeInteger(time)||time<initial
       ||afterSid!==beforeSid
