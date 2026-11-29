@@ -192,6 +192,15 @@ test('degraded local HTTP 503 supplies bounded failed Poll evidence, other statu
   }finally{await new Promise(resolve=>server.close(resolve));}
 });
 
+test('a proven new outage after restart does not inherit failed-recovery cooldown',()=>{
+  const previous=now-300000;
+  const b={...baseline(),profile:'mmz-linux',startedAt:now-290000,ownLast:now-190000,previous,marker:{profile:'mmz-linux',at:previous}};
+  for(const peers of [b.peers,[fresh('emad-mmz'),stale('saeid-mmz')],[fresh('emad-mmz'),fresh('saeid-mmz')]])
+    assert.equal(chooseNativeRecovery({...b,peers}),true);
+  for(const variant of [{ownLast:previous-1},{ownLast:null,ownNever:true},{ownLast:now-179999},{profile:'other-owner'},{peers:[{profile:'emad-mmz',last:null}]}])
+    assert.equal(chooseNativeRecovery({...b,...variant}),false);
+});
+
 test('native recovery full check: WAN proof, fresh Poll recheck, shared lock and same-owner retry', {skip:process.platform!=='linux'},async(t)=>{
   const home=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-recovery-test-'));
   const originalHome=process.env.HOME;
@@ -208,7 +217,7 @@ test('native recovery full check: WAN proof, fresh Poll recheck, shared lock and
     const old=Date.now()-960000;
     fs.writeFileSync(stateFile,JSON.stringify({schema:1,marker:{profile:'owner-a',at:old},restarts:{'owner-a':old}}),{mode:0o600});
   };
-  let mode='deny',calls=0,release,entered;
+  let mode='deny',calls=0,release,entered,newIncidentStamp;
   try{
     process.env.HOME=home;
     assert.equal(os.homedir(),home);
@@ -219,7 +228,7 @@ test('native recovery full check: WAN proof, fresh Poll recheck, shared lock and
         const kind=health.get(id);
         if(kind==='fresh-now')await new Promise(resolve=>setTimeout(resolve,20));
         const healthy=kind==='fresh'||kind==='fresh-now';
-        const stamp=healthy?new Date(Date.now()-(kind==='fresh'?1000:0)).toISOString():kind==='stale'?new Date(Date.now()-420000).toISOString():'0001-01-01T00:00:00Z';
+        const stamp=kind==='new-incident'?newIncidentStamp:healthy?new Date(Date.now()-(kind==='fresh'?1000:0)).toISOString():kind==='stale'?new Date(Date.now()-420000).toISOString():'0001-01-01T00:00:00Z';
         const details={last_success:stamp,last_attempt:new Date(Date.now()-1000).toISOString(),
           consecutive_failures:healthy?0:kind==='weak'?1:3};
         res.writeHead(healthy?200:503,{'Content-Type':'application/json'});
@@ -307,6 +316,19 @@ test('native recovery full check: WAN proof, fresh Poll recheck, shared lock and
     assert.equal(await check('owner-a'),true,'fresh peer polls during sampling must not be rejected');
     assert.equal(state().marker.profile,'owner-a');
     assert.equal(calls,6);
+    // Repeat outage within the cooldown, but a real successful Poll occurred
+    // after the prior recovery. The full recovery check may re-elect owner-a.
+    const prior=Date.now()-300000;
+    newIncidentStamp=new Date(Date.now()-190000).toISOString();
+    fs.writeFileSync(stateFile,JSON.stringify({schema:1,marker:{profile:'owner-a',at:prior},restarts:{'owner-a':prior}}));
+    health.set('owner-a','new-incident');
+    health.set('owner-b','cold');
+    health.set('owner-c','cold');
+    assert.equal(await check('owner-b'),false,'new incident cannot transfer election');
+    assert.equal(calls,6);
+    assert.equal(await check('owner-a'),true,'post-restart successful Poll proves a separate outage');
+    assert.equal(state().marker.profile,'owner-a');
+    assert.equal(calls,7);
   }finally{
     t.mock.restoreAll();
     syncBuiltinESMExports();
