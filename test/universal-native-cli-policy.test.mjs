@@ -4,6 +4,7 @@ import './universal-native-signed-owner-approval.test.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import {createHash} from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
@@ -158,4 +159,28 @@ test('Linux shared CLI rejects foreign/missing owner GUI authority without promp
       XDG_RUNTIME_DIR:'/run/user/'+uid},
     ownerUid:uid
   }),/UNIVERSAL_NATIVE_GUI_OWNER_SESSION_REQUIRED/);
+});
+
+test('native CLI verifies staged declared provider bytes without granting install or publisher trust',()=>{
+  const dir=fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()),'rc-dep-cli-'));
+  try{
+    const name='fixture.tgz',file=path.join(dir,name),bytes=Buffer.from('read-only synthetic artifact');
+    fs.writeFileSync(file,bytes,{flag:'wx',mode:0o600});
+    const target={provider:'nodejs',platform:osName,architecture:process.arch,version:'1.2.3',
+      status:'DISCOVERED_NOT_QUALIFIED',compatibilityQualified:false,provenanceVerified:false,executionAuthorized:false,
+      artifacts:[{name,digestAlgorithm:'sha256',digest:createHash('sha256').update(bytes).digest('hex'),size:bytes.length}]};
+    const args=['--dependency-verify-staged',JSON.stringify(target),dir];
+    const ok=run(args);assert.equal(ok.status,0,ok.stderr);
+    const receipt=JSON.parse(ok.stdout);
+    assert.equal(receipt.declaredArtifactsVerified,true);assert.equal(receipt.artifactCount,1);
+    assert.equal(receipt.executionAuthorized,false);assert.equal(receipt.independentProvenanceVerified,false);
+    assert.equal(receipt.changesApplied,false);
+    fs.writeFileSync(file,Buffer.alloc(bytes.length,42));
+    const bad=run(args);assert.equal(bad.status,2);
+    assert.equal(JSON.parse(bad.stderr).code,'DEPENDENCY_ARTIFACT_DIGEST_MISMATCH');
+    for(const args of [['--dependency-verify-staged','{',dir],['--dependency-verify-staged','{}',dir,'--apply']]){
+      const denied=run(args);assert.equal(denied.status,2);assert.match(denied.stderr,/UNIVERSAL_NATIVE_CLI_ARGUMENTS_INVALID/);
+    }
+    assert.deepEqual(fs.readdirSync(dir),[name]);
+  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
