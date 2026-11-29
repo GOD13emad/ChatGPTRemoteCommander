@@ -25,21 +25,20 @@ export function validateLocalSchemaEndpoint(value,role=null){
     ||(role==='mcp'&&u.pathname!=='/mcp')
     ||(role==='router'&&u.pathname!=='/router/status'))
     throw new Error('SCHEMA_ENDPOINT_LOOPBACK_REQUIRED');
-  // Rebuild the outbound URL using only enumerated host/path literals;
-  // do not forward an untrusted caller URL as the fetch destination.
-  const pinnedHost=u.hostname==='127.0.0.1'?'127.0.0.1'
-    :u.hostname==='localhost'?'localhost':'[::1]';
+  // Use only numeric loopback: localhost must not reach DNS/hosts resolution.
+  // Preserve explicit IPv6 loopback and normalize localhost to IPv4.
+  const pinnedHost=u.hostname==='[::1]'?'[::1]':'127.0.0.1';
   const pinnedPath=u.pathname==='/mcp'?'/mcp':'/router/status';
   return `http://${pinnedHost}:${Number(u.port)}${pinnedPath}`;
 }
-async function fetchJson(url,options){
-  const safeUrl=validateLocalSchemaEndpoint(url);
+async function fetchJson(url,options,role){
+  const safeUrl=validateLocalSchemaEndpoint(url,role);
   const r=await fetch(safeUrl,{...options,redirect:'error',signal:AbortSignal.timeout(5000)});
   if(!r.ok)throw new Error('SCHEMA_HTTP_'+r.status);
   return r.json();
 }
 export async function fetchToolSchema(url){
-  const body=await fetchJson(url,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/list',params:{}})});
+  const body=await fetchJson(url,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/list',params:{}})},'mcp');
   if(!Array.isArray(body?.result?.tools))throw new Error('SCHEMA_TOOLS_LIST_INVALID');
   return body.result.tools;
 }
@@ -139,7 +138,7 @@ export async function evaluateSchemaContinuity({oldUrl,candidateUrl,routerUrl}){
   const compatibility=classifyToolSchemaCompatibility(oldTools,candidateTools);
   if(compatibility.compatible)return {ok:true,changed:true,backwardCompatible:true,oldHash,candidateHash,decision:'BACKWARD_COMPATIBLE_SCHEMA'};
   let status;
-  try{status=await fetchJson(routerUrl,{method:'GET'});}catch(error){
+  try{status=await fetchJson(routerUrl,{method:'GET'},'router');}catch(error){
     return {ok:false,changed:true,backwardCompatible:false,compatibilityReasons:compatibility.reasons,oldHash,candidateHash,decision:'ROUTER_CONTINUITY_UNAVAILABLE',error:error.message};
   }
   const c=status?.schemaContinuity;
