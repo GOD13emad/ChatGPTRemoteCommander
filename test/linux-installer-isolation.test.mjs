@@ -297,6 +297,10 @@ test('APT bootstrap delegates safe planning, applies once and verifies package s
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rc-apt-bootstrap-test-'));
  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
  const source=fs.readFileSync(path.join(repository,'install.sh'),'utf8');
+ const server=fs.readFileSync(path.join(repository,'server-install-linux.sh'),'utf8');
+ const shellBlock=source.slice(source.indexOf('    # APT owns dependency resolution'),source.indexOf('  elif need dnf; then',source.indexOf('    # APT owns dependency resolution')));
+ const serverBlock=server.slice(server.indexOf('    # APT owns dependency resolution'),server.indexOf('  elif need dnf; then',server.indexOf('    # APT owns dependency resolution')));
+ assert.equal(serverBlock,shellBlock.replaceAll('$sudo_cmd ','as_root '),'standalone bootstrap APT policies must stay aligned');
  write(path.join(dir,'functions.sh'),source.slice(source.indexOf('install_os_packages() {'),source.indexOf('invoke_existing_safe_update() {')));
  const script=[
  'set -euo pipefail','source "$1/functions.sh"','INSTALL_PREREQS=1','scenario="$2"','export scenario',
@@ -308,7 +312,7 @@ test('APT bootstrap delegates safe planning, applies once and verifies package s
  ].join('\n');
  // Use a normal named environment variable; mock only the package manager
  // boundary and never touch the real package database.
- const fixed=script.replaceAll('$QA_LOG','$QA_LOG').replace('export 1_LOG=','export QA_LOG=');
+ const fixed=script;
  for(const scenario of ['ok','refresh','remove','solver','effect','post']){
   fs.writeFileSync(path.join(dir,'log'),'');
   const output=run('bash',['-c',fixed+'\nif install_os_packages; then echo SUCCESS; else echo REJECT; fi','bash',dir,scenario]);

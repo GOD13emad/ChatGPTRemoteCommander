@@ -48,23 +48,34 @@ as_root() {
 
 install_bootstrap_packages() {
   if need apt-get; then
-    # Ubuntu archive/security mirrors can publish a newer package index while a
-    # runner is fetching packages. Retry the complete update+install transaction
-    # so a transient index/package 404 cannot strand a fresh server bootstrap.
+    # APT owns dependency resolution and effects. Retry only catalog refresh,
+    # never a possibly partial package transaction. Native sudo is retained.
     local attempt=1
-    while (( attempt <= 3 )); do
-      if as_root apt-get -o Acquire::Retries=3 update &&
-         as_root apt-get -o Acquire::Retries=3 install -y git curl unzip tar xz-utils ca-certificates python3 libx11-6 libxi6 libxkbcommon0; then
-        return 0
-      fi
+    local -a packages=(git curl unzip tar xz-utils ca-certificates python3 gpgv libx11-6 libxi6 libxkbcommon0)
+    while ! as_root apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update; do
       if (( attempt == 3 )); then
-        echo 'APT_BOOTSTRAP_PREREQUISITES_FAILED_AFTER_3_ATTEMPTS' >&2
+        echo 'APT_BOOTSTRAP_CATALOG_REFRESH_FAILED' >&2
         return 1
       fi
-      echo "APT_BOOTSTRAP_RETRY attempt=$attempt/3" >&2
-      sleep "$((attempt * 4))"
+      sleep "$((attempt * 4))" || return 1
       attempt=$((attempt + 1))
     done
+    local plan
+    plan="$(as_root env LC_ALL=C apt-get --simulate --no-remove --no-install-recommends install -- "${packages[@]}")" || return 1
+    if grep -Eq '^(Remv|Purg)[[:space:]]' <<< "$plan"; then
+      echo 'APT_BOOTSTRAP_REMOVAL_REJECTED' >&2
+      return 1
+    fi
+    if ! as_root apt-get -o Acquire::Retries=3 --no-remove --no-install-recommends install -y -- "${packages[@]}"; then
+      echo 'APT_BOOTSTRAP_EFFECT_RECONCILIATION_REQUIRED' >&2
+      return 1
+    fi
+    local pkg status
+    for pkg in "${packages[@]}"; do
+      status="$(dpkg-query -W -f='${db:Status-Status}' -- "$pkg")" || return 1
+      [[ "$status" == installed ]] || { echo "APT_BOOTSTRAP_POSTCONDITION_FAILED: $pkg" >&2; return 1; }
+    done
+    return 0
   elif need dnf; then
     as_root dnf install -y git curl unzip tar xz ca-certificates python3
   elif need yum; then
