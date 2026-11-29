@@ -188,7 +188,7 @@ export function probeLinuxMachinePath(p,io=fs){
 export function observeLinuxMachineTool(node,inspect=probeLinuxMachinePath){
  const locations=linuxLocations[node.id];
  check(Array.isArray(locations),'DEPENDENCY_MACHINE_TOOL_INVALID');
- const rows=locations.map(inspect);
+ const rows=locations.map(p=>inspect(p));
  if(rows.some(r=>!r||!['ABSENT','OBSERVED','UNRESOLVED'].includes(r.state)||r.state==='OBSERVED'&&typeof r.resolved!=='string'))
   return {state:'INVENTORY_UNAVAILABLE'};
  if(rows.some(r=>r.state==='UNRESOLVED'))return {state:'INVENTORY_REQUIRED',machineLocationObserved:false,machineInventoryConflict:true};
@@ -255,7 +255,7 @@ export function createDependencyPlan({base=root,platform,architecture='x64',run=
   if(node.mode==='machine-tool')return platform==='windows'?observeWindowsMachineTool(node,run):observeLinuxMachineTool(node,inspectLinuxPath);
   if(platform==='linux'&&node.id==='syncthing'){
    const machine=observeLinuxMachineTool(node,inspectLinuxPath);
-   return machine.machineLocationObserved||machine.machineInventoryConflict?machine:{...machine,state:'QUALIFIED_TARGET_UNAVAILABLE'};
+   return machine.machineLocationObserved||machine.machineInventoryConflict||machine.state==='INVENTORY_UNAVAILABLE'?machine:{...machine,state:'QUALIFIED_TARGET_UNAVAILABLE'};
   }
   if(node.mode==='inbox-runtime'){
    const r=run(windowsNativePowerShell(),['-NoLogo','-NoProfile','-NonInteractive','-Command',
