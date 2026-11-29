@@ -50,6 +50,9 @@ install_bootstrap_packages() {
   if need apt-get; then
     # APT owns dependency resolution and effects. Retry only catalog refresh,
     # never a possibly partial package transaction. Native sudo is retained.
+    local native_arch
+    native_arch="$(dpkg --print-architecture)" || return 1
+    [[ "$native_arch" =~ ^[a-z0-9][a-z0-9-]{0,31}$ && "$native_arch" != all ]] || return 1
     local attempt=1
     local -a packages=(git curl unzip tar xz-utils ca-certificates python3 gpgv libx11-6 libxi6 libxkbcommon0)
     while ! as_root apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update; do
@@ -70,10 +73,19 @@ install_bootstrap_packages() {
       echo 'APT_BOOTSTRAP_EFFECT_RECONCILIATION_REQUIRED' >&2
       return 1
     fi
-    local pkg status
+    local pkg rows
     for pkg in "${packages[@]}"; do
-      status="$(dpkg-query -W -f='${db:Status-Status}' -- "$pkg")" || return 1
-      [[ "$status" == installed ]] || { echo "APT_BOOTSTRAP_POSTCONDITION_FAILED: $pkg" >&2; return 1; }
+      rows="$(dpkg-query -W -f='${Package}|${Architecture}|${Status}|${Version}\n' -- "$pkg")" || return 1
+      # Select exactly one native or architecture-independent record; foreign
+      # instances cannot satisfy readiness. Reject malformed or ambiguous rows.
+      if ! awk -F '|' -v name="$pkg" -v native="$native_arch" '
+        NF != 4 || $1 != name || $2 !~ /^[a-z0-9][a-z0-9-]*$/ || length($2) > 32 || seen[$2]++ || $3 == "" { bad=1; next }
+        $2 == native || $2 == "all" { count++; if ($3 != "install ok installed" || $4 !~ /^[A-Za-z0-9.+:~_-]+$/ || length($4) > 128) bad=1 }
+        END { exit (bad || count != 1) }
+      ' <<< "$rows"; then
+        echo "APT_BOOTSTRAP_POSTCONDITION_FAILED: $pkg" >&2
+        return 1
+      fi
     done
     return 0
   elif need dnf; then
