@@ -5,10 +5,15 @@ import path from 'node:path';
 export function evaluateWindowsRelease({signed,version,tag,policy,releaseNotes}) {
   if (!/^\d+\.\d+\.\d+$/.test(version)||tag!==`v${version}`)
     throw new Error('WINDOWS_RELEASE_TAG_VERSION_MISMATCH');
+  // First-publication authority is intentionally version-scoped. Historical
+  // waivers are retained only as engineering evidence and cannot publish again.
+  if (version !== '0.12.0')
+    throw new Error(signed === 'false'
+      ? 'WINDOWS_UNSIGNED_RELEASE_NOT_AUTHORIZED'
+      : 'WINDOWS_RELEASE_VERSION_NOT_AUTHORIZED');
   if (signed === 'true') return {mode:'AUTHENTICODE_SIGNED',allowed:true};
   if (signed !== 'false') throw new Error('WINDOWS_RELEASE_SIGNATURE_STATUS_UNVERIFIED');
   if (policy?.schema !== 'commander-unsigned-windows-release-v1' ||
-      !['0.10.24','0.10.25','0.10.26','0.12.0'].includes(version) ||
       policy.version !== version || policy.tag !== tag ||
       policy.allowUnsignedWithGitHubAttestation !== true ||
       policy.scope !== 'only-this-version' ||
@@ -42,9 +47,10 @@ if (ownScript) {
     const tag=process.env.RELEASE_TAG??'';
     const signed=process.env.SETUP_SIGNED??'';
     if(!/^\d+\.\d+\.\d+$/.test(version))throw new Error('WINDOWS_RELEASE_VERSION_INVALID');
-    const policyPath=['0.10.25','0.10.26','0.12.0'].includes(version)
-      ? `docs/UNSIGNED_WINDOWS_RELEASE_POLICY_${version}.json`
-      : 'docs/UNSIGNED_WINDOWS_RELEASE_POLICY.json';
+    if(version!=='0.12.0')throw new Error(signed==='false'
+      ? 'WINDOWS_UNSIGNED_RELEASE_NOT_AUTHORIZED'
+      : 'WINDOWS_RELEASE_VERSION_NOT_AUTHORIZED');
+    const policyPath='docs/UNSIGNED_WINDOWS_RELEASE_POLICY_0.12.0.json';
     const policy=JSON.parse(readFileSync(policyPath,'utf8'));
     const releaseNotes=readFileSync(`docs/RELEASE_${version}.md`,'utf8');
     const decision=evaluateWindowsRelease({signed,version,tag,policy,releaseNotes});

@@ -15,7 +15,7 @@ const example26={signed:'false',version:'0.10.26',tag:'v0.10.26',policy:policy26
 const example25={signed:'false',version:'0.10.25',tag:'v0.10.25',policy:policy25,releaseNotes:notes25};
 const example={signed:'false',version:'0.10.24',tag:'v0.10.24',policy,releaseNotes};
 
-test('specific owner approves v0.10.24 unsigned public preview with provenance only',()=>{
+test('historical v0.10.24 waiver is retained as evidence, not active publishing authority',()=>{
  assert.equal(policy.version,'0.10.24');
  assert.equal(policy.tag,'v0.10.24');
  assert.equal(policy.scope,'only-this-version');
@@ -24,12 +24,10 @@ test('specific owner approves v0.10.24 unsigned public preview with provenance o
  assert.equal(policy.stableAutoUpdateAllowed,false);
  assert.match(policy.riskAcknowledgement,/SmartScreen/);
  assert.match(policy.riskAcknowledgement,/do not replace Authenticode/);
- const status=evaluateWindowsRelease(example);
- assert.equal(status.allowed,true);
- assert.equal(status.mode,'UNSIGNED_WITH_REQUIRED_SIGSTORE_PROVENANCE');
+ assert.throws(()=>evaluateWindowsRelease(example),/WINDOWS_UNSIGNED_RELEASE_NOT_AUTHORIZED/);
 });
 
-test('separate October 20 waiver admits ONLY v0.10.25 unsigned Preview',()=>{
+test('historical October 20 waiver is retained as evidence, not active publishing authority',()=>{
  assert.equal(policy25.version,'0.10.25');
  assert.equal(policy25.tag,'v0.10.25');
  assert.equal(policy25.scope,'only-this-version');
@@ -40,23 +38,23 @@ test('separate October 20 waiver admits ONLY v0.10.25 unsigned Preview',()=>{
  assert.match(policy25.ownerApproval,/2026-10-20/);
  for(const word of ['Windows installer: UNSIGNED','TandemVector Labs','Dr. Aliakbar Emadoddin','Unknown publisher','SmartScreen','GitHub attestation'])
   assert.ok(notes25.includes(word),word);
- assert.equal(evaluateWindowsRelease(example25).mode,'UNSIGNED_WITH_REQUIRED_SIGSTORE_PROVENANCE');
+ assert.throws(()=>evaluateWindowsRelease(example25),/WINDOWS_UNSIGNED_RELEASE_NOT_AUTHORIZED/);
  for(const version of ['0.10.24','0.10.26'])
   assert.throws(()=>evaluateWindowsRelease({...example25,version,tag:'v'+version}),/WINDOWS_UNSIGNED_RELEASE_NOT_AUTHORIZED/);
  assert.throws(()=>evaluateWindowsRelease({...example25,policy:{...policy25,scope:'all-versions'}}),/WINDOWS_UNSIGNED_RELEASE_NOT_AUTHORIZED/);
 });
-test('native verifier admits exact approved v0.10.25 and v0.10.26, denies v0.10.27',()=>{
+test('native first-release verifier refuses retired v0.10.25 and v0.10.26 and future v0.10.27',()=>{
  const env={...process.env,RELEASE_VERSION:'0.10.25',RELEASE_TAG:'v0.10.25',SETUP_SIGNED:'false'};
  const good=spawnSync(process.execPath,['tools/verify-windows-release-policy.mjs'],{encoding:'utf8',env});
- assert.equal(good.status,0,good.stderr);
- assert.match(good.stdout,/UNSIGNED_WITH_REQUIRED_SIGSTORE_PROVENANCE/);
+ assert.notEqual(good.status,0);
+ assert.match(good.stderr,/WINDOWS_UNSIGNED_RELEASE_NOT_AUTHORIZED/);
  const nowApproved=spawnSync(process.execPath,['tools/verify-windows-release-policy.mjs'],{encoding:'utf8',env:{...env,RELEASE_VERSION:'0.10.26',RELEASE_TAG:'v0.10.26'}});
- assert.equal(nowApproved.status,0,nowApproved.stderr);
- assert.match(nowApproved.stdout,/UNSIGNED_WITH_REQUIRED_SIGSTORE_PROVENANCE/);
+ assert.notEqual(nowApproved.status,0);
+ assert.match(nowApproved.stderr,/WINDOWS_UNSIGNED_RELEASE_NOT_AUTHORIZED/);
  const future=spawnSync(process.execPath,['tools/verify-windows-release-policy.mjs'],{encoding:'utf8',env:{...env,RELEASE_VERSION:'0.10.27',RELEASE_TAG:'v0.10.27'}});
  assert.notEqual(future.status,0);
 });
-test('owner authorizes exact v0.10.26 UNSIGNED public Preview without Windows publisher trust',()=>{
+test('historical v0.10.26 waiver is retained as evidence, not active publishing authority',()=>{
  assert.equal(policy26.schema,'commander-unsigned-windows-release-v1');
  assert.equal(policy26.version,'0.10.26');
  assert.equal(policy26.tag,'v0.10.26');
@@ -72,9 +70,7 @@ test('owner authorizes exact v0.10.26 UNSIGNED public Preview without Windows pu
  for(const term of ['Windows installer: UNSIGNED','Unknown publisher','SmartScreen','GitHub attestation',
                     'TandemVector Labs','v0.10.20','v0.10.25','J01','do not replace Authenticode'])
   assert.ok(notes26.includes(term),term);
- assert.deepEqual(evaluateWindowsRelease(example26),{
-  mode:'UNSIGNED_WITH_REQUIRED_SIGSTORE_PROVENANCE',allowed:true
- });
+ assert.throws(()=>evaluateWindowsRelease(example26),/WINDOWS_UNSIGNED_RELEASE_NOT_AUTHORIZED/);
  assert.throws(()=>evaluateWindowsRelease({...example26,version:'0.10.27',tag:'v0.10.27'}),
    /WINDOWS_UNSIGNED_RELEASE_NOT_AUTHORIZED/);
  assert.throws(()=>evaluateWindowsRelease({...example26,policy:policy25}),
@@ -82,7 +78,7 @@ test('owner authorizes exact v0.10.26 UNSIGNED public Preview without Windows pu
  assert.throws(()=>evaluateWindowsRelease({...example26,policy:{...policy26,scope:'all-versions'}}),
    /WINDOWS_UNSIGNED_RELEASE_NOT_AUTHORIZED/);
  assert.throws(()=>evaluateWindowsRelease({...example26,releaseNotes:'Windows installer: UNSIGNED'}),
-   /WINDOWS_UNSIGNED_RELEASE_RISK_NOTICE_MISSING/);
+   /WINDOWS_UNSIGNED_RELEASE_NOT_AUTHORIZED/);
 });
 
 test('draft release title reflects branded and observed v0.10.26 signing status',()=>{
@@ -97,7 +93,7 @@ test('draft release title reflects branded and observed v0.10.26 signing status'
 });
 
 test('a valid signed same-version installer still qualifies independently',()=>{
- const x=evaluateWindowsRelease({...example,signed:'true'});
+ const x=evaluateWindowsRelease({signed:'true',version:'0.12.0',tag:'v0.12.0'});
  assert.equal(x.allowed,true);
  assert.equal(x.mode,'AUTHENTICODE_SIGNED');
 });
@@ -110,11 +106,13 @@ test('future and historical unsigned versions require new approval',()=>{
 
 test('unexpected signing status fails closed rather than guessing',()=>{
  for(const signed of ['','unknown','NotSigned','True','FALSE'])
-  assert.throws(()=>evaluateWindowsRelease({...example,signed}),/WINDOWS_RELEASE_SIGNATURE_STATUS_UNVERIFIED/);
+  assert.throws(()=>evaluateWindowsRelease({signed,version:'0.12.0',tag:'v0.12.0'}),/WINDOWS_RELEASE_SIGNATURE_STATUS_UNVERIFIED/);
 });
 
 test('expanded policy, wrong source evidence and mismatched tag fail closed',()=>{
  assert.throws(()=>evaluateWindowsRelease({...example,tag:'v0.10.20'}),/WINDOWS_RELEASE_TAG_VERSION_MISMATCH/);
+ const current=JSON.parse(readFileSync('docs/UNSIGNED_WINDOWS_RELEASE_POLICY_0.12.0.json','utf8'));
+ const currentNotes=readFileSync('docs/RELEASE_0.12.0.md','utf8');
  for(const change of [
   {scope:'all-versions'},
   {allowUnsignedWithGitHubAttestation:false},
@@ -124,7 +122,7 @@ test('expanded policy, wrong source evidence and mismatched tag fail closed',()=
   {tag:'v0.10.25'},
   {version:'0.10.25'}
  ]){
-  assert.throws(()=>evaluateWindowsRelease({...example,policy:{...policy,...change}}),/WINDOWS_UNSIGNED_RELEASE_NOT_AUTHORIZED/);
+  assert.throws(()=>evaluateWindowsRelease({signed:'false',version:'0.12.0',tag:'v0.12.0',policy:{...current,...change},releaseNotes:currentNotes}),/WINDOWS_UNSIGNED_RELEASE_NOT_AUTHORIZED/);
  }
 });
 
@@ -152,19 +150,20 @@ test('company branding in package and Windows installer is project metadata only
  assert.match(releaseNotes,/do not replace Authenticode/);
 });
 
-test('native release verifier admits this exact unsigned version and disallows a future one',()=>{
+test('native first-release verifier refuses retired signed and unsigned release requests',()=>{
  const base={...process.env,RELEASE_VERSION:'0.10.24',RELEASE_TAG:'v0.10.24'};
  const unsigned=spawnSync(process.execPath,['tools/verify-windows-release-policy.mjs'],{
   encoding:'utf8',env:{...base,SETUP_SIGNED:'false'}});
- assert.equal(unsigned.status,0,unsigned.stderr);
- assert.match(unsigned.stdout,/UNSIGNED_WITH_REQUIRED_SIGSTORE_PROVENANCE/);
+ assert.notEqual(unsigned.status,0);
+ assert.match(unsigned.stderr,/WINDOWS_UNSIGNED_RELEASE_NOT_AUTHORIZED/);
  const signed=spawnSync(process.execPath,['tools/verify-windows-release-policy.mjs'],{
   encoding:'utf8',env:{...base,SETUP_SIGNED:'true'}});
- assert.equal(signed.status,0,signed.stderr);
- assert.match(signed.stdout,/AUTHENTICODE_SIGNED/);
+ assert.notEqual(signed.status,0);
+ assert.match(signed.stderr,/WINDOWS_RELEASE_VERSION_NOT_AUTHORIZED/);
  const approved=spawnSync(process.execPath,['tools/verify-windows-release-policy.mjs'],{
   encoding:'utf8',env:{...base,RELEASE_VERSION:'0.10.26',RELEASE_TAG:'v0.10.26',SETUP_SIGNED:'false'}});
- assert.equal(approved.status,0,approved.stderr);
+ assert.notEqual(approved.status,0);
+ assert.match(approved.stderr,/WINDOWS_UNSIGNED_RELEASE_NOT_AUTHORIZED/);
  const future=spawnSync(process.execPath,['tools/verify-windows-release-policy.mjs'],{
   encoding:'utf8',env:{...base,RELEASE_VERSION:'0.10.27',RELEASE_TAG:'v0.10.27',SETUP_SIGNED:'false'}});
  assert.notEqual(future.status,0);
@@ -207,4 +206,15 @@ test('v0.12.0 unsigned Stable distribution is approved by owner but does not wai
  assert.equal(train.isStable,false);
  assert.equal(train.publishApproved,false);
  assert.equal(train.fleetCoverage.acceptedHostIds.length,0);
+});
+
+
+test('first public release verifier rejects other signed tags and refuses missing risk disclosure',()=>{
+ const policy=JSON.parse(readFileSync('docs/UNSIGNED_WINDOWS_RELEASE_POLICY_0.12.0.json','utf8'));
+ const releaseNotes=readFileSync('docs/RELEASE_0.12.0.md','utf8');
+ for(const version of ['0.10.24','0.10.25','0.10.26','0.12.1','0.13.0']){
+  assert.throws(()=>evaluateWindowsRelease({signed:'true',version,tag:'v'+version}),/WINDOWS_RELEASE_VERSION_NOT_AUTHORIZED/);
+ }
+ const args={signed:'false',version:'0.12.0',tag:'v0.12.0',policy,releaseNotes};
+ assert.throws(()=>evaluateWindowsRelease({...args,releaseNotes:'NoPromote; Windows installer: UNSIGNED; SmartScreen'}),/WINDOWS_UNSIGNED_RELEASE_RISK_NOTICE_MISSING/);
 });
