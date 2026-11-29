@@ -14,7 +14,11 @@ function regular(file){
     fail('RC012_OWNER_LOCAL_PROFILE_OR_CERT_NOT_PRIVATE');
 }
 async function main(){
-  const raw=process.argv.slice(2);
+  const args=process.argv.slice(2);
+  const modes=args.filter(v=>v==='--static-mtls');
+  if(modes.length>1)fail('RC012_OWNER_CUTOVER_ARGUMENTS_INVALID');
+  const staticMtls=modes.length===1;
+  const raw=args.filter(v=>v!=='--static-mtls');
   if(raw.length<1||raw.length>2
     ||!raw.some(v=>/^--target-port=[0-9]{4,5}$/.test(v))
     ||raw.some(v=>!/^--(?:target-port|profile-name)=/.test(v))
@@ -76,7 +80,7 @@ async function main(){
   for(const file of [clientCertPath,clientKeyPath,clientCaPath])regular(file);
   const currentYaml=fs.readFileSync(profile,'utf8');
   const plan=planOwnerPrivateTunnelCutover({
-    currentYaml,protectedPort:port,clientCertPath,clientKeyPath,clientCaPath
+    currentYaml,protectedPort:port,clientCertPath,clientKeyPath,clientCaPath,staticMtls
   });
   if(fs.readFileSync(profile,'utf8')!==currentYaml)
     fail('RC012_OWNER_TUNNEL_CHANGED_DURING_PLAN');
