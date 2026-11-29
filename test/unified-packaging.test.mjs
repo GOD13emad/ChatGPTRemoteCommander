@@ -133,6 +133,8 @@ test('hosted Ubuntu prefetches signed dependencies before expensive packaging; n
  const y=fs.readFileSync(path.join(repo,'.github/workflows/unified-installer-pilot.yml'),'utf8');
  const script=fs.readFileSync(path.join(repo,'test/unified-native-upgrade-smoke.sh'),'utf8');
  assert.match(y,/Prefetch signed Ubuntu GUI dependencies/);
+ assert.match(y,/test "\$\{VERSION_ID:-\}" = 24\.04/);
+ assert.match(y,/test "\$\{VERSION_CODENAME:-\}" = noble/);
  assert.match(y,/Signed-By: \/usr\/share\/keyrings\/ubuntu-archive-keyring[.]gpg/);
  assert.match(y,/Acquire::Retries=3/);
  assert.match(y,/libnotify4 libsecret-1-0/);
