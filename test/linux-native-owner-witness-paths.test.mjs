@@ -4,7 +4,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
 import http from 'node:http';
-import {createHash,generateKeyPairSync} from 'node:crypto';
+import {createHash,generateKeyPairSync,sign} from 'node:crypto';
 import {createLinuxSignedBrokerTransport,isTransientNativeWitnessFailure}
   from '../src/linux-native-tunnel-broker-client.mjs';
 import {createLinuxNativeTunnelClaims,signLinuxNativeTunnelProof}
@@ -23,7 +23,8 @@ const good=()=>({
 });
 
 test('only BUSY or TIMEOUT may be retried; pin and identity denial remain final',()=>{
- for(const c of ['RC012_NATIVE_WITNESS_BUSY','RC012_NATIVE_WITNESS_TIMEOUT'])
+ for(const c of ['RC012_NATIVE_WITNESS_BUSY','RC012_NATIVE_WITNESS_TIMEOUT',
+  'RC012_BROKER_NATIVE_PROOF_INVALID'])
    assert.equal(isTransientNativeWitnessFailure(new Error(c)),true);
  for(const c of ['RC012_NATIVE_WITNESS_DENIED','RC012_NATIVE_WITNESS_PIN_CHANGED',
    'RC012_NATIVE_WITNESS_OWNER_CHANGED','RC012_NATIVE_WITNESS_TUNNEL_INSTANCE_CHANGED',
@@ -84,7 +85,8 @@ test('pinned native Witness serializes independent fresh challenges and fails cl
   fs.writeFileSync(pinFile,'{"test":"fixed-owner-pin"}',{mode:0o600});
   const pinSha256=createHash('sha256').update(fs.readFileSync(pinFile))
     .digest('hex');
-  let busy=false,denied=false,collisions=0,successes=0,oneTimeBusy=false,nonces=[];
+  let busy=false,denied=false,collisions=0,successes=0,
+    oneTimeBusy=false,oneTimeExpired=false,oneTimeBadSignature=false,nonces=[];
   const server=http.createServer(async(req,res)=>{
     if(req.method!=='POST'||req.url!=='/attest'){
       res.writeHead(403);res.end();return;
@@ -112,7 +114,18 @@ test('pinned native Witness serializes independent fresh challenges and fails cl
         clientLeafDerSha256:leafSha,executableSha256:executableSha,
         pinSha256,pid:2345,lastPollAtMs:now-100,now
       });
-      const proof=signLinuxNativeTunnelProof({claims,privateKeyPem,now});
+      let proof=signLinuxNativeTunnelProof({claims,privateKeyPem,now});
+      if(oneTimeExpired){
+        oneTimeExpired=false;
+        const stale={...claims,observedAtMs:now-7000,
+          expiresAtMs:now-3000,lastPollAtMs:now-7200};
+        proof={claims:stale,
+          signature:sign(null,Buffer.from(JSON.stringify(stale)),
+            pair.privateKey).toString('base64')};
+      }else if(oneTimeBadSignature){
+        oneTimeBadSignature=false;
+        proof={...proof,signature:Buffer.alloc(64,99).toString('base64')};
+      }
       successes++;
       res.writeHead(200,{'content-type':'application/json'});
       res.end(JSON.stringify(proof));
@@ -147,6 +160,14 @@ test('pinned native Witness serializes independent fresh challenges and fails cl
   assert.equal((await client.resolveTransportIdentity()).authenticated,true);
   assert.notEqual(nonces.at(-1),nonces.at(-2),
     'retry must obtain a new signed challenge');
+  oneTimeExpired=true;
+  assert.equal((await client.resolveTransportIdentity()).authenticated,true);
+  assert.notEqual(nonces.at(-1),nonces.at(-2),
+    'fresh signed nonce is mandatory after a stale native proof');
+  oneTimeBadSignature=true;
+  await assert.rejects(client.resolveTransportIdentity(),
+    /RC012_BROKER_SIGNATURE_INVALID/,
+    'bad signature may never pass or receive a transient retry');
   denied=true;
   await assert.rejects(client.resolveTransportIdentity(),
     /RC012_NATIVE_WITNESS_DENIED/);

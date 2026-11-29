@@ -14,7 +14,10 @@ const digest=b=>createHash('sha256').update(b).digest('hex');
 // an independent nonce and rechecks the exact pin, native owner and signature.
 const NATIVE_WITNESS_ATTEMPTS=3;
 export function isTransientNativeWitnessFailure(error){
- try{return ['RC012_NATIVE_WITNESS_BUSY','RC012_NATIVE_WITNESS_TIMEOUT']
+ try{return ['RC012_NATIVE_WITNESS_BUSY','RC012_NATIVE_WITNESS_TIMEOUT',
+   // An expired/temporally invalid proof is never trusted. Retry with a new
+   // nonce and verify ALL claims anew; mismatched identity/signature NEVER retry.
+   'RC012_BROKER_NATIVE_PROOF_INVALID']
    .includes(error?.code??error?.message);}
  catch{return false;}
 }
