@@ -1,37 +1,37 @@
 {
   "schema": 1,
-  "version": "0.0.15",
-  "releaseTag": "v0.0.15",
-  "upstreamCommit": "a390c168ff1b2d14e73a95991c186c6aba3ff5a0",
-  "sha256sumsSha256": "8a32bbcd724468f1874f12d5b0dedb6e6b07dfe5aa323cf5b4c070a5a81b0b4e",
+  "version": "0.0.21",
+  "releaseTag": "v0.0.21",
+  "upstreamCommit": "714f2d67844b660af25754f1d19b0360b346b13b",
+  "sha256sumsSha256": "7c1ea37ab3f0247cb31e6f68b3e06be1fd766a067ace4467143b87e92a592dae",
   "assets": {
     "linux-amd64": {
-      "file": "tunnel-client-v0.0.15-linux-amd64.zip",
-      "sha256": "8c836dc5d68d68b663d9a5c5b28ff9fa780d9f7a3fffb1c306880b8f32fab5f1",
+      "file": "tunnel-client-v0.0.21-linux-amd64.zip",
+      "sha256": "9e91a539e3ae1c436d499f216a1d7514b3c86cc7779032f41b2a05821d74b03a",
       "binary": "tunnel-client",
-      "binarySha256": "286769f6b1b1837e89896b4684a3ec59c919f860fa2bc159442e3839b6468711",
-      "cloudflaredSha256": "4e3f48f0bfa1fda6f86d055c60064e50f5d776ff8c0f3c773ae6083000ccd6e9"
+      "binarySha256": "4919b37dc9da3dc6e39a78e271a6b6984c11b6f16b481d603b976f538a9ed87d",
+      "cloudflaredSha256": "4e8de1587bc3b1b605873e8a0682d84a339285f04bd7072258169ccbaf530a66"
     },
     "linux-arm64": {
-      "file": "tunnel-client-v0.0.15-linux-arm64.zip",
-      "sha256": "c51bfd883fc22e3445494a03c0179875176564bde470661b308fd83af5d01abb",
+      "file": "tunnel-client-v0.0.21-linux-arm64.zip",
+      "sha256": "78a5202e0737199208a0c3e8f7c123805634546b0a587b83303b973b7f56aca6",
       "binary": "tunnel-client",
-      "binarySha256": "7764a78fc39ee04d1fc2ae74436df019d85de2a9d93de7c82030e14ef5ae93a0",
-      "cloudflaredSha256": "eca604d28f4cf8613f4901460102bb71faf3faf3996d62f6a65b663c209d9310"
+      "binarySha256": "5d15cc2f9efa12ad918ff5ece0e5963d960b7a33c37f92a388c628f1c85f73d5",
+      "cloudflaredSha256": "aacfc28647004e16de97f1fff5046c8fca6220bb10ba209d17dc79cf72286279"
     },
     "windows-amd64": {
-      "file": "tunnel-client-v0.0.15-windows-amd64.zip",
-      "sha256": "3b53133a1e24d43f63088d843860cb1701a4c3ed6390de2e19f69089e43bddc1",
+      "file": "tunnel-client-v0.0.21-windows-amd64.zip",
+      "sha256": "2faf80ae62b58485fcef534cd3f78cd8b82e71cb04d14c2a5c73dbb4eb6c575a",
       "binary": "tunnel-client.exe",
-      "binarySha256": "1946de55a038313a9b9b2458d05fe1719fa9cf1f20a94dd5f38fc26a98bfdd42",
-      "cloudflaredSha256": "cd0bc49aec24d0d62a37b6e842dad46000f7b401f6167b4cbace4e170819c9a2"
+      "binarySha256": "e0b2f25d08f24a4ddb7a04f3d43b62f88d4b18a5b20f2e478295cd8f353f21e5",
+      "cloudflaredSha256": "48932dd962764eab414dd38b8975ae5c04a214aec27312bc6837ea130fc8d9d3"
     },
     "windows-arm64": {
-      "file": "tunnel-client-v0.0.15-windows-arm64.zip",
-      "sha256": "571e0d59ed9e86d1b105dc34f3267865f654de6968b01efd7c847f0af657d11d",
+      "file": "tunnel-client-v0.0.21-windows-arm64.zip",
+      "sha256": "6cb625dbc7a9b0e5dc62e4844bd97f421dd88ec0bd135654c66abccd0aa01a5e",
       "binary": "tunnel-client.exe",
-      "binarySha256": "420a3a5536c0f598b9e6216f9b0c9324214f24eb8f3a61d7203d76163c266871",
-      "cloudflaredSha256": "53cfb07d8a8c74a36fdb8ec89ef8c97b57d7e483ce268c65d97000f79c08f5f8"
+      "binarySha256": "df2c4c8e953a9fa98425be5e828a46430c2e6e6e2454a7f586a6b815070b0e32",
+      "cloudflaredSha256": "0acccd84fc9f9747d01333bd103ad9955700a654add5c29ead96bf669833aa57"
     }
   }
 }
