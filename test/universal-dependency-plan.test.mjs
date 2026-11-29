@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
-import {orderDependencies,dependencyGraph,createDependencyPlan,observeOsPackage,observeWindowsMachineTool,observeLinuxMachineTool,probeLinuxMachinePath,observeLinuxDotnet,observeWindowsAdditionalTools,groupRequiredProviders} from '../tools/universal-install/dependency-plan.mjs';
+import {orderDependencies,dependencyGraph,createDependencyPlan,observeOsPackage,observeWindowsMachineTool,observeLinuxMachineTool,probeLinuxMachinePath,observeLinuxDotnet,observeWindowsAdditionalTools,groupRequiredProviders,discoverProviderTargets,selectGithubArtifact,exactNodeChecksum} from '../tools/universal-install/dependency-plan.mjs';
 const root=path.resolve(import.meta.dirname,'..');
 const read=f=>fs.readFileSync(path.join(root,f),'utf8');
 test('dependency graph rejects cycles, unknowns and duplicate ids',()=>{
@@ -248,4 +248,103 @@ test('provider grouping preserves external prerequisite blockers',()=>{
  assert.ok(node.externalPrerequisites.includes('os-curl'));
  assert.ok(node.blockedExternalPrerequisites.includes('os-curl'));
  assert.equal(node.allCapabilitiesReady,false);
+});
+
+function catalogFixture(url,body){
+ return {ok:true,redirected:false,url,headers:{get:()=>null},body:(async function*(){yield Buffer.from(JSON.stringify(body));})()};
+}
+test('fresh target discovery is bounded, deduplicated and never qualifies metadata as an artifact',async()=>{
+ const calls=[],options=[];
+ const p=await discoverProviderTargets({platform:'linux',architecture:'x64',fetcher:async(url,opt)=>{
+  calls.push(url);options.push(opt);
+  let body={draft:false,prerelease:false,tag_name:'v1.2.3'};
+  if(url.includes('nodejs.org'))body=[
+   {version:'v27.0.0',lts:false,npm:'12.0.0',files:['linux-x64']},
+   {version:'v26.1.0',lts:'LTS',npm:'11.1.0',files:['linux-arm64']},
+   {version:'v24.10.0',lts:'LTS',npm:'11.0.0',files:['linux-x64']},
+   {version:'v24.9.0',lts:'LTS',npm:'10.0.0',files:['linux-x64']}];
+  if(url.includes('python.org'))body=[{name:'Python 3.15.0',version:3,is_published:true,pre_release:true},{name:'Python 3.14.10',version:3,is_published:true,pre_release:false},{name:'Python 3.14.9',version:3,is_published:true,pre_release:false}];
+  if(url.includes('/git/git/tags'))body=[{name:'v2.99.0-rc1'},{name:'v2.56.1'},{name:'v2.56.0'}];
+  if(url.includes('microsoft.com'))body={'releases-index':[
+   {'release-type':'sts','support-phase':'active','channel-version':'11.0','latest-release':'11.0.1','latest-sdk':'11.0.101'},
+   {'release-type':'lts','support-phase':'eol','channel-version':'8.0','latest-release':'8.0.99','latest-sdk':'8.0.999'},
+   {'release-type':'lts','support-phase':'active','channel-version':'10.0','latest-release':'10.0.2','latest-sdk':'10.0.102'}]};
+  if(url.includes('registry.npmjs.org'))body={name:'@openai/codex',version:'1.2.3',dist:{integrity:'sha512-'+Buffer.alloc(64).toString('base64')}};
+  if(url.includes('llama.cpp'))body={draft:false,prerelease:false,tag_name:'b1234'};
+  return catalogFixture(url,body);
+ }});
+ assert.equal(p.providerCount,17);
+ assert.equal(p.discovered,15);
+ assert.equal(calls.filter(u=>u.includes('henrygd/beszel')).length,1);
+ assert.ok(options.every(o=>o.redirect==='error'&&o.credentials==='omit'&&o.cache==='no-store'));
+ const byId=id=>p.ordered.find(r=>r.provider===id);
+ assert.equal(byId('nodejs').version,'24.10.0');
+ assert.equal(byId('nodejs').assetName,'node-v24.10.0-linux-x64.tar.xz');
+ assert.equal(byId('dotnet').version,'10.0.2');
+ assert.equal(byId('dotnet').sdkVersion,'10.0.102');
+ assert.equal(byId('llama-cpp').version,'b1234');
+ assert.equal(byId('git').version,'2.56.1');
+ assert.equal(byId('git').versionPolicy,'highest-stable-tag-in-first-upstream-page');
+ assert.equal(byId('python').version,'3.14.10');
+ assert.equal(byId('tailscale').version,'1.2.3');
+ assert.equal(byId('openai-tunnel-bundle').status,'SOURCE_PIN_ONLY');
+ assert.ok(p.ordered.every(r=>!r.executionAuthorized&&!r.compatibilityQualified&&!r.provenanceVerified));
+ assert.equal(p.allTargetsQualified,false);assert.equal(p.installationAuthorized,false);
+});
+test('release discovery rejects redirects, prereleases, invalid metadata and oversized bodies',async()=>{
+ const p=await discoverProviderTargets({platform:'windows',architecture:'arm64',fetcher:async(url)=>{
+  if(url.includes('nodejs.org'))return {...catalogFixture(url,[]),redirected:true};
+  if(url.includes('microsoft.com'))return {...catalogFixture(url,{}),headers:{get:()=>String(5*1024*1024)}};
+  if(url.includes('registry.npmjs.org'))return catalogFixture(url,{name:'other',version:'1.0.0'});
+  if(url.includes('llama.cpp'))return catalogFixture(url,{draft:false,prerelease:false,tag_name:'b1234'});
+  return catalogFixture(url,{draft:false,prerelease:true,tag_name:'v1.2.3'});
+ }});
+ assert.equal(p.discovered,1);
+ assert.equal(p.ordered.find(r=>r.provider==='nodejs').status,'CATALOG_UNAVAILABLE_OR_INVALID');
+ assert.equal(p.ordered.find(r=>r.provider==='dotnet').status,'CATALOG_UNAVAILABLE_OR_INVALID');
+ assert.equal(p.ordered.find(r=>r.provider==='codex-cli').status,'CATALOG_UNAVAILABLE_OR_INVALID');
+ assert.ok(p.ordered.every(r=>!r.executionAuthorized));
+});
+
+test('llama semver release is accepted without dropping historical build tag support',async()=>{
+ const p=await discoverProviderTargets({platform:'linux',fetcher:async(url)=>catalogFixture(url,
+  {draft:false,prerelease:false,tag_name:'v1.1.0'})});
+ assert.equal(p.ordered.find(r=>r.provider==='llama-cpp').version,'1.1.0');
+ assert.equal(p.ordered.find(r=>r.provider==='llama-cpp').compatibilityQualified,false);
+});
+
+test('exact release asset selection binds name, release, OS architecture, URL and SHA256',()=>{
+ const name='gh_2.106.0_linux_amd64.tar.gz',url='https://github.com/cli/cli/releases/download/v2.106.0/'+name;
+ const good={name,state:'uploaded',browser_download_url:url,digest:'sha256:'+'a'.repeat(64),size:2000,id:42};
+ const value={draft:false,prerelease:false,tag_name:'v2.106.0',assets:[good]};
+ const args={value,provider:'github-cli',platform:'linux',architecture:'x64',version:'2.106.0',tag:'v2.106.0',repo:'cli/cli'};
+ const r=selectGithubArtifact(args);
+ assert.equal(r.name,name);assert.equal(r.digest,'a'.repeat(64));
+ assert.equal(r.artifactBytesVerified,false);assert.equal(r.independentProvenanceVerified,false);
+ for(const bad of [{...good,browser_download_url:'https://example.com/'+name},{...good,digest:null},{...good,state:'new'},{...good,size:0}]){
+  assert.equal(selectGithubArtifact({...args,value:{...value,assets:[bad]}}),null);
+ }
+ assert.equal(selectGithubArtifact({...args,architecture:'arm64'}),null);
+ assert.equal(selectGithubArtifact({...args,value:{...value,assets:[good,good]}}),null);
+ assert.throws(()=>selectGithubArtifact({...args,repo:'other/cli'}),/DEPENDENCY_ASSET_RELEASE_IDENTITY_INVALID/);
+});
+test('Node exact checksum metadata rejects missing or duplicate matches',()=>{
+ const name='node-v26.13.1-linux-x64.tar.xz',line='a'.repeat(64)+'  '+name;
+ assert.equal(exactNodeChecksum(line+'\n',name),'a'.repeat(64));
+ assert.throws(()=>exactNodeChecksum(line+'\n'+line,name),/DEPENDENCY_NODE_CHECKSUM_NOT_UNIQUE/);
+ assert.throws(()=>exactNodeChecksum(line,name.replace('x64','arm64')),/DEPENDENCY_NODE_CHECKSUM_NOT_UNIQUE/);
+ assert.throws(()=>exactNodeChecksum(line,'../'+name),/DEPENDENCY_NODE_CHECKSUM_INVALID/);
+});
+test('live discovery contract preserves source pins and checksum metadata without execution authority',async()=>{
+ const p=await discoverProviderTargets({platform:'linux',fetcher:async(url)=>{
+  if(url.endsWith('/SHASUMS256.txt'))return {ok:true,redirected:false,url,headers:{get:()=>null},body:(async function*(){yield Buffer.from('b'.repeat(64)+'  node-v26.13.1-linux-x64.tar.xz\n');})()};
+  return catalogFixture(url,url.includes('nodejs.org')?[{version:'v26.13.1',lts:'LTS',npm:'11.20.0',files:['linux-x64']}]:{});
+ }});
+ const node=p.ordered.find(r=>r.provider==='nodejs');
+ assert.equal(node.artifact.digest,'b'.repeat(64));
+ assert.equal(node.artifact.independentProvenanceVerified,false);
+ assert.equal(node.artifact.executionAuthorized,false);
+ assert.equal(p.artifactIdentities,3);
+ assert.equal(p.ordered.find(r=>r.provider==='openai-tunnel-bundle').artifact.cloudflaredDigest.length,64);
+ assert.equal(p.installationAuthorized,false);
 });

@@ -108,12 +108,24 @@ export function createV012OwnerGrantAdministration({
     if(!Number.isSafeInteger(t)||t<0)fail('V012_OWNER_GRANT_CLOCK_INVALID');
     return t;
   };
+  async function evidenceRead(stage,read){
+    try{return await read();}
+    catch(error){
+      // Read-only native attestation can fail at several independent boundaries.
+      // Never log arbitrary error contents, private witnesses, user/host IDs,
+      // key material or OS session identifiers. Do not retry/approve implicitly.
+      if(signedAutoRenew&&safeSignedWorkerRenewalFailureCode(error)==='UNCLASSIFIED')
+        fail('RC012_EVIDENCE_'+stage+'_UNCLASSIFIED');
+      throw error;
+    }
+  }
   async function evidence(){
     const t=clock();
-    const beforeSid=await ownerStack.readCurrentOwnerSidHash();
+    const beforeSid=await evidenceRead('OWNER_SID_PRE',
+      ()=>ownerStack.readCurrentOwnerSidHash());
     if(beforeSid!==identity.expectedOwnerSidHash)fail('V012_OWNER_GRANT_OWNER_CHANGED');
-    const before=exact(
-      await ownerStack.nativeSessionBindings.resolveNativeOwnerContext(pair),
+    const before=exact(await evidenceRead('OWNER_BINDING_PRE',
+      ()=>ownerStack.nativeSessionBindings.resolveNativeOwnerContext(pair)),
       OWNER_FIELDS);
     if(before.source!=='native-owner-attested'
       ||before.hostId!==identity.hostId||before.profileId!==identity.profileId
@@ -123,18 +135,20 @@ export function createV012OwnerGrantAdministration({
       ||!Number.isSafeInteger(before.expiresAtMs)||before.expiresAtMs<=t)
       fail('V012_OWNER_GRANT_NATIVE_J01_REQUIRED');
     const [context,routeRaw,keyRaw]=await Promise.all([
-      ownerStack.resolveOwnerContext(pair),
-      ownerStack.nativeSessionBindings.resolveNativeRoute(pair),
-      resolveVerifiedWorkerKey()
+      evidenceRead('OWNER_CONTEXT',()=>ownerStack.resolveOwnerContext(pair)),
+      evidenceRead('OWNER_ROUTE',()=>ownerStack.nativeSessionBindings.resolveNativeRoute(pair)),
+      evidenceRead('WORKER_KEY',()=>resolveVerifiedWorkerKey())
     ]);
     const key=exact(keyRaw,EVIDENCE_FIELDS);
-    const route=normalizeV2Route(await resolvePinnedCanaryRoute(
-      Object.freeze({nativeRoute:routeRaw,ownerContext:before,
-        tool:'system_status',arguments:Object.freeze({})})));
-    const after=exact(
-      await ownerStack.nativeSessionBindings.resolveNativeOwnerContext(pair),
+    const route=normalizeV2Route(await evidenceRead('CANARY_ROUTE',
+      ()=>resolvePinnedCanaryRoute(Object.freeze({
+        nativeRoute:routeRaw,ownerContext:before,
+        tool:'system_status',arguments:Object.freeze({})}))));
+    const after=exact(await evidenceRead('OWNER_BINDING_POST',
+      ()=>ownerStack.nativeSessionBindings.resolveNativeOwnerContext(pair)),
       OWNER_FIELDS);
-    const afterSid=await ownerStack.readCurrentOwnerSidHash();
+    const afterSid=await evidenceRead('OWNER_SID_POST',
+      ()=>ownerStack.readCurrentOwnerSidHash());
     const updated=clock();
     if(afterSid!==beforeSid||!ownerMatches(before,after)
       ||before.expiresAtMs<=updated

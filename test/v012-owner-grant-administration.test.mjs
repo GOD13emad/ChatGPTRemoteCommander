@@ -75,7 +75,10 @@ function fixture({withSigner=false,withPolicy=false,withAutoRenew=false}={}){
     attestedAtMs:state.now-1000,expiresAtMs:state.now+state.keyTtlMs,
     verified:true
   });
-  let evidenceProvider=async()=>trusted();
+  let evidenceProvider=async()=>{
+    if(state.postSignKeyError)throw state.postSignKeyError;
+    return trusted();
+  };
   const controller=createV012OwnerGrantAdministration({
     ownerStack,identity,now:()=>state.now,
     resolveVerifiedWorkerKey:async()=>evidenceProvider(),
@@ -86,6 +89,8 @@ function fixture({withSigner=false,withPolicy=false,withAutoRenew=false}={}){
     ...(withSigner?{
       resolveSignedWorkerEnvelope:async({workerContext,grantRevision,expiresAtMs})=>{
         state.signerCalls++;
+        if(state.rejectPostSignKeyRead)
+          state.postSignKeyError=new Error('private native key evidence /secret/path');
         if(state.signerError)throw state.signerError;
         state.lastRegistrationExpiryMs=expiresAtMs;
         if(expiresAtMs-state.now>120000)
@@ -423,6 +428,24 @@ test('signed renewal pinpoints unknown native signer versus registry failures wi
   await assert.rejects(f.controller.registerSignedWorker(),{code:'V2_GRANT_REQUIRED'});
   assert.equal(f.state.prompts.length,prompts,'no implicit native approvals or grant issuance');
   f.state.registryError=null;
+  assert.equal((await f.controller.registerSignedWorker()).registered,true);
+ }finally{f.close();}
+});
+
+test('post-sign native key evidence failure is stage-specific and never implies a Worker grant',async()=>{
+ const f=fixture({withSigner:true,withAutoRenew:true});
+ try{
+  await f.controller.approveWorker();
+  await f.controller.approveSignedRegistration();
+  const prompts=f.state.prompts.length;
+  f.state.rejectPostSignKeyRead=true;
+  await assert.rejects(f.controller.registerSignedWorker(),{
+   code:'RC012_EVIDENCE_WORKER_KEY_UNCLASSIFIED'
+  });
+  assert.equal(f.state.registrationCalls,0,'failed proof cannot reach durable signer registration');
+  assert.equal(f.state.prompts.length,prompts);
+  f.state.rejectPostSignKeyRead=false;
+  f.state.postSignKeyError=null;
   assert.equal((await f.controller.registerSignedWorker()).registered,true);
  }finally{f.close();}
 });

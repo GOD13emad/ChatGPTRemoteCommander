@@ -1,4 +1,10 @@
-# Release Train 0.12 — 0.12.0-dev.81 source candidate (NoPromote)
+# Release Train 0.12 — 0.12.0-dev.82 source candidate (NoPromote)
+
+## Dev.82 MMZ latest installer provenance and Signed Worker evidence-path diagnosis (2026-11-29)
+
+Merged MMZ PR #699 snapshot `8a185d698a454497d9939e33d9d00605ba25aa3f` (four further commits after dev.81 source) into the owner dev.81 baseline, preserving both parents, adding upstream release discovery and pinned artifact SHA validation to the system-wide read-only dependency plan. No machine installation or OS-wide version upgrade has been authorized by this plan.
+
+Trial 28 on installed native dev.81 verified initial J01/owner policy/Worker registration, exact direct ChatGPT `system_status` on port 51933, two overlapping signed renewals and original-route rollback. It also observed repeated `V2_GRANT_REQUIRED`, occasional `TUNNEL_ATTESTATION_REJECTED`, unclassified post-signer evidence read failures, and one request lacking `RC012_PRODUCTION_MUTATION_ID_REQUIRED`. Thus native operational Full Access and Stable cutover remain OPEN. Dev.82 separates previously opaque read-only native attestation boundaries into bounded constant machine codes (`RC012_EVIDENCE_*_UNCLASSIFIED`) without recording exception text, native identities or private evidence. No grants are auto-issued, no owner session is extended or bypassed, and denied reads remain denied; focused negative and successful retry regression included. The production root cause is still unproven until further live qualifying observations. Labtop installed dev.81 and healthy legacy primary Tunnel remain intact during source qualification.
 
 ## Dev.81 signed Worker same-binding renewal atomic expiry transition (2026-11-29)
 
