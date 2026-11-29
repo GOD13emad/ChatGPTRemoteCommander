@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {compareReleaseVersions,approvedRelease,expectedArtifact,discoverApprovedUpdate,publicGitHubJson,publicGitHubBackoffStore,
- githubApiRateLimitMs,downloadPublicReleaseAsset}
+ githubApiRateLimitMs,downloadPublicReleaseAsset,assertUnaliasedDirectoryChain}
  from '../tools/universal-install/managed-updates.mjs';
 import fs from 'node:fs';
 const base=JSON.parse(fs.readFileSync(new URL('../docs/release-train-0.12.json',import.meta.url)));
@@ -17,6 +17,22 @@ const valid=(tag,extra={})=>({
  channel:'stable',...extra
 });
 const r=tag=>({tag_name:tag,draft:false,prerelease:false,assets:['Windows-x64.exe','Linux-amd64.deb'].map((suffix,i)=>({name:'Remote-Commander-Unified-'+tag.slice(1)+'-'+suffix,state:'uploaded',size:1500,digest:'sha256:'+String(i+1).repeat(64)}))});
+test('signed update staging validates ancestor aliases and dot components before mutation',async()=>{
+ const os=await import('node:os');
+ const path=await import('node:path');
+ const base=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-stage-alias-'));
+ try{
+  const actual=path.join(base,'real');
+  fs.mkdirSync(actual);
+  const alias=path.join(base,'alias');
+  fs.symlinkSync(actual,alias,process.platform==='win32'?'junction':'dir');
+  assert.doesNotThrow(()=>assertUnaliasedDirectoryChain(actual));
+  for(const invalid of [alias,path.join(alias,'candidate'),alias+'/../candidate']){
+   assert.throws(()=>assertUnaliasedDirectoryChain(invalid),/STAGE_UNTRUSTED/);
+  }
+  assert.equal(fs.existsSync(path.join(base,'candidate')),false);
+ }finally{fs.rmSync(base,{recursive:true,force:true});}
+});
 test('stable semver strictly advances and never downgrades native dev.9',()=>{
  assert.equal(compareReleaseVersions('0.12.0','0.12.0-dev.9'),1);
  assert.equal(compareReleaseVersions('0.12.0-dev.10','0.12.0-dev.9'),1);
