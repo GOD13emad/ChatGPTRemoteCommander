@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
-import {orderDependencies,dependencyGraph,createDependencyPlan,observeOsPackage,observeWindowsMachineTool} from '../tools/universal-install/dependency-plan.mjs';
+import {orderDependencies,dependencyGraph,createDependencyPlan,observeOsPackage,observeWindowsMachineTool,observeLinuxMachineTool,probeLinuxMachinePath,observeLinuxDotnet,observeWindowsAdditionalTools,groupRequiredProviders} from '../tools/universal-install/dependency-plan.mjs';
 const root=path.resolve(import.meta.dirname,'..');
 const read=f=>fs.readFileSync(path.join(root,f),'utf8');
 test('dependency graph rejects cycles, unknowns and duplicate ids',()=>{
@@ -92,4 +92,160 @@ test('machine inventory does not execute discovered executables or claim freshne
  assert.match(calls[0].args.at(-1),/Get-Item/);
  assert.equal(r.state,'INSTALLED_TARGET_UNRESOLVED');
  assert.equal(r.provenanceVerified,false);
+});
+
+test('system provider outside dpkg is observed without executing it or claiming version provenance',()=>{
+ const inspect=p=>p==='/usr/local/bin/node'?{state:'OBSERVED',resolved:'/opt/node-v26.13.1-linux-x64/bin/node'}:{state:'ABSENT'};
+ const r=observeLinuxMachineTool({id:'os-nodejs'},inspect);
+ assert.equal(r.state,'INSTALLED_TARGET_UNRESOLVED');
+ assert.equal(r.observedVersionHint,'26.13.1');
+ assert.equal(r.installedVersion,undefined);
+ assert.equal(r.provenanceVerified,false);
+ const p=createDependencyPlan({platform:'linux',inspectLinuxPath:inspect,run:mock(null,'8.0').run});
+ const n=p.ordered.find(x=>x.id==='os-nodejs');
+ assert.equal(n.state,'INSTALLED_TARGET_UNRESOLVED');
+ assert.ok(n.packageEvidence);
+ assert.equal(n.readyForNextStage,false);
+});
+test('machine providers deduplicate identical targets and block conflicting paths',()=>{
+ const same=()=>({state:'OBSERVED',resolved:'/opt/node-v26.13.1-linux-x64/bin/node'});
+ assert.equal(observeLinuxMachineTool({id:'os-nodejs'},same).providerCount,1);
+ const conflict=observeLinuxMachineTool({id:'os-nodejs'},p=>({state:'OBSERVED',resolved:p}));
+ assert.equal(conflict.machineInventoryConflict,true);
+ assert.equal(conflict.state,'INVENTORY_REQUIRED');
+ assert.equal(observeLinuxMachineTool({id:'os-nodejs'},()=>({state:'UNRESOLVED'})).machineInventoryConflict,true);
+});
+test('fixed path inventory refuses user-writable or non-system resolved paths',()=>{
+ const dir=(uid=0,mode=0o755)=>({uid,mode,isDirectory:()=>true,isFile:()=>false,isSymbolicLink:()=>false});
+ const link={uid:0,mode:0o777,isDirectory:()=>false,isFile:()=>false,isSymbolicLink:()=>true};
+ const file={uid:0,mode:0o755,isDirectory:()=>false,isFile:()=>true,isSymbolicLink:()=>false};
+ const publicPath='/usr/local/bin/node',target='/opt/node-v26.13.1-linux-x64/bin/node';
+ const io={lstatSync:p=>p===publicPath?link:p===target?file:dir(),realpathSync:()=>target};
+ assert.equal(probeLinuxMachinePath(publicPath,io).state,'OBSERVED');
+ assert.equal(probeLinuxMachinePath(publicPath,{...io,realpathSync:()=>'/home/some-user/node'}).state,'UNRESOLVED');
+ assert.equal(probeLinuxMachinePath(publicPath,{...io,lstatSync:p=>p==='/opt'?dir(0,0o777):io.lstatSync(p)}).state,'UNRESOLVED');
+ assert.equal(probeLinuxMachinePath(publicPath,{...io,lstatSync:p=>p===target?{...file,uid:1000}:io.lstatSync(p)}).state,'UNRESOLVED');
+ assert.throws(()=>probeLinuxMachinePath('/tmp/node',io),/DEPENDENCY_MACHINE_PATH_INVALID/);
+});
+test('dpkg unknown not-installed record is missing rather than damaged',()=>{
+ const m=mock(null,'8.0');
+ const r=observeOsPackage(node,(cmd,args)=>cmd==='/usr/bin/dpkg-query'?{code:0,stdout:'unknown ok not-installed|'}:m.run(cmd,args));
+ assert.equal(r.state,'MISSING');
+});
+
+test('all 27 owner-required software capabilities are present once, with explicit platform applicability',()=>{
+ const expected=["Node.js","npm","npx","Git","PowerShell","Python","Python venv","GitHub CLI (gh)","ripgrep (rg)","uv","uvx","OpenAI Tunnel Client","Cloudflared","Syncthing","Cua Driver","Beszel","Beszel Agent","llama.cpp","llama-server","llama-cli","Tailscale",".NET SDK",".NET Runtime",".NET Desktop Runtime","ASP.NET Core Runtime","Ollama","Codex CLI"];
+ const c=JSON.parse(read('installer/universal-install-contract.json')).dependencyManagement;
+ assert.deepEqual(c.requiredSoftware.map(x=>x.name),expected);
+ for(const platform of ['linux','windows'])for(const architecture of ['x64','arm64']){
+  const p=createDependencyPlan({platform,architecture,observe:n=>({state:n.id==='os-uv'?'MISSING':'CURRENT_OR_NEWER'})});
+  const required=p.ordered.filter(n=>n.requiredSoftware);
+  assert.equal(p.requiredSoftware.total,27);
+  assert.equal(required.length,platform==='linux'?26:27);
+  assert.equal(new Set(required.map(x=>x.softwareName)).size,required.length);
+  assert.ok(required.every(n=>n.scope==='system-wide'));
+  const group=p.ordered.find(n=>n.id==='system-infrastructure');
+  assert.ok(required.every(n=>group.requires.includes(n.id)));
+  assert.ok(group.blockedBy.includes('os-uv'));
+  assert.ok(group.blockedBy.includes('os-uvx'));
+  assert.equal(p.requiredSoftware.notApplicable.length,platform==='linux'?1:0);
+  assert.equal(p.changesApplied,false);
+  assert.equal(p.installationAuthorized,false);
+ }
+});
+test('shared software providers and dependency order prevent redundant effects in the declared plan',()=>{
+ for(const platform of ['linux','windows']){
+  const graph=dependencyGraph({platform});
+  const lookup=id=>graph.find(n=>n.id===id);
+  for(const [a,b] of [['os-nodejs','os-npm'],['os-npm','os-npx'],['os-python3','os-python-venv'],['os-uv','os-uvx'],['os-tunnel-client','os-cloudflared'],['os-llama-cpp','os-llama-server'],['os-llama-cpp','os-llama-cli'],['os-dotnet-sdk','os-dotnet-runtime'],['os-dotnet-runtime','os-aspnet-runtime'],['os-npm','os-codex']]){
+   assert.ok(graph.indexOf(lookup(a))<graph.indexOf(lookup(b)),a+' before '+b);
+   assert.ok(lookup(b).requires.includes(a));
+  }
+  for(const [a,b] of [['os-nodejs','os-npm'],['os-npm','os-npx'],['os-python3','os-python-venv'],['os-uv','os-uvx'],['os-tunnel-client','os-cloudflared'],['os-llama-cpp','os-llama-server'],['os-llama-cpp','os-llama-cli'],['os-dotnet-sdk','os-dotnet-runtime'],['os-dotnet-sdk','os-aspnet-runtime']])
+   assert.equal(lookup(a).provider,lookup(b).provider);
+  assert.equal(lookup('os-codex').mode,'unqualified-external');
+ }
+});
+
+test('Linux binary candidates cover the expanded inventory without running discovered programs',()=>{
+ const seen=[];
+ const p=createDependencyPlan({platform:'linux',run:mock(null,'8.0').run,
+  inspectLinuxPath:file=>{seen.push(file);return {state:'OBSERVED',resolved:'/opt/tools/'+file.split('/').at(-1)};},
+  inspectLinuxDotnet:()=>({state:'INVENTORY_REQUIRED'})});
+ for(const id of ['os-npx','os-gh','os-rg','os-uv','os-uvx','os-tunnel-client','os-cloudflared','os-cua-driver','os-beszel','os-beszel-agent','os-llama-server','os-llama-cli','os-tailscale','os-ollama','os-codex']){
+  const n=p.ordered.find(x=>x.id===id);
+  assert.equal(n.state,'INSTALLED_TARGET_UNRESOLVED',id);
+  assert.equal(n.provenanceVerified,false);
+  assert.equal(n.readyForNextStage,false);
+ }
+ assert.ok(seen.includes('/usr/local/bin/uvx'));
+ assert.ok(seen.every(x=>/^\/usr\/(?:local\/)?bin\//.test(x)));
+});
+test('framework inventory requires a framework-specific marker and does not execute dotnet',()=>{
+ const absent=()=>{throw Object.assign(Error('missing'),{code:'ENOENT'});};
+ const dir='/usr/share/dotnet/shared/Microsoft.NETCore.App';
+ const marker=dir+'/10.0.2/Microsoft.NETCore.App.deps.json';
+ const io={lstatSync:p=>p===marker?{uid:0,mode:0o644,size:12,isFile:()=>true,isSymbolicLink:()=>false}:
+  (p===dir||marker.startsWith(p+'/')||p==='/')?{uid:0,mode:0o755,isDirectory:()=>true,isSymbolicLink:()=>false}:absent(),
+  readdirSync:p=>p===dir?['10.0.2','10.0.3-preview.1']:absent()};
+ const r=observeLinuxDotnet({id:'os-dotnet-runtime'},io);
+ assert.deepEqual(r.observedVersionHints,['10.0.2']);
+ assert.equal(r.state,'INSTALLED_TARGET_UNRESOLVED');
+ assert.equal(r.provenanceVerified,false);
+ assert.equal(observeLinuxDotnet({id:'os-dotnet-sdk'},io).state,'INVENTORY_REQUIRED');
+});
+test('Windows batched metadata refuses malformed replies and keeps framework versions unqualified',()=>{
+ if(process.platform!=='win32')return;
+ let calls=0;
+ const r=observeWindowsAdditionalTools((cmd,args)=>{
+  calls++;assert.match(cmd,/WindowsPowerShell/i);
+  assert.match(args.at(-1),/Microsoft.WindowsDesktop.App/);
+  assert.match(args.at(-1),/ReparsePoint/);
+  return {code:0,stdout:JSON.stringify({'os-dotnet-desktop':{seen:true,unresolved:false,versions:['10.0.2']},'os-uv':{seen:true,unresolved:false,versions:['invalid']}})};
+ });
+ assert.equal(calls,1);
+ assert.equal(r['os-dotnet-desktop'].state,'INSTALLED_TARGET_UNRESOLVED');
+ assert.equal(r['os-dotnet-desktop'].provenanceVerified,false);
+ assert.equal(r['os-uv'],undefined);
+ assert.deepEqual(observeWindowsAdditionalTools(()=>({code:1,stdout:''})),{});
+});
+
+test('provider plan groups all required capabilities once without implying one artifact per provider',()=>{
+ for(const platform of ['linux','windows']){
+  const p=createDependencyPlan({platform,observe:n=>({state:n.id==='os-uv'?'MISSING':'CURRENT_OR_NEWER'})});
+  const plan=p.providerPlan;
+  assert.equal(plan.providerCount,17);
+  assert.equal(plan.capabilityCount,platform==='linux'?26:27);
+  assert.equal(new Set(plan.ordered.map(g=>g.provider)).size,17);
+  const ids=plan.ordered.flatMap(g=>g.capabilityOrder);
+  assert.equal(ids.length,new Set(ids).size);
+  assert.deepEqual(ids.slice().sort(),p.ordered.filter(n=>n.requiredSoftware).map(n=>n.id).sort());
+  const byId=id=>plan.ordered.find(g=>g.provider===id);
+  assert.deepEqual(byId('nodejs').capabilityOrder,['os-nodejs','os-npm','os-npx']);
+  assert.deepEqual(byId('astral-uv').capabilityOrder,['os-uv','os-uvx']);
+  assert.equal(byId('astral-uv').allCapabilitiesReady,false);
+  assert.deepEqual(byId('codex-cli').requiresProviders,['nodejs']);
+  assert.deepEqual(byId('github-cli').requiresProviders,['git']);
+  assert.ok(byId('dotnet').capabilityOrder.includes('os-dotnet-sdk'));
+  assert.equal(byId('dotnet').artifactCount,null);
+  for(const g of plan.ordered){
+   for(const dep of g.requiresProviders)assert.ok(plan.ordered.indexOf(byId(dep))<plan.ordered.indexOf(g));
+   assert.equal(g.executionAuthorized,false);
+   assert.equal(g.nextAction,'QUALIFY_FRESH_PROVIDER_TARGETS');
+  }
+  assert.equal(plan.changesApplied,false);
+  assert.equal(plan.artifactDeduplicationAccepted,false);
+ }
+});
+test('provider grouping fails closed when contracting an acyclic capability graph creates a provider cycle',()=>{
+ const row=(id,provider,requires)=>({id,provider,requires,requiredSoftware:true,scope:'system-wide',readyForNextStage:false,state:'MISSING'});
+ assert.throws(()=>groupRequiredProviders([row('aa','one',[]),row('bb','two',['aa']),row('cc','one',['bb'])]),/DEPENDENCY_CYCLE/);
+ assert.throws(()=>groupRequiredProviders([row('aa','one',['zz'])]),/DEPENDENCY_PROVIDER_UNKNOWN_PREREQUISITE/);
+});
+test('provider grouping preserves external prerequisite blockers',()=>{
+ const p=createDependencyPlan({platform:'linux',observe:n=>({state:n.id==='os-curl'?'MISSING':'CURRENT_OR_NEWER'})});
+ const node=p.providerPlan.ordered.find(g=>g.provider==='github-cli');
+ assert.ok(node.externalPrerequisites.includes('os-curl'));
+ assert.ok(node.blockedExternalPrerequisites.includes('os-curl'));
+ assert.equal(node.allCapabilitiesReady,false);
 });

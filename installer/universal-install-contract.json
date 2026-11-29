@@ -404,6 +404,314 @@
       "os-pwsh7",
       "os-nodejs",
       "os-npm"
-    ]
+    ],
+    "requiredSoftware": [
+      {
+        "name": "Node.js",
+        "id": "os-nodejs",
+        "provider": "nodejs",
+        "requires": [],
+        "platforms": [
+          "linux",
+          "windows"
+        ]
+      },
+      {
+        "name": "npm",
+        "id": "os-npm",
+        "provider": "nodejs",
+        "requires": [
+          "os-nodejs"
+        ],
+        "platforms": [
+          "linux",
+          "windows"
+        ]
+      },
+      {
+        "name": "npx",
+        "id": "os-npx",
+        "provider": "nodejs",
+        "requires": [
+          "os-npm"
+        ],
+        "platforms": [
+          "linux",
+          "windows"
+        ]
+      },
+      {
+        "name": "Git",
+        "id": "os-git",
+        "provider": "git",
+        "requires": [],
+        "platforms": [
+          "linux",
+          "windows"
+        ]
+      },
+      {
+        "name": "PowerShell",
+        "id": "os-pwsh7",
+        "provider": "powershell",
+        "requires": [],
+        "platforms": [
+          "linux",
+          "windows"
+        ]
+      },
+      {
+        "name": "Python",
+        "id": "os-python3",
+        "provider": "python",
+        "requires": [],
+        "platforms": [
+          "linux",
+          "windows"
+        ]
+      },
+      {
+        "name": "Python venv",
+        "id": "os-python-venv",
+        "provider": "python",
+        "requires": [
+          "os-python3"
+        ],
+        "platforms": [
+          "linux",
+          "windows"
+        ]
+      },
+      {
+        "name": "GitHub CLI (gh)",
+        "id": "os-gh",
+        "provider": "github-cli",
+        "requires": [
+          "os-git"
+        ],
+        "platforms": [
+          "linux",
+          "windows"
+        ]
+      },
+      {
+        "name": "ripgrep (rg)",
+        "id": "os-rg",
+        "provider": "ripgrep",
+        "requires": [],
+        "platforms": [
+          "linux",
+          "windows"
+        ]
+      },
+      {
+        "name": "uv",
+        "id": "os-uv",
+        "provider": "astral-uv",
+        "requires": [],
+        "platforms": [
+          "linux",
+          "windows"
+        ]
+      },
+      {
+        "name": "uvx",
+        "id": "os-uvx",
+        "provider": "astral-uv",
+        "requires": [
+          "os-uv"
+        ],
+        "platforms": [
+          "linux",
+          "windows"
+        ]
+      },
+      {
+        "name": "OpenAI Tunnel Client",
+        "id": "os-tunnel-client",
+        "provider": "openai-tunnel-bundle",
+        "requires": [],
+        "platforms": [
+          "linux",
+          "windows"
+        ]
+      },
+      {
+        "name": "Cloudflared",
+        "id": "os-cloudflared",
+        "provider": "openai-tunnel-bundle",
+        "requires": [
+          "os-tunnel-client"
+        ],
+        "platforms": [
+          "linux",
+          "windows"
+        ]
+      },
+      {
+        "name": "Syncthing",
+        "id": "syncthing",
+        "provider": "syncthing",
+        "requires": [],
+        "platforms": [
+          "linux",
+          "windows"
+        ]
+      },
+      {
+        "name": "Cua Driver",
+        "id": "os-cua-driver",
+        "provider": "cua-driver",
+        "requires": [],
+        "platforms": [
+          "linux",
+          "windows"
+        ]
+      },
+      {
+        "name": "Beszel",
+        "id": "os-beszel",
+        "provider": "beszel-hub",
+        "requires": [],
+        "platforms": [
+          "linux",
+          "windows"
+        ]
+      },
+      {
+        "name": "Beszel Agent",
+        "id": "os-beszel-agent",
+        "provider": "beszel-agent",
+        "requires": [],
+        "platforms": [
+          "linux",
+          "windows"
+        ]
+      },
+      {
+        "name": "llama.cpp",
+        "id": "os-llama-cpp",
+        "provider": "llama-cpp",
+        "requires": [],
+        "platforms": [
+          "linux",
+          "windows"
+        ]
+      },
+      {
+        "name": "llama-server",
+        "id": "os-llama-server",
+        "provider": "llama-cpp",
+        "requires": [
+          "os-llama-cpp"
+        ],
+        "platforms": [
+          "linux",
+          "windows"
+        ]
+      },
+      {
+        "name": "llama-cli",
+        "id": "os-llama-cli",
+        "provider": "llama-cpp",
+        "requires": [
+          "os-llama-cpp"
+        ],
+        "platforms": [
+          "linux",
+          "windows"
+        ]
+      },
+      {
+        "name": "Tailscale",
+        "id": "os-tailscale",
+        "provider": "tailscale",
+        "requires": [],
+        "platforms": [
+          "linux",
+          "windows"
+        ]
+      },
+      {
+        "name": ".NET SDK",
+        "id": "os-dotnet-sdk",
+        "provider": "dotnet",
+        "requires": [],
+        "platforms": [
+          "linux",
+          "windows"
+        ]
+      },
+      {
+        "name": ".NET Runtime",
+        "id": "os-dotnet-runtime",
+        "provider": "dotnet",
+        "requires": [
+          "os-dotnet-sdk"
+        ],
+        "platforms": [
+          "linux",
+          "windows"
+        ]
+      },
+      {
+        "name": ".NET Desktop Runtime",
+        "id": "os-dotnet-desktop",
+        "provider": "dotnet",
+        "requires": [
+          "os-dotnet-sdk"
+        ],
+        "platforms": [
+          "windows"
+        ]
+      },
+      {
+        "name": "ASP.NET Core Runtime",
+        "id": "os-aspnet-runtime",
+        "provider": "dotnet",
+        "requires": [
+          "os-dotnet-sdk",
+          "os-dotnet-runtime"
+        ],
+        "platforms": [
+          "linux",
+          "windows"
+        ]
+      },
+      {
+        "name": "Ollama",
+        "id": "os-ollama",
+        "provider": "ollama",
+        "requires": [],
+        "platforms": [
+          "linux",
+          "windows"
+        ]
+      },
+      {
+        "name": "Codex CLI",
+        "id": "os-codex",
+        "provider": "codex-cli",
+        "requires": [
+          "os-nodejs",
+          "os-npm"
+        ],
+        "platforms": [
+          "linux",
+          "windows"
+        ]
+      }
+    ],
+    "requiredSoftwarePolicy": {
+      "scope": "system-wide",
+      "target": "latest-compatible-qualified",
+      "deduplicateProviderEffects": true,
+      "allApplicableCapabilitiesRequired": true,
+      "activationSeparate": true,
+      "platformExceptions": {
+        "os-dotnet-desktop": "WINDOWS_ONLY_FRAMEWORK"
+      },
+      "inventoryAndEffectsAccepted": false
+    }
   }
 }

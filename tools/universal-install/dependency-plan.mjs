@@ -73,8 +73,36 @@ export function dependencyGraph({base=root,platform,architecture='x64'}={}){
  add('os-npm',['os-nodejs'],'machine-tool',null);
  const infrastructure=linux?d.linuxSystemInfrastructure:d.windowsSystemInfrastructure;
  check(Array.isArray(infrastructure)&&infrastructure.length>0,'DEPENDENCY_INFRASTRUCTURE_INVALID');
- add('system-infrastructure',infrastructure,'policy-group',null,{scope:'system-wide'});
  const baseDeps=linux?d.linuxPackages.filter(x=>x.required).map(x=>x.id):['os-powershell'];
+ const software=d.requiredSoftware,policy=d.requiredSoftwarePolicy;
+ check(Array.isArray(software)&&software.length===27&&new Set(software.map(r=>r.id)).size===27
+  &&new Set(software.map(r=>r.name)).size===27&&policy?.scope==='system-wide'
+  &&policy.target==='latest-compatible-qualified'&&policy.deduplicateProviderEffects===true
+  &&policy.allApplicableCapabilitiesRequired===true&&policy.activationSeparate===true
+  &&policy.inventoryAndEffectsAccepted===false,'DEPENDENCY_REQUIRED_SOFTWARE_INVALID');
+ for(const item of software){
+  check(idPattern.test(item.id)&&idPattern.test(item.provider)
+   &&typeof item.name==='string'&&item.name.length>0&&item.name.length<=80
+   &&Array.isArray(item.requires)&&Array.isArray(item.platforms)&&item.platforms.length>0
+   &&new Set(item.platforms).size===item.platforms.length&&item.platforms.every(p=>['linux','windows'].includes(p)),
+   'DEPENDENCY_REQUIRED_SOFTWARE_ROW_INVALID');
+  check(item.id==='os-dotnet-desktop'?item.platforms.join()==='windows'
+   :item.platforms.slice().sort().join()==='linux,windows','DEPENDENCY_REQUIRED_SOFTWARE_PLATFORM_INVALID');
+  if(!item.platforms.includes(platform))continue;
+  const existing=nodes.find(n=>n.id===item.id);
+  if(existing){
+   check(existing.scope==='system-wide','DEPENDENCY_REQUIRED_SOFTWARE_SCOPE_INVALID');
+   existing.requires=[...new Set([...existing.requires,...item.requires])];
+   Object.assign(existing,{softwareName:item.name,provider:item.provider,requiredSoftware:true});
+  }else{
+   // No unsupported package-manager ID, executable or download is assumed.
+   // Shared capability aliases retain a provider ID; resolution/effects remain unqualified.
+   add(item.id,[...new Set([...baseDeps,...item.requires])],'unqualified-external',null,
+    {scope:'system-wide',softwareName:item.name,provider:item.provider,requiredSoftware:true});
+  }
+ }
+ const applicable=software.filter(r=>r.platforms.includes(platform)).map(r=>r.id);
+ add('system-infrastructure',[...new Set([...infrastructure,...applicable])],'policy-group',null,{scope:'system-wide'});
  add('electron-runtime',baseDeps,'bundled',gui.devDependencies.electron);
  if(linux)add('node-runtime',baseDeps,'bundled',d.linuxNodeVersion);
  add('core-runtime',[linux?'node-runtime':'electron-runtime','system-infrastructure'],'component',pkg.version);
@@ -92,8 +120,7 @@ export function dependencyGraph({base=root,platform,architecture='x64'}={}){
  const browser=json(base,'installer/products.json').products.find(x=>x.id==='browser')?.platforms?.[platform];
  check(browser&&versionPattern.test(browser.version)&&hashPattern.test(browser.sha256),'DEPENDENCY_BROWSER_PIN_INVALID');
  add('browser-runtime',['core-runtime'],'conditional-artifact',browser.version,{sha256:browser.sha256});
- add('syncthing',['core-runtime'],'unqualified-external',null,{scope:'system-wide'});
- add('local-ai-runtime',['core-runtime'],'unqualified-external',null);
+ add('local-ai-runtime',['core-runtime','os-llama-server','os-llama-cli','os-ollama'],'unqualified-external',null);
  for(const id of c.commonComponents){
   const requires=[...d.componentRequires[id]];
   if(id==='gui-same-owner'&&linux)requires.push('os-python3-pil','os-python3-gi','os-xdotool','os-x11-utils');
@@ -116,9 +143,10 @@ export function observeOsPackage(node,run=defaultRun){
  let version=null;
  if(installed.code===0){
   const parts=installed.stdout.trim().split('|');
-  if(parts.length!==2||parts[0]!=='install ok installed'||!parts[1])
-   return {state:'REPAIR_REQUIRED'};
-  version=parts[1];
+  if(parts.length!==2)return {state:'INVENTORY_UNAVAILABLE'};
+  if(/^(?:unknown|deinstall|purge) ok not-installed$/.test(parts[0])&&!parts[1])version=null;
+  else if(parts[0]!=='install ok installed'||!parts[1])return {state:'REPAIR_REQUIRED'};
+  else version=parts[1];
  }
  const candidate=run('/usr/bin/apt-cache',['policy',name]);
  const match=candidate.code===0&&!candidate.unavailable
@@ -145,6 +173,146 @@ export function observeOsPackage(node,run=defaultRun){
  if(!qualified&&!upgrade)return {state:'QUALIFIED_TARGET_UNAVAILABLE',installedVersion:version,candidateVersion:target};
  return {state:upgrade?'UPDATE_AVAILABLE':'CURRENT_OR_NEWER',installedVersion:version,candidateVersion:target,
   candidateSource:'local-apt-cache-not-refreshed'};
+}
+// Fixed system paths only. Check both the directory containing the public
+// executable and the resolved target. These are inventory hints, NOT an
+// executable provenance check; never execute the discovered program.
+const linuxLocations=Object.freeze({
+ "os-nodejs": [
+  "/usr/local/bin/node",
+  "/usr/bin/node"
+ ],
+ "os-npm": [
+  "/usr/local/bin/npm",
+  "/usr/bin/npm"
+ ],
+ "os-npx": [
+  "/usr/local/bin/npx",
+  "/usr/bin/npx"
+ ],
+ "os-git": [
+  "/usr/local/bin/git",
+  "/usr/bin/git"
+ ],
+ "os-pwsh7": [
+  "/usr/local/bin/pwsh",
+  "/usr/bin/pwsh"
+ ],
+ "os-python3": [
+  "/usr/local/bin/python3",
+  "/usr/bin/python3"
+ ],
+ "os-gh": [
+  "/usr/local/bin/gh",
+  "/usr/bin/gh"
+ ],
+ "os-rg": [
+  "/usr/local/bin/rg",
+  "/usr/bin/rg"
+ ],
+ "os-uv": [
+  "/usr/local/bin/uv",
+  "/usr/bin/uv"
+ ],
+ "os-uvx": [
+  "/usr/local/bin/uvx",
+  "/usr/bin/uvx"
+ ],
+ "os-tunnel-client": [
+  "/usr/local/bin/tunnel-client",
+  "/usr/bin/tunnel-client"
+ ],
+ "os-cloudflared": [
+  "/usr/local/bin/cloudflared",
+  "/usr/bin/cloudflared"
+ ],
+ "syncthing": [
+  "/usr/local/bin/syncthing",
+  "/usr/bin/syncthing"
+ ],
+ "os-cua-driver": [
+  "/usr/local/bin/cua-driver",
+  "/usr/bin/cua-driver"
+ ],
+ "os-beszel": [
+  "/usr/local/bin/beszel",
+  "/usr/bin/beszel"
+ ],
+ "os-beszel-agent": [
+  "/usr/local/bin/beszel-agent",
+  "/usr/bin/beszel-agent"
+ ],
+ "os-llama-server": [
+  "/usr/local/bin/llama-server",
+  "/usr/bin/llama-server"
+ ],
+ "os-llama-cli": [
+  "/usr/local/bin/llama-cli",
+  "/usr/bin/llama-cli"
+ ],
+ "os-tailscale": [
+  "/usr/local/bin/tailscale",
+  "/usr/bin/tailscale"
+ ],
+ "os-ollama": [
+  "/usr/local/bin/ollama",
+  "/usr/bin/ollama"
+ ],
+ "os-codex": [
+  "/usr/local/bin/codex",
+  "/usr/bin/codex"
+ ]
+});
+const systemDirectory=(p,io)=>{
+ for(let cur=path.posix.dirname(p);;cur=path.posix.dirname(cur)){
+  const st=io.lstatSync(cur);
+  if(!st.isDirectory()||st.isSymbolicLink()||st.uid!==0||(st.mode&0o022)!==0)return false;
+  if(cur==='/')return true;
+ }
+};
+export function probeLinuxMachinePath(p,io=fs){
+ // This function is not a general filesystem reader.
+ check(Object.values(linuxLocations).flat().includes(p),'DEPENDENCY_MACHINE_PATH_INVALID');
+ try{
+  const entry=io.lstatSync(p);
+  if(entry.uid!==0||(!entry.isSymbolicLink()&&!entry.isFile())||!systemDirectory(p,io))
+   return {state:'UNRESOLVED'};
+  const resolved=io.realpathSync(p);
+  if(!/^\/(?:usr|opt)\//.test(resolved)||!systemDirectory(resolved,io))
+   return {state:'UNRESOLVED'};
+  const st=io.lstatSync(resolved);
+  if(!st.isFile()||st.isSymbolicLink()||st.uid!==0||(st.mode&0o022)!==0||!(st.mode&0o111))
+   return {state:'UNRESOLVED'};
+  return {state:'OBSERVED',resolved};
+ }catch(e){
+  // ENOENT on the public entry means it was absent. A dangling link, missing
+  // parent of a resolved target, or denied inspection is not absence.
+  if(e?.code==='ENOENT'){
+   try{io.lstatSync(p);}catch(inner){if(inner?.code==='ENOENT')return {state:'ABSENT'};}
+  }
+  return {state:'UNRESOLVED'};
+ }
+}
+export function observeLinuxMachineTool(node,inspect=probeLinuxMachinePath){
+ const locations=linuxLocations[node.id];
+ check(Array.isArray(locations),'DEPENDENCY_MACHINE_TOOL_INVALID');
+ const rows=locations.map(p=>inspect(p));
+ if(rows.some(r=>!r||!['ABSENT','OBSERVED','UNRESOLVED'].includes(r.state)||r.state==='OBSERVED'&&typeof r.resolved!=='string'))
+  return {state:'INVENTORY_UNAVAILABLE'};
+ if(rows.some(r=>r.state==='UNRESOLVED'))return {state:'INVENTORY_REQUIRED',machineLocationObserved:false,machineInventoryConflict:true};
+ const targets=[...new Set(rows.filter(r=>r.state==='OBSERVED').map(r=>r.resolved))];
+ if(targets.length>1)return {state:'INVENTORY_REQUIRED',machineLocationObserved:true,machineInventoryConflict:true,providerCount:targets.length,provenanceVerified:false};
+ if(targets.length===0)return {state:'INVENTORY_REQUIRED',machineLocationObserved:false};
+ const p=targets[0];
+ const patterns={
+  'os-nodejs':/\/node-v(\d+\.\d+\.\d+)-linux-(?:x64|arm64)\/bin\/node$/,
+  'os-npm':/\/npm-v(\d+\.\d+\.\d+)\/bin\/npm-cli\.js$/,
+  'syncthing':/\/syncthing-linux-(?:amd64|arm64)-v(\d+\.\d+\.\d+)\/syncthing$/
+ };
+ const hint=patterns[node.id]?.exec(p)?.[1]??null;
+ return {state:'INSTALLED_TARGET_UNRESOLVED',machineLocationObserved:true,providerCount:1,
+  observedVersionHint:hint,versionHintSource:hint?'machine-path-label-unverified':null,
+  provenanceVerified:false,candidateSource:'requires-fresh-qualified-provider'};
 }
 // Inspect only fixed machine-install locations. File metadata is inventory,
 // not provenance or proof that the upstream target is current. No external
@@ -180,11 +348,161 @@ export function observeWindowsMachineTool(node,run=defaultRun){
  return {state:'INSTALLED_TARGET_UNRESOLVED',installedVersion:v,machineLocationObserved:true,
   provenanceVerified:false,candidateSource:'requires-fresh-qualified-provider'};
 }
-export function createDependencyPlan({base=root,platform,architecture='x64',run=defaultRun,observe}={}){
+// Framework-specific marker inventory. Directory names are hints only.
+const dotnetFrameworks=Object.freeze({
+ 'os-dotnet-sdk':{dir:'sdk',marker:'dotnet.dll'},
+ 'os-dotnet-runtime':{dir:'shared/Microsoft.NETCore.App',marker:'Microsoft.NETCore.App.deps.json'},
+ 'os-aspnet-runtime':{dir:'shared/Microsoft.AspNetCore.App',marker:'Microsoft.AspNetCore.App.deps.json'},
+ 'os-dotnet-desktop':{dir:'shared/Microsoft.WindowsDesktop.App',marker:'Microsoft.WindowsDesktop.App.deps.json'}
+});
+const stableVersion=/^\d+\.\d+\.\d+$/;
+export function observeLinuxDotnet(node,io=fs){
+ const spec=dotnetFrameworks[node.id];
+ check(spec&&node.id!=='os-dotnet-desktop','DEPENDENCY_MACHINE_TOOL_INVALID');
+ const found=new Set();let unresolved=false;
+ for(const base of ['/usr/share/dotnet','/usr/lib/dotnet','/usr/local/share/dotnet','/opt/dotnet']){
+  const dir=path.posix.join(base,spec.dir);
+  try{
+   const st=io.lstatSync(dir);
+   if(!st.isDirectory()||st.isSymbolicLink()||st.uid!==0||(st.mode&0o022)!==0||!systemDirectory(dir,io)){unresolved=true;continue;}
+   const names=io.readdirSync(dir);
+   if(names.length>128){unresolved=true;continue;}
+   for(const v of names){
+    if(!stableVersion.test(v)||v.length>32)continue;
+    const marker=path.posix.join(dir,v,spec.marker);
+    try{
+     if(!systemDirectory(marker,io)){unresolved=true;continue;}
+     const m=io.lstatSync(marker);
+     if(m.isFile()&&!m.isSymbolicLink()&&m.uid===0&&(m.mode&0o022)===0&&m.size>0)found.add(v);
+     else unresolved=true;
+    }catch{unresolved=true;}
+   }
+  }catch(e){if(e?.code!=='ENOENT')unresolved=true;}
+ }
+ const versions=[...found].sort();
+ return {state:unresolved?'INVENTORY_REQUIRED':versions.length?'INSTALLED_TARGET_UNRESOLVED':'INVENTORY_REQUIRED',
+  observedVersionHints:versions,machineLocationObserved:versions.length>0,provenanceVerified:false,
+  incompleteInventory:unresolved||versions.length===0};
+}
+// Fixed Program Files candidates: custom locations are still unresolved.
+// Run one native metadata probe, never the tools being inventoried.
+const windowsCandidates=Object.freeze({
+ 'os-npx':'nodejs/npx.cmd',
+ 'os-python3':'Python/python.exe',
+ 'os-python-venv':'Python/Lib/venv/__init__.py',
+ 'os-gh':'GitHub CLI/gh.exe',
+ 'os-rg':'ripgrep/rg.exe',
+ 'os-uv':'uv/uv.exe',
+ 'os-uvx':'uv/uvx.exe',
+ 'os-tunnel-client':'OpenAI/Tunnel Client/tunnel-client.exe',
+ 'os-cloudflared':'cloudflared/cloudflared.exe',
+ 'syncthing':'Syncthing/syncthing.exe',
+ 'os-cua-driver':'Cua Driver/cua-driver.exe',
+ 'os-beszel':'Beszel/beszel.exe',
+ 'os-beszel-agent':'Beszel Agent/beszel-agent.exe',
+ 'os-llama-server':'llama.cpp/llama-server.exe',
+ 'os-llama-cli':'llama.cpp/llama-cli.exe',
+ 'os-tailscale':'Tailscale/tailscale.exe',
+ 'os-ollama':'Ollama/ollama.exe',
+ 'os-codex':'nodejs/node_modules/@openai/codex/package.json'
+});
+export function observeWindowsAdditionalTools(run=defaultRun){
+ const spec=JSON.stringify({files:windowsCandidates,frameworks:dotnetFrameworks});
+ const script=[
+  "$ErrorActionPreference='Stop'",
+  "$spec=ConvertFrom-Json '"+spec+"'",
+  "$root=[Environment]::GetFolderPath('ProgramFiles')",
+  "if(-not $root){throw 'PROGRAM_FILES_UNAVAILABLE'}",
+  "function SafePath([string]$p){$cur=$p;while($cur){$i=Get-Item -LiteralPath $cur -ErrorAction Stop;if($i.Attributes -band [IO.FileAttributes]::ReparsePoint){return $false};$parent=Split-Path -Parent $cur;if(-not $parent -or $parent -eq $cur){break};$cur=$parent};return $true}",
+  "$out=@{}",
+  "foreach($r in $spec.files.PSObject.Properties){$seen=$false;$bad=$false;try{$p=Join-Path $root $r.Value;if(Test-Path -LiteralPath $p -PathType Leaf){if(SafePath $p){$seen=$true}else{$bad=$true}}}catch{$bad=$true};$out[$r.Name]=@{seen=$seen;unresolved=$bad;versions=@()}}",
+  "foreach($r in $spec.frameworks.PSObject.Properties){$versions=@();$bad=$false;try{$dir=Join-Path (Join-Path $root 'dotnet') $r.Value.dir;if(Test-Path -LiteralPath $dir -PathType Container){if(-not (SafePath $dir)){$bad=$true}else{$entries=@(Get-ChildItem -LiteralPath $dir -Directory | Select-Object -First 129);if($entries.Count -gt 128){$bad=$true}else{foreach($e in $entries){if($e.Name -match '^\\d+\\.\\d+\\.\\d+$' -and $e.Name.Length -le 32){$p=Join-Path $e.FullName $r.Value.marker;if((Test-Path -LiteralPath $p -PathType Leaf) -and (SafePath $p)){$versions+= $e.Name}else{$bad=$true}}}}}}}catch{$bad=$true};$out[$r.Name]=@{seen=($versions.Count -gt 0);unresolved=$bad;versions=@($versions)}}",
+  "[Console]::Write((ConvertTo-Json -InputObject $out -Depth 4 -Compress))"
+ ].join(';');
+ const r=run(windowsNativePowerShell(),['-NoLogo','-NoProfile','-NonInteractive','-Command',script]);
+ let parsed;
+ try{if(r.unavailable||r.code!==0||r.stdout.length>128*1024)throw Error();parsed=JSON.parse(r.stdout);}catch{return {};}
+ const result={};
+ for(const id of [...Object.keys(windowsCandidates),...Object.keys(dotnetFrameworks)]){
+  const v=parsed?.[id];
+  if(!v||typeof v.seen!=='boolean'||typeof v.unresolved!=='boolean'||!Array.isArray(v.versions)
+    ||v.versions.length>128||v.versions.some(x=>typeof x!=='string'||x.length>32||!stableVersion.test(x)))continue;
+  result[id]={state:v.unresolved?'INVENTORY_REQUIRED':v.seen?'INSTALLED_TARGET_UNRESOLVED':'INVENTORY_REQUIRED',
+   machineLocationObserved:v.seen,observedVersionHints:[...new Set(v.versions)].sort(),
+   incompleteInventory:true,provenanceVerified:false};
+ }
+ return result;
+}
+// One group per provider, while retaining individual capability checks.
+// This is an effect-planning boundary: no URL, command, package name or
+// authorization is inferred from observed PATH entries or version metadata.
+export function groupRequiredProviders(ordered){
+ check(Array.isArray(ordered)&&ordered.length>0&&ordered.length<=100,'DEPENDENCY_PROVIDER_GRAPH_INVALID');
+ const nodes=new Map();
+ for(const n of ordered){
+  check(n&&idPattern.test(n.id)&&!nodes.has(n.id)&&Array.isArray(n.requires)
+   &&typeof n.readyForNextStage==='boolean','DEPENDENCY_PROVIDER_NODE_INVALID');
+  nodes.set(n.id,n);
+ }
+ const groups=new Map();
+ for(const n of ordered.filter(n=>n.requiredSoftware)){
+  check(idPattern.test(n.provider)&&n.scope==='system-wide','DEPENDENCY_PROVIDER_ID_INVALID');
+  if(!groups.has(n.provider))groups.set(n.provider,{id:n.provider,requires:new Set(),externalPrerequisites:new Set(),capabilities:[]});
+  const g=groups.get(n.provider);
+  g.capabilities.push(n);
+  for(const id of n.requires){
+   const dep=nodes.get(id);
+   check(dep,'DEPENDENCY_PROVIDER_UNKNOWN_PREREQUISITE');
+   if(dep.requiredSoftware){
+    if(dep.provider!==n.provider)g.requires.add(dep.provider);
+   }else g.externalPrerequisites.add(id);
+  }
+ }
+ check(groups.size>0,'DEPENDENCY_PROVIDER_GRAPH_INVALID');
+ const providers=orderDependencies([...groups.values()].map(g=>({id:g.id,requires:[...g.requires]})));
+ const plan=providers.map(g=>{
+  const group=groups.get(g.id);
+  const capabilities=group.capabilities.map(n=>({id:n.id,name:n.softwareName,state:n.state,
+   ready:n.readyForNextStage,requires:[...n.requires]}));
+  const externalPrerequisites=[...group.externalPrerequisites];
+  return {provider:g.id,requiresProviders:g.requires,externalPrerequisites,
+   blockedExternalPrerequisites:externalPrerequisites.filter(id=>!nodes.get(id).readyForNextStage),
+   capabilityOrder:capabilities.map(n=>n.id),capabilities,
+   allCapabilitiesReady:capabilities.every(n=>n.ready),
+   // Even apparently current capabilities need a fresh catalog and exact
+   // artifact qualification. One provider may legitimately require multiple
+   // distinct artifacts (e.g. .NET SDK and Desktop Runtime).
+   nextAction:'QUALIFY_FRESH_PROVIDER_TARGETS',
+   artifactCount:null,executionAuthorized:false};
+ });
+ return {schema:'rc-native-provider-plan-v1',providerCount:plan.length,
+  capabilityCount:plan.reduce((sum,g)=>sum+g.capabilities.length,0),
+  changesApplied:false,artifactDeduplicationAccepted:false,ordered:plan};
+}
+export function createDependencyPlan({base=root,platform,architecture='x64',run=defaultRun,observe,inspectLinuxPath=probeLinuxMachinePath,inspectLinuxDotnet=observeLinuxDotnet}={}){
  const graph=dependencyGraph({base,platform,architecture});
+ const windowsExtra=!observe&&platform==='windows'?observeWindowsAdditionalTools(run):{};
  const evidence=observe??(node=>{
-  if(node.mode==='os-package')return observeOsPackage(node,run);
-  if(node.mode==='machine-tool')return platform==='windows'?observeWindowsMachineTool(node,run):{state:'INVENTORY_REQUIRED'};
+  if(node.mode==='os-package'){
+   const packageEvidence=observeOsPackage(node,run);
+   if(platform==='linux'&&node.id==='os-nodejs'){
+    const machine=observeLinuxMachineTool(node,inspectLinuxPath);
+    if(machine.machineLocationObserved||machine.machineInventoryConflict||machine.state==='INVENTORY_UNAVAILABLE')
+     return {...machine,packageEvidence};
+   }
+   return packageEvidence;
+  }
+  if(node.mode==='machine-tool')return platform==='windows'?observeWindowsMachineTool(node,run):observeLinuxMachineTool(node,inspectLinuxPath);
+  if(platform==='linux'&&Object.hasOwn(linuxLocations,node.id)){
+   const machine=observeLinuxMachineTool(node,inspectLinuxPath);
+   return machine.machineLocationObserved||machine.machineInventoryConflict||machine.state==='INVENTORY_UNAVAILABLE'?machine:{...machine,state:'QUALIFIED_TARGET_UNAVAILABLE'};
+  }
+  if(platform==='linux'&&Object.hasOwn(dotnetFrameworks,node.id))return inspectLinuxDotnet(node);
+  if(platform==='windows'&&node.requiredSoftware&&Object.hasOwn(windowsExtra,node.id))return windowsExtra[node.id];
+  if(platform==='linux'&&node.id==='os-python-venv'){
+   const receipt=observeOsPackage({mode:'os-package',package:'python3-venv'},run);
+   return {state:'INVENTORY_REQUIRED',packageEvidence:receipt,provenanceVerified:false};
+  }
   if(node.mode==='inbox-runtime'){
    const r=run(windowsNativePowerShell(),['-NoLogo','-NoProfile','-NonInteractive','-Command',
     '[Console]::Write($PSVersionTable.PSVersion.ToString())']);
@@ -206,5 +524,9 @@ export function createDependencyPlan({base=root,platform,architecture='x64',run=
  return {schema,platform,architecture,scope:'declared-direct-prerequisites',completeDependencyClosureAccepted:false,
   targetPolicy:'latest-compatible-qualified',sharedInfrastructureScope:'system-wide',
   systemWideEffectsAccepted:false,changesApplied:false,installationAuthorized:false,
+  requiredSoftware:{total:27,applicable:result.filter(x=>x.requiredSoftware).length,
+   ready:result.filter(x=>x.requiredSoftware&&x.readyForNextStage).length,
+   notApplicable:platform==='linux'?[{id:'os-dotnet-desktop',name:'.NET Desktop Runtime',reason:'WINDOWS_ONLY_FRAMEWORK'}]:[]},
+  providerPlan:groupRequiredProviders(result),
   allDeclaredReady:result.every(x=>x.readyForNextStage),ordered:result};
 }

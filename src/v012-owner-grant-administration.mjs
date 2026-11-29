@@ -439,14 +439,21 @@ export function createV012OwnerGrantAdministration({
       return Object.freeze({registrationAllowed:true});
     },
     async registerSignedWorker(){
+      // A renewal can cross several independent native evidence, signing and
+      // durable-registry boundaries. Classify an otherwise opaque failure by
+      // its observed stage, without recording private exception text.
+      let phase='OWNER_EVIDENCE';
+      try{
       if(!workerAuthority||!resolveSignedWorkerEnvelope)
         fail('V012_OWNER_GRANT_SIGNED_REGISTRATION_AUTHORITY_REQUIRED');
       const e=await evidence();
+      phase='PARENT_GRANT';
       const parent=registry.readWorkerGrant(e.workerContext);
       if(!sameWorkerGrant(parent,e.workerContext,clock())
         ||registry.isWorkerAllowed(e.route,e.workerContext,'worker.register')!==true)
         fail('V012_OWNER_GRANT_WORKER_REGISTER_APPROVAL_REQUIRED');
       if(signedAutoRenew){
+        phase='SIGNED_REGISTRY_READ';
         const current=await workerRegistry.get(e.workerContext.workerId);
         if(current?.claims?.bindingId===e.workerContext.bindingId
           &&current.claims.grantRevision===parent.revision
@@ -456,15 +463,18 @@ export function createV012OwnerGrantAdministration({
           return Object.freeze({registered:true,
             expiresAtMs:current.claims.expiresAtMs,alreadyCurrent:true});
       }
+      phase='NATIVE_SIGNER';
       const envelope=await resolveSignedWorkerEnvelope(Object.freeze({
         workerContext:e.workerContext,grantRevision:parent.revision,
         expiresAtMs:Math.min(e.expiresAtMs,parent.expiresAtMs,
           clock()+MAX_SIGNED_WORKER_REGISTRATION_MS)
       }));
+      phase='POST_SIGN_EVIDENCE';
       const after=await evidence();
       if(!sameCanary(e,after)
         ||registry.isWorkerAllowed(after.route,after.workerContext,'worker.register')!==true)
         fail('V012_OWNER_GRANT_POST_APPROVAL_UNVERIFIED');
+      phase='SIGNED_REGISTRY_WRITE';
       const stored=await workerAuthority.registerSignedWorker({envelope});
       if(stored?.claims?.workerId!==e.workerContext.workerId
         ||stored.claims.bindingId!==e.workerContext.bindingId
@@ -472,6 +482,14 @@ export function createV012OwnerGrantAdministration({
         fail('V012_OWNER_GRANT_SIGNED_REGISTRATION_INVALID');
       return Object.freeze({registered:true,
         expiresAtMs:stored.claims.expiresAtMs});
+      }catch(error){
+        // Existing safe refusal codes are authoritative; only unknown causes
+        // receive a fixed stage identifier. No exception contents leave Core.
+        if(signedAutoRenew
+          &&safeSignedWorkerRenewalFailureCode(error)==='UNCLASSIFIED')
+          fail('RC012_RENEW_'+phase+'_UNCLASSIFIED');
+        throw error;
+      }
     }
   });
   return controller;

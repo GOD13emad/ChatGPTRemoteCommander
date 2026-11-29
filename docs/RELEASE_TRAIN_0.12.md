@@ -1,4 +1,8 @@
-# Release Train 0.12 — 0.12.0-dev.79 source candidate (NoPromote)
+# Release Train 0.12 — 0.12.0-dev.80 source candidate (NoPromote)
+
+## Dev.80 latest MMZ required-capability preflight (2026-11-29)
+
+Integrated exact MMZ PR #699 commit `2c722c0b986983a216bca4da98d9f8de8178838d` (five additive commits after the dev.79 MMZ parent) into a separate clean candidate worktree. The combined installer now inventories all 27 owner-requested software capabilities, groups shared machine providers and keeps system-wide dependency effects explicitly unaccepted; no environment upgrade or privileged package-manager mutation is implied by this preflight. Preserve protected Core 0.12 dev.79 installed on the owner Labtop and the healthy legacy primary ChatGPT Tunnel while new source and live Signed Worker admission are qualified. The original internet interruption was a power outage affecting the modem; the connected Labtop later recovered on an alternate network (`POCO X7 Pro`), both user services remained active. Dev.80 is NoPromote until exact-head Linux/Windows CI plus real continuous signed Worker and fleet/cutover gates pass.
 
 ## Dev.79 integrated MMZ system-wide dependency planning (2026-11-29)
 

@@ -86,6 +86,7 @@ function fixture({withSigner=false,withPolicy=false,withAutoRenew=false}={}){
     ...(withSigner?{
       resolveSignedWorkerEnvelope:async({workerContext,grantRevision,expiresAtMs})=>{
         state.signerCalls++;
+        if(state.signerError)throw state.signerError;
         state.lastRegistrationExpiryMs=expiresAtMs;
         if(expiresAtMs-state.now>120000)
           throw Object.assign(new Error('RC012_WORKER_SIGNING_INTENT_INVALID'),
@@ -98,6 +99,7 @@ function fixture({withSigner=false,withPolicy=false,withAutoRenew=false}={}){
       workerAuthority:{
         registerSignedWorker:async({envelope})=>{
           state.registrationCalls++;
+          if(state.registryError)throw state.registryError;
           if(withAutoRenew)state.signedRecord=envelope;
           return envelope;
         }
@@ -401,6 +403,28 @@ test('renewal diagnostic stage classification never emits private error text',()
  assert.equal(safeSignedWorkerRenewalFailureStage('SIGNED_REGISTER',
    {code:'WORKER_IDENTITY_REGISTRY_WRITE_FAILED'}),
    'WORKER_IDENTITY_REGISTRY_WRITE_FAILED');
+});
+
+test('signed renewal pinpoints unknown native signer versus registry failures without exposing private text',async()=>{
+ const f=fixture({withSigner:true,withAutoRenew:true});
+ try{
+  await f.controller.approveWorker();
+  await f.controller.approveSignedRegistration();
+  const prompts=f.state.prompts.length;
+  f.state.signerError=new Error('untrusted secret native signer detail /private');
+  await assert.rejects(f.controller.registerSignedWorker(),
+    {code:'RC012_RENEW_NATIVE_SIGNER_UNCLASSIFIED'});
+  assert.equal(f.state.registrationCalls,0);
+  f.state.signerError=null;
+  f.state.registryError=new Error('untrusted secret SQLite detail /private');
+  await assert.rejects(f.controller.registerSignedWorker(),
+    {code:'RC012_RENEW_SIGNED_REGISTRY_WRITE_UNCLASSIFIED'});
+  f.state.registryError=Object.assign(new Error('native denial'),{code:'V2_GRANT_REQUIRED'});
+  await assert.rejects(f.controller.registerSignedWorker(),{code:'V2_GRANT_REQUIRED'});
+  assert.equal(f.state.prompts.length,prompts,'no implicit native approvals or grant issuance');
+  f.state.registryError=null;
+  assert.equal((await f.controller.registerSignedWorker()).registered,true);
+ }finally{f.close();}
 });
 
 test('production signed Worker renewal continues only under an already owner-approved current epoch',async()=>{
