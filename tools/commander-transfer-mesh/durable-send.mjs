@@ -64,10 +64,18 @@ function assertInternalDirectories(p){
 }
 function assertInternalFile(file){
  assertion(within(file,root),'TRANSFER_FILE_UNSAFE');
- let st;
- try{st=fs.lstatSync(file);}
- catch(e){if(e?.code==='ENOENT')return;throw e;}
- assertion(st.isFile()&&!st.isSymbolicLink()&&st.nlink===1,'TRANSFER_FILE_UNSAFE');
+ // A pathname stat racing an atomic rename/unlink can observe the old
+ // regular inode with zero links. Re-observe that transient snapshot only.
+ // Never accept a zero-link, hard-linked, symlinked or non-regular inode.
+ for(let attempt=0;attempt<3;attempt++){
+  let st;
+  try{st=fs.lstatSync(file);}
+  catch(e){if(e?.code==='ENOENT')return;throw e;}
+  assertion(st.isFile()&&!st.isSymbolicLink(),'TRANSFER_FILE_UNSAFE');
+  if(st.nlink===1)return;
+  if(st.nlink!==0)break;
+ }
+ throw Error('TRANSFER_FILE_UNSAFE');
 }
 function safePaths(peer,id){
  assertion(peers.includes(peer)&&re.test(String(id||'')),'INVALID_TRANSFER_ID_OR_PEER');
