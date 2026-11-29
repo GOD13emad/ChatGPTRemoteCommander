@@ -143,3 +143,22 @@ test('Transfer Mesh Doctor refuses pair-root and peer-folder symlink or junction
   fs.rmSync(outside,{recursive:true,force:true});
  }
 });
+
+
+test('Transfer Mesh Doctor rejects an ancestor symlink above the owner root',()=>{
+ const scratch=fs.mkdtempSync(path.join(os.tmpdir(),'ctmesh-doctor-ancestor-'));
+ try{
+  const real=path.join(scratch,'real'),alias=path.join(scratch,'alias');
+  const normalRoot=path.join(real,'pilot');
+  fs.mkdirSync(path.join(normalRoot,'pairs','MMZ'),{recursive:true});
+  fs.symlinkSync(real,alias,process.platform==='win32'?'junction':'dir');
+  const redirectedRoot=path.join(alias,'pilot');
+  const folder={paused:false,devices:[{deviceID:peers.PC},{deviceID:peers.MMZ}],
+   path:path.join(redirectedRoot,'pairs','MMZ')};
+  const options={localDeviceId:peers.PC,peerId:peers.MMZ,root:redirectedRoot,peerName:'MMZ'};
+  assert.equal(isExpectedPeerFolder(folder,options),false,
+   'a symlinked ancestor of an otherwise regular owner root must fail closed');
+  assert.equal(isExpectedPeerFolder({...folder,path:path.join(normalRoot,'pairs','MMZ')},
+   {...options,root:normalRoot}),true,'canonical normal parent path remains accepted');
+ }finally{fs.rmSync(scratch,{recursive:true,force:true});}
+});
