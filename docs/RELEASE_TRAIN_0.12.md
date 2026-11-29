@@ -1,4 +1,8 @@
-# Release Train 0.12 — 0.12.0-dev.83 source candidate (NoPromote)
+# Release Train 0.12 — 0.12.0-dev.84 source candidate (NoPromote)
+
+## Dev.84 installer CI Ubuntu source parity repair (2026-11-29)
+
+Exact dev.83 `6e05257098fe600e3a2f1bd47574d00784363cca` hosted CI exposed two distinct problems: `test/unified-packaging.test.mjs` and `test/universal-install-contract.test.mjs` still asserted `ubuntu-latest` despite the accepted job-specific signed Noble (`ubuntu-24.04`) runner, causing Windows/Linux matrix contract test failures. The hosted Ubuntu 24.04 APT prefetch still failed `Could not wait for server fd - select (11: Resource temporarily unavailable)` using separately hard-coded `https://archive.ubuntu.com`/`security.ubuntu.com` source lists. Dev.84 preserves Ubuntu 24.04 source pin plus distribution Codename/ID check; it instead requires the hosted OS-authored `/etc/apt/sources.list.d/ubuntu.sources` to advertise signed Noble and the Ubuntu archive keyring, uses that official OS source configuration without overriding it, and requires `APT::Update::Error-Mode=any` and signature-enforced package installation. Source regression assertions now track the actual matrix. Dev.83 local full test had a 65s process-supervisor `spawnSync ETIMEDOUT` for Linux owner recovery batch15 part2; an independent exact batch15 re-run passed both original 50s/60s fixture budgets without relaxed assertions. This was a runner resource delay, not a tested product correctness PASS for the full npm suite. All source/host changes remain NoPromote until exact-head full local suite, hosted Linux/Windows checks, protected Signed Worker operation continuity and rollback pass. Installed native Labtop remains dev.82 and primary 0.11 ChatGPT Tunnel unchanged.
 
 ## Dev.83 unified MMZ provider closures, native proof attribution and CI Ubuntu matrix correction (2026-11-29)
 

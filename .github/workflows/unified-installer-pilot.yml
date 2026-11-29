@@ -88,23 +88,14 @@ jobs:
           test "${ID:-}" = ubuntu
           test "${VERSION_ID:-}" = 24.04
           test "${VERSION_CODENAME:-}" = noble
+          # Trust ONLY the hosted distribution's own signed repository
+          # configuration. Do not force foreign Noble mirrors or strip GPG.
           test -f /usr/share/keyrings/ubuntu-archive-keyring.gpg
-          test -n "${RUNNER_TEMP:-}"
-          cat > "$RUNNER_TEMP/rc012-official-ubuntu.sources" <<'SOURCES'
-          Types: deb
-          URIs: https://archive.ubuntu.com/ubuntu
-          Suites: noble noble-updates noble-backports
-          Components: main restricted universe multiverse
-          Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
-
-          Types: deb
-          URIs: https://security.ubuntu.com/ubuntu
-          Suites: noble-security
-          Components: main restricted universe multiverse
-          Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
-          SOURCES
-          sudo apt-get -o Dir::Etc::sourcelist="$RUNNER_TEMP/rc012-official-ubuntu.sources" -o Dir::Etc::sourceparts=- -o Acquire::Retries=3 update -qq
-          sudo apt-get -o Dir::Etc::sourcelist="$RUNNER_TEMP/rc012-official-ubuntu.sources" -o Dir::Etc::sourceparts=- -o Acquire::Retries=3 install -y -qq --no-install-recommends xvfb xauth libnotify4 libsecret-1-0
+          test -f /etc/apt/sources.list.d/ubuntu.sources
+          grep -Eq '^Suites:.*noble' /etc/apt/sources.list.d/ubuntu.sources
+          grep -Fq 'Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg' /etc/apt/sources.list.d/ubuntu.sources
+          sudo apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update -qq
+          sudo apt-get -o Acquire::Retries=3 install -y -qq --no-install-recommends xvfb xauth libnotify4 libsecret-1-0
       # Chromium's official Linux SUID sandbox requires root:root and mode 4755.
       # Prepare *only* the pinned Electron helper on an ephemeral same-repo CI
       # runner. Never use --no-sandbox, alter a user's desktop, or run this

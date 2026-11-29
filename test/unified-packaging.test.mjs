@@ -166,7 +166,7 @@ test('all staged Core, Companion, packaging and qualification inputs trigger bot
  assert.ok(y.includes('ref: ${{ github.event.pull_request.head.sha || github.sha }}'),
    'packaging must build the exact proposed source SHA, not the synthetic PR merge');
  assert.ok(y.includes('test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha || github.sha }}"'));
- assert.ok(y.includes('os: [ubuntu-latest, windows-latest]'));
+ assert.ok(y.includes('os: [ubuntu-24.04, windows-latest]'));
  assert.match(y,/Build package \(Linux\)/);
  assert.match(y,/Build package \(Windows\)/);
  assert.match(y,/upload-artifact@v4/);

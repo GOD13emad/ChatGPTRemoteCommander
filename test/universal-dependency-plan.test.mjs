@@ -411,6 +411,9 @@ test('signed Ubuntu installer CI uses the same Noble runner as its package repos
  assert.doesNotMatch(y,/os: \[ubuntu-latest, windows-latest\]/);
  assert.match(y,/test "\$\{VERSION_ID:-\}" = 24\.04/);
  assert.match(y,/test "\$\{VERSION_CODENAME:-\}" = noble/);
- assert.match(y,/Suites: noble noble-updates noble-backports/);
+ assert.match(y,/\/etc\/apt\/sources\.list\.d\/ubuntu\.sources/);
+ assert.match(y,/grep -Eq '\^Suites:\.\*noble'/);
  assert.match(y,/Signed-By: \/usr\/share\/keyrings\/ubuntu-archive-keyring\.gpg/);
+ assert.match(y,/APT::Update::Error-Mode=any/);
+ assert.doesNotMatch(y,/rc012-official-ubuntu\.sources/);
 });
