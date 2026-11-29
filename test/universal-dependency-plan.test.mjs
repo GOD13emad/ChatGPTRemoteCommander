@@ -5,7 +5,7 @@ import path from 'node:path';
 import os from 'node:os';
 import {createHash} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
-import {orderDependencies,dependencyGraph,createDependencyPlan,observeOsPackage,observeWindowsMachineTool,observeLinuxMachineTool,probeLinuxMachinePath,observeLinuxDotnet,observeWindowsAdditionalTools,groupRequiredProviders,discoverProviderTargets,selectGithubArtifact,exactNodeChecksum,selectDotnetArtifacts,selectPythonArtifact,selectCodexArtifacts,exactSourceChecksum,verifyStagedDependencyArtifact,verifyStagedProviderArtifacts,resolveNativeOsPrerequisites} from '../tools/universal-install/dependency-plan.mjs';
+import {orderDependencies,dependencyGraph,createDependencyPlan,observeOsPackage,observeWindowsMachineTool,observeLinuxMachineTool,probeLinuxMachinePath,observeLinuxDotnet,observeWindowsAdditionalTools,groupRequiredProviders,discoverProviderTargets,selectGithubArtifact,resolveLlamaStableArtifact,exactNodeChecksum,selectDotnetArtifacts,selectPythonArtifact,selectCodexArtifacts,exactSourceChecksum,verifyStagedDependencyArtifact,verifyStagedProviderArtifacts,resolveNativeOsPrerequisites} from '../tools/universal-install/dependency-plan.mjs';
 const root=path.resolve(import.meta.dirname,'..');
 const read=f=>fs.readFileSync(path.join(root,f),'utf8');
 test('dependency graph rejects cycles, unknowns and duplicate ids',()=>{
@@ -611,4 +611,32 @@ test('native dpkg inventory selects only the requested architecture or all, neve
  assert.deepEqual(b.calls.find(([cmd])=>cmd==='/usr/bin/apt-cache')[1],['policy','libc6:arm64']);
  for(const rows of [[native,native],[native,universal],[native,'unexpected|i386|install ok installed|2.43'],[native,'malformed']])
   assert.equal(observe(rows).result.state,'INVENTORY_UNAVAILABLE');
+});
+
+test('llama stable release uses only its digest-bound same-commit upstream build for every platform',async()=>{
+ const repo='ggml-org/llama.cpp',api='https://api.github.com/repos/'+repo,stable='v1.1.0',tag='b12774',commit='a'.repeat(40);
+ const body=Buffer.from(tag+'\n'),digest=createHash('sha256').update(body).digest('hex');
+ const asset=(release,name,size,hash,id)=>({name,state:'uploaded',browser_download_url:'https://github.com/'+repo+'/releases/download/'+release+'/'+name,digest:'sha256:'+hash,size,id});
+ const pointer=asset(stable,'nightly-tag.txt',body.length,digest,1);
+ const value={draft:false,prerelease:false,tag_name:stable,assets:[pointer]};
+ const builds=['llama-'+tag+'-bin-ubuntu-x64.tar.gz','llama-'+tag+'-bin-ubuntu-arm64.tar.gz','llama-'+tag+'-bin-win-cpu-x64.zip','llama-'+tag+'-bin-win-cpu-arm64.zip'];
+ const nightly={draft:false,prerelease:true,tag_name:tag,assets:builds.map((n,i)=>asset(tag,n,100,'b'.repeat(64),i+2))};
+ const candidate={version:'1.1.0',releaseTag:stable};
+ const request=async url=>url===api+'/releases/tags/'+tag?nightly:{sha:commit};
+ const fetcher=async(url,opts)=>{assert.equal(url,pointer.browser_download_url);assert.equal(opts.credentials,'omit');return {ok:true,url,redirected:false,status:200,headers:{get:()=>null},body:(async function*(){yield body;})()};};
+ for(const [i,[platform,architecture]] of [['linux','x64'],['linux','arm64'],['windows','x64'],['windows','arm64']].entries()){
+  const r=await resolveLlamaStableArtifact({value,candidate,platform,architecture,request,fetcher});
+  assert.equal(r.name,builds[i]);assert.equal(r.buildTag,tag);assert.equal(r.stableReleaseTag,stable);
+  assert.equal(r.upstreamCommit,commit);assert.equal(r.executionAuthorized,false);assert.equal(r.independentProvenanceVerified,false);
+ }
+ const args={value,candidate,platform:'linux',architecture:'x64',request,fetcher};
+ await assert.rejects(()=>resolveLlamaStableArtifact({...args,request:async url=>url.endsWith('/commits/'+tag)?{sha:'c'.repeat(40)}:request(url)}),/DEPENDENCY_LLAMA_BUILD_COMMIT_MISMATCH/);
+ await assert.rejects(()=>resolveLlamaStableArtifact({...args,value:{...value,assets:[pointer,pointer]}}),/DEPENDENCY_LLAMA_POINTER_INVALID/);
+ await assert.rejects(()=>resolveLlamaStableArtifact({...args,value:{...value,assets:[{...pointer,digest:'sha256:'+'d'.repeat(64)}]}}),/DEPENDENCY_LLAMA_POINTER_DIGEST/);
+ await assert.rejects(()=>resolveLlamaStableArtifact({...args,fetcher:async()=>({status:302,headers:{get:()=> 'https://example.com/pointer'}})}),/DEPENDENCY_LLAMA_POINTER_REDIRECT_INVALID/);
+ const cdn='https://release-assets.githubusercontent.com/pointer';
+ const redirected=await resolveLlamaStableArtifact({...args,fetcher:async(url,opts)=>url===pointer.browser_download_url?
+  {status:302,headers:{get:()=>cdn}}:{ok:true,url,status:200,redirected:false,body:(async function*(){yield body;})()}});
+ assert.equal(redirected.name,builds[0]);
+ await assert.rejects(()=>resolveLlamaStableArtifact({...args,request:async url=>url===api+'/releases/tags/'+tag?{...nightly,assets:[]}:request(url)}),/DEPENDENCY_LLAMA_BUILD_ASSET_UNAVAILABLE/);
 });

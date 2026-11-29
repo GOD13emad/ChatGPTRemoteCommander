@@ -630,6 +630,7 @@ function expectedGithubAsset(provider,version,platform,architecture){
   case 'beszel-hub':return 'beszel_'+platform+'_'+a+'.'+ext;
   case 'beszel-agent':return 'beszel-agent_'+platform+'_'+a+'.'+ext;
   case 'ollama':return 'ollama-'+platform+'-'+a+(linux?'.tar.zst':'.zip');
+  case 'llama-cpp':return /^b[1-9]\d{0,8}$/.test(version)?'llama-'+version+'-bin-'+(linux?'ubuntu-'+architecture+'.tar.gz':'win-cpu-'+architecture+'.zip'):null;
   case 'git':return linux?null:'Git-'+version.split('.windows.')[0]+'-'+(architecture==='x64'?'64-bit':'arm64')+'.exe';
   default:return null;
  }
@@ -640,6 +641,9 @@ export function selectGithubArtifact({value,provider,platform,architecture,versi
  check(expectedRepo&&repo===expectedRepo&&value?.tag_name===tag
   &&githubCandidate(value,provider).version===version,'DEPENDENCY_ASSET_RELEASE_IDENTITY_INVALID');
  const name=expectedGithubAsset(provider,version,platform,architecture);
+ return exactGithubAsset(value,repo,tag,name);
+}
+function exactGithubAsset(value,repo,tag,name){
  if(!name||!Array.isArray(value.assets)||value.assets.length>1000)return null;
  const matches=value.assets.filter(a=>a?.name===name);
  if(matches.length!==1)return null;
@@ -653,6 +657,48 @@ export function selectGithubArtifact({value,provider,platform,architecture,versi
   upstreamAssetId:asset.id,identitySource:'github-release-asset-metadata',
   artifactBytesVerified:false,independentProvenanceVerified:false,executionAuthorized:false};
 }
+
+// ggml.org publishes stable semver releases with a small nightly-tag.txt
+// asset pointing to the exact build of that same commit. Resolve only that
+// publisher-selected build; never fall back to an arbitrary newer nightly.
+export async function resolveLlamaStableArtifact({value,candidate,platform,architecture,fetcher=globalThis.fetch,request=url=>readReleaseMetadata(url,fetcher)}){
+ checkTarget(platform,architecture);
+ const repo='ggml-org/llama.cpp',api='https://api.github.com/repos/'+repo;
+ check(value?.draft===false&&value?.prerelease===false&&/^v\d{1,8}\.\d{1,8}\.\d{1,8}$/.test(value.tag_name)&&
+  candidate?.releaseTag===value.tag_name&&candidate.version===value.tag_name.slice(1),'DEPENDENCY_LLAMA_STABLE_INVALID');
+ const pointer=exactGithubAsset(value,repo,value.tag_name,'nightly-tag.txt');
+ check(pointer&&pointer.size<=32,'DEPENDENCY_LLAMA_POINTER_INVALID');
+ // The public GitHub release asset normally redirects to its own asset CDN.
+ // Only this tiny, digest-bound pointer permits one explicitly checked redirect.
+ const options={redirect:'manual',cache:'no-store',credentials:'omit',headers:{Accept:'text/plain','User-Agent':'Remote-Commander-Dependency-Discovery'},signal:AbortSignal.timeout(10000)};
+ let response=await fetcher(pointer.url,options),expectedUrl=pointer.url;
+ if([301,302,303,307,308].includes(response.status)){
+  const location=response.headers?.get('location');
+  check(typeof location==='string'&&location.length<=8192,'DEPENDENCY_LLAMA_POINTER_REDIRECT_INVALID');
+  const destination=new URL(location,pointer.url);
+  check(destination.protocol==='https:'&&['release-assets.githubusercontent.com','objects.githubusercontent.com'].includes(destination.hostname)&&
+   !destination.username&&!destination.password&&!destination.port&&!destination.hash,'DEPENDENCY_LLAMA_POINTER_REDIRECT_INVALID');
+  expectedUrl=destination.href;
+  response=await fetcher(expectedUrl,{...options,redirect:'error'});
+ }
+ check(response?.ok&&!response.redirected&&response.url===expectedUrl&&response.body,'DEPENDENCY_LLAMA_POINTER_HTTP_REJECTED');
+ const chunks=[];let size=0;
+ for await(const chunk of response.body){size+=chunk.byteLength;check(size<=pointer.size,'DEPENDENCY_LLAMA_POINTER_SIZE');chunks.push(Buffer.from(chunk));}
+ const body=Buffer.concat(chunks);
+ check(size===pointer.size&&createHash('sha256').update(body).digest('hex')===pointer.digest,'DEPENDENCY_LLAMA_POINTER_DIGEST');
+ const tag=body.toString('utf8').trim();
+ check(/^b[1-9]\d{0,8}$/.test(tag),'DEPENDENCY_LLAMA_BUILD_TAG_INVALID');
+ const [nightly,stableCommit,nightlyCommit]=await Promise.all([
+  request(api+'/releases/tags/'+tag),request(api+'/commits/'+value.tag_name),request(api+'/commits/'+tag)]);
+ check(nightly?.draft===false&&nightly?.prerelease===true&&nightly.tag_name===tag&&
+  /^[a-f0-9]{40}$/.test(stableCommit?.sha??'')&&stableCommit.sha===nightlyCommit?.sha,
+  'DEPENDENCY_LLAMA_BUILD_COMMIT_MISMATCH');
+ const artifact=exactGithubAsset(nightly,repo,tag,expectedGithubAsset('llama-cpp',tag,platform,architecture));
+ check(artifact,'DEPENDENCY_LLAMA_BUILD_ASSET_UNAVAILABLE');
+ return {...artifact,delivery:'runtime-archive',stableReleaseTag:value.tag_name,buildTag:tag,
+  upstreamCommit:stableCommit.sha,pointerDigest: pointer.digest,pointerAssetId:pointer.upstreamAssetId};
+}
+
 export function exactNodeChecksum(body,assetName){
  check(typeof body==='string'&&Buffer.byteLength(body)<=65536&&
   /^node-v\d{1,8}\.\d{1,8}\.\d{1,8}-(?:linux-(?:x64|arm64)\.tar\.xz|(?:x64|arm64)\.msi)$/.test(assetName),
@@ -838,6 +884,7 @@ export async function discoverProviderTargets({base=root,platform,architecture='
      else if(source.repo)artifact=selectGithubArtifact({value:metadata,provider,platform,architecture,
       version:v.version,tag:v.releaseTag,repo:source.repo});
      if(artifact)artifacts=[artifact];
+     else if(provider==='llama-cpp'&&/^v\d+\.\d+\.\d+$/.test(v.releaseTag??''))artifacts=[await resolveLlamaStableArtifact({value:metadata,candidate:v,platform,architecture,fetcher,request})];
      else artifacts=await additionalProviderArtifacts({provider,candidate:v,metadata,platform,architecture,fetcher,request});
      if(artifacts.length===1)artifact=artifacts[0];
     }catch{ /* Keep a valid release candidate, without a qualified artifact identity. */ }
