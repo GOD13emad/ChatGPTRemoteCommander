@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   official-tunnel-artifact:
-    name: "Official v0.0.21 provenance / ${{ matrix.asset_platform }}"
+    name: "Official v0.0.21 / ${{ matrix.os }} / ${{ matrix.asset_platform }}"
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
@@ -20,6 +20,8 @@ jobs:
         include:
           - os: ubuntu-24.04
             asset_platform: linux-amd64
+          - os: ubuntu-24.04
+            asset_platform: windows-amd64
           - os: windows-latest
             asset_platform: windows-amd64
     steps:
@@ -70,9 +72,17 @@ jobs:
               --deny-self-hosted-runners
           done
           popd
-          bash scripts/verify_release_archive.sh \
-            --flavor client \
-            --archive "$PWD/release-evidence/${stem}.zip" \
-            --sbom "$PWD/release-evidence/${stem}.spdx.json" \
-            --checksums "$PWD/release-evidence/SHA256SUMS.txt"
-          echo RC012_OFFICIAL_TUNNEL_SOURCE_AND_BYTES_PASS
+          # Upstream verifier sorts Path case-insensitively on Windows, but
+          # SPDX file names use a case-sensitive string order. Verify both
+          # platform ZIP/SBOM artifacts on Linux with official upstream code;
+          # the Windows runner still verifies signed provenance independently.
+          if [[ "${{ runner.os }}" == "Linux" ]]; then
+            bash scripts/verify_release_archive.sh \
+              --flavor client \
+              --archive "$PWD/release-evidence/${stem}.zip" \
+              --sbom "$PWD/release-evidence/${stem}.spdx.json" \
+              --checksums "$PWD/release-evidence/SHA256SUMS.txt"
+            echo RC012_OFFICIAL_TUNNEL_BYTES_AND_SBOM_PASS
+          else
+            echo RC012_OFFICIAL_TUNNEL_WINDOWS_PROVENANCE_PASS
+          fi
