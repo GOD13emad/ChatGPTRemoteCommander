@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
-import {orderDependencies,dependencyGraph,createDependencyPlan,observeOsPackage,observeWindowsMachineTool,observeLinuxMachineTool,probeLinuxMachinePath,observeLinuxDotnet,observeWindowsAdditionalTools,groupRequiredProviders,discoverProviderTargets} from '../tools/universal-install/dependency-plan.mjs';
+import {orderDependencies,dependencyGraph,createDependencyPlan,observeOsPackage,observeWindowsMachineTool,observeLinuxMachineTool,probeLinuxMachinePath,observeLinuxDotnet,observeWindowsAdditionalTools,groupRequiredProviders,discoverProviderTargets,selectGithubArtifact,exactNodeChecksum} from '../tools/universal-install/dependency-plan.mjs';
 const root=path.resolve(import.meta.dirname,'..');
 const read=f=>fs.readFileSync(path.join(root,f),'utf8');
 test('dependency graph rejects cycles, unknowns and duplicate ids',()=>{
@@ -311,4 +311,40 @@ test('llama semver release is accepted without dropping historical build tag sup
   {draft:false,prerelease:false,tag_name:'v1.1.0'})});
  assert.equal(p.ordered.find(r=>r.provider==='llama-cpp').version,'1.1.0');
  assert.equal(p.ordered.find(r=>r.provider==='llama-cpp').compatibilityQualified,false);
+});
+
+test('exact release asset selection binds name, release, OS architecture, URL and SHA256',()=>{
+ const name='gh_2.106.0_linux_amd64.tar.gz',url='https://github.com/cli/cli/releases/download/v2.106.0/'+name;
+ const good={name,state:'uploaded',browser_download_url:url,digest:'sha256:'+'a'.repeat(64),size:2000,id:42};
+ const value={draft:false,prerelease:false,tag_name:'v2.106.0',assets:[good]};
+ const args={value,provider:'github-cli',platform:'linux',architecture:'x64',version:'2.106.0',tag:'v2.106.0',repo:'cli/cli'};
+ const r=selectGithubArtifact(args);
+ assert.equal(r.name,name);assert.equal(r.digest,'a'.repeat(64));
+ assert.equal(r.artifactBytesVerified,false);assert.equal(r.independentProvenanceVerified,false);
+ for(const bad of [{...good,browser_download_url:'https://example.com/'+name},{...good,digest:null},{...good,state:'new'},{...good,size:0}]){
+  assert.equal(selectGithubArtifact({...args,value:{...value,assets:[bad]}}),null);
+ }
+ assert.equal(selectGithubArtifact({...args,architecture:'arm64'}),null);
+ assert.equal(selectGithubArtifact({...args,value:{...value,assets:[good,good]}}),null);
+ assert.throws(()=>selectGithubArtifact({...args,repo:'other/cli'}),/DEPENDENCY_ASSET_RELEASE_IDENTITY_INVALID/);
+});
+test('Node exact checksum metadata rejects missing or duplicate matches',()=>{
+ const name='node-v26.13.1-linux-x64.tar.xz',line='a'.repeat(64)+'  '+name;
+ assert.equal(exactNodeChecksum(line+'\n',name),'a'.repeat(64));
+ assert.throws(()=>exactNodeChecksum(line+'\n'+line,name),/DEPENDENCY_NODE_CHECKSUM_NOT_UNIQUE/);
+ assert.throws(()=>exactNodeChecksum(line,name.replace('x64','arm64')),/DEPENDENCY_NODE_CHECKSUM_NOT_UNIQUE/);
+ assert.throws(()=>exactNodeChecksum(line,'../'+name),/DEPENDENCY_NODE_CHECKSUM_INVALID/);
+});
+test('live discovery contract preserves source pins and checksum metadata without execution authority',async()=>{
+ const p=await discoverProviderTargets({platform:'linux',fetcher:async(url)=>{
+  if(url.endsWith('/SHASUMS256.txt'))return {ok:true,redirected:false,url,headers:{get:()=>null},body:(async function*(){yield Buffer.from('b'.repeat(64)+'  node-v26.13.1-linux-x64.tar.xz\n');})()};
+  return catalogFixture(url,url.includes('nodejs.org')?[{version:'v26.13.1',lts:'LTS',npm:'11.20.0',files:['linux-x64']}]:{});
+ }});
+ const node=p.ordered.find(r=>r.provider==='nodejs');
+ assert.equal(node.artifact.digest,'b'.repeat(64));
+ assert.equal(node.artifact.independentProvenanceVerified,false);
+ assert.equal(node.artifact.executionAuthorized,false);
+ assert.equal(p.artifactIdentities,3);
+ assert.equal(p.ordered.find(r=>r.provider==='openai-tunnel-bundle').artifact.cloudflaredDigest.length,64);
+ assert.equal(p.installationAuthorized,false);
 });

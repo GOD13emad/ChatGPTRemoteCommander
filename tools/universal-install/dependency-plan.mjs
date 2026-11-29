@@ -506,26 +506,27 @@ const officialGitTags='https://api.github.com/repos/git/git/tags?per_page=100';
 const officialDotnetIndex='https://builds.dotnet.microsoft.com/dotnet/release-metadata/releases-index.json';
 const officialCodexIndex='https://registry.npmjs.org/@openai%2fcodex/latest';
 const maxMetadataBytes=4*1024*1024;
-async function readReleaseMetadata(url,fetcher){
+async function readReleaseBody(url,fetcher,{accept='application/json',limit=maxMetadataBytes}={}){
  const response=await fetcher(url,{
   redirect:'error',cache:'no-store',credentials:'omit',
-  headers:{Accept:'application/json','User-Agent':'Remote-Commander-Dependency-Discovery'},
+  headers:{Accept:accept,'User-Agent':'Remote-Commander-Dependency-Discovery'},
   signal:AbortSignal.timeout(10000)
  });
  if(!response?.ok||response.redirected||response.url!==url||!response.body)
   throw Error('DEPENDENCY_CATALOG_HTTP_REJECTED');
  const contentLength=response.headers?.get('content-length');
  if(contentLength!==null&&contentLength!==undefined&&
-   (!/^\d+$/.test(contentLength)||Number(contentLength)>maxMetadataBytes))
+   (!/^\d+$/.test(contentLength)||Number(contentLength)>limit))
   throw Error('DEPENDENCY_CATALOG_TOO_LARGE');
  const chunks=[];let size=0;
  for await(const chunk of response.body){
   size+=chunk.byteLength;
-  if(size>maxMetadataBytes)throw Error('DEPENDENCY_CATALOG_TOO_LARGE');
+  if(size>limit)throw Error('DEPENDENCY_CATALOG_TOO_LARGE');
   chunks.push(Buffer.from(chunk));
  }
- return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+ return Buffer.concat(chunks).toString('utf8');
 }
+async function readReleaseMetadata(url,fetcher){return JSON.parse(await readReleaseBody(url,fetcher));}
 function nodeCandidate(value,platform,architecture){
  check(Array.isArray(value)&&value.length<=10000,'DEPENDENCY_NODE_CATALOG_INVALID');
  const file=platform==='linux'?'linux-'+architecture:'win-'+architecture+'-msi';
@@ -590,6 +591,75 @@ function codexCandidate(value){
  return {version:value.version,registryIntegrity:value.dist.integrity,
   versionPolicy:'registry-latest-stable-tag',assetDigest:null};
 }
+// Artifact discovery binds names, architecture, digest and source identity.
+// A reported digest is NOT independently authenticated or verified bytes.
+function expectedGithubAsset(provider,version,platform,architecture){
+ const linux=platform==='linux',a=architecture==='x64'?'amd64':'arm64';
+ const rust=architecture==='x64'?'x86_64':'aarch64';
+ const ext=linux?'tar.gz':'zip';
+ switch(provider){
+  case 'powershell':return linux?'powershell-'+version+'-linux-'+architecture+'.tar.gz'
+   :'PowerShell-'+version+'-win-'+architecture+'.zip';
+  case 'github-cli':return 'gh_'+version+'_'+platform+'_'+a+(linux?'.tar.gz':'.zip');
+  case 'ripgrep':return 'ripgrep-'+version+'-'+rust+(linux?'-unknown-linux-gnu.tar.gz':'-pc-windows-msvc.zip');
+  case 'astral-uv':return 'uv-'+rust+(linux?'-unknown-linux-gnu.tar.gz':'-pc-windows-msvc.zip');
+  case 'syncthing':return 'syncthing-'+platform+'-'+a+'-v'+version+'.'+ext;
+  case 'beszel-hub':return 'beszel_'+platform+'_'+a+'.'+ext;
+  case 'beszel-agent':return 'beszel-agent_'+platform+'_'+a+'.'+ext;
+  case 'ollama':return 'ollama-'+platform+'-'+a+(linux?'.tar.zst':'.zip');
+  case 'git':return linux?null:'Git-'+version.split('.windows.')[0]+'-'+(architecture==='x64'?'64-bit':'arm64')+'.exe';
+  default:return null;
+ }
+}
+export function selectGithubArtifact({value,provider,platform,architecture,version,tag,repo}){
+ check(['linux','windows'].includes(platform)&&['x64','arm64'].includes(architecture),'DEPENDENCY_PLATFORM_UNSUPPORTED');
+ const expectedRepo=provider==='git'&&platform==='windows'?'git-for-windows/git':releaseRepos[provider];
+ check(expectedRepo&&repo===expectedRepo&&value?.tag_name===tag
+  &&githubCandidate(value,provider).version===version,'DEPENDENCY_ASSET_RELEASE_IDENTITY_INVALID');
+ const name=expectedGithubAsset(provider,version,platform,architecture);
+ if(!name||!Array.isArray(value.assets)||value.assets.length>1000)return null;
+ const matches=value.assets.filter(a=>a?.name===name);
+ if(matches.length!==1)return null;
+ const asset=matches[0];
+ const url='https://github.com/'+repo+'/releases/download/'+encodeURIComponent(tag)+'/'+encodeURIComponent(name);
+ if(asset.state!=='uploaded'||asset.browser_download_url!==url||
+  !/^sha256:[a-f0-9]{64}$/.test(asset.digest??'')||
+  !Number.isSafeInteger(asset.size)||asset.size<=0||asset.size>16*1024*1024*1024||
+  !Number.isSafeInteger(asset.id)||asset.id<=0)return null;
+ return {name,url,digestAlgorithm:'sha256',digest:asset.digest.slice(7),size:asset.size,
+  upstreamAssetId:asset.id,identitySource:'github-release-asset-metadata',
+  artifactBytesVerified:false,independentProvenanceVerified:false,executionAuthorized:false};
+}
+export function exactNodeChecksum(body,assetName){
+ check(typeof body==='string'&&Buffer.byteLength(body)<=65536&&
+  /^node-v\d{1,8}\.\d{1,8}\.\d{1,8}-(?:linux-(?:x64|arm64)\.tar\.xz|(?:x64|arm64)\.msi)$/.test(assetName),
+  'DEPENDENCY_NODE_CHECKSUM_INVALID');
+ const rows=body.split(/\r?\n/).map(line=>/^([a-f0-9]{64})  ([A-Za-z0-9._-]+)$/.exec(line))
+  .filter(row=>row&&row[2]===assetName);
+ check(rows.length===1,'DEPENDENCY_NODE_CHECKSUM_NOT_UNIQUE');
+ return rows[0][1];
+}
+async function nodeArtifact(candidate,fetcher){
+ const base='https://nodejs.org/dist/v'+candidate.version+'/';
+ const manifest=base+'SHASUMS256.txt';
+ const body=await readReleaseBody(manifest,fetcher,{accept:'text/plain',limit:65536});
+ return {name:candidate.assetName,url:base+candidate.assetName,
+  digestAlgorithm:'sha256',digest:exactNodeChecksum(body,candidate.assetName),
+  identitySource:'official-unsigned-checksum-metadata',checksumSource:manifest,
+  signatureSource:base+'SHASUMS256.txt.asc',
+  artifactBytesVerified:false,independentProvenanceVerified:false,executionAuthorized:false};
+}
+function sourcePinnedArtifact(base,provider,platform,architecture){
+ const key=platform+'-'+(architecture==='x64'?'amd64':architecture);
+ const pin=json(base,'tools/'+(provider==='openai-tunnel-bundle'?'tunnel-client':'cua-driver')+'-pin.json');
+ const a=pin.assets?.[key];
+ check(a&&hashPattern.test(a.sha256)&&hashPattern.test(a.binarySha256)
+  &&typeof a.file==='string'&&/^[A-Za-z0-9._-]+$/.test(a.file),'DEPENDENCY_PIN_INVALID');
+ return {name:a.file,digestAlgorithm:'sha256',digest:a.sha256,
+  binaryDigest:a.binarySha256,...(a.cloudflaredSha256?{cloudflaredDigest:a.cloudflaredSha256}:{}),
+  identitySource:'source-pinned-contract',upstreamCommit:pin.upstreamCommit,
+  artifactBytesVerified:false,independentProvenanceVerified:false,executionAuthorized:false};
+}
 export async function discoverProviderTargets({base=root,platform,architecture='x64',fetcher=globalThis.fetch}={}){
  const graph=dependencyGraph({base,platform,architecture});
  const providers=[...new Set(graph.filter(n=>n.requiredSoftware).map(n=>n.provider))];
@@ -607,7 +677,7 @@ export async function discoverProviderTargets({base=root,platform,architecture='
   if(provider==='dotnet')return {url:officialDotnetIndex,select:dotnetCandidate};
   if(provider==='codex-cli')return {url:officialCodexIndex,select:codexCandidate};
   const repo=provider==='git'&&platform==='windows'?'git-for-windows/git':releaseRepos[provider];
-  if(repo)return {url:'https://api.github.com/repos/'+repo+'/releases/latest',select:v=>githubCandidate(v,provider)};
+  if(repo)return {repo,url:'https://api.github.com/repos/'+repo+'/releases/latest',select:v=>githubCandidate(v,provider)};
   return null;
  };
  async function worker(){
@@ -621,12 +691,19 @@ export async function discoverProviderTargets({base=root,platform,architecture='
     const pin=provider==='openai-tunnel-bundle'?'tunnel-client':provider==='cua-driver'?'cua-driver':null;
     const pinned=pin&&json(base,'tools/'+pin+'-pin.json');
     rows[i]={...common,status:pin?'SOURCE_PIN_ONLY':'RELEASE_SOURCE_UNQUALIFIED',
-     version:pin?pinned.version:null,source:pin?'source-pinned-contract':null};
+     version:pin?pinned.version:null,source:pin?'source-pinned-contract':null,
+     artifact:pin?sourcePinnedArtifact(base,provider,platform,architecture):null};
     continue;
    }
    try{
-    const v=source.select(await request(source.url));
-    rows[i]={...common,...v,status:'DISCOVERED_NOT_QUALIFIED',source:source.url};
+    const metadata=await request(source.url),v=source.select(metadata);
+    let artifact=null;
+    try{
+     if(provider==='nodejs')artifact=await nodeArtifact(v,fetcher);
+     else if(source.repo)artifact=selectGithubArtifact({value:metadata,provider,platform,architecture,
+      version:v.version,tag:v.releaseTag,repo:source.repo});
+    }catch{ /* Keep a valid release candidate, without a qualified artifact identity. */ }
+    rows[i]={...common,...v,status:'DISCOVERED_NOT_QUALIFIED',source:source.url,artifact};
    }catch{
     rows[i]={...common,status:'CATALOG_UNAVAILABLE_OR_INVALID',source:source.url,version:null};
    }
@@ -636,7 +713,8 @@ export async function discoverProviderTargets({base=root,platform,architecture='
  return {schema:'rc-native-provider-target-discovery-v1',platform,architecture,
   targetPolicy:'latest-compatible-qualified',observedAt:new Date().toISOString(),
   discovered:rows.filter(r=>r.status==='DISCOVERED_NOT_QUALIFIED').length,
-  providerCount:rows.length,allTargetsQualified:false,changesApplied:false,
+  providerCount:rows.length,artifactIdentities:rows.filter(r=>r.artifact).length,
+  allTargetsQualified:false,changesApplied:false,
   installationAuthorized:false,ordered:rows};
 }
 
