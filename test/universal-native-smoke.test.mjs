@@ -136,7 +136,17 @@ test('CI minimal Ubuntu container retains TLS verification via host public CA an
  const workflow=fs.readFileSync(path.join(root,'.github/workflows/server-install-canary.yml'),'utf8');
  assert.match(workflow,/ca_args=\(--mount/);
  assert.match(workflow,/ca-certificates\.crt,target=\/run\/rc012-ci-host-ca\.crt,readonly/);
- assert.match(workflow,/Acquire::https::CaInfo=\/run\/rc012-ci-host-ca\.crt/);
+ const caSetting='Acquire::https::CaInfo \\"/run/rc012-ci-host-ca.crt\\";';
+ const persist=workflow.split('\n').find(line=>line.includes(caSetting)&&line.includes('> /etc/apt/apt.conf.d/99rc012-ci-host-ca'));
+ const effective=workflow.split('\n').find(line=>line.includes('apt-config dump | grep -F')&&line.includes(caSetting));
+ assert.ok(persist,'CA must be persisted for all APT invocations, not just update');
+ assert.ok(effective,'assert the actual APT configuration');
+ const update=workflow.indexOf('APT::Update::Error-Mode=any update');
+ const install=workflow.indexOf('install --yes --no-install-recommends python3-gi');
+ const nested=workflow.indexOf('bash /src/server-install-linux.sh');
+ assert.ok(workflow.indexOf(persist)<workflow.indexOf(effective)
+   &&workflow.indexOf(effective)<update&&update<install&&install<nested,
+ 'CA configuration must precede update, install and nested installer');
  assert.match(workflow,/APT::Update::Error-Mode=any/);
  assert.match(workflow,/Signed-By: \/usr\/share\/keyrings\/ubuntu-archive-keyring\.gpg/);
  assert.doesNotMatch(workflow,/target=\/etc\/ssl\/certs\/ca-certificates\.crt/);
