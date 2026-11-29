@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
-import {orderDependencies,dependencyGraph,createDependencyPlan,observeOsPackage,observeWindowsMachineTool,observeLinuxMachineTool,probeLinuxMachinePath,observeLinuxDotnet,observeWindowsAdditionalTools} from '../tools/universal-install/dependency-plan.mjs';
+import {orderDependencies,dependencyGraph,createDependencyPlan,observeOsPackage,observeWindowsMachineTool,observeLinuxMachineTool,probeLinuxMachinePath,observeLinuxDotnet,observeWindowsAdditionalTools,groupRequiredProviders} from '../tools/universal-install/dependency-plan.mjs';
 const root=path.resolve(import.meta.dirname,'..');
 const read=f=>fs.readFileSync(path.join(root,f),'utf8');
 test('dependency graph rejects cycles, unknowns and duplicate ids',()=>{
@@ -208,4 +208,44 @@ test('Windows batched metadata refuses malformed replies and keeps framework ver
  assert.equal(r['os-dotnet-desktop'].provenanceVerified,false);
  assert.equal(r['os-uv'],undefined);
  assert.deepEqual(observeWindowsAdditionalTools(()=>({code:1,stdout:''})),{});
+});
+
+test('provider plan groups all required capabilities once without implying one artifact per provider',()=>{
+ for(const platform of ['linux','windows']){
+  const p=createDependencyPlan({platform,observe:n=>({state:n.id==='os-uv'?'MISSING':'CURRENT_OR_NEWER'})});
+  const plan=p.providerPlan;
+  assert.equal(plan.providerCount,17);
+  assert.equal(plan.capabilityCount,platform==='linux'?26:27);
+  assert.equal(new Set(plan.ordered.map(g=>g.provider)).size,17);
+  const ids=plan.ordered.flatMap(g=>g.capabilityOrder);
+  assert.equal(ids.length,new Set(ids).size);
+  assert.deepEqual(ids.slice().sort(),p.ordered.filter(n=>n.requiredSoftware).map(n=>n.id).sort());
+  const byId=id=>plan.ordered.find(g=>g.provider===id);
+  assert.deepEqual(byId('nodejs').capabilityOrder,['os-nodejs','os-npm','os-npx']);
+  assert.deepEqual(byId('astral-uv').capabilityOrder,['os-uv','os-uvx']);
+  assert.equal(byId('astral-uv').allCapabilitiesReady,false);
+  assert.deepEqual(byId('codex-cli').requiresProviders,['nodejs']);
+  assert.deepEqual(byId('github-cli').requiresProviders,['git']);
+  assert.ok(byId('dotnet').capabilityOrder.includes('os-dotnet-sdk'));
+  assert.equal(byId('dotnet').artifactCount,null);
+  for(const g of plan.ordered){
+   for(const dep of g.requiresProviders)assert.ok(plan.ordered.indexOf(byId(dep))<plan.ordered.indexOf(g));
+   assert.equal(g.executionAuthorized,false);
+   assert.equal(g.nextAction,'QUALIFY_FRESH_PROVIDER_TARGETS');
+  }
+  assert.equal(plan.changesApplied,false);
+  assert.equal(plan.artifactDeduplicationAccepted,false);
+ }
+});
+test('provider grouping fails closed when contracting an acyclic capability graph creates a provider cycle',()=>{
+ const row=(id,provider,requires)=>({id,provider,requires,requiredSoftware:true,scope:'system-wide',readyForNextStage:false,state:'MISSING'});
+ assert.throws(()=>groupRequiredProviders([row('aa','one',[]),row('bb','two',['aa']),row('cc','one',['bb'])]),/DEPENDENCY_CYCLE/);
+ assert.throws(()=>groupRequiredProviders([row('aa','one',['zz'])]),/DEPENDENCY_PROVIDER_UNKNOWN_PREREQUISITE/);
+});
+test('provider grouping preserves external prerequisite blockers',()=>{
+ const p=createDependencyPlan({platform:'linux',observe:n=>({state:n.id==='os-curl'?'MISSING':'CURRENT_OR_NEWER'})});
+ const node=p.providerPlan.ordered.find(g=>g.provider==='github-cli');
+ assert.ok(node.externalPrerequisites.includes('os-curl'));
+ assert.ok(node.blockedExternalPrerequisites.includes('os-curl'));
+ assert.equal(node.allCapabilitiesReady,false);
 });

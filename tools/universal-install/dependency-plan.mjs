@@ -433,6 +433,52 @@ export function observeWindowsAdditionalTools(run=defaultRun){
  }
  return result;
 }
+// One group per provider, while retaining individual capability checks.
+// This is an effect-planning boundary: no URL, command, package name or
+// authorization is inferred from observed PATH entries or version metadata.
+export function groupRequiredProviders(ordered){
+ check(Array.isArray(ordered)&&ordered.length>0&&ordered.length<=100,'DEPENDENCY_PROVIDER_GRAPH_INVALID');
+ const nodes=new Map();
+ for(const n of ordered){
+  check(n&&idPattern.test(n.id)&&!nodes.has(n.id)&&Array.isArray(n.requires)
+   &&typeof n.readyForNextStage==='boolean','DEPENDENCY_PROVIDER_NODE_INVALID');
+  nodes.set(n.id,n);
+ }
+ const groups=new Map();
+ for(const n of ordered.filter(n=>n.requiredSoftware)){
+  check(idPattern.test(n.provider)&&n.scope==='system-wide','DEPENDENCY_PROVIDER_ID_INVALID');
+  if(!groups.has(n.provider))groups.set(n.provider,{id:n.provider,requires:new Set(),externalPrerequisites:new Set(),capabilities:[]});
+  const g=groups.get(n.provider);
+  g.capabilities.push(n);
+  for(const id of n.requires){
+   const dep=nodes.get(id);
+   check(dep,'DEPENDENCY_PROVIDER_UNKNOWN_PREREQUISITE');
+   if(dep.requiredSoftware){
+    if(dep.provider!==n.provider)g.requires.add(dep.provider);
+   }else g.externalPrerequisites.add(id);
+  }
+ }
+ check(groups.size>0,'DEPENDENCY_PROVIDER_GRAPH_INVALID');
+ const providers=orderDependencies([...groups.values()].map(g=>({id:g.id,requires:[...g.requires]})));
+ const plan=providers.map(g=>{
+  const group=groups.get(g.id);
+  const capabilities=group.capabilities.map(n=>({id:n.id,name:n.softwareName,state:n.state,
+   ready:n.readyForNextStage,requires:[...n.requires]}));
+  const externalPrerequisites=[...group.externalPrerequisites];
+  return {provider:g.id,requiresProviders:g.requires,externalPrerequisites,
+   blockedExternalPrerequisites:externalPrerequisites.filter(id=>!nodes.get(id).readyForNextStage),
+   capabilityOrder:capabilities.map(n=>n.id),capabilities,
+   allCapabilitiesReady:capabilities.every(n=>n.ready),
+   // Even apparently current capabilities need a fresh catalog and exact
+   // artifact qualification. One provider may legitimately require multiple
+   // distinct artifacts (e.g. .NET SDK and Desktop Runtime).
+   nextAction:'QUALIFY_FRESH_PROVIDER_TARGETS',
+   artifactCount:null,executionAuthorized:false};
+ });
+ return {schema:'rc-native-provider-plan-v1',providerCount:plan.length,
+  capabilityCount:plan.reduce((sum,g)=>sum+g.capabilities.length,0),
+  changesApplied:false,artifactDeduplicationAccepted:false,ordered:plan};
+}
 export function createDependencyPlan({base=root,platform,architecture='x64',run=defaultRun,observe,inspectLinuxPath=probeLinuxMachinePath,inspectLinuxDotnet=observeLinuxDotnet}={}){
  const graph=dependencyGraph({base,platform,architecture});
  const windowsExtra=!observe&&platform==='windows'?observeWindowsAdditionalTools(run):{};
@@ -481,5 +527,6 @@ export function createDependencyPlan({base=root,platform,architecture='x64',run=
   requiredSoftware:{total:27,applicable:result.filter(x=>x.requiredSoftware).length,
    ready:result.filter(x=>x.requiredSoftware&&x.readyForNextStage).length,
    notApplicable:platform==='linux'?[{id:'os-dotnet-desktop',name:'.NET Desktop Runtime',reason:'WINDOWS_ONLY_FRAMEWORK'}]:[]},
+  providerPlan:groupRequiredProviders(result),
   allDeclaredReady:result.every(x=>x.readyForNextStage),ordered:result};
 }
