@@ -6,6 +6,7 @@ import os from 'node:os';
 import {createHash} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
 import {orderDependencies,dependencyGraph,createDependencyPlan,observeOsPackage,observeWindowsMachineTool,observeLinuxMachineTool,probeLinuxMachinePath,observeLinuxDotnet,observeWindowsAdditionalTools,groupRequiredProviders,discoverProviderTargets,selectGithubArtifact,resolveLlamaStableArtifact,exactNodeChecksum,selectDotnetArtifacts,selectPythonArtifact,selectCodexArtifacts,exactSourceChecksum,verifyStagedDependencyArtifact,verifyStagedProviderArtifacts,resolveNativeOsPrerequisites} from '../tools/universal-install/dependency-plan.mjs';
+import {publicGitHubBackoffStore} from '../tools/universal-install/managed-updates.mjs';
 const root=path.resolve(import.meta.dirname,'..');
 const read=f=>fs.readFileSync(path.join(root,f),'utf8');
 test('dependency graph rejects cycles, unknowns and duplicate ids',()=>{
@@ -671,4 +672,37 @@ test('provider discovery serializes GitHub metadata body consumption and stops a
  assert.ok(p.ordered.some(r=>r.status==='DISCOVERED_NOT_QUALIFIED'));
  assert.ok(p.ordered.some(r=>r.status==='CATALOG_RATE_LIMITED'));
  assert.equal(p.allTargetsQualified,false);
+});
+
+test('discovery reuses durable updater quota state across separate invocations without contacting GitHub early',async()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rc-dependency-quota-'));
+ try{
+  const file=path.join(dir,'public-github-api-backoff.json');
+  let time=1800000000000,calls=0,other=0;
+  const run=()=>discoverProviderTargets({platform:'linux',now:()=>time,githubQuota:publicGitHubBackoffStore({file}),fetcher:async url=>{
+   if(new URL(url).origin==='https://api.github.com'){
+    calls++;
+    return {status:429,ok:false,headers:{get:k=>k==='retry-after'?'120':null}};
+   }
+   other++;return catalogFixture(url,{});
+  }});
+  const a=await run();
+  assert.equal(calls,1);assert.equal(Date.parse(a.githubRetryAt),time+120000);
+  assert.equal(publicGitHubBackoffStore({file}).read(time),time+120000);
+  time+=60000;const b=await run();
+  assert.equal(calls,1);assert.equal(a.githubRetryAt,b.githubRetryAt);
+  assert.ok(other>0);assert.equal(b.installationAuthorized,false);
+  time+=60001;await run();assert.equal(calls,2);
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
+test('untrusted quota state blocks GitHub without blocking other vendor catalogs',async()=>{
+ let github=0,other=0;
+ const p=await discoverProviderTargets({platform:'linux',githubQuota:{read(){throw Error('untrusted');}},fetcher:async url=>{
+  if(new URL(url).origin==='https://api.github.com')github++;else other++;
+  return catalogFixture(url,{});
+ }});
+ assert.equal(github,0);assert.ok(other>0);
+ assert.equal(p.githubBackoffStateUnavailable,true);
+ assert.ok(p.ordered.some(x=>x.status==='CATALOG_BACKOFF_UNAVAILABLE'));
+ assert.equal(p.installationAuthorized,false);
 });

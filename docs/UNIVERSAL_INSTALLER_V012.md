@@ -469,3 +469,8 @@ https://manpages.ubuntu.com/manpages/noble/man8/apt-get.8.html and WinGet
 https://learn.microsoft.com/en-us/windows/package-manager/configuration/ .
 The one native transaction coordinator remains the sole product effects authority.
 No live promotion or authorization flag changes.
+
+
+### Shared public GitHub quota handling
+
+The discovery CLI reuses the existing native updater's owner-local public GitHub backoff record. GitHub metadata reads are serialized per invocation; a quota denial or last successful quota response persists the next eligible time. Subsequent sequential invocations honor the same record, while independent vendor sources continue. Untrusted/unavailable quota state blocks GitHub discovery rather than bypassing the restriction. The record contains only the retry timestamp, not credentials or package data. No automatic retry, credential switching, installation or permission effects are authorized. This does not provide a distributed lock for concurrent processes or guarantee catalog availability. Source: https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api .

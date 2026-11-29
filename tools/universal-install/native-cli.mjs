@@ -16,6 +16,8 @@ import {createNativeFileJournal}
   from './native-journal.mjs';
 import {createDependencyPlan,discoverProviderTargets,verifyStagedProviderArtifacts,resolveNativeOsPrerequisites} from './dependency-plan.mjs';
 
+import {publicGitHubBackoffStore} from './managed-updates.mjs';
+
 const fail=s=>{throw Object.assign(new Error(s),{code:s});};
 function options(args){
   if(![3,4].includes(args.length)||!['--plan','--apply','--rollback'].includes(args[0])
@@ -208,7 +210,7 @@ export async function nativeCli(argv=process.argv.slice(2)){
       platform:process.platform==='win32'?'windows':process.platform,architecture:process.arch});
   }
   if(argv.length===1&&argv[0]==='--dependency-targets')
-    return discoverProviderTargets({platform:process.platform==='win32'?'windows':process.platform,architecture:process.arch});
+    return discoverProviderTargets({platform:process.platform==='win32'?'windows':process.platform,architecture:process.arch,githubQuota:publicGitHubBackoffStore()});
   if(argv.length===1&&argv[0]==='--dependency-plan'){
     const target={platform:process.platform==='win32'?'windows':process.platform,architecture:process.arch};
     return {...createDependencyPlan(target),nativeOsResolution:resolveNativeOsPrerequisites(target)};

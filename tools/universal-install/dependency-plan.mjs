@@ -841,7 +841,7 @@ async function additionalProviderArtifacts({provider,candidate,metadata,platform
  }
  return [];
 }
-export async function discoverProviderTargets({base=root,platform,architecture='x64',fetcher=globalThis.fetch}={}){
+export async function discoverProviderTargets({base=root,platform,architecture='x64',fetcher=globalThis.fetch,githubQuota=null,now=Date.now}={}){
  const graph=dependencyGraph({base,platform,architecture});
  const providers=[...new Set(graph.filter(n=>n.requiredSoftware).map(n=>n.provider))];
  const requests=new Map();
@@ -849,7 +849,17 @@ export async function discoverProviderTargets({base=root,platform,architecture='
  // Serialize complete API metadata reads; reuse the updater's established
  // rate-limit parser. A quota denial stops this scan's remaining GitHub API
  // reads (not unrelated vendors); never retry early or substitute credentials.
- let githubTail=Promise.resolve(),githubRetryAt=null;
+ let githubTail=Promise.resolve(),githubRetryAt=null,githubBackoffStateUnavailable=false;
+ function quotaUnavailable(){
+  githubBackoffStateUnavailable=true;
+  return Object.assign(Error('DEPENDENCY_GITHUB_BACKOFF_UNAVAILABLE'),{code:'DEPENDENCY_GITHUB_BACKOFF_UNAVAILABLE'});
+ }
+ function limited(){return Object.assign(Error('DEPENDENCY_GITHUB_RATE_LIMITED'),{code:'DEPENDENCY_GITHUB_RATE_LIMITED'});}
+ function rememberLimit(at,delay){
+  const until=at+delay;
+  githubRetryAt=new Date(until).toISOString();
+  if(githubQuota){try{githubQuota.write(until,at);}catch{throw quotaUnavailable();}}
+ }
  function request(url){
   if(!requests.has(url)){
    const isGithub=new URL(url).origin==='https://api.github.com';
@@ -857,18 +867,21 @@ export async function discoverProviderTargets({base=root,platform,architecture='
    if(!isGithub)requests.set(url,read());
    else{
     const queued=githubTail.then(async()=>{
-     if(githubRetryAt!==null)throw Object.assign(Error('DEPENDENCY_GITHUB_RATE_LIMITED'),{code:'DEPENDENCY_GITHUB_RATE_LIMITED'});
+     if(githubBackoffStateUnavailable)throw quotaUnavailable();
+     if(githubRetryAt!==null)throw limited();
+     if(githubQuota){
+      let until;
+      try{until=githubQuota.read(now());}catch{throw quotaUnavailable();}
+      if(until!==null){githubRetryAt=new Date(until).toISOString();throw limited();}
+     }
      return readReleaseMetadata(url,async(input,options)=>{
       const response=await fetcher(input,options);
-      const now=Date.now(),delay=githubApiRateLimitMs(response,{now});
-      if(delay!==null){
-       githubRetryAt=new Date(now+delay).toISOString();
-       throw Object.assign(Error('DEPENDENCY_GITHUB_RATE_LIMITED'),{code:'DEPENDENCY_GITHUB_RATE_LIMITED'});
-      }
+      const at=now(),delay=githubApiRateLimitMs(response,{now:at});
+      if(delay!==null){rememberLimit(at,delay);throw limited();}
       // A successful last request also consumes the quota.
       if(response?.ok&&response.headers?.get?.('x-ratelimit-remaining')==='0'){
-       const wait=githubApiRateLimitMs({status:403,headers:response.headers},{now});
-       if(wait!==null)githubRetryAt=new Date(now+wait).toISOString();
+       const wait=githubApiRateLimitMs({status:403,headers:response.headers},{now:at});
+       if(wait!==null)rememberLimit(at,wait);
       }
       return response;
      });
@@ -921,7 +934,7 @@ export async function discoverProviderTargets({base=root,platform,architecture='
     }catch{ /* Keep a valid release candidate, without a qualified artifact identity. */ }
     rows[i]={...common,...v,status:'DISCOVERED_NOT_QUALIFIED',source:source.url,artifact,artifacts};
    }catch(error){
-    rows[i]={...common,status:error?.code==='DEPENDENCY_GITHUB_RATE_LIMITED'?'CATALOG_RATE_LIMITED':'CATALOG_UNAVAILABLE_OR_INVALID',source:source.url,version:null,artifact:null,artifacts:[]};
+    rows[i]={...common,status:error?.code==='DEPENDENCY_GITHUB_RATE_LIMITED'?'CATALOG_RATE_LIMITED':error?.code==='DEPENDENCY_GITHUB_BACKOFF_UNAVAILABLE'?'CATALOG_BACKOFF_UNAVAILABLE':'CATALOG_UNAVAILABLE_OR_INVALID',source:source.url,version:null,artifact:null,artifacts:[]};
    }
   }
  }
@@ -933,7 +946,7 @@ export async function discoverProviderTargets({base=root,platform,architecture='
   artifactCount:rows.reduce((sum,r)=>sum+(r.artifacts?.length??0),0),
   sourceBuildProviders:rows.filter(r=>r.artifacts?.some(a=>a.delivery==='source-build-required')).map(r=>r.provider),
   allTargetsQualified:false,changesApplied:false,
-  githubRetryAt,installationAuthorized:false,ordered:rows};
+  githubRetryAt,githubBackoffStateUnavailable,installationAuthorized:false,ordered:rows};
 }
 
 // Native APT is the solver for the OS-owned part of the dependency graph.
