@@ -491,3 +491,6 @@ Windows Server pre-Node bootstrap retains the existing native `msiexec` and Auth
 
 
 Debian-family source bootstrap uses native APT to refresh trusted catalogs (bounded retries), simulate the explicit bootstrap package set, reject removals, then invoke one native no-remove/no-recommends install and verify each named package is installed via dpkg-query. A failed or uncertain effect is not retried automatically; reconcile native package state before continuing. The `gpgv` verifier is now part of the declared OS dependency graph. This is the bootstrap package subset only, not a claim that all shared provider effects or rollback are implemented.
+
+
+Windows metadata inventory recognizes the existing fixed Program Files `RCGlobalTools/bin` paths for gh, rg, uv and uvx, in addition to their existing provider-specific paths. Multiple locations and unsafe/reparse entries remain unresolved; metadata never authorizes execution or establishes provenance. Do not install an additional WinGet package merely because an existing portable deployment has no WinGet registration. Other custom paths, wrappers and installer ownership still require independent qualification.

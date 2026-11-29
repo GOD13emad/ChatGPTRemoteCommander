@@ -430,8 +430,16 @@ const windowsCandidates=Object.freeze({
  'os-ollama':'Ollama/ollama.exe',
  'os-codex':'nodejs/node_modules/@openai/codex/package.json'
 });
+// Recognize the existing machine-wide portable binary location. This is
+// inventory only: neither the path nor the presence of a file grants trust.
+const windowsPortableCandidates=Object.freeze({
+ 'os-gh':'RCGlobalTools/bin/gh.exe',
+ 'os-rg':'RCGlobalTools/bin/rg.exe',
+ 'os-uv':'RCGlobalTools/bin/uv.exe',
+ 'os-uvx':'RCGlobalTools/bin/uvx.exe'
+});
 export function observeWindowsAdditionalTools(run=defaultRun){
- const spec=JSON.stringify({files:windowsCandidates,frameworks:dotnetFrameworks});
+ const spec=JSON.stringify({files:Object.fromEntries(Object.entries(windowsCandidates).map(([id,primary])=>[id,[primary,...(windowsPortableCandidates[id]?[windowsPortableCandidates[id]]:[])]])),frameworks:dotnetFrameworks});
  const script=[
   "$ErrorActionPreference='Stop'",
   "$spec=ConvertFrom-Json '"+spec+"'",
@@ -439,7 +447,7 @@ export function observeWindowsAdditionalTools(run=defaultRun){
   "if(-not $root){throw 'PROGRAM_FILES_UNAVAILABLE'}",
   "function SafePath([string]$p){$cur=$p;while($cur){$i=Get-Item -LiteralPath $cur -ErrorAction Stop;if($i.Attributes -band [IO.FileAttributes]::ReparsePoint){return $false};$parent=Split-Path -Parent $cur;if(-not $parent -or $parent -eq $cur){break};$cur=$parent};return $true}",
   "$out=@{}",
-  "foreach($r in $spec.files.PSObject.Properties){$seen=$false;$bad=$false;try{$p=Join-Path $root $r.Value;if(Test-Path -LiteralPath $p -PathType Leaf){if(SafePath $p){$seen=$true}else{$bad=$true}}}catch{$bad=$true};$out[$r.Name]=@{seen=$seen;unresolved=$bad;versions=@()}}",
+  "foreach($r in $spec.files.PSObject.Properties){$count=0;$bad=$false;foreach($relative in $r.Value){try{$p=Join-Path $root $relative;if(Test-Path -LiteralPath $p){$item=Get-Item -LiteralPath $p -ErrorAction Stop;if(-not $item.PSIsContainer -and (SafePath $p)){$count++}else{$bad=$true}}}catch{$bad=$true}};$out[$r.Name]=@{seen=($count -gt 0);unresolved=($bad -or $count -gt 1);versions=@();providerCount=$count}}",
   "foreach($r in $spec.frameworks.PSObject.Properties){$versions=@();$bad=$false;try{$dir=Join-Path (Join-Path $root 'dotnet') $r.Value.dir;if(Test-Path -LiteralPath $dir -PathType Container){if(-not (SafePath $dir)){$bad=$true}else{$entries=@(Get-ChildItem -LiteralPath $dir -Directory | Select-Object -First 129);if($entries.Count -gt 128){$bad=$true}else{foreach($e in $entries){if($e.Name -match '^\\d+\\.\\d+\\.\\d+$' -and $e.Name.Length -le 32){$p=Join-Path $e.FullName $r.Value.marker;if((Test-Path -LiteralPath $p -PathType Leaf) -and (SafePath $p)){$versions+= $e.Name}else{$bad=$true}}}}}}}catch{$bad=$true};$out[$r.Name]=@{seen=($versions.Count -gt 0);unresolved=$bad;versions=@($versions)}}",
   "[Console]::Write((ConvertTo-Json -InputObject $out -Depth 4 -Compress))"
  ].join(';');
@@ -451,7 +459,10 @@ export function observeWindowsAdditionalTools(run=defaultRun){
   const v=parsed?.[id];
   if(!v||typeof v.seen!=='boolean'||typeof v.unresolved!=='boolean'||!Array.isArray(v.versions)
     ||v.versions.length>128||v.versions.some(x=>typeof x!=='string'||x.length>32||!stableVersion.test(x)))continue;
+  const isFile=Object.hasOwn(windowsCandidates,id);
+  if(isFile&&(!Number.isInteger(v.providerCount)||v.providerCount<0||v.providerCount>(windowsPortableCandidates[id]?2:1)||v.seen!==(v.providerCount>0)||v.providerCount>1&&!v.unresolved))continue;
   result[id]={state:v.unresolved?'INVENTORY_REQUIRED':v.seen?'INSTALLED_TARGET_UNRESOLVED':'INVENTORY_REQUIRED',
+   ...(isFile?{providerCount:v.providerCount,machineInventoryConflict:v.unresolved}:{}),
    machineLocationObserved:v.seen,observedVersionHints:[...new Set(v.versions)].sort(),
    incompleteInventory:true,provenanceVerified:false};
  }
