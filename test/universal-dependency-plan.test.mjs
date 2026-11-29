@@ -640,3 +640,35 @@ test('llama stable release uses only its digest-bound same-commit upstream build
  assert.equal(redirected.name,builds[0]);
  await assert.rejects(()=>resolveLlamaStableArtifact({...args,request:async url=>url===api+'/releases/tags/'+tag?{...nightly,assets:[]}:request(url)}),/DEPENDENCY_LLAMA_BUILD_ASSET_UNAVAILABLE/);
 });
+
+test('provider discovery stops queued GitHub requests on rate limit, but continues independent catalogs',async()=>{
+ const calls=[];
+ const p=await discoverProviderTargets({platform:'linux',fetcher:async(url,opt)=>{
+  calls.push(url);
+  if(new URL(url).origin==='https://api.github.com'){
+   return {status:403,ok:false,headers:{get:k=>k==='x-ratelimit-remaining'?'0':k==='x-ratelimit-reset'?String(Math.floor(Date.now()/1000)+600):null}};
+  }
+  if(url.includes('registry.npmjs.org'))return catalogFixture(url,{name:'@openai/codex',version:'1.2.3',dist:{integrity:'sha512-'+Buffer.alloc(64).toString('base64')}});
+  return catalogFixture(url,{});
+ }});
+ assert.equal(calls.filter(u=>u.startsWith('https://api.github.com/')).length,1);
+ assert.ok(calls.some(u=>u.includes('registry.npmjs.org')));
+ assert.equal(p.ordered.find(r=>r.provider==='codex-cli').status,'DISCOVERED_NOT_QUALIFIED');
+ assert.ok(p.ordered.filter(r=>r.status==='CATALOG_RATE_LIMITED').length>1);
+ assert.ok(Date.parse(p.githubRetryAt)>Date.now());
+ assert.equal(p.installationAuthorized,false);
+});
+test('provider discovery serializes GitHub metadata body consumption and stops after successful final quota request',async()=>{
+ let active=0,peak=0,githubCalls=0;
+ const p=await discoverProviderTargets({platform:'linux',fetcher:async(url)=>{
+  if(!url.startsWith('https://api.github.com/'))return catalogFixture(url,{});
+  githubCalls++;active++;peak=Math.max(peak,active);
+  const body=url.includes('/git/git/tags')?[{name:'v2.56.1'}]:{draft:false,prerelease:false,tag_name:'v1.2.3'};
+  const n=githubCalls;
+  return {ok:true,status:200,url,redirected:false,headers:{get:k=>k==='x-ratelimit-remaining'?(n===2?'0':'1'):k==='x-ratelimit-reset'?String(Math.floor(Date.now()/1000)+600):null},body:(async function*(){try{await new Promise(r=>setImmediate(r));yield Buffer.from(JSON.stringify(body));}finally{active--;}})()};
+ }});
+ assert.equal(githubCalls,2);assert.equal(peak,1);assert.ok(p.githubRetryAt);
+ assert.ok(p.ordered.some(r=>r.status==='DISCOVERED_NOT_QUALIFIED'));
+ assert.ok(p.ordered.some(r=>r.status==='CATALOG_RATE_LIMITED'));
+ assert.equal(p.allTargetsQualified,false);
+});

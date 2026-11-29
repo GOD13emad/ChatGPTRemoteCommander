@@ -5,6 +5,7 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {spawnSync} from 'node:child_process';
 import {windowsNativePowerShell} from './signed-native-provenance.mjs';
+import {githubApiRateLimitMs} from './managed-updates.mjs';
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../..');
 const schema='rc-native-dependency-plan-v1';
 const check=(v,code)=>{if(!v)throw Object.assign(Error(code),{code});};
@@ -844,8 +845,38 @@ export async function discoverProviderTargets({base=root,platform,architecture='
  const graph=dependencyGraph({base,platform,architecture});
  const providers=[...new Set(graph.filter(n=>n.requiredSoftware).map(n=>n.provider))];
  const requests=new Map();
+ // GitHub's public API quota is shared across the upstream repositories.
+ // Serialize complete API metadata reads; reuse the updater's established
+ // rate-limit parser. A quota denial stops this scan's remaining GitHub API
+ // reads (not unrelated vendors); never retry early or substitute credentials.
+ let githubTail=Promise.resolve(),githubRetryAt=null;
  function request(url){
-  if(!requests.has(url))requests.set(url,readReleaseMetadata(url,fetcher));
+  if(!requests.has(url)){
+   const isGithub=new URL(url).origin==='https://api.github.com';
+   const read=()=>readReleaseMetadata(url,fetcher);
+   if(!isGithub)requests.set(url,read());
+   else{
+    const queued=githubTail.then(async()=>{
+     if(githubRetryAt!==null)throw Object.assign(Error('DEPENDENCY_GITHUB_RATE_LIMITED'),{code:'DEPENDENCY_GITHUB_RATE_LIMITED'});
+     return readReleaseMetadata(url,async(input,options)=>{
+      const response=await fetcher(input,options);
+      const now=Date.now(),delay=githubApiRateLimitMs(response,{now});
+      if(delay!==null){
+       githubRetryAt=new Date(now+delay).toISOString();
+       throw Object.assign(Error('DEPENDENCY_GITHUB_RATE_LIMITED'),{code:'DEPENDENCY_GITHUB_RATE_LIMITED'});
+      }
+      // A successful last request also consumes the quota.
+      if(response?.ok&&response.headers?.get?.('x-ratelimit-remaining')==='0'){
+       const wait=githubApiRateLimitMs({status:403,headers:response.headers},{now});
+       if(wait!==null)githubRetryAt=new Date(now+wait).toISOString();
+      }
+      return response;
+     });
+    });
+    githubTail=queued.catch(()=>{});
+    requests.set(url,queued);
+   }
+  }
   return requests.get(url);
  }
  const rows=new Array(providers.length);
@@ -889,8 +920,8 @@ export async function discoverProviderTargets({base=root,platform,architecture='
      if(artifacts.length===1)artifact=artifacts[0];
     }catch{ /* Keep a valid release candidate, without a qualified artifact identity. */ }
     rows[i]={...common,...v,status:'DISCOVERED_NOT_QUALIFIED',source:source.url,artifact,artifacts};
-   }catch{
-    rows[i]={...common,status:'CATALOG_UNAVAILABLE_OR_INVALID',source:source.url,version:null,artifact:null,artifacts:[]};
+   }catch(error){
+    rows[i]={...common,status:error?.code==='DEPENDENCY_GITHUB_RATE_LIMITED'?'CATALOG_RATE_LIMITED':'CATALOG_UNAVAILABLE_OR_INVALID',source:source.url,version:null,artifact:null,artifacts:[]};
    }
   }
  }
@@ -902,7 +933,7 @@ export async function discoverProviderTargets({base=root,platform,architecture='
   artifactCount:rows.reduce((sum,r)=>sum+(r.artifacts?.length??0),0),
   sourceBuildProviders:rows.filter(r=>r.artifacts?.some(a=>a.delivery==='source-build-required')).map(r=>r.provider),
   allTargetsQualified:false,changesApplied:false,
-  installationAuthorized:false,ordered:rows};
+  githubRetryAt,installationAuthorized:false,ordered:rows};
 }
 
 // Native APT is the solver for the OS-owned part of the dependency graph.
