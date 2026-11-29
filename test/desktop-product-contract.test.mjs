@@ -192,3 +192,19 @@ test('new Windows desktop/admin scripts parse without execution',t=>{
     assert.equal(r.status,0,script+'\n'+(r.stdout||'')+(r.stderr||''));
   }
 });
+
+test('Dashboard launch routes use fixed native executable paths and literal argument vectors',()=>{
+  const program=read('desktop/RemoteCommanderDashboard/Program.cs');
+  const launch=program.slice(program.indexOf('private static bool ToolInstalled'),program.indexOf('private void CopyDiagnostics'));
+  assert.ok(launch.length>0);
+  assert.doesNotMatch(launch,/UseShellExecute\s*=\s*true|Arguments\s*=|ExecutionPolicy\s+Bypass|pwsh\s*=\s*"pwsh\.exe"/);
+  assert.match(launch,/Environment\.SpecialFolder\.ProgramFiles/);
+  assert.match(launch,/Environment\.SpecialFolder\.Windows/);
+  assert.match(launch,/ArgumentList\.Add\(tool\)/);
+  assert.match(launch,/ArgumentList\.Add\(directory\)/);
+  assert.match(launch,/Path\.IsPathFullyQualified/);
+  assert.match(launch,/fileName switch/);
+  assert.match(launch,/private void OpenStateDirectory\(bool logs\)/);
+  assert.match(program,/OpenStateDirectory\(logs: true\)/);
+  assert.match(program,/OpenStateDirectory\(logs: false\)/);
+});
