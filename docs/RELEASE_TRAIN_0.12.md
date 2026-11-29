@@ -1,4 +1,8 @@
-# Release Train 0.12 — 0.12.0-dev.76 source candidate (NoPromote)
+# Release Train 0.12 — 0.12.0-dev.77 source candidate (NoPromote)
+
+## Dev.77 compact cross-platform J01 owner consent and no-op policy authorization (2026-11-29)
+
+A single portable presentation helper now provides short owner-pair bind and revoke prompts on Linux and Windows, even for bounded-but-long host/profile/owner identities. Label shortening is display-only and includes a SHA-256 prefix to distinguish long identities; route, owner, binding and OS session are still verified in full before and after actual native approval. Separate owner-policy authorization returns with no new consent only when all exact trusted policy rows already exist as ENABLED under the SAME Worker/J01 binding, unchanged expiration and valid parent; expired, altered, partly missing, newly requested or revoked scope must pass the existing native approval. The 125-operation policy review and new grant consent remain intact. This eliminates redundant GUI prompts on safe repeated local-admin actions without granting more authority, granting OS Administrator/Root or establishing unattended remote enrollment. Bounded Linux/Windows owner binding/revoke tests and native owner policy retry/revoke tests are required for acceptance. GitHub issue #704 remains the distinct, unimplemented user goal: one owner-enrolled, time-bounded, revocable remotely authenticated delegated authorization that survives reconnect/restart without physical presence. Installed dev.74 and legacy Tunnel remain unchanged; NoPromote source-only candidate until all signed Worker continuity, fleet and CI gates pass.
 
 ## Dev.76 native consent usability (2026-11-29)
 

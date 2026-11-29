@@ -357,9 +357,17 @@ test('one native consent grants and revokes trusted multi-operation policy witho
   assert.deepEqual(r,{policyAllowed:true,toolCount:2});
   assert.equal(f.state.prompts.length,before+1);
   assert.match(f.state.prompts.at(-1).message,/Exact allowed operations: 2/);
+  // An authorized retry must not require the owner to attend the desktop.
+  const readback=await f.controller.approveOperationPolicy();
+  assert.deepEqual(readback,{policyAllowed:true,toolCount:2});
+  assert.equal(f.state.prompts.length,before+1,'existing signed scope has no new consent');
   const revoked=await f.controller.revokeOperationPolicy();
   assert.deepEqual(revoked,{revoked:true,toolCount:2});
   assert.equal(f.state.prompts.length,before+2);
+  // Revocation must invalidate the shortcut. Fresh activation needs a prompt.
+  assert.deepEqual(await f.controller.approveOperationPolicy(),
+    {policyAllowed:true,toolCount:2});
+  assert.equal(f.state.prompts.length,before+3);
  }finally{f.close();}
 });
 test('read-only canary owner controller refuses production policy activation',async()=>{

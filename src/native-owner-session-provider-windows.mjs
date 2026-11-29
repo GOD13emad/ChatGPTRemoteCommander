@@ -8,6 +8,7 @@ import {execFile as execFileDefault} from 'node:child_process';
 import {createHash,randomInt} from 'node:crypto';
 import {isProxy} from 'node:util/types';
 import {normalizeV2Route} from './v2-routing-contract.mjs';
+import {compactNativeOwnerBindingMessage} from './native-owner-consent-summary.mjs';
 import {WINDOWS_SYSTEM_ROOT,WINDOWS_SYSTEM_POWERSHELL_EXE} from './platform.mjs';
 
 const HERE=path.dirname(fileURLToPath(import.meta.url));
@@ -175,20 +176,9 @@ export function createWindowsNativeOwnerSessionProvider({
       if(snapshot.osSessionId!==r.osSessionId
         ||snapshot.ownerSidHash!==r.ownerSidHash)return false;
       const pairScope=/^pair-[a-f0-9]{32}$/.test(route.conversationId);
-      const message=[
-        pairScope
-          ? 'Bind this exclusive Commander account+host pair to the current Windows owner? This does NOT identify individual ChatGPT chats.'
-          : 'Bind this exact ChatGPT conversation to the current Windows owner?',
-        'Host: '+route.hostId,'Profile: '+route.profileId,
-        'Principal: '+route.principalId,
-        (pairScope?'Pair session: ':'Conversation: ')+route.conversationId,
-        'Operation: '+route.operationId,
-        'Target: '+route.target.kind+'/'+route.target.id,
-        'OS session: '+snapshot.osSessionId+' / '+snapshot.seatId,
-        'Owner identity: '+snapshot.ownerSidHash.slice(0,12),
-        'Binding epoch: '+r.bindingId.slice(0,12),'',
-        'This revocable owner binding does not authorize tool calls or elevate OS privileges.'
-      ].join('\n');
+      const message=compactNativeOwnerBindingMessage({
+        route,seatId:snapshot.seatId,bindingId:r.bindingId,pairScope,action:'bind'
+      });
       return requestConsent({title:'Commander - Bind Windows owner session',
         message,expectedOwnerSidHash:r.ownerSidHash,
         expectedOsSessionId:r.osSessionId});
@@ -205,14 +195,10 @@ export function createWindowsNativeOwnerSessionProvider({
       const snapshot=await getOwnerSessionSnapshot();
       if(snapshot.osSessionId!==r.osSessionId
         ||snapshot.ownerSidHash!==r.ownerSidHash)return false;
-      const message=[
-        'Revoke this exact Windows owner/ChatGPT binding?',
-        'Host: '+route.hostId,'Profile: '+route.profileId,
-        'Conversation: '+route.conversationId,
-        'OS session: '+snapshot.osSessionId,
-        'Binding epoch: '+r.bindingId.slice(0,12),'',
-        'Revocation takes effect in the owner-grant registry.'
-      ].join('\n');
+      const message=compactNativeOwnerBindingMessage({
+        route,seatId:snapshot.seatId,bindingId:r.bindingId,
+        pairScope:/^pair-[a-f0-9]{32}$/.test(route.conversationId),action:'revoke'
+      });
       return requestConsent({title:'Commander - Revoke Windows owner binding',
         message,expectedOwnerSidHash:r.ownerSidHash,
         expectedOsSessionId:r.osSessionId});

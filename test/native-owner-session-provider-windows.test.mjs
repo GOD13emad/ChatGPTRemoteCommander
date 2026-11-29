@@ -222,3 +222,34 @@ test('Windows native owner PowerShell selector uses an absolute protected image 
   assert.throws(()=>pick(()=>{const e=new Error('denied');e.code='EACCES';throw e;}),/denied/);
   assert.throws(()=>selectWindowsNativeOwnerPowerShell({modern:'pwsh.exe',legacy}),/SELECTOR_INVALID/);
 });
+
+test('Windows pair bind and revoke dialogs stay short even for long trusted identities',async()=>{
+  const calls=[];
+  const p=createWindowsNativeOwnerSessionProvider(opts(mock(
+    ()=>({approved:true}),undefined,calls)));
+  const before=await p.getOwnerSessionSnapshot();
+  const pair='pair-'+'a'.repeat(32);
+  const r={...route(),hostId:'h'.repeat(108),profileId:'p'.repeat(90),
+    principalId:'o'.repeat(105),conversationId:pair};
+  assert.equal(await p.authorizeBinding({
+    sessionHandle:pair,tokenSha256:'9'.repeat(64),route:r,
+    osSessionId:before.osSessionId,ownerSidHash:before.ownerSidHash,
+    bindingId:BINDING
+  }),true);
+  assert.equal(await p.authorizeRevocation({
+    sessionHandle:pair,route:r,osSessionId:before.osSessionId,
+    ownerSidHash:before.ownerSidHash,bindingId:BINDING,adminProof:null
+  }),true);
+  const messages=calls.filter(x=>x.args.includes('Consent')).map(x=>
+    Buffer.from(x.args.at(x.args.indexOf('-MessageBase64')+1),'base64').toString()
+  );
+  assert.equal(messages.length,2);
+  for(const message of messages){
+    assert.ok(message.length<600,`Windows approval overflow: ${message.length}`);
+    assert.ok(message.split('\n').length<=11);
+    assert.match(message,/Device: h{25}… #[a-f0-9]{8}/);
+    assert.doesNotMatch(message,/h{108}|o{105}|p{90}|b{64}|9{64}/);
+  }
+  assert.match(messages[0],/Individual chats are not independently verified/);
+  assert.match(messages[1],/Revocation is immediate/);
+});

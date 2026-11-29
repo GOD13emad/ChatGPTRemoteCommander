@@ -581,3 +581,37 @@ test('Zenity approval uses bounded dialog layout and explicit default denial',as
  assert.ok(dialog.args.includes('--default-cancel'));
  assert.ok(!dialog.args.includes('--no-wrap'));
 });
+
+test('owner pair binding and revocation fit a bounded native dialog even with long IDs',async()=>{
+  const seen=[];
+  const provider=createLinuxNativeOwnerSessionProvider(providerOptions({
+    execFileImpl:(file,args,options,callback)=>{
+      if(file===LOGINCTL)return callback(null,logind(),'');
+      seen.push(args.at(args.indexOf('--text')+1));
+      callback(null,'','');
+    }
+  }));
+  const snap=await provider.getOwnerSessionSnapshot();
+  const scope='pair-'+'1'.repeat(32);
+  const r={...route(),hostId:'h'.repeat(105),profileId:'p'.repeat(80),
+    principalId:'o'.repeat(105),conversationId:scope};
+  const binding='b'.repeat(64);
+  assert.equal(await provider.authorizeBinding({
+    sessionHandle:scope,tokenSha256:'9'.repeat(64),route:r,
+    osSessionId:snap.osSessionId,ownerSidHash:snap.ownerSidHash,bindingId:binding
+  }),true);
+  assert.equal(await provider.authorizeRevocation({
+    sessionHandle:scope,route:r,osSessionId:snap.osSessionId,
+    ownerSidHash:snap.ownerSidHash,bindingId:binding,adminProof:'authenticated-owner'
+  }),true);
+  assert.equal(seen.length,2);
+  for(const message of seen){
+    assert.ok(message.length<600,`oversized owner message: ${message.length}`);
+    assert.ok(message.split('\n').length<=11);
+    assert.doesNotMatch(message,/h{105}|o{105}|p{80}|b{64}|9{64}/);
+    assert.match(message,/Device: h{25}… #[a-f0-9]{8}/);
+    assert.match(message,/Binding: b{12}/);
+  }
+  assert.match(seen[0],/Individual chats are not independently verified/);
+  assert.match(seen[1],/Revocation is immediate/);
+});

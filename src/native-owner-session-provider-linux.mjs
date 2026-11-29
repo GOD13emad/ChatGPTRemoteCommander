@@ -4,6 +4,7 @@ import {execFile as execFileDefault,spawn as spawnDefault} from 'node:child_proc
 import fs from 'node:fs';
 import {assertTrustedLinuxMappedRootExecutable} from './native-linux-host-owner-identity.mjs';
 import {normalizeV2Route} from './v2-routing-contract.mjs';
+import {compactNativeOwnerBindingMessage} from './native-owner-consent-summary.mjs';
 import {readLinuxHostOwnerSidHash} from './native-linux-host-owner-identity.mjs';
 
 const LOGINCTL='/usr/bin/loginctl';
@@ -330,22 +331,9 @@ export function createLinuxNativeOwnerSessionProvider({
       if(snapshot.ownerSidHash!==r.ownerSidHash||snapshot.osSessionId!==r.osSessionId)
         return false;
       const pairScope=/^pair-[a-f0-9]{32}$/.test(route.conversationId);
-      const message=[
-        pairScope
-          ? 'Approve binding this exclusive Commander account+host pair to the Linux owner session? Individual ChatGPT chats remain unverified.'
-          : 'Approve binding this exact ChatGPT conversation to the current Linux owner session?',
-        'Host: '+route.hostId,
-        'Profile: '+route.profileId,
-        'Principal: '+route.principalId,
-        (pairScope?'Pair session: ':'Conversation: ')+route.conversationId,
-        'Operation: '+route.operationId,
-        'Target: '+route.target.kind+'/'+route.target.id,
-        'OS session: '+snapshot.osSessionId+' / '+snapshot.seatId,
-        'Owner identity: '+snapshot.ownerSidHash.slice(0,12),
-        'Binding epoch: '+r.bindingId.slice(0,12),
-        '',
-        'This short-lived owner binding does not grant tool execution or Administrator/Root privileges.'
-      ].join('\n');
+      const message=compactNativeOwnerBindingMessage({
+        route,seatId:snapshot.seatId,bindingId:r.bindingId,pairScope,action:'bind'
+      });
       return requestConsent({
         title:'Commander — Bind ChatGPT owner session',message,
         expectedOwnerSidHash:r.ownerSidHash,expectedOsSessionId:r.osSessionId
@@ -365,17 +353,10 @@ export function createLinuxNativeOwnerSessionProvider({
       const snapshot=await getOwnerSessionSnapshot();
       if(snapshot.ownerSidHash!==r.ownerSidHash||snapshot.osSessionId!==r.osSessionId)
         return false;
-      const message=[
-        'Revoke this exact Commander ChatGPT-to-OS owner binding?',
-        'Host: '+route.hostId,
-        'Profile: '+route.profileId,
-        'Principal: '+route.principalId,
-        'Conversation: '+route.conversationId,
-        'OS session: '+snapshot.osSessionId+' / '+snapshot.seatId,
-        'Binding epoch: '+r.bindingId.slice(0,12),
-        '',
-        'Revocation immediately invalidates this in-memory binding. A later bind requires fresh owner approval.'
-      ].join('\n');
+      const message=compactNativeOwnerBindingMessage({
+        route,seatId:snapshot.seatId,bindingId:r.bindingId,
+        pairScope:/^pair-[a-f0-9]{32}$/.test(route.conversationId),action:'revoke'
+      });
       return requestConsent({
         title:'Commander — Revoke owner binding',message,
         expectedOwnerSidHash:r.ownerSidHash,expectedOsSessionId:r.osSessionId

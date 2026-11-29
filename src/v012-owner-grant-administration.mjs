@@ -332,11 +332,31 @@ export function createV012OwnerGrantAdministration({
       }));
       if(!Array.isArray(scopes)||scopes.length<1)
         fail('V012_OWNER_OPERATION_POLICY_EMPTY');
-      await registry.changeWorkerOperationPolicy({
+      const expiresAtMs=Math.min(first.expiresAtMs,parent.expiresAtMs);
+      // An exact, still-current owner-approved policy is not a new grant.
+      // Avoid reopening the native consent dialog on a safe CLI retry.
+      // Read the real policy rows: an unrelated exact tool grant must never
+      // masquerade as approval of the complete trusted capability manifest.
+      const current=scopes.every(item=>{
+        const route=normalizeV2Route({
+          hostId:first.workerContext.hostId,
+          profileId:first.workerContext.profileId,
+          principalId:first.workerContext.principalId,
+          conversationId:first.workerContext.conversationId,
+          operationId:'owner-policy-scope-v1',target:item.target
+        });
+        const grant=registry.readWorkerToolGrant(route,first.workerContext,item.tool);
+        return grant?.status==='ENABLED'
+          &&grant.bindingId===first.workerContext.bindingId
+          &&grant.expiresAtMs===expiresAtMs
+          &&grant.expiresAtMs>clock()
+          &&registry.isWorkerAllowed(route,first.workerContext,item.tool)===true;
+      });
+      if(!current)await registry.changeWorkerOperationPolicy({
         workerContext:first.workerContext,scopes,status:'ENABLED',
         actor:identity.principalId,
         reason:'Owner approved one explicit Core operation capability policy',
-        expiresAtMs:Math.min(first.expiresAtMs,parent.expiresAtMs)
+        expiresAtMs
       });
       const after=await evidence();
       if(!sameCanary(first,after))
