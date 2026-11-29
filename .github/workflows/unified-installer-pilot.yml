@@ -285,6 +285,37 @@ jobs:
           node tools/universal-install/verify-native-parity.mjs --windows "$RUNNER_TEMP/windows-source/source-manifest.json" --linux "$RUNNER_TEMP/linux-source/source-manifest.json" --expected-commit "${{ github.event.pull_request.head.sha || github.sha }}"
 
 
+  linux-owner-credential-qa:
+    # systemd-creds --user is available since systemd v256, not Noble's v255.
+    # This is a REQUIRED separate native-owner custody acceptance, not a
+    # package-compatibility skip and never an authorization for release.
+    name: Linux owner-scoped encrypted credentials v256+ (NoPromote)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Require exact commit, Ubuntu systemd v256+ and no key downgrade
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha || github.sha }}"
+          source /etc/os-release
+          test "${VERSION_ID:-}" = 26.04
+          version="$(/usr/bin/systemd-creds --version | awk 'NR==1{print $2}')"
+          test "$version" -ge 256
+          /usr/bin/systemd-creds --help | grep -q -- '--user'
+      - name: Prove owner-only encrypted backup survives and refuses tampering
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --test --test-name-pattern='^Linux encrypted backup guard independently decrypts an exact owner-local receipt and rejects tampering$' test/unified-migration-preflight.test.mjs
+
   qa-provenance:
     # Reuse the already-qualified repository standard GitHub/Sigstore action.
     # Dispatch-only: untrusted pull requests cannot request attestation

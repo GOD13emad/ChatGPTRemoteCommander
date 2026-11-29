@@ -131,3 +131,13 @@ test('Ubuntu 24.04 disposable server CI uses official signed HTTPS APT sources',
  assert.match(workflow,/Acquire::Retries=3/);
  assert.doesNotMatch(workflow,/--allow-unauthenticated|--no-check-certificate/);
 });
+
+test('CI minimal Ubuntu container retains TLS verification via host public CA and signed apt',()=>{
+ const workflow=fs.readFileSync(path.join(root,'.github/workflows/server-install-canary.yml'),'utf8');
+ assert.match(workflow,/ca_args=\(--mount/);
+ assert.match(workflow,/ca-certificates\.crt,target=\/etc\/ssl\/certs\/ca-certificates\.crt,readonly/);
+ assert.match(workflow,/Acquire::https::CaInfo=\/etc\/ssl\/certs\/ca-certificates\.crt/);
+ assert.match(workflow,/APT::Update::Error-Mode=any/);
+ assert.match(workflow,/Signed-By: \/usr\/share\/keyrings\/ubuntu-archive-keyring\.gpg/);
+ assert.doesNotMatch(workflow,/Acquire::https::Verify-Peer=false|allow-unauthenticated|no-check-certificate/);
+});

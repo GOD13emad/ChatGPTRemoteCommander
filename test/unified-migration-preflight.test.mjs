@@ -760,9 +760,17 @@ test('offline one-Tunnel owner inspection never emits profile contents or writes
 
 test('Linux encrypted backup guard independently decrypts an exact owner-local receipt and rejects tampering',{
  skip:process.platform!=='linux'
-},()=>{
- const proc=spawnSync('systemd-creds',['--version'],{encoding:'utf8',timeout:2000});
- if(proc.status!==0)return;
+},t=>{
+ const proc=spawnSync('/usr/bin/systemd-creds',['--version'],{
+  encoding:'utf8',timeout:2000
+ });
+ assert.equal(proc.status,0,'systemd-creds is required for native encrypted owner backups');
+ const version=Number(/^systemd (\d+)/m.exec(proc.stdout)?.[1]);
+ assert.ok(Number.isSafeInteger(version),'cannot determine native systemd version');
+ // Official systemd --user encrypted credentials only exist from v256.
+ // Ubuntu 24.04 (v255) must NOT silently fall back to a system/root key;
+ // qualified owner encryption runs in a separate Ubuntu 26.04 CI job.
+ if(version<256){t.skip('OWNER_ENCRYPTION_REQUIRES_SYSTEMD_256; no insecure downgrade');return;}
  const home=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-owner-backup-qa-'));
  const profile='mmz-linux';
  const credentialName=profile+'-profile-v012';
