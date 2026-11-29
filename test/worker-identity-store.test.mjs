@@ -473,28 +473,58 @@ test('signed same-binding renewal CAS accepts expiry crossing without accepting 
  }
 });
 
-test('early same-binding Worker renewal rejects reused proof and protects current signature',async()=>{
+test('early same-binding Worker renewal rejects reused proof and protects current signature',t=>{
  const f=fixture();
  try{
+  // The 2s lease is intentionally short; Windows SQLite/journal I/O can
+  // consume it before the next assertion. Freeze ONLY this test's clock.
+  t.mock.timers.enable({apis:['Date'],now:Date.now()});
   const first=signedEnvelope(pair(),bindingA,2000);
   assert.equal(f.registry.register(first.envelope,{
    expectedPreviousBindingId:null,expectedPreviousState:'EMPTY'
   }),true);
-  await new Promise(resolve=>setTimeout(resolve,20));
+  t.mock.timers.tick(20);
+  assert.ok(first.envelope.claims.expiresAtMs>Date.now(),'test must exercise ACTIVE, not EXPIRED');
   const second=signedEnvelope(first.keys,bindingA,120_000);
   assert.equal(f.registry.register(second.envelope,{
    expectedPreviousBindingId:bindingA,expectedPreviousState:'RENEWABLE'
   }),true);
+  t.mock.timers.tick(1);
   const third=signedEnvelope(first.keys,bindingA,120_000);
+  assert.ok(third.envelope.claims.issuedAtMs>second.envelope.claims.issuedAtMs);
   assert.equal(f.registry.register(third.envelope,{
    expectedPreviousBindingId:bindingA,expectedPreviousState:'RENEWABLE'
-  }),false);
+  }),false,'a newer signed proof must still respect the renewal window');
   assert.equal(f.registry.register(first.envelope,{
    expectedPreviousBindingId:bindingA,expectedPreviousState:'RENEWABLE'
   }),false);
   assert.equal(f.registry.get(first.workerId).signature,second.envelope.signature);
   assert.equal(f.store.workerIdentityJournalStatus().eventCount,2);
- }finally{f.dispose();}
+ }finally{t.mock.timers.reset();f.dispose();}
+});
+
+test('same short Worker lease cannot use ACTIVE-only renewal after expiry, but same-binding CAS handles the boundary',t=>{
+ const f=fixture();
+ try{
+  t.mock.timers.enable({apis:['Date'],now:Date.now()});
+  const first=signedEnvelope(pair(),bindingA,2000);
+  assert.equal(f.registry.register(first.envelope,{
+   expectedPreviousBindingId:null,expectedPreviousState:'EMPTY'
+  }),true);
+  t.mock.timers.tick(2001);
+  assert.ok(first.envelope.claims.expiresAtMs<=Date.now());
+  const next=signedEnvelope(first.keys,bindingA,120_000);
+  assert.equal(f.registry.register(next.envelope,{
+   expectedPreviousBindingId:bindingA,expectedPreviousState:'RENEWABLE'
+  }),false,'reproduce ACTIVE-only rejection if I/O crosses the initial lease expiry');
+  assert.equal(f.registry.get(first.workerId).signature,first.envelope.signature);
+  assert.equal(f.store.workerIdentityJournalStatus().eventCount,1);
+  assert.equal(f.registry.register(next.envelope,{
+   expectedPreviousBindingId:bindingA,expectedPreviousState:'RENEWABLE_SAME_BINDING'
+  }),true,'same approved identity admits the documented expiry transition only');
+  assert.equal(f.registry.get(first.workerId).signature,next.envelope.signature);
+  assert.equal(f.store.workerIdentityJournalStatus().eventCount,2);
+ }finally{t.mock.timers.reset();f.dispose();}
 });
 
 test('real WorkerIdentityAuthority renews the same approved signed epoch after expiry',async()=>{
