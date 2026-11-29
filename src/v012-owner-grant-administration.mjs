@@ -25,6 +25,16 @@ export function safeSignedWorkerRenewalFailureCode(error){
     ?c:'UNCLASSIFIED';
  }catch{return 'UNCLASSIFIED';}
 }
+const RENEW_STAGES=new Set(['OWNER_EVIDENCE','PARENT_POLICY',
+  'SIGNED_REGISTRY_READ','SIGNED_REGISTER']);
+// Only fixed, nonsecret stage names. Never log arbitrary error messages,
+// error objects, request inputs, native witnesses, identities or keys.
+export function safeSignedWorkerRenewalFailureStage(stage,error){
+  const code=safeSignedWorkerRenewalFailureCode(error);
+  return code==='UNCLASSIFIED'
+    ?'UNCLASSIFIED_'+(RENEW_STAGES.has(stage)?stage:'OTHER')
+    :code;
+}
 const OWNER_FIELDS=['source','hostId','profileId','principalId',
   'conversationId','bindingId','ownerSidHash','expiresAtMs'];
 const EVIDENCE_FIELDS=['source','hostId','profileId','ownerSidHash',
@@ -201,23 +211,23 @@ export function createV012OwnerGrantAdministration({
     // Journal-only fixed, bounded reason; no owner, signer or request data.
     try{process.stderr.write('RC012_SIGNED_WORKER_RENEWAL '+code+'\n');}catch{}
   }
-  function renewalFailureClass(error){
-    return safeSignedWorkerRenewalFailureCode(error);
-  }
   const controller=Object.freeze({
     startSignedWorkerAutoRenewal(){
       if(!signedAutoRenew)fail('V012_OWNER_SIGNED_RENEWAL_NOT_CONFIGURED');
       if(autoRenewTimer)return false;
       autoRenewTimer=setInterval(()=>{
         if(autoRenewFlight)return;
+        let stage='OWNER_EVIDENCE';
         autoRenewFlight=(async()=>{
           // Never issue grants, consent dialogs or Worker registration
           // before the owner explicitly approved and signed an enrollment.
           const e=await evidence();
+          stage='PARENT_POLICY';
           const parent=registry.readWorkerGrant(e.workerContext);
           if(!sameWorkerGrant(parent,e.workerContext,clock())
             ||registry.isWorkerAllowed(e.route,e.workerContext,'worker.register')!==true)
             return;
+          stage='SIGNED_REGISTRY_READ';
           const signed=await workerRegistry.get(e.workerContext.workerId);
           if(!signed||signed.claims?.bindingId!==e.workerContext.bindingId
             ||signed.claims?.grantRevision!==parent.revision
@@ -225,12 +235,13 @@ export function createV012OwnerGrantAdministration({
               signed.claims.bindingId)
             ||signed.claims.expiresAtMs>clock()+SIGNED_WORKER_RENEW_BEFORE_MS)
             return;
+          stage='SIGNED_REGISTER';
           const result=await controller.registerSignedWorker();
           if(result.registered===true&&!result.alreadyCurrent)
             reportRenewal('PASS');
         })().catch(error=>{
           // Continue fail-closed; classify only fixed machine codes.
-          reportRenewal(renewalFailureClass(error));
+          reportRenewal(safeSignedWorkerRenewalFailureStage(stage,error));
         }).finally(()=>{autoRenewFlight=null;});
       },renewIntervalMs);
       autoRenewTimer.unref?.();

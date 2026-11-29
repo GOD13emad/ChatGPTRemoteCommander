@@ -1,4 +1,8 @@
-# Release Train 0.12 — 0.12.0-dev.74 source candidate (NoPromote)
+# Release Train 0.12 — 0.12.0-dev.75 source candidate (NoPromote)
+
+## Dev.75 bounded Signed Worker renewal diagnostics (2026-11-29)
+
+Trial 25 on owner-installed dev.74 verified J01, exact 125-policy grants, Ed25519 Worker registration and at least one protected ChatGPT system_status, but signed renewals had a 34.911-second uncovered interval (previous signed expiry 08:00:01.922 and next registration 08:00:36.833 local), with V2_GRANT_REQUIRED during the gap. The worker renew log used UNCLASSIFIED, obscuring diagnosis. This NoPromote source-only revision logs only allowlisted fixed failure stages for UNCLASSIFIED: OWNER_EVIDENCE, PARENT_POLICY, SIGNED_REGISTRY_READ or SIGNED_REGISTER. No secret, stack trace, raw input, signed witness or identity may be logged. No automatic authorization, TTL extension, signer bypass or renewal retry is added. Tests prove fixed stage taxonomy and redaction. Live renewal resilience is NOT accepted. The dev.74 installed package remains distinct and previously approved.
 
 ## Dev.74 integrated MMZ Transfer Mesh / Doctor QA (2026-11-29)
 

@@ -8,7 +8,7 @@ import {createNativeOwnerAdministrationAuthorizer}
   from '../src/native-owner-administration-authorizer.mjs';
 import {deriveV101PrivatePairSessionHandle}
   from '../src/v101-private-pair-native-owner-stack.mjs';
-import {createV012OwnerGrantAdministration,safeSignedWorkerRenewalFailureCode}
+import {createV012OwnerGrantAdministration,safeSignedWorkerRenewalFailureCode,safeSignedWorkerRenewalFailureStage}
   from '../src/v012-owner-grant-administration.mjs';
 
 const OWNER='a'.repeat(64),TUNNEL='b'.repeat(64),KEY='c'.repeat(64),
@@ -381,6 +381,18 @@ test('renewal journal classifier redacts arbitrary error text and accepts exact 
   'UNCLASSIFIED');
  assert.equal(safeSignedWorkerRenewalFailureCode(new Error('private /tmp/file')),
   'UNCLASSIFIED');
+});
+
+test('renewal diagnostic stage classification never emits private error text',()=>{
+ for(const stage of ['OWNER_EVIDENCE','PARENT_POLICY','SIGNED_REGISTRY_READ','SIGNED_REGISTER']){
+   assert.equal(safeSignedWorkerRenewalFailureStage(stage,new Error('secret /tmp/file')),
+     'UNCLASSIFIED_'+stage);
+ }
+ assert.equal(safeSignedWorkerRenewalFailureStage('attacker private',
+   new Error('secret /tmp/file')),'UNCLASSIFIED_OTHER');
+ assert.equal(safeSignedWorkerRenewalFailureStage('SIGNED_REGISTER',
+   {code:'WORKER_IDENTITY_REGISTRY_WRITE_FAILED'}),
+   'WORKER_IDENTITY_REGISTRY_WRITE_FAILED');
 });
 
 test('production signed Worker renewal continues only under an already owner-approved current epoch',async()=>{
