@@ -204,7 +204,7 @@ test('Windows batched metadata refuses malformed replies and keeps framework ver
   calls++;assert.match(cmd,/WindowsPowerShell/i);
   assert.match(args.at(-1),/Microsoft.WindowsDesktop.App/);
   assert.match(args.at(-1),/ReparsePoint/);
-  return {code:0,stdout:JSON.stringify({'os-dotnet-desktop':{seen:true,unresolved:false,versions:['10.0.2']},'os-uv':{seen:true,unresolved:false,versions:['invalid']}})};
+  return {code:0,stdout:JSON.stringify({'os-dotnet-desktop':{seen:true,unresolved:false,versions:['10.0.2']},'os-uv':{seen:true,unresolved:false,versions:['invalid'],providerCount:1}})};
  });
  assert.equal(calls,1);
  assert.equal(r['os-dotnet-desktop'].state,'INSTALLED_TARGET_UNRESOLVED');
@@ -731,4 +731,27 @@ test('Windows ARM64 Node index ZIP marker is only a candidate hint; exact MSI ch
  assert.equal(good.executionAuthorized,false);
  const absent=(await run(digest+'  node-v'+version+'-win-arm64.zip\n')).ordered.find(r=>r.provider==='nodejs');
  assert.equal(absent.artifacts.length,0);assert.equal(absent.executionAuthorized,false);
+});
+
+test('Windows portable machine inventory recognizes existing fixed paths and refuses duplicates without granting provenance',()=>{
+ if(process.platform!=='win32')return;
+ const r=observeWindowsAdditionalTools((cmd,args)=>{
+  const source=args.at(-1);
+  for(const n of ['gh','rg','uv','uvx'])assert.ok(source.includes('RCGlobalTools/bin/'+n+'.exe'));
+  assert.match(source,/providerCount/);
+  assert.match(source,/ReparsePoint/);
+  return {code:0,stdout:JSON.stringify({
+   'os-uv':{seen:true,unresolved:false,versions:[],providerCount:1},
+   'os-uvx':{seen:true,unresolved:true,versions:[],providerCount:2},
+   'os-rg':{seen:true,unresolved:false,versions:[],providerCount:2},
+   'os-gh':{seen:false,unresolved:true,versions:[],providerCount:0}
+  })};
+ });
+ assert.equal(r['os-uv'].state,'INSTALLED_TARGET_UNRESOLVED');
+ assert.equal(r['os-uv'].provenanceVerified,false);
+ assert.equal(r['os-uvx'].state,'INVENTORY_REQUIRED');
+ assert.equal(r['os-uvx'].machineInventoryConflict,true);
+ assert.equal(r['os-uvx'].providerCount,2);
+ assert.equal(r['os-rg'],undefined);
+ assert.equal(r['os-gh'].machineInventoryConflict,true);
 });
