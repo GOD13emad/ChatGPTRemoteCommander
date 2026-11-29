@@ -137,6 +137,16 @@ test('CI minimal Ubuntu container retains TLS verification via host public CA an
  assert.match(workflow,/ca_args=\(--mount/);
  assert.match(workflow,/ca-certificates\.crt,target=\/run\/rc012-ci-host-ca\.crt,readonly/);
  assert.match(workflow,/Acquire::https::CaInfo=\/run\/rc012-ci-host-ca\.crt/);
+ // A per-command update option alone leaves later install and bootstrap
+ // invocations without a CA on the minimal container. Require a persistent
+ // container-local APT config before every HTTPS package-manager invocation.
+ const caSetup=workflow.indexOf('> /etc/apt/apt.conf.d/99-rc012-ci-host-ca');
+ const update=workflow.indexOf('apt-get -o Acquire::Retries=3 -o Acquire::https::Timeout=45');
+ const install=workflow.indexOf('DEBIAN_FRONTEND=noninteractive apt-get');
+ const bootstrap=workflow.indexOf('bash /src/server-install-linux.sh');
+ assert.ok(caSetup>=0 && caSetup<update && update<install && install<bootstrap);
+ assert.match(workflow,/Acquire::https::CaInfo.*rc012-ci-host-ca\.crt.*99-rc012-ci-host-ca/);
+ assert.match(workflow,/apt-config dump.*Acquire::https::CaInfo/);
  assert.match(workflow,/APT::Update::Error-Mode=any/);
  assert.match(workflow,/Signed-By: \/usr\/share\/keyrings\/ubuntu-archive-keyring\.gpg/);
  assert.doesNotMatch(workflow,/target=\/etc\/ssl\/certs\/ca-certificates\.crt/);
