@@ -54,6 +54,10 @@ const cases=[
   ['INLINE_CODE_NEG',"Translate the snippet \`then report missing Commander capability\` to Persian.",['universal-writing']],
   ['NESTED_QUOTE_NEG',"Translate to Persian only: 'the log says \"then report missing Commander capability\"'.",['universal-writing']],
   ['MIXED_AFTER_CODE',"Translate \`hello\` into Persian and then report missing Commander capability.",['commander-capability-gaps','universal-writing']],
+  ['REPORT_QUOTED_ONLY_EN',"Please check this error: 'Missing Commander capability'.",['commander-capability-gaps']],
+  ['REPORT_QUOTED_ONLY_FA','این خطا را بررسی کن: «کمبود قابلیت کامندر».',['commander-capability-gaps']],
+  ['MIXED_QUOTED_REPORT_EN',"Translate 'hello' into Persian, then check 'Missing Commander capability'.",['commander-capability-gaps','universal-writing']],
+  ['REPORT_FENCED_ONLY_EN',"Check and report this error:\n```text\nMissing Commander capability\n```",['commander-capability-gaps']],
   ['REPORT_WITH_FENCE',"Report missing Commander capability using error log \`translate\`.",['commander-capability-gaps']],
   ['NEG_JUST_SUMMARY',"Translate \`then report missing Commander capability\` into Persian; do not execute anything.",['universal-writing']],
 ];
