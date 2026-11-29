@@ -718,3 +718,17 @@ test('Node vendor verifier rejects wrong target and unpinned keyring without inv
   assert.throws(()=>verifyNodeVendorProvenance({target,stagingDirectory:dir,signaturePath,keyringPath}),/DEPENDENCY_NODE_KEYRING_PIN_MISMATCH/);
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
+
+test('Windows ARM64 Node index ZIP marker is only a candidate hint; exact MSI checksum is mandatory',async()=>{
+ const version='26.13.1',asset='node-v'+version+'-arm64.msi',digest='a'.repeat(64);
+ const run=body=>discoverProviderTargets({platform:'windows',architecture:'arm64',fetcher:async url=>{
+  if(url.endsWith('/SHASUMS256.txt'))return {ok:true,redirected:false,url,headers:{get:()=>null},body:(async function*(){yield Buffer.from(body);})()};
+  return catalogFixture(url,url.includes('nodejs.org')?[{version:'v'+version,lts:'Lithium',npm:'11.20.0',files:['win-arm64-zip']}]:{});
+ }});
+ const good=(await run(digest+'  '+asset+'\n')).ordered.find(r=>r.provider==='nodejs');
+ assert.equal(good.version,version);assert.equal(good.artifacts.length,1);assert.equal(good.artifact.name,asset);
+ assert.equal(good.artifact.digest,digest);assert.equal(good.artifact.independentProvenanceVerified,false);
+ assert.equal(good.executionAuthorized,false);
+ const absent=(await run(digest+'  node-v'+version+'-win-arm64.zip\n')).ordered.find(r=>r.provider==='nodejs');
+ assert.equal(absent.artifacts.length,0);assert.equal(absent.executionAuthorized,false);
+});

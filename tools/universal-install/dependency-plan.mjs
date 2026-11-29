@@ -556,7 +556,8 @@ function nodeCandidate(value,platform,architecture){
  const file=platform==='linux'?'linux-'+architecture:'win-'+architecture+'-msi';
  const rows=value.filter(r=>r&&typeof r.version==='string'&&r.version.startsWith('v')
   &&plainVersion.test(r.version.slice(1))&&typeof r.lts==='string'&&r.lts.length>0&&r.lts.length<=80
-  &&typeof r.npm==='string'&&plainVersion.test(r.npm)&&Array.isArray(r.files)&&r.files.includes(file)
+  &&typeof r.npm==='string'&&plainVersion.test(r.npm)&&Array.isArray(r.files)&&
+   (r.files.includes(file)||(platform==='windows'&&architecture==='arm64'&&r.files.includes('win-arm64-zip')))
   &&Number(r.version.split('.')[0].slice(1))>=22);
  rows.sort((a,b)=>comparePlain(b.version.slice(1),a.version.slice(1)));
  check(rows.length>0,'DEPENDENCY_NODE_CATALOG_NO_TARGET');
