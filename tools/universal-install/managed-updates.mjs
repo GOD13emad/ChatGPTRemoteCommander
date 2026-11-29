@@ -227,6 +227,22 @@ export function expectedArtifact(release,platform,architecture='x64'){
   if(!['linux','win32'].includes(platform)||architecture!=='x64')return null;
   return nativeV012ReleaseAssetSet(release)?.[platform]??null;
 }
+// Reject aliases in existing ancestors, not only at the final install slot.
+// An aliased parent can otherwise redirect writes outside the reviewed root.
+export function assertUnaliasedDirectoryChain(directory,code='RC012_AUTO_UPDATE_STAGE_UNTRUSTED'){
+ if(typeof directory!=='string'||!path.isAbsolute(directory)||directory.includes('\0'))
+   fail(code);
+ let cursor=path.parse(directory).root;
+ const parts=directory.slice(cursor.length).split(path.sep).filter(Boolean);
+ if(parts.some(part=>part==='.'||part==='..'))
+   fail(code);
+ for(const part of parts){
+   cursor=path.join(cursor,part);
+   const item=fs.lstatSync(cursor,{throwIfNoEntry:false});
+   if(item&&(!item.isDirectory()||item.isSymbolicLink()))
+     fail(code);
+ }
+}
 function stageDirectory(){
   return process.platform==='win32'
     ?path.join(process.env.LOCALAPPDATA||os.homedir(),
@@ -337,11 +353,13 @@ export async function stageApprovedUpdate({run=spawnSync,api=publicGitHubJson}={
   if(typeof commit!=='string'||!COMMIT.test(commit))
     fail('RC012_AUTO_UPDATE_SOURCE_HEAD_UNAVAILABLE');
   const root=stageDirectory();
+  assertUnaliasedDirectoryChain(root);
   fs.mkdirSync(root,{recursive:true,mode:0o700});
-  if(fs.lstatSync(root).isSymbolicLink())fail('RC012_AUTO_UPDATE_STAGE_UNTRUSTED');
+  assertUnaliasedDirectoryChain(root);
   const dir=path.join(root,selected.tag+'-'+commit.slice(0,12));
+  assertUnaliasedDirectoryChain(dir);
   fs.mkdirSync(dir,{recursive:true,mode:0o700});
-  if(fs.lstatSync(dir).isSymbolicLink())fail('RC012_AUTO_UPDATE_STAGE_UNTRUSTED');
+  assertUnaliasedDirectoryChain(dir);
   const dst=path.join(dir,asset.name);
   if(!fs.existsSync(dst))
     await downloadPublicReleaseAsset({tag:selected.tag,name:asset.name,

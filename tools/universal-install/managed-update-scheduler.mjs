@@ -7,6 +7,7 @@ import os from 'node:os';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {createHash} from 'node:crypto';
+import {assertUnaliasedDirectoryChain} from './managed-updates.mjs';
 
 const me=path.dirname(fileURLToPath(import.meta.url));
 const sourceNames=['release-admission-0.12.mjs','signed-native-provenance.mjs','managed-updates.mjs'];
@@ -96,11 +97,14 @@ export function deployManagedUpdaterSources({
 }={}){
   if(!path.isAbsolute(sourceDir)||!path.isAbsolute(destinationDir))
     fail('RC012_AUTO_UPDATE_TIMER_ROOT_INVALID');
+  assertUnaliasedDirectoryChain(sourceDir,'RC012_AUTO_UPDATE_TIMER_ALIAS_DENIED');
+  assertUnaliasedDirectoryChain(destinationDir,'RC012_AUTO_UPDATE_TIMER_ALIAS_DENIED');
   const root=fs.lstatSync(destinationDir,{throwIfNoEntry:false});
   if(root&&(root.isSymbolicLink()||!root.isDirectory()
     ||(typeof process.getuid==='function'&&root.uid!==process.getuid())))
     fail('RC012_AUTO_UPDATE_TIMER_ALIAS_DENIED');
   fs.mkdirSync(destinationDir,{recursive:true,mode:0o700});
+  assertUnaliasedDirectoryChain(destinationDir,'RC012_AUTO_UPDATE_TIMER_ALIAS_DENIED');
   // Preflight all source files before changing either dependency.
   const files=sourceNames.map(name=>{
     const src=path.join(sourceDir,name),target=path.join(destinationDir,name);

@@ -33,6 +33,22 @@ export function browserCompanionInstanceRoot(base, instance, { platform = proces
   return flavor.join(base, 'instances', id);
 }
 
+// A private final directory is not sufficient if an earlier pathname
+// component is a symbolic alias. Check before any recursive mkdir/rename.
+async function assertLinuxUnaliasedAncestors(root){
+  if(typeof root!=='string'||!path.posix.isAbsolute(root)||
+      root.split('/').some(segment=>segment==='.'||segment==='..'))
+    throw Error('BROWSER_COMPANION_ROOT_UNSAFE');
+  let cursor='/';
+  for(const part of root.split('/').filter(Boolean)){
+    cursor=path.posix.join(cursor,part);
+    let entry;
+    try{entry=await lstat(cursor);}
+    catch(error){if(error?.code==='ENOENT')continue;throw error;}
+    if(!entry.isDirectory()||entry.isSymbolicLink())
+      throw Error('BROWSER_COMPANION_ROOT_UNSAFE');
+  }
+}
 async function provePrivateRoot(root, { platform = process.platform } = {}) {
   const flavor = platform === 'win32' ? path.win32 : path.posix;
   if (!root || !flavor.isAbsolute(root)) throw new Error('BROWSER_COMPANION_ROOT_INVALID');
@@ -40,6 +56,7 @@ async function provePrivateRoot(root, { platform = process.platform } = {}) {
     await ensureWindowsMonitorDirectories([root]);
     return root;
   }
+  await assertLinuxUnaliasedAncestors(root);
   // Validate existing roots before changing permissions or writing. Do not
   // chmod an existing symlink, shared directory, or foreign-owned directory.
   let stat;
@@ -47,6 +64,7 @@ async function provePrivateRoot(root, { platform = process.platform } = {}) {
   catch (error) {
     if (error?.code !== 'ENOENT') throw error;
     await mkdir(root, { recursive: true, ...(platform === 'win32' ? {} : { mode: 0o700 }) });
+    await assertLinuxUnaliasedAncestors(root);
     stat = await lstat(root);
   }
   if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('BROWSER_COMPANION_ROOT_UNSAFE');
@@ -263,6 +281,7 @@ export async function writeBrowserCompanionInstanceMonitor(base, instance, input
 const SCOPE_ID=/^[a-f0-9]{64}$/;
 const MAX_SCOPES=128;
 async function inspectExistingPrivateDirectory(root) {
+  if(process.platform!=='win32')await assertLinuxUnaliasedAncestors(root);
   const st=await lstat(root);
   if(!st.isDirectory()||st.isSymbolicLink())throw Error('BROWSER_COMPANION_ROOT_UNSAFE');
   if(process.platform!=='win32'&&((st.mode&0o077)!==0||
