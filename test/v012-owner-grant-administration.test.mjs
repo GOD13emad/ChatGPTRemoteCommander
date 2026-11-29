@@ -432,6 +432,29 @@ test('signed renewal pinpoints unknown native signer versus registry failures wi
  }finally{f.close();}
 });
 
+test('production manual signed-registration refusal reports only the fixed failure phase',async()=>{
+ const f=fixture({withSigner:true,withAutoRenew:true});
+ const original=process.stderr.write;
+ const emitted=[];
+ try{
+  await f.controller.approveWorker();
+  await f.controller.approveSignedRegistration();
+  const promptCount=f.state.prompts.length;
+  f.state.registryError=Object.assign(new Error('private owner context /sensitive/path'),
+    {code:'V012_NATIVE_WORKER_OWNER_CONTEXT_REQUIRED'});
+  process.stderr.write=function(chunk){emitted.push(String(chunk));return true;};
+  await assert.rejects(f.controller.registerSignedWorker(),
+    {code:'V012_NATIVE_WORKER_OWNER_CONTEXT_REQUIRED'});
+  assert.deepEqual(emitted,['RC012_OWNER_SIGNED_REGISTER_STAGE SIGNED_REGISTRY_WRITE\n']);
+  assert.doesNotMatch(emitted.join(''),/private|sensitive|owner context/i);
+  assert.equal(f.state.prompts.length,promptCount,'never prompts or changes grants during refusal');
+  for(let i=0;i<9;i++)await assert.rejects(f.controller.registerSignedWorker(),
+    {code:'V012_NATIVE_WORKER_OWNER_CONTEXT_REQUIRED'});
+  assert.equal(emitted.length,8,'bounded manual registration diagnosis per process');
+  assert.equal(f.state.prompts.length,promptCount,'never auto-approves a failed registration');
+ }finally{process.stderr.write=original;f.close();}
+});
+
 test('post-sign native key evidence failure is stage-specific and never implies a Worker grant',async()=>{
  const f=fixture({withSigner:true,withAutoRenew:true});
  try{
