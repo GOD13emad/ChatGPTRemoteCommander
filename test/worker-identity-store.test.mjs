@@ -485,17 +485,19 @@ test('early signed Worker refresh remains within owner-approved epoch and refuse
    allowedTools:new Set(['worker.register','worker.revoke','read_text'])};
   const authority=authorityFor(f.store,state);
   const first=signedEnvelope(pair(),bindingA,2000);
+  // Sample the injected verifier clock after issuance, as in the expiry test.
+  state.now=first.envelope.claims.issuedAtMs+1;
   await authority.registerSignedWorker({envelope:first.envelope});
   await new Promise(resolve=>setTimeout(resolve,22));
-  state.now=Date.now();
   // Leave room for fixture owner-context issuance jitter; production
   // still enforces the original strict maximum from trusted owner state.
   const fresh=signedEnvelope(first.keys,bindingA,119000);
+  state.now=fresh.envelope.claims.issuedAtMs+1;
   await authority.registerSignedWorker({envelope:fresh.envelope});
   assert.equal(f.store.workerIdentityJournalStatus().eventCount,2);
   await new Promise(resolve=>setTimeout(resolve,5));
-  state.now=Date.now();
   const replay=signedEnvelope(first.keys,bindingA,119000);
+  state.now=replay.envelope.claims.issuedAtMs+1;
   await assert.rejects(authority.registerSignedWorker({envelope:replay.envelope}),
    {code:'WORKER_IDENTITY_ACTIVE_BINDING_CONFLICT'});
   assert.equal(f.store.workerIdentityJournalStatus().eventCount,2);
