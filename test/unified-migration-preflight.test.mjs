@@ -748,6 +748,20 @@ test('offline one-Tunnel owner inspection never emits profile contents or writes
     assert.ok(!JSON.stringify(summary).includes('LOCAL_QA_FIXTURE_ONLY'));
     assert.ok(!JSON.stringify(summary).includes('qa-nonproduction-owner-label'));
     assert.equal(fs.readFileSync(profileFile,'utf8'),source);
+    const staticMode=spawnSync(process.execPath,[script,'--target-port=47999',
+      '--profile-name='+profileName,'--static-mtls'],options);
+    assert.equal(staticMode.status,0,staticMode.stderr);
+    const staticSummary=JSON.parse(staticMode.stdout);
+    assert.equal(staticSummary.requiredTunnelVersion,'0.0.21');
+    assert.equal(staticSummary.oauthDiscoveryMode,'disabled');
+    assert.equal(staticSummary.activeTunnelChanged,false);
+    assert.equal(staticSummary.ownerCredentialsInOutput,false);
+    assert.doesNotMatch(staticMode.stdout,/LOCAL_QA_FIXTURE_ONLY|qa-nonproduction-owner-label/);
+    const duplicateMode=spawnSync(process.execPath,[script,'--target-port=47999',
+      '--profile-name='+profileName,'--static-mtls','--static-mtls'],options);
+    assert.notEqual(duplicateMode.status,0);
+    assert.match(duplicateMode.stderr,/RC012_OWNER_CUTOVER_ARGUMENTS_INVALID/);
+    assert.equal(fs.readFileSync(profileFile,'utf8'),source);
     const invalid=spawnSync(process.execPath,[script,'--target-port=47999',
       '--profile-name=../../escape'],options);
     assert.notEqual(invalid.status,0);
@@ -1046,4 +1060,35 @@ test('observed 0.10.26 direct Windows Core is an existing legacy installation, n
   assert.ok(result.blocked.includes('OWNER_LIVE_RUNTIME_INSTALLER_IDENTITY_UNVERIFIED'));
   assert.ok(result.blocked.includes('OWNER_TUNNEL_STILL_TARGETS_LEGACY_OR_UNKNOWN_CORE'));
   assert.equal(result.decision,'NO_PROMOTE');
+});
+
+test('explicit static mTLS cutover mode only applies to the exact single private main binding',()=>{
+ const source=['config_version: 1','control_plane:','  api_key: env:FIXTURE_ONLY',
+   'mcp:','  server_urls:','    - channel: main','      url: http://127.0.0.1:47831/mcp',''].join('\n');
+ const p=process.platform==='win32'?'C:\\Owner\\private':'/home/owner/private';
+ const options={currentYaml:source,protectedPort:47999,clientCertPath:path.join(p,'client.crt'),
+  clientKeyPath:path.join(p,'client.key'),clientCaPath:path.join(p,'ca.crt')};
+ const standard=planOwnerPrivateTunnelCutover(options);
+ assert.doesNotMatch(standard.candidateYaml,/oauth_discovery/);
+ const planned=planOwnerPrivateTunnelCutover({...options,staticMtls:true});
+ assert.equal(planned.oauthDiscoveryMode,'disabled');
+ assert.equal(planned.requiredTunnelVersion,'0.0.21');
+ assert.equal(planned.activeTunnelChanged,false);
+ assert.equal(planned.ownerNativeConsentRequired,true);
+ assert.equal(planned.rollbackRequired,true);
+ assert.equal(planned.candidateYaml.replace('  oauth_discovery: disabled\n',''),standard.candidateYaml);
+ assert.equal(parseMainTunnelBinding(planned.candidateYaml).tls,true);
+ for(const currentYaml of [
+   source.replace('  server_urls:','  oauth_discovery: auto\n  server_urls:'),
+   source.replace('  server_urls:','  custom_auth: true\n  server_urls:'),
+   source+'"mcp": {}\n',
+   source+'control_plane: {}\n',
+   source+'---\n',
+   source.replace('      url: http://127.0.0.1:47831/mcp','      url: http://127.0.0.1:47831/mcp\n    - channel: other\n      url: https://example.invalid/mcp')
+ ]){
+   assert.throws(()=>planOwnerPrivateTunnelCutover({...options,currentYaml,staticMtls:true}),
+     {code:'RC012_OWNER_TUNNEL_STATIC_MTLS_SCOPE'});
+ }
+ assert.throws(()=>planOwnerPrivateTunnelCutover({...options,staticMtls:'true'}),
+   {code:'RC012_OWNER_TUNNEL_PLAN_INPUT_INVALID'});
 });

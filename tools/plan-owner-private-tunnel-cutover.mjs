@@ -2,6 +2,7 @@
 // No write, network call, privilege elevation, OAuth, cert export or daemon.
 // The owner remains responsible for the atomically staged cutover/rollback.
 import path from 'node:path';
+import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {parseMainTunnelBinding} from '../packaging/unified/migration-preflight.mjs';
 
@@ -15,15 +16,18 @@ const ownerCertFile=p=>{
 };
 /**
  * Build a candidate YAML entirely in memory from an owner-controlled old
- * main-channel profile. Only the main URL and additive mTLS keys change.
+ * main-channel profile. The default adds only the mTLS keys and URL.
+ * Explicit static-mTLS mode is limited to the qualified v0.0.21 client and
+ * the canonical, single-channel input, where all requests still require mTLS.
+ * This only stages OAuth discovery behavior; it never authorizes a live route.
  * Never print returned candidateYaml (may include key references).
  */
 export function planOwnerPrivateTunnelCutover({
-  currentYaml,protectedPort,clientCertPath,clientKeyPath,clientCaPath
+  currentYaml,protectedPort,clientCertPath,clientKeyPath,clientCaPath,staticMtls=false
 }={}){
   if(typeof currentYaml!=='string'||Buffer.byteLength(currentYaml,'utf8')>16384
     ||currentYaml.includes('\0')||!Number.isSafeInteger(protectedPort)
-    ||protectedPort<1024||protectedPort>65535)
+    ||protectedPort<1024||protectedPort>65535||typeof staticMtls!=='boolean')
     fail('RC012_OWNER_TUNNEL_PLAN_INPUT_INVALID');
   const old=parseMainTunnelBinding(currentYaml);
   if(!old||old.tls||old.port===protectedPort)
@@ -38,6 +42,27 @@ export function planOwnerPrivateTunnelCutover({
   const start=starts[0];
   const next=lines.findIndex((v,i)=>i>start&&/^[a-zA-Z][\w.-]*:/.test(v));
   const end=next===-1?lines.length:next;
+  if(staticMtls){
+    const pin=JSON.parse(readFileSync(new URL('./tunnel-client-pin.json',import.meta.url),'utf8'));
+    if(pin.version!=='0.0.21'||pin.releaseTag!=='v0.0.21'
+      ||pin.upstreamCommit!=='714f2d67844b660af25754f1d19b0360b346b13b')
+      fail('RC012_OWNER_TUNNEL_STATIC_MTLS_VERSION_UNQUALIFIED');
+    // OAuth discovery is global to the MCP block in this upstream client.
+    // Accept ONLY the canonical single main binding, not extra channels,
+    // an existing discovery policy, alternate auth, merge keys or aliases.
+    const roots=new Set();
+    for(const line of lines){
+      if(/^\s*(?:#.*)?$/.test(line)||line.startsWith(' '))continue;
+      const name=/^([A-Za-z][\w.-]*):(?:\s|$)/.exec(line)?.[1];
+      if(!name||roots.has(name))fail('RC012_OWNER_TUNNEL_STATIC_MTLS_SCOPE');
+      roots.add(name);
+    }
+    const block=lines.slice(start+1,end).filter(v=>!/^\s*(?:#.*)?$/.test(v));
+    if(block.length!==3||!/^ {2}server_urls:\s*(?:#.*)?$/.test(block[0])
+      ||!/^ {4}- channel:\s*main\s*$/.test(block[1])
+      ||!/^ {6}url: (?:'[^']+'|"[^"]+"|[^\s#]+)\s*$/.test(block[2]))
+      fail('RC012_OWNER_TUNNEL_STATIC_MTLS_SCOPE');
+  }
   if(lines.slice(start+1,end).some(v=>/^ {2}(?:client_cert|client_key)\s*:/.test(v)))
     fail('RC012_OWNER_TUNNEL_ALREADY_HAS_TLS_IDENTITY');
   const candidates=[];
@@ -65,6 +90,7 @@ export function planOwnerPrivateTunnelCutover({
   if(candidates.length!==1)fail('RC012_OWNER_TUNNEL_MAIN_URL_AMBIGUOUS');
   lines[candidates[0]]='      url: https://127.0.0.1:'+protectedPort+'/mcp';
   lines.splice(start+1,0,
+    ...(staticMtls?['  oauth_discovery: disabled']:[]),
     '  client_cert: '+cert,
     '  client_key: '+key
   );
@@ -86,6 +112,8 @@ export function planOwnerPrivateTunnelCutover({
     originalApiKeyReferencePreserved:true,
     ownerNativeConsentRequired:true,rollbackRequired:true,
     activeTunnelChanged:false,
+    ...(staticMtls?{oauthDiscoveryMode:'disabled',requiredTunnelVersion:'0.0.21',
+      staticMtlsOnly:true}:{}),
     candidateYaml
   });
 }
