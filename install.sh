@@ -246,7 +246,50 @@ node_version_patched() {
 }
 
 install_portable_node() {
-  if need node && node_version_patched; then return 0; fi
+  # The previous owner-local portable release must be checked BEFORE inherited
+  # PATH. An incomplete, replaced or cross-arch node-current is never reused.
+  local local_runtime="$INSTALL_DIR/.runtime" current="$INSTALL_DIR/.runtime/node-current"
+  local force_upgrade=0
+  if [[ -e "$current" || -L "$current" ]]; then
+    local local_stem local_version local_arch current_arch actual_version
+    [[ -d "$local_runtime" && ! -L "$local_runtime" && -L "$current" ]] || {
+      echo 'NODE_BOOTSTRAP_CURRENT_CONFLICT' >&2; return 1;
+    }
+    local_stem="$(readlink -- "$current")" || return 1
+    if [[ ! "$local_stem" =~ ^node-(v(22|24|26)\.[0-9]{1,3}\.[0-9]{1,3})-linux-(x64|arm64)$ ]]; then
+      echo 'NODE_BOOTSTRAP_CURRENT_CONFLICT' >&2; return 1;
+    fi
+    local_version="${BASH_REMATCH[1]}"
+    local_arch="${BASH_REMATCH[3]}"
+    case "$(uname -m)" in
+      x86_64|amd64) current_arch=x64 ;;
+      aarch64|arm64) current_arch=arm64 ;;
+      *) echo 'NODE_BOOTSTRAP_PLATFORM_INVALID' >&2; return 1 ;;
+    esac
+    if [[ "$local_arch" != "$current_arch" || ! -d "$local_runtime/$local_stem" \
+      || -L "$local_runtime/$local_stem" || ! -f "$local_runtime/$local_stem/bin/node" \
+      || ! -x "$local_runtime/$local_stem/bin/node" \
+      || -L "$local_runtime/$local_stem/bin/node" \
+      || ! -x "$local_runtime/$local_stem/bin/npm" \
+      || ! -x "$local_runtime/$local_stem/bin/npx" ]]; then
+      echo 'NODE_BOOTSTRAP_CURRENT_CONFLICT' >&2; return 1;
+    fi
+    actual_version="$("$local_runtime/$local_stem/bin/node" --version)" || return 1
+    [[ "$actual_version" == "$local_version" ]] || {
+      echo 'NODE_BOOTSTRAP_CURRENT_VERSION_MISMATCH' >&2; return 1;
+    }
+    if node_version_patched "$actual_version"; then
+      export PATH="$local_runtime/node-current/bin:$PATH"
+      echo "Reused owner-local portable Node: $actual_version"
+      return 0
+    fi
+    force_upgrade=1
+    # An old, healthy layout is preserved for an independently verified
+    # candidate replacement below; never delete or overwrite the old release.
+  fi
+  # ensure_node_path will prefer node-current over inherited PATH, so an old
+  # local runtime must be replaced, not masked by a new system Node.
+  if [[ "$force_upgrade" == 0 ]] && need node && node_version_patched; then return 0; fi
   [[ "$INSTALL_PREREQS" == "1" ]] || {
     echo "Patched supported Node.js LTS is required (22.23.4+, 24.22.1+, 26.12.1+). Re-run with --install-prerequisites or update Node." >&2
     exit 1
