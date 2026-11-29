@@ -2,8 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
+import {createHash} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
-import {orderDependencies,dependencyGraph,createDependencyPlan,observeOsPackage,observeWindowsMachineTool,observeLinuxMachineTool,probeLinuxMachinePath,observeLinuxDotnet,observeWindowsAdditionalTools,groupRequiredProviders,discoverProviderTargets,selectGithubArtifact,exactNodeChecksum,selectDotnetArtifacts,selectPythonArtifact,selectCodexArtifacts,exactSourceChecksum} from '../tools/universal-install/dependency-plan.mjs';
+import {orderDependencies,dependencyGraph,createDependencyPlan,observeOsPackage,observeWindowsMachineTool,observeLinuxMachineTool,probeLinuxMachinePath,observeLinuxDotnet,observeWindowsAdditionalTools,groupRequiredProviders,discoverProviderTargets,selectGithubArtifact,exactNodeChecksum,selectDotnetArtifacts,selectPythonArtifact,selectCodexArtifacts,exactSourceChecksum,verifyStagedDependencyArtifact} from '../tools/universal-install/dependency-plan.mjs';
 const root=path.resolve(import.meta.dirname,'..');
 const read=f=>fs.readFileSync(path.join(root,f),'utf8');
 test('dependency graph rejects cycles, unknowns and duplicate ids',()=>{
@@ -403,4 +405,64 @@ test('git exact source checksums are unique and never imply signed-manifest veri
  assert.equal(exactSourceChecksum(line,name),'a'.repeat(64));
  assert.throws(()=>exactSourceChecksum(line+'\n'+line,name),/DEPENDENCY_GIT_CHECKSUM_NOT_UNIQUE/);
  assert.throws(()=>exactSourceChecksum(line,'../'+name),/DEPENDENCY_GIT_CHECKSUM_INVALID/);
+});
+
+for(const algorithm of ['sha256','sha512'])test('staged dependency verifies exact '+algorithm+' bytes without authorizing effects',()=>{
+ const dir=fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()),'rc-dep-bytes-'));
+ try{
+  const file=path.join(dir,'fixture.tgz'),bytes=Buffer.alloc(131073,42);
+  fs.writeFileSync(file,bytes,{flag:'wx',mode:0o600});
+  const digest=createHash(algorithm).update(bytes).digest('hex');
+  const a={name:'fixture.tgz',digestAlgorithm:algorithm,digest,size:bytes.length};
+  const receipt=verifyStagedDependencyArtifact({artifact:a,filePath:file});
+  assert.deepEqual(receipt,{name:a.name,digestAlgorithm:algorithm,digest,bytes:bytes.length,artifactBytesVerified:true,independentProvenanceVerified:false,executionAuthorized:false});
+  assert.ok(Object.isFrozen(receipt));
+  const {size,...withoutSize}=a;
+  assert.equal(verifyStagedDependencyArtifact({artifact:withoutSize,filePath:file}).bytes,size);
+  assert.throws(()=>verifyStagedDependencyArtifact({artifact:{...a,size:size+1},filePath:file}),/DEPENDENCY_ARTIFACT_SIZE_MISMATCH/);
+  fs.writeFileSync(file,Buffer.alloc(bytes.length,43));
+  assert.throws(()=>verifyStagedDependencyArtifact({artifact:a,filePath:file}),/DEPENDENCY_ARTIFACT_DIGEST_MISMATCH/);
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
+test('staged dependency denies invalid metadata and noncanonical or wrong-name paths',()=>{
+ const dir=fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()),'rc-dep-bytes-'));
+ try{
+  const file=path.join(dir,'fixture.tgz'),a={name:'fixture.tgz',digestAlgorithm:'sha256',digest:'a'.repeat(64)};
+  for(const artifact of [{...a,name:'../fixture.tgz'},{...a,digestAlgorithm:'md5'},{...a,digest:'a'},{...a,size:0},{...a,size:16*1024**3+1}])
+   assert.throws(()=>verifyStagedDependencyArtifact({artifact,filePath:file}),/DEPENDENCY_ARTIFACT_IDENTITY_INVALID/);
+  for(const filePath of ['fixture.tgz',dir+path.sep+'.'+path.sep+'fixture.tgz',path.join(dir,'wrong.tgz')])
+   assert.throws(()=>verifyStagedDependencyArtifact({artifact:a,filePath}),/DEPENDENCY_ARTIFACT_PATH_INVALID/);
+  assert.throws(()=>verifyStagedDependencyArtifact({artifact:a,filePath:file}),/DEPENDENCY_ARTIFACT_READ_FAILED/);
+  fs.writeFileSync(file,'');
+  assert.throws(()=>verifyStagedDependencyArtifact({artifact:a,filePath:file}),/DEPENDENCY_ARTIFACT_FILE_UNSAFE/);
+  fs.unlinkSync(file);fs.mkdirSync(file);
+  assert.throws(()=>verifyStagedDependencyArtifact({artifact:a,filePath:file}),/DEPENDENCY_ARTIFACT_FILE_UNSAFE/);
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
+test('staged dependency denies hardlinked files and symlink aliases',{skip:process.platform==='win32'},()=>{
+ const dir=fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()),'rc-dep-bytes-'));
+ try{
+  const file=path.join(dir,'fixture.tgz'),a={name:'fixture.tgz',digestAlgorithm:'sha256',digest:'a'.repeat(64)};
+  fs.writeFileSync(file,'content');
+  const alias=path.join(dir,'alias.tgz');fs.linkSync(file,alias);
+  assert.throws(()=>verifyStagedDependencyArtifact({artifact:a,filePath:file}),/DEPENDENCY_ARTIFACT_FILE_UNSAFE/);
+  fs.unlinkSync(alias);fs.unlinkSync(file);fs.writeFileSync(alias,'content');fs.symlinkSync(alias,file);
+  assert.throws(()=>verifyStagedDependencyArtifact({artifact:a,filePath:file}),/DEPENDENCY_ARTIFACT_FILE_UNSAFE/);
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
+test('staged dependency rejects a file changed during the hash read',t=>{
+ const dir=fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()),'rc-dep-bytes-'));
+ try{
+  const file=path.join(dir,'fixture.tgz'),bytes=Buffer.alloc(131073,42);
+  fs.writeFileSync(file,bytes);
+  const a={name:'fixture.tgz',digestAlgorithm:'sha256',digest:createHash('sha256').update(bytes).digest('hex')};
+  const read=fs.readSync;let changed=false;
+  t.mock.method(fs,'readSync',(...args)=>{
+   const n=read(...args);
+   if(!changed){changed=true;fs.writeFileSync(file,bytes);fs.utimesSync(file,0,0);}
+   return n;
+  });
+  assert.throws(()=>verifyStagedDependencyArtifact({artifact:a,filePath:file}),/DEPENDENCY_ARTIFACT_CHANGED/);
+  assert.equal(changed,true);
+ }finally{t.mock.restoreAll();fs.rmSync(dir,{recursive:true,force:true});}
 });
