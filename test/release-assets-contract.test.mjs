@@ -94,7 +94,7 @@ for (const required of [
   '.\\installer\\build-setup.ps1',
   'actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a',
   'actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c',
-  "if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')",
+  "if: github.event_name == 'push' && github.ref == 'refs/tags/v0.12.0'",
   'Remote-Commander-Setup-v${version}.exe',
   'bash tools/build-release-assets.sh dist/release',
   'sha256sum -c SHA256SUMS.txt',
@@ -216,7 +216,7 @@ if (!(releaseIdentityAt>0 && policyAt>releaseIdentityAt && attestAt>policyAt &&
 if (workflow.includes('name: Block unsigned setup before production release'))
  throw new Error('LEGACY_UNSATISFIABLE_SIGNATURE_GATE_PRESENT');
 if (!workflow.includes('docs/UNSIGNED_WINDOWS_RELEASE_POLICY.*') ||
- !workflow.includes('docs/RELEASE_0.10.24.md') ||
+ !workflow.includes('docs/RELEASE_0.12.0.md') ||
  !workflow.includes('test/unsigned-windows-release-policy.test.mjs'))
  throw new Error('UNSIGNED_RELEASE_POLICY_TRIGGER_MISSING');
 console.log('R11_SCOPED_UNSIGNED_ATTESTED_RELEASE_GUARD_PASS');
