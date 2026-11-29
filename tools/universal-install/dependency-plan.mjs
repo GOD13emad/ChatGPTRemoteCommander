@@ -38,6 +38,14 @@ export function dependencyGraph({base=root,platform,architecture='x64'}={}){
   &&d.effectsAuthority===c.nativeInstallAuthority
   &&d.automaticOsUpgrade===false&&d.liveEffectAccepted===false
   &&d.completeDependencyClosureAccepted===false
+  &&d.sharedInfrastructurePolicy?.scope==='system-wide'
+  &&d.sharedInfrastructurePolicy?.target==='latest-compatible-qualified'
+  &&d.sharedInfrastructurePolicy?.actualEffectsAccepted===false
+  &&d.sharedInfrastructurePolicy?.unrelatedOsUpgrade===false
+  &&d.sharedInfrastructurePolicy?.requiresNativeConsent===true
+  &&d.sharedInfrastructurePolicy?.allowDowngrade===false
+  &&d.sharedInfrastructurePolicy?.refreshTrustedCatalogBeforeApply===true
+  &&d.sharedInfrastructurePolicy?.verifyMachineScopeAfterApply===true
   &&Array.isArray(d.linuxPackages)&&Array.isArray(c.commonComponents)
   &&d.componentRequires&&Object.keys(d.componentRequires).sort().join()===c.commonComponents.slice().sort().join(),
  'DEPENDENCY_CONTRACT_INVALID');
@@ -45,7 +53,8 @@ export function dependencyGraph({base=root,platform,architecture='x64'}={}){
  check(versionPattern.test(pkg.version)&&versionPattern.test(gui.devDependencies?.electron)
   &&versionPattern.test(d.linuxNodeVersion),'DEPENDENCY_VERSION_INVALID');
  const nodes=[];
- const add=(id,requires,mode,targetVersion,extra={})=>nodes.push({id,requires,mode,targetVersion,...extra});
+ const add=(id,requires,mode,targetVersion,extra={})=>nodes.push({id,requires,mode,targetVersion,
+  scope:mode==='os-package'||mode==='inbox-runtime'||mode==='machine-tool'?'system-wide':'package-private',...extra});
  const linux=platform==='linux';
  if(linux){
   for(const row of d.linuxPackages){
@@ -53,11 +62,22 @@ export function dependencyGraph({base=root,platform,architecture='x64'}={}){
     &&(row.minimum===undefined||/^[0-9]+(?:\.[0-9]+){1,2}$/.test(row.minimum)),'DEPENDENCY_OS_PACKAGE_INVALID');
    add(row.id,row.requires,'os-package',null,{package:row.package,minimum:row.minimum??null,required:row.required});
   }
- }else add('os-powershell',[],'inbox-runtime','5.1',{required:true});
+ }else{
+  add('os-powershell',[],'inbox-runtime','5.1',{required:true});
+  add('os-pwsh7',['os-powershell'],'machine-tool','7.6.6');
+  add('os-git',['os-powershell'],'machine-tool',null);
+  add('os-nodejs',['os-powershell'],'machine-tool',d.linuxNodeVersion);
+ }
+ // Node distributions can carry npm themselves. Do not prescribe a conflicting
+ // distro npm package when a qualified machine Node provider includes npm.
+ add('os-npm',['os-nodejs'],'machine-tool',null);
+ const infrastructure=linux?d.linuxSystemInfrastructure:d.windowsSystemInfrastructure;
+ check(Array.isArray(infrastructure)&&infrastructure.length>0,'DEPENDENCY_INFRASTRUCTURE_INVALID');
+ add('system-infrastructure',infrastructure,'policy-group',null,{scope:'system-wide'});
  const baseDeps=linux?d.linuxPackages.filter(x=>x.required).map(x=>x.id):['os-powershell'];
  add('electron-runtime',baseDeps,'bundled',gui.devDependencies.electron);
  if(linux)add('node-runtime',baseDeps,'bundled',d.linuxNodeVersion);
- add('core-runtime',[linux?'node-runtime':'electron-runtime'],'component',pkg.version);
+ add('core-runtime',[linux?'node-runtime':'electron-runtime','system-infrastructure'],'component',pkg.version);
  const platformKey=platform+'-'+(architecture==='x64'?'amd64':architecture);
  for(const dep of ['tunnel-client','cua-driver']){
   const pin=json(base,'tools/'+dep+'-pin.json'),asset=pin.assets?.[platformKey];
@@ -72,7 +92,7 @@ export function dependencyGraph({base=root,platform,architecture='x64'}={}){
  const browser=json(base,'installer/products.json').products.find(x=>x.id==='browser')?.platforms?.[platform];
  check(browser&&versionPattern.test(browser.version)&&hashPattern.test(browser.sha256),'DEPENDENCY_BROWSER_PIN_INVALID');
  add('browser-runtime',['core-runtime'],'conditional-artifact',browser.version,{sha256:browser.sha256});
- add('syncthing',['core-runtime'],'unqualified-external',null);
+ add('syncthing',['core-runtime'],'unqualified-external',null,{scope:'system-wide'});
  add('local-ai-runtime',['core-runtime'],'unqualified-external',null);
  for(const id of c.commonComponents){
   const requires=[...d.componentRequires[id]];
@@ -126,10 +146,45 @@ export function observeOsPackage(node,run=defaultRun){
  return {state:upgrade?'UPDATE_AVAILABLE':'CURRENT_OR_NEWER',installedVersion:version,candidateVersion:target,
   candidateSource:'local-apt-cache-not-refreshed'};
 }
+// Inspect only fixed machine-install locations. File metadata is inventory,
+// not provenance or proof that the upstream target is current. No external
+// binary or installer is executed and alternate locations remain unresolved.
+export function observeWindowsMachineTool(node,run=defaultRun){
+ const locations={
+  'os-pwsh7':'PowerShell\\7\\pwsh.exe',
+  'os-git':'Git\\cmd\\git.exe',
+  'os-nodejs':'nodejs\\node.exe',
+  'os-npm':'nodejs\\node_modules\\npm\\package.json'
+ };
+ check(Object.hasOwn(locations,node.id),'DEPENDENCY_MACHINE_TOOL_INVALID');
+ const p=locations[node.id];
+ const script=[
+  "$ErrorActionPreference='Stop'",
+  "$root=[Environment]::GetFolderPath('ProgramFiles')",
+  "if(-not $root){throw 'PROGRAM_FILES_UNAVAILABLE'}",
+  "$p=Join-Path $root '"+p+"'",
+  "if(-not (Test-Path -LiteralPath $p -PathType Leaf)){[Console]::Write('UNRESOLVED');exit 0}",
+  "$item=Get-Item -LiteralPath $p -ErrorAction Stop",
+  "if($item.Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'MACHINE_TOOL_REPARSE_POINT'}",
+  node.id==='os-npm'
+   ? "if($item.Length -gt 262144){throw 'MACHINE_TOOL_METADATA_TOO_LARGE'}; $v=(Get-Content -LiteralPath $p -Raw | ConvertFrom-Json).version"
+   : "$v=$item.VersionInfo.ProductVersion",
+  "[Console]::Write([string]$v)"
+ ].join(';');
+ const r=run(windowsNativePowerShell(),['-NoLogo','-NoProfile','-NonInteractive','-Command',script]);
+ if(r.unavailable||r.code!==0)return {state:'INVENTORY_UNAVAILABLE'};
+ const v=r.stdout.trim();
+ if(v==='UNRESOLVED')return {state:'INVENTORY_REQUIRED',machineLocationObserved:false};
+ if(!/^\d+\.\d+\.\d+(?:[.\-+][A-Za-z0-9.\-+]+)?$/.test(v)||v.length>80)
+  return {state:'INVENTORY_REQUIRED',machineLocationObserved:true};
+ return {state:'INSTALLED_TARGET_UNRESOLVED',installedVersion:v,machineLocationObserved:true,
+  provenanceVerified:false,candidateSource:'requires-fresh-qualified-provider'};
+}
 export function createDependencyPlan({base=root,platform,architecture='x64',run=defaultRun,observe}={}){
  const graph=dependencyGraph({base,platform,architecture});
  const evidence=observe??(node=>{
   if(node.mode==='os-package')return observeOsPackage(node,run);
+  if(node.mode==='machine-tool')return platform==='windows'?observeWindowsMachineTool(node,run):{state:'INVENTORY_REQUIRED'};
   if(node.mode==='inbox-runtime'){
    const r=run(windowsNativePowerShell(),['-NoLogo','-NoProfile','-NonInteractive','-Command',
     '[Console]::Write($PSVersionTable.PSVersion.ToString())']);
@@ -141,12 +196,15 @@ export function createDependencyPlan({base=root,platform,architecture='x64',run=
  });
  const result=[];
  for(const node of graph){
-  const o=evidence(node);
+  const o=node.mode==='policy-group'
+   ?{state:node.requires.every(id=>result.find(x=>x.id===id)?.readyForNextStage)?'CURRENT_OR_NEWER':'INVENTORY_REQUIRED'}
+   :evidence(node);
   check(o&&['INVENTORY_UNAVAILABLE','INVENTORY_REQUIRED','REPAIR_REQUIRED','QUALIFIED_TARGET_UNAVAILABLE','MISSING','UPDATE_AVAILABLE','CURRENT_OR_NEWER','INSTALLED_TARGET_UNRESOLVED'].includes(o.state),'DEPENDENCY_OBSERVATION_INVALID');
   const blockedBy=node.requires.filter(id=>!result.find(x=>x.id===id)?.readyForNextStage);
   result.push({...node,...o,blockedBy,readyForNextStage:blockedBy.length===0&&o.state==='CURRENT_OR_NEWER'});
  }
  return {schema,platform,architecture,scope:'declared-direct-prerequisites',completeDependencyClosureAccepted:false,
-  targetPolicy:'latest-compatible-qualified',changesApplied:false,installationAuthorized:false,
+  targetPolicy:'latest-compatible-qualified',sharedInfrastructureScope:'system-wide',
+  systemWideEffectsAccepted:false,changesApplied:false,installationAuthorized:false,
   allDeclaredReady:result.every(x=>x.readyForNextStage),ordered:result};
 }

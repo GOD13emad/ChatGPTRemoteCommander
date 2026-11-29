@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
-import {orderDependencies,dependencyGraph,createDependencyPlan,observeOsPackage} from '../tools/universal-install/dependency-plan.mjs';
+import {orderDependencies,dependencyGraph,createDependencyPlan,observeOsPackage,observeWindowsMachineTool} from '../tools/universal-install/dependency-plan.mjs';
 const root=path.resolve(import.meta.dirname,'..');
 const read=f=>fs.readFileSync(path.join(root,f),'utf8');
 test('dependency graph rejects cycles, unknowns and duplicate ids',()=>{
@@ -66,4 +66,30 @@ test('native CLI exposes read-only plan and packager embeds contract',()=>{
  assert.equal(p.schema,c.dependencyManagement.schema);
  assert.equal(p.changesApplied,false);
  assert.equal(p.installationAuthorized,false);
+});
+
+test('system-wide infrastructure precedes the private runtime and never grants installation',()=>{
+ for(const platform of ['linux','windows']){
+  const p=createDependencyPlan({platform,observe:n=>({state:n.id==='os-git'?'UPDATE_AVAILABLE':'CURRENT_OR_NEWER'})});
+  const group=p.ordered.find(n=>n.id==='system-infrastructure');
+  assert.equal(group.scope,'system-wide');
+  assert.ok(group.blockedBy.includes('os-git'));
+  assert.ok(p.ordered.find(n=>n.id==='core-runtime').blockedBy.includes(group.id));
+  assert.equal(p.ordered.find(n=>n.id==='electron-runtime').scope,'package-private');
+  assert.equal(p.sharedInfrastructureScope,'system-wide');
+  assert.equal(p.systemWideEffectsAccepted,false);
+ }
+});
+test('machine inventory does not execute discovered executables or claim freshness',()=>{
+ if(process.platform!=='win32')return;
+ const calls=[];
+ const r=observeWindowsMachineTool({id:'os-nodejs'},(cmd,args)=>{
+  calls.push({cmd,args});
+  return {code:0,stdout:'22.23.4'};
+ });
+ assert.equal(calls.length,1);
+ assert.match(calls[0].cmd,/WindowsPowerShell/i);
+ assert.match(calls[0].args.at(-1),/Get-Item/);
+ assert.equal(r.state,'INSTALLED_TARGET_UNRESOLVED');
+ assert.equal(r.provenanceVerified,false);
 });

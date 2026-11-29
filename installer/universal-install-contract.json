@@ -290,6 +290,58 @@
           "os-libc6"
         ],
         "required": false
+      },
+      {
+        "id": "os-git",
+        "package": "git",
+        "requires": [
+          "os-libc6",
+          "os-ca-certificates"
+        ],
+        "required": false
+      },
+      {
+        "id": "os-tar",
+        "package": "tar",
+        "requires": [
+          "os-libc6"
+        ],
+        "required": false
+      },
+      {
+        "id": "os-unzip",
+        "package": "unzip",
+        "requires": [
+          "os-libc6"
+        ],
+        "required": false
+      },
+      {
+        "id": "os-xz",
+        "package": "xz-utils",
+        "requires": [
+          "os-libc6"
+        ],
+        "required": false
+      },
+      {
+        "id": "os-openssl",
+        "package": "openssl",
+        "requires": [
+          "os-libc6",
+          "os-ca-certificates"
+        ],
+        "required": false
+      },
+      {
+        "id": "os-nodejs",
+        "package": "nodejs",
+        "requires": [
+          "os-libc6",
+          "os-ca-certificates"
+        ],
+        "required": false,
+        "minimum": "22.23.4"
       }
     ],
     "componentRequires": {
@@ -325,6 +377,33 @@
       "updater-installer": [
         "core"
       ]
-    }
+    },
+    "sharedInfrastructurePolicy": {
+      "scope": "system-wide",
+      "target": "latest-compatible-qualified",
+      "refreshTrustedCatalogBeforeApply": true,
+      "verifyMachineScopeAfterApply": true,
+      "unrelatedOsUpgrade": false,
+      "allowDowngrade": false,
+      "requiresNativeConsent": true,
+      "managedRuntimeScope": "package-private",
+      "actualEffectsAccepted": false
+    },
+    "linuxSystemInfrastructure": [
+      "os-git",
+      "os-tar",
+      "os-unzip",
+      "os-xz",
+      "os-openssl",
+      "os-python3",
+      "os-nodejs",
+      "os-npm"
+    ],
+    "windowsSystemInfrastructure": [
+      "os-git",
+      "os-pwsh7",
+      "os-nodejs",
+      "os-npm"
+    ]
   }
 }
