@@ -1,0 +1,78 @@
+name: RC012 official upstream Tunnel qualification (NoPromote)
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/rc012-official-tunnel-upstream-qa.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  official-tunnel-artifact:
+    name: "Official v0.0.21 provenance / ${{ matrix.asset_platform }}"
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            asset_platform: linux-amd64
+          - os: windows-latest
+            asset_platform: windows-amd64
+    steps:
+      - name: Checkout exact official OpenAI release source
+        uses: actions/checkout@v4
+        with:
+          repository: openai/tunnel-client
+          ref: v0.0.21
+          persist-credentials: false
+          fetch-depth: 1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Verify official release using its OWN provenance and archive verifiers
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RC_RELEASE: v0.0.21
+          RC_SOURCE_SHA: 714f2d67844b660af25754f1d19b0360b346b13b
+          RC_PLATFORM: ${{ matrix.asset_platform }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$RC_SOURCE_SHA"
+          test "$(cat pkg/version/VERSION)" = "${RC_RELEASE#v}"
+          stem="tunnel-client-${RC_RELEASE}-${RC_PLATFORM}"
+          bundle="tunnel-client-${RC_RELEASE}-provenance.sigstore.json"
+          mkdir -p release-evidence
+          gh release download "$RC_RELEASE" --repo openai/tunnel-client \
+            --dir release-evidence \
+            --pattern "${stem}.zip" \
+            --pattern "${stem}.spdx.json" \
+            --pattern "${stem}-licenses.txt" \
+            --pattern "SHA256SUMS.txt" \
+            --pattern "$bundle"
+          for file in "${stem}.zip" "${stem}.spdx.json" "${stem}-licenses.txt" "SHA256SUMS.txt" "$bundle"; do
+            test -s "release-evidence/$file"
+          done
+          pushd release-evidence
+          for subject in "${stem}.zip" "${stem}.spdx.json" "${stem}-licenses.txt" "SHA256SUMS.txt"; do
+            gh attestation verify "$subject" \
+              --bundle "$bundle" \
+              --repo openai/tunnel-client \
+              --signer-workflow openai/tunnel-client/.github/workflows/release.yml \
+              --source-ref "refs/tags/${RC_RELEASE}" \
+              --source-digest "$RC_SOURCE_SHA" \
+              --signer-digest "$RC_SOURCE_SHA" \
+              --predicate-type https://slsa.dev/provenance/v1 \
+              --deny-self-hosted-runners
+          done
+          popd
+          bash scripts/verify_release_archive.sh \
+            --flavor client \
+            --archive "$PWD/release-evidence/${stem}.zip" \
+            --sbom "$PWD/release-evidence/${stem}.spdx.json" \
+            --checksums "$PWD/release-evidence/SHA256SUMS.txt"
+          echo RC012_OFFICIAL_TUNNEL_SOURCE_AND_BYTES_PASS
