@@ -116,9 +116,10 @@ export function observeOsPackage(node,run=defaultRun){
  let version=null;
  if(installed.code===0){
   const parts=installed.stdout.trim().split('|');
-  if(parts.length!==2||parts[0]!=='install ok installed'||!parts[1])
-   return {state:'REPAIR_REQUIRED'};
-  version=parts[1];
+  if(parts.length!==2)return {state:'INVENTORY_UNAVAILABLE'};
+  if(/^(?:unknown|deinstall|purge) ok not-installed$/.test(parts[0])&&!parts[1])version=null;
+  else if(parts[0]!=='install ok installed'||!parts[1])return {state:'REPAIR_REQUIRED'};
+  else version=parts[1];
  }
  const candidate=run('/usr/bin/apt-cache',['policy',name]);
  const match=candidate.code===0&&!candidate.unavailable
@@ -145,6 +146,65 @@ export function observeOsPackage(node,run=defaultRun){
  if(!qualified&&!upgrade)return {state:'QUALIFIED_TARGET_UNAVAILABLE',installedVersion:version,candidateVersion:target};
  return {state:upgrade?'UPDATE_AVAILABLE':'CURRENT_OR_NEWER',installedVersion:version,candidateVersion:target,
   candidateSource:'local-apt-cache-not-refreshed'};
+}
+// Fixed system paths only. Check both the directory containing the public
+// executable and the resolved target. These are inventory hints, NOT an
+// executable provenance check; never execute the discovered program.
+const linuxLocations=Object.freeze({
+ 'os-nodejs':['/usr/local/bin/node','/usr/bin/node'],
+ 'os-npm':['/usr/local/bin/npm','/usr/bin/npm'],
+ 'syncthing':['/usr/local/bin/syncthing','/usr/bin/syncthing']
+});
+const systemDirectory=(p,io)=>{
+ for(let cur=path.posix.dirname(p);;cur=path.posix.dirname(cur)){
+  const st=io.lstatSync(cur);
+  if(!st.isDirectory()||st.isSymbolicLink()||st.uid!==0||(st.mode&0o022)!==0)return false;
+  if(cur==='/')return true;
+ }
+};
+export function probeLinuxMachinePath(p,io=fs){
+ // This function is not a general filesystem reader.
+ check(Object.values(linuxLocations).flat().includes(p),'DEPENDENCY_MACHINE_PATH_INVALID');
+ try{
+  const entry=io.lstatSync(p);
+  if(entry.uid!==0||(!entry.isSymbolicLink()&&!entry.isFile())||!systemDirectory(p,io))
+   return {state:'UNRESOLVED'};
+  const resolved=io.realpathSync(p);
+  if(!/^\/(?:usr|opt)\//.test(resolved)||!systemDirectory(resolved,io))
+   return {state:'UNRESOLVED'};
+  const st=io.lstatSync(resolved);
+  if(!st.isFile()||st.isSymbolicLink()||st.uid!==0||(st.mode&0o022)!==0||!(st.mode&0o111))
+   return {state:'UNRESOLVED'};
+  return {state:'OBSERVED',resolved};
+ }catch(e){
+  // ENOENT on the public entry means it was absent. A dangling link, missing
+  // parent of a resolved target, or denied inspection is not absence.
+  if(e?.code==='ENOENT'){
+   try{io.lstatSync(p);}catch(inner){if(inner?.code==='ENOENT')return {state:'ABSENT'};}
+  }
+  return {state:'UNRESOLVED'};
+ }
+}
+export function observeLinuxMachineTool(node,inspect=probeLinuxMachinePath){
+ const locations=linuxLocations[node.id];
+ check(Array.isArray(locations),'DEPENDENCY_MACHINE_TOOL_INVALID');
+ const rows=locations.map(inspect);
+ if(rows.some(r=>!r||!['ABSENT','OBSERVED','UNRESOLVED'].includes(r.state)||r.state==='OBSERVED'&&typeof r.resolved!=='string'))
+  return {state:'INVENTORY_UNAVAILABLE'};
+ if(rows.some(r=>r.state==='UNRESOLVED'))return {state:'INVENTORY_REQUIRED',machineLocationObserved:false,machineInventoryConflict:true};
+ const targets=[...new Set(rows.filter(r=>r.state==='OBSERVED').map(r=>r.resolved))];
+ if(targets.length>1)return {state:'INVENTORY_REQUIRED',machineLocationObserved:true,machineInventoryConflict:true,providerCount:targets.length,provenanceVerified:false};
+ if(targets.length===0)return {state:'INVENTORY_REQUIRED',machineLocationObserved:false};
+ const p=targets[0];
+ const patterns={
+  'os-nodejs':/\/node-v(\d+\.\d+\.\d+)-linux-(?:x64|arm64)\/bin\/node$/,
+  'os-npm':/\/npm-v(\d+\.\d+\.\d+)\/bin\/npm-cli\.js$/,
+  'syncthing':/\/syncthing-linux-(?:amd64|arm64)-v(\d+\.\d+\.\d+)\/syncthing$/
+ };
+ const hint=patterns[node.id].exec(p)?.[1]??null;
+ return {state:'INSTALLED_TARGET_UNRESOLVED',machineLocationObserved:true,providerCount:1,
+  observedVersionHint:hint,versionHintSource:hint?'machine-path-label-unverified':null,
+  provenanceVerified:false,candidateSource:'requires-fresh-qualified-provider'};
 }
 // Inspect only fixed machine-install locations. File metadata is inventory,
 // not provenance or proof that the upstream target is current. No external
@@ -180,11 +240,23 @@ export function observeWindowsMachineTool(node,run=defaultRun){
  return {state:'INSTALLED_TARGET_UNRESOLVED',installedVersion:v,machineLocationObserved:true,
   provenanceVerified:false,candidateSource:'requires-fresh-qualified-provider'};
 }
-export function createDependencyPlan({base=root,platform,architecture='x64',run=defaultRun,observe}={}){
+export function createDependencyPlan({base=root,platform,architecture='x64',run=defaultRun,observe,inspectLinuxPath=probeLinuxMachinePath}={}){
  const graph=dependencyGraph({base,platform,architecture});
  const evidence=observe??(node=>{
-  if(node.mode==='os-package')return observeOsPackage(node,run);
-  if(node.mode==='machine-tool')return platform==='windows'?observeWindowsMachineTool(node,run):{state:'INVENTORY_REQUIRED'};
+  if(node.mode==='os-package'){
+   const packageEvidence=observeOsPackage(node,run);
+   if(platform==='linux'&&node.id==='os-nodejs'){
+    const machine=observeLinuxMachineTool(node,inspectLinuxPath);
+    if(machine.machineLocationObserved||machine.machineInventoryConflict||machine.state==='INVENTORY_UNAVAILABLE')
+     return {...machine,packageEvidence};
+   }
+   return packageEvidence;
+  }
+  if(node.mode==='machine-tool')return platform==='windows'?observeWindowsMachineTool(node,run):observeLinuxMachineTool(node,inspectLinuxPath);
+  if(platform==='linux'&&node.id==='syncthing'){
+   const machine=observeLinuxMachineTool(node,inspectLinuxPath);
+   return machine.machineLocationObserved||machine.machineInventoryConflict?machine:{...machine,state:'QUALIFIED_TARGET_UNAVAILABLE'};
+  }
   if(node.mode==='inbox-runtime'){
    const r=run(windowsNativePowerShell(),['-NoLogo','-NoProfile','-NonInteractive','-Command',
     '[Console]::Write($PSVersionTable.PSVersion.ToString())']);

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
-import {orderDependencies,dependencyGraph,createDependencyPlan,observeOsPackage,observeWindowsMachineTool} from '../tools/universal-install/dependency-plan.mjs';
+import {orderDependencies,dependencyGraph,createDependencyPlan,observeOsPackage,observeWindowsMachineTool,observeLinuxMachineTool,probeLinuxMachinePath} from '../tools/universal-install/dependency-plan.mjs';
 const root=path.resolve(import.meta.dirname,'..');
 const read=f=>fs.readFileSync(path.join(root,f),'utf8');
 test('dependency graph rejects cycles, unknowns and duplicate ids',()=>{
@@ -92,4 +92,43 @@ test('machine inventory does not execute discovered executables or claim freshne
  assert.match(calls[0].args.at(-1),/Get-Item/);
  assert.equal(r.state,'INSTALLED_TARGET_UNRESOLVED');
  assert.equal(r.provenanceVerified,false);
+});
+
+test('system provider outside dpkg is observed without executing it or claiming version provenance',()=>{
+ const inspect=p=>p==='/usr/local/bin/node'?{state:'OBSERVED',resolved:'/opt/node-v26.13.1-linux-x64/bin/node'}:{state:'ABSENT'};
+ const r=observeLinuxMachineTool({id:'os-nodejs'},inspect);
+ assert.equal(r.state,'INSTALLED_TARGET_UNRESOLVED');
+ assert.equal(r.observedVersionHint,'26.13.1');
+ assert.equal(r.installedVersion,undefined);
+ assert.equal(r.provenanceVerified,false);
+ const p=createDependencyPlan({platform:'linux',inspectLinuxPath:inspect,run:mock(null,'8.0').run});
+ const n=p.ordered.find(x=>x.id==='os-nodejs');
+ assert.equal(n.state,'INSTALLED_TARGET_UNRESOLVED');
+ assert.ok(n.packageEvidence);
+ assert.equal(n.readyForNextStage,false);
+});
+test('machine providers deduplicate identical targets and block conflicting paths',()=>{
+ const same=()=>({state:'OBSERVED',resolved:'/opt/node-v26.13.1-linux-x64/bin/node'});
+ assert.equal(observeLinuxMachineTool({id:'os-nodejs'},same).providerCount,1);
+ const conflict=observeLinuxMachineTool({id:'os-nodejs'},p=>({state:'OBSERVED',resolved:p}));
+ assert.equal(conflict.machineInventoryConflict,true);
+ assert.equal(conflict.state,'INVENTORY_REQUIRED');
+ assert.equal(observeLinuxMachineTool({id:'os-nodejs'},()=>({state:'UNRESOLVED'})).machineInventoryConflict,true);
+});
+test('fixed path inventory refuses user-writable or non-system resolved paths',()=>{
+ const dir=(uid=0,mode=0o755)=>({uid,mode,isDirectory:()=>true,isFile:()=>false,isSymbolicLink:()=>false});
+ const link={uid:0,mode:0o777,isDirectory:()=>false,isFile:()=>false,isSymbolicLink:()=>true};
+ const file={uid:0,mode:0o755,isDirectory:()=>false,isFile:()=>true,isSymbolicLink:()=>false};
+ const publicPath='/usr/local/bin/node',target='/opt/node-v26.13.1-linux-x64/bin/node';
+ const io={lstatSync:p=>p===publicPath?link:p===target?file:dir(),realpathSync:()=>target};
+ assert.equal(probeLinuxMachinePath(publicPath,io).state,'OBSERVED');
+ assert.equal(probeLinuxMachinePath(publicPath,{...io,realpathSync:()=>'/home/some-user/node'}).state,'UNRESOLVED');
+ assert.equal(probeLinuxMachinePath(publicPath,{...io,lstatSync:p=>p==='/opt'?dir(0,0o777):io.lstatSync(p)}).state,'UNRESOLVED');
+ assert.equal(probeLinuxMachinePath(publicPath,{...io,lstatSync:p=>p===target?{...file,uid:1000}:io.lstatSync(p)}).state,'UNRESOLVED');
+ assert.throws(()=>probeLinuxMachinePath('/tmp/node',io),/DEPENDENCY_MACHINE_PATH_INVALID/);
+});
+test('dpkg unknown not-installed record is missing rather than damaged',()=>{
+ const m=mock(null,'8.0');
+ const r=observeOsPackage(node,(cmd,args)=>cmd==='/usr/bin/dpkg-query'?{code:0,stdout:'unknown ok not-installed|'}:m.run(cmd,args));
+ assert.equal(r.state,'MISSING');
 });
