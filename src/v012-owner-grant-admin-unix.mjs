@@ -17,7 +17,7 @@ export function safeOwnerAdminDenialCode(error){
  try{
   const c=error?.code;
   return typeof c==='string'
-   &&/^(?:WORKER_IDENTITY|V012_OWNER_GRANT|V012_NATIVE_WORKER|RC012_OWNER_SIGNER|RC012_NATIVE_SIGNER|RC012_WORKER_SIGNING|RC012_NATIVE_WITNESS|NATIVE_WORKER_KEY|V2_WORKER_POLICY|NATIVE_OWNER_ADMIN)[A-Z0-9_]{0,80}$/.test(c)
+   &&/^(?:V2_|V012_|RC012_|NATIVE_|WORKER_IDENTITY|ERR_SQLITE)[A-Z0-9_]{0,80}$/.test(c)
    ?c:'UNCLASSIFIED';
  }catch{return 'UNCLASSIFIED';}
 }
