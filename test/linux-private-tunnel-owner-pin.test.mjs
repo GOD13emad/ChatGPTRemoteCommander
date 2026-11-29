@@ -254,3 +254,76 @@ test('migration refuses a changed original PIN after consent and a conflicting b
   assert.equal(fs.readFileSync(backup,'utf8'),'conflicting backup');
  }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
+
+test('owner PIN refuses a symlink ancestor even when the final directory is private',{
+ skip:process.platform!=='linux'
+},()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-pin-parent-'));
+ try{
+  const parent=path.join(root,'parent'),pair=path.join(parent,'pair'),alias=path.join(root,'alias');
+  fs.mkdirSync(parent,{mode:0o700});fs.mkdirSync(pair,{mode:0o700});
+  fs.writeFileSync(path.join(pair,'owner-tunnel-trust.json'),JSON.stringify(base()),{mode:0o600});
+  fs.symlinkSync(parent,alias,'dir');
+  assert.deepEqual(readLinuxOwnerTunnelPin({directory:pair}),base());
+  assert.throws(()=>readLinuxOwnerTunnelPin({directory:path.join(alias,'pair')}),
+   {code:'RC012_LINUX_OWNER_TRUST_DIRECTORY_UNSAFE'});
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
+test('same-byte directory substitution during native consent cannot redirect PIN migration',{
+ skip:process.platform!=='linux'
+},async()=>{
+ const {migrateLinuxPackagedTunnelPin}=await import('../src/linux-private-tunnel-owner-pin.mjs');
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-pin-directory-cas-'));
+ try{
+  const pair=path.join(root,'pair'),original=path.join(root,'original');
+  const pin='owner-tunnel-trust.json',backup='owner-tunnel-trust.before-packaged-executable.json';
+  const record=base(),raw=JSON.stringify(record)+'\n';
+  fs.mkdirSync(pair,{mode:0o700});fs.writeFileSync(path.join(pair,pin),raw,{mode:0o600});
+  await assert.rejects(migrateLinuxPackagedTunnelPin({
+   directory:pair,record:{...record,expectedExecutablePath:'/usr/lib/chatgpt-remote-commander/tunnel/tunnel-client',enrolledAtMs:now+1},nowMs:now+1,
+   authorizeOwner:async()=>{fs.renameSync(pair,original);fs.mkdirSync(pair,{mode:0o700});fs.writeFileSync(path.join(pair,pin),raw,{mode:0o600});return true;},
+   verifyCurrent:async()=>true
+  }),{code:'RC012_LINUX_OWNER_TRUST_DIRECTORY_CHANGED'});
+  assert.equal(fs.readFileSync(path.join(pair,pin),'utf8'),raw);
+  assert.equal(fs.readFileSync(path.join(original,pin),'utf8'),raw);
+  assert.equal(fs.existsSync(path.join(pair,backup)),false);
+  assert.equal(fs.existsSync(path.join(original,backup)),false);
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
+test('initial enrollment cannot write into a replacement directory after consent',{
+ skip:process.platform!=='linux'
+},async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-enroll-directory-cas-'));
+ try{
+  const pair=path.join(root,'pair'),original=path.join(root,'original');
+  fs.mkdirSync(pair,{mode:0o700});
+  await assert.rejects(enrollLinuxOwnerTunnelPin({
+   directory:pair,record:base(),authorizeOwner:async()=>{fs.renameSync(pair,original);fs.mkdirSync(pair,{mode:0o700});return true;},
+   verifyCurrent:async()=>true
+  }),{code:'RC012_LINUX_OWNER_TRUST_DIRECTORY_CHANGED'});
+  for(const d of [pair,original])assert.equal(fs.existsSync(path.join(d,'owner-tunnel-trust.json')),false);
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
+test('native attestor bootstrap rejects a pair directory substituted during owner resolution',{
+ skip:process.platform!=='linux'
+},async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-bootstrap-directory-cas-'));
+ try{
+  const pair=path.join(root,'pair'),original=path.join(root,'original');
+  const name='owner-tunnel-trust.json',record=base(),raw=JSON.stringify(record)+'\n';
+  fs.mkdirSync(pair,{mode:0o700});fs.writeFileSync(path.join(pair,name),raw,{mode:0o600});
+  await assert.rejects(createPinnedLinuxPrivateTunnelIdentity({
+   directory:pair,
+   resolveOwnerSidHash:async()=>{
+    fs.renameSync(pair,original);fs.mkdirSync(pair,{mode:0o700});
+    fs.writeFileSync(path.join(pair,name),raw,{mode:0o600});
+    return record.ownerSidHash;
+   }
+  }),{code:'RC012_LINUX_OWNER_TRUST_DIRECTORY_CHANGED'});
+  assert.equal(fs.readFileSync(path.join(pair,name),'utf8'),raw);
+  assert.equal(fs.readFileSync(path.join(original,name),'utf8'),raw);
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
