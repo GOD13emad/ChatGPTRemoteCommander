@@ -14,6 +14,8 @@ const MAX_OWNER_CANARY_GRANT_MS=5*60_000; // bounded by the exact native J01 epo
 // A signed registration cannot outlive the narrower, 120s signer policy.
 // This does not extend or silently alter the parent native-owner grant.
 const MAX_SIGNED_WORKER_REGISTRATION_MS=120_000;
+// Conservative lead for the separately attested native signer path.
+const SIGNED_WORKER_RENEW_BEFORE_MS=75_000;
 const OWNER_FIELDS=['source','hostId','profileId','principalId',
   'conversationId','bindingId','ownerSidHash','expiresAtMs'];
 const EVIDENCE_FIELDS=['source','hostId','profileId','ownerSidHash',
@@ -183,6 +185,20 @@ export function createV012OwnerGrantAdministration({
   }
   let autoRenewTimer=null;
   let autoRenewFlight=null;
+  let renewDiagnosticsRemaining=12;
+  function reportRenewal(code){
+    if(renewDiagnosticsRemaining<=0)return;
+    renewDiagnosticsRemaining--;
+    // Journal-only fixed, bounded reason; no owner, signer or request data.
+    try{process.stderr.write('RC012_SIGNED_WORKER_RENEWAL '+code+'\n');}catch{}
+  }
+  function renewalFailureClass(error){
+    try{
+      const c=error?.code??error?.workerIdentityCode??error?.workflowCode;
+      return typeof c==='string'&&/^(?:RC012_|V012_|WORKER_IDENTITY_|V2_)[A-Z0-9_]{0,80}$/.test(c)
+        ?c:'UNCLASSIFIED';
+    }catch{return 'UNCLASSIFIED';}
+  }
   const controller=Object.freeze({
     startSignedWorkerAutoRenewal(){
       if(!signedAutoRenew)fail('V012_OWNER_SIGNED_RENEWAL_NOT_CONFIGURED');
@@ -202,12 +218,14 @@ export function createV012OwnerGrantAdministration({
             ||signed.claims?.grantRevision!==parent.revision
             ||await workerRegistry.isRevoked(e.workerContext.workerId,
               signed.claims.bindingId)
-            ||signed.claims.expiresAtMs>clock()+30_000)
+            ||signed.claims.expiresAtMs>clock()+SIGNED_WORKER_RENEW_BEFORE_MS)
             return;
-          await controller.registerSignedWorker();
-        })().catch(()=>{
-          // Fail closed; no privilege change, no self-issued grant, no log
-          // of sensitive owner/tunnel/signer data on transient failure.
+          const result=await controller.registerSignedWorker();
+          if(result.registered===true&&!result.alreadyCurrent)
+            reportRenewal('PASS');
+        })().catch(error=>{
+          // Continue fail-closed; classify only fixed machine codes.
+          reportRenewal(renewalFailureClass(error));
         }).finally(()=>{autoRenewFlight=null;});
       },renewIntervalMs);
       autoRenewTimer.unref?.();
@@ -396,7 +414,7 @@ export function createV012OwnerGrantAdministration({
         const current=await workerRegistry.get(e.workerContext.workerId);
         if(current?.claims?.bindingId===e.workerContext.bindingId
           &&current.claims.grantRevision===parent.revision
-          &&current.claims.expiresAtMs>clock()+30_000
+          &&current.claims.expiresAtMs>clock()+SIGNED_WORKER_RENEW_BEFORE_MS
           &&await workerRegistry.isRevoked(e.workerContext.workerId,
             current.claims.bindingId)===false)
           return Object.freeze({registered:true,

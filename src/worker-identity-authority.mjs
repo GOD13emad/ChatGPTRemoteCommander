@@ -477,7 +477,7 @@ export function createWorkerIdentityAuthority({
         // signed-Worker registration path. Never renew a revoked epoch,
         // another signer, or a changed capability policy/revision.
         if(revoked)fail('WORKER_IDENTITY_REENROLLMENT_EPOCH_REQUIRED');
-        if(!expired&&old.claims.expiresAtMs>getTime()+30_000)
+        if(!expired&&old.claims.expiresAtMs>getTime()+75_000)
           fail('WORKER_IDENTITY_ACTIVE_BINDING_CONFLICT');
         if(existing.keyId!==signed.keyId
           ||old.claims.grantRevision!==claims.grantRevision

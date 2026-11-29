@@ -141,7 +141,7 @@ function workerIdentityEnvelope(value) {
 // signed Worker identity that remains byte-for-byte equivalent in every
 // authority-bearing claim. The issuer/signing key/owner/permissions cannot
 // rotate through renewal; those changes require a new native J01 epoch.
-const WORKER_SAME_BINDING_RENEW_WINDOW_MS=30_000;
+const WORKER_SAME_BINDING_RENEW_WINDOW_MS=75_000;
 function workerSameBindingRenewalAllowed(prior,next,eventAtMs){
  const a=prior.envelope,b=next.envelope;
  if(prior.bindingId!==next.bindingId

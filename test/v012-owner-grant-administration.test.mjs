@@ -382,7 +382,8 @@ test('production signed Worker renewal continues only under an already owner-app
   assert.equal((await f.controller.registerSignedWorker()).alreadyCurrent,true);
   assert.equal(f.state.signerCalls,1);
   const prompts=f.state.prompts.length;
-  f.state.now=first.expiresAtMs-20000;
+  f.state.now=first.expiresAtMs-70000;
+  // 70s lead covers signer acquisition and a bounded native attestation delay.
   assert.equal(f.controller.startSignedWorkerAutoRenewal(),true);
   assert.equal(f.controller.startSignedWorkerAutoRenewal(),false);
   await new Promise(resolve=>setTimeout(resolve,1250));

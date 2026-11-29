@@ -423,6 +423,23 @@ test('signed same-binding Worker renewal preserves one Ed25519 identity and appe
   }finally{reopened.store.close();}
  }finally{f.dispose();}
 });
+test('durable worker registry permits signed renewal 60s before expiry under unchanged identity',async()=>{
+ const f=fixture();
+ try{
+  const first=signedEnvelope(pair(),bindingA,61_000);
+  assert.equal(f.registry.register(first.envelope,{
+   expectedPreviousBindingId:null,expectedPreviousState:'EMPTY'
+  }),true);
+  await new Promise(resolve=>setTimeout(resolve,12));
+  const second=signedEnvelope(first.keys,bindingA,120_000);
+  assert.equal(f.registry.register(second.envelope,{
+   expectedPreviousBindingId:bindingA,expectedPreviousState:'RENEWABLE'
+  }),true);
+  assert.equal(f.registry.get(first.workerId).signature,second.envelope.signature);
+  assert.equal(f.store.workerIdentityJournalStatus().eventCount,2);
+ }finally{f.dispose();}
+});
+
 test('early same-binding Worker renewal rejects reused proof and protects current signature',async()=>{
  const f=fixture();
  try{
