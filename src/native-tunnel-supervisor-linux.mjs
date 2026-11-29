@@ -55,7 +55,13 @@ export function chooseNativeRecovery({now,startedAt,ownLast,ownNever=false,profi
   const cold=ownNever===true&&ownLast===null;
   if(!cold&&(!Number.isSafeInteger(ownLast)||now-ownLast<STALE
     ||now-ownLast>MAX_AGE||ownLast>now))return false;
-  if(Number.isSafeInteger(previous)&&now-previous<COOLDOWN)return false;
+  // A real successful Poll after the previous same-owner recovery proves a
+  // separate incident. Keep the failed-recovery cooldown otherwise.
+  const sameOwnerNewIncident=PROFILE.test(profile??'')&&marker?.profile===profile
+    &&Number.isSafeInteger(previous)&&previous===marker.at
+    &&Number.isSafeInteger(ownLast)&&ownLast>previous;
+  if(Number.isSafeInteger(previous)&&(previous>now
+    ||(now-previous<COOLDOWN&&!sameOwnerNewIncident)))return false;
   if(!Array.isArray(peers)||peers.length>20)return false;
   const profiles=new Set();
   let fresh=0,stale=0,freshPeer=null;
@@ -76,6 +82,9 @@ export function chooseNativeRecovery({now,startedAt,ownLast,ownNever=false,profi
       ||typeof marker.profile!=='string'||!PROFILE.test(marker.profile)
       ||now-marker.at<STAGE)return false;
   }
+  // Re-elect only the same owner after a new, independently proven outage;
+  // peer observations, stage delay and verified WAN still apply.
+  if(sameOwnerNewIncident)return true;
   // A failed first attempt may retry ONLY its own selected profile after
   // the existing cooldown, with complete peer observations and verified WAN.
   // Never rotate to another owner merely because the previous attempt failed.
