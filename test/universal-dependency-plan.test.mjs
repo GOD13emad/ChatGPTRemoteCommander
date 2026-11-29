@@ -61,7 +61,8 @@ test('native CLI exposes read-only plan and packager embeds contract',()=>{
   assert.ok(c.requiredSourceFiles.includes(f),f);
  }
  assert.match(read('packaging/unified/prepare.mjs'),/dependencyGraph\(/);
- assert.match(read('tools/build-native-linux-package.sh'),new RegExp('^NODE_VERSION='+c.dependencyManagement.linuxNodeVersion.replaceAll('.','\\.')+'$','m'));
+ const nodeVersion=read('tools/build-native-linux-package.sh').match(/^NODE_VERSION=([0-9]+(?:\.[0-9]+){2})$/m);
+ assert.equal(nodeVersion?.[1],c.dependencyManagement.linuxNodeVersion);
  if(!['linux','win32'].includes(process.platform)||!['x64','arm64'].includes(process.arch))return;
  const r=spawnSync(process.execPath,[path.join(root,c.nativeInstallAuthority),'--dependency-plan'],{encoding:'utf8',timeout:60000});
  assert.equal(r.status,0,r.stderr);
@@ -253,6 +254,13 @@ test('provider grouping preserves external prerequisite blockers',()=>{
  assert.equal(node.allCapabilitiesReady,false);
 });
 
+// Match the parsed HTTPS origin, not a substring of an attacker-controlled URL.
+function catalogHost(url,host){
+ try{
+  const parsed=new URL(url);
+  return parsed.protocol==='https:'&&parsed.hostname===host&&!parsed.username&&!parsed.password;
+ }catch{return false;}
+}
 function catalogFixture(url,body){
  return {ok:true,redirected:false,url,headers:{get:()=>null},body:(async function*(){yield Buffer.from(JSON.stringify(body));})()};
 }
@@ -261,18 +269,18 @@ test('fresh target discovery is bounded, deduplicated and never qualifies metada
  const p=await discoverProviderTargets({platform:'linux',architecture:'x64',fetcher:async(url,opt)=>{
   calls.push(url);options.push(opt);
   let body={draft:false,prerelease:false,tag_name:'v1.2.3'};
-  if(url.includes('nodejs.org'))body=[
+  if(catalogHost(url,'nodejs.org'))body=[
    {version:'v27.0.0',lts:false,npm:'12.0.0',files:['linux-x64']},
    {version:'v26.1.0',lts:'LTS',npm:'11.1.0',files:['linux-arm64']},
    {version:'v24.10.0',lts:'LTS',npm:'11.0.0',files:['linux-x64']},
    {version:'v24.9.0',lts:'LTS',npm:'10.0.0',files:['linux-x64']}];
-  if(url.includes('python.org'))body=[{name:'Python 3.15.0',version:3,is_published:true,pre_release:true},{name:'Python 3.14.10',version:3,is_published:true,pre_release:false},{name:'Python 3.14.9',version:3,is_published:true,pre_release:false}];
+  if(catalogHost(url,'www.python.org'))body=[{name:'Python 3.15.0',version:3,is_published:true,pre_release:true},{name:'Python 3.14.10',version:3,is_published:true,pre_release:false},{name:'Python 3.14.9',version:3,is_published:true,pre_release:false}];
   if(url.includes('/git/git/tags'))body=[{name:'v2.99.0-rc1'},{name:'v2.56.1'},{name:'v2.56.0'}];
-  if(url.includes('microsoft.com'))body={'releases-index':[
+  if(catalogHost(url,'builds.dotnet.microsoft.com'))body={'releases-index':[
    {'release-type':'sts','support-phase':'active','channel-version':'11.0','latest-release':'11.0.1','latest-sdk':'11.0.101'},
    {'release-type':'lts','support-phase':'eol','channel-version':'8.0','latest-release':'8.0.99','latest-sdk':'8.0.999'},
    {'release-type':'lts','support-phase':'active','channel-version':'10.0','latest-release':'10.0.2','latest-sdk':'10.0.102'}]};
-  if(url.includes('registry.npmjs.org'))body={name:'@openai/codex',version:'1.2.3',dist:{integrity:'sha512-'+Buffer.alloc(64).toString('base64')}};
+  if(catalogHost(url,'registry.npmjs.org'))body={name:'@openai/codex',version:'1.2.3',dist:{integrity:'sha512-'+Buffer.alloc(64).toString('base64')}};
   if(url.includes('llama.cpp'))body={draft:false,prerelease:false,tag_name:'b1234'};
   return catalogFixture(url,body);
  }});
@@ -296,9 +304,9 @@ test('fresh target discovery is bounded, deduplicated and never qualifies metada
 });
 test('release discovery rejects redirects, prereleases, invalid metadata and oversized bodies',async()=>{
  const p=await discoverProviderTargets({platform:'windows',architecture:'arm64',fetcher:async(url)=>{
-  if(url.includes('nodejs.org'))return {...catalogFixture(url,[]),redirected:true};
-  if(url.includes('microsoft.com'))return {...catalogFixture(url,{}),headers:{get:()=>String(5*1024*1024)}};
-  if(url.includes('registry.npmjs.org'))return catalogFixture(url,{name:'other',version:'1.0.0'});
+  if(catalogHost(url,'nodejs.org'))return {...catalogFixture(url,[]),redirected:true};
+  if(catalogHost(url,'builds.dotnet.microsoft.com'))return {...catalogFixture(url,{}),headers:{get:()=>String(5*1024*1024)}};
+  if(catalogHost(url,'registry.npmjs.org'))return catalogFixture(url,{name:'other',version:'1.0.0'});
   if(url.includes('llama.cpp'))return catalogFixture(url,{draft:false,prerelease:false,tag_name:'b1234'});
   return catalogFixture(url,{draft:false,prerelease:true,tag_name:'v1.2.3'});
  }});
@@ -344,7 +352,7 @@ test('Node exact checksum metadata rejects missing or duplicate matches',()=>{
 test('live discovery contract preserves source pins and checksum metadata without execution authority',async()=>{
  const p=await discoverProviderTargets({platform:'linux',fetcher:async(url)=>{
   if(url.endsWith('/SHASUMS256.txt'))return {ok:true,redirected:false,url,headers:{get:()=>null},body:(async function*(){yield Buffer.from('b'.repeat(64)+'  node-v26.13.1-linux-x64.tar.xz\n');})()};
-  return catalogFixture(url,url.includes('nodejs.org')?[{version:'v26.13.1',lts:'LTS',npm:'11.20.0',files:['linux-x64']}]:{});
+  return catalogFixture(url,catalogHost(url,'nodejs.org')?[{version:'v26.13.1',lts:'LTS',npm:'11.20.0',files:['linux-x64']}]:{});
  }});
  const node=p.ordered.find(r=>r.provider==='nodejs');
  assert.equal(node.artifact.digest,'b'.repeat(64));
@@ -649,11 +657,11 @@ test('provider discovery stops queued GitHub requests on rate limit, but continu
   if(new URL(url).origin==='https://api.github.com'){
    return {status:403,ok:false,headers:{get:k=>k==='x-ratelimit-remaining'?'0':k==='x-ratelimit-reset'?String(Math.floor(Date.now()/1000)+600):null}};
   }
-  if(url.includes('registry.npmjs.org'))return catalogFixture(url,{name:'@openai/codex',version:'1.2.3',dist:{integrity:'sha512-'+Buffer.alloc(64).toString('base64')}});
+  if(catalogHost(url,'registry.npmjs.org'))return catalogFixture(url,{name:'@openai/codex',version:'1.2.3',dist:{integrity:'sha512-'+Buffer.alloc(64).toString('base64')}});
   return catalogFixture(url,{});
  }});
  assert.equal(calls.filter(u=>u.startsWith('https://api.github.com/')).length,1);
- assert.ok(calls.some(u=>u.includes('registry.npmjs.org')));
+ assert.ok(calls.some(u=>catalogHost(u,'registry.npmjs.org')));
  assert.equal(p.ordered.find(r=>r.provider==='codex-cli').status,'DISCOVERED_NOT_QUALIFIED');
  assert.ok(p.ordered.filter(r=>r.status==='CATALOG_RATE_LIMITED').length>1);
  assert.ok(Date.parse(p.githubRetryAt)>Date.now());
@@ -723,7 +731,7 @@ test('Windows ARM64 Node index ZIP marker is only a candidate hint; exact MSI ch
  const version='26.13.1',asset='node-v'+version+'-arm64.msi',digest='a'.repeat(64);
  const run=body=>discoverProviderTargets({platform:'windows',architecture:'arm64',fetcher:async url=>{
   if(url.endsWith('/SHASUMS256.txt'))return {ok:true,redirected:false,url,headers:{get:()=>null},body:(async function*(){yield Buffer.from(body);})()};
-  return catalogFixture(url,url.includes('nodejs.org')?[{version:'v'+version,lts:'Lithium',npm:'11.20.0',files:['win-arm64-zip']}]:{});
+  return catalogFixture(url,catalogHost(url,'nodejs.org')?[{version:'v'+version,lts:'Lithium',npm:'11.20.0',files:['win-arm64-zip']}]:{});
  }});
  const good=(await run(digest+'  '+asset+'\n')).ordered.find(r=>r.provider==='nodejs');
  assert.equal(good.version,version);assert.equal(good.artifacts.length,1);assert.equal(good.artifact.name,asset);
@@ -754,4 +762,15 @@ test('Windows portable machine inventory recognizes existing fixed paths and ref
  assert.equal(r['os-uvx'].providerCount,2);
  assert.equal(r['os-rg'],undefined);
  assert.equal(r['os-gh'].machineInventoryConflict,true);
+});
+
+test('catalog fixture origin classification rejects substring, credential and scheme confusion',()=>{
+ assert.equal(catalogHost('https://nodejs.org/dist/index.json','nodejs.org'),true);
+ for(const invalid of [
+  'http://nodejs.org/dist/index.json',
+  'https://nodejs.org.evil.invalid/dist/index.json',
+  'https://nodejs.org@evil.invalid/dist/index.json',
+  'https://evil.invalid/x/nodejs.org',
+  'not a url'
+ ]) assert.equal(catalogHost(invalid,'nodejs.org'),false,invalid);
 });

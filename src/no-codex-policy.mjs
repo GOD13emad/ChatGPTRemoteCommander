@@ -141,14 +141,14 @@ function scriptLaunchesCodex(text) {
 
   const variableNames = new Set();
   for (const match of text.matchAll(/(?:^|[;\r\n])\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?:r|u|f|fr|rf)?["'][^"'\r\n]*(?:codex(?:\.exe)?|codex-cli|@openai[\\/]codex)[^"'\r\n]*["']/ig)) {
-    variableNames.add(match[1]);
+    variableNames.add(match[1].toLowerCase());
   }
-  for (const name of variableNames) {
-    const pattern = new RegExp(
-      '(?:subprocess\\.(?:Popen|run|call|check_call|check_output)|spawn|spawnSync|exec|execFile|execSync|execFileSync)\\s*\\([^\\r\\n]{0,700}\\b' + name + '\\b',
-      'i'
-    );
-    if (pattern.test(text)) return true;
+  // Check bounded identifier tokens instead of compiling a variable regex.
+  const commandCall = /(?:subprocess\.(?:Popen|run|call|check_call|check_output)|spawn|spawnSync|exec|execFile|execSync|execFileSync)\s*\([^\r\n]{0,700}/ig;
+  for (const call of text.matchAll(commandCall)) {
+    for (const identifier of call[0].matchAll(/\b[A-Za-z_][A-Za-z0-9_]*\b/g)) {
+      if (variableNames.has(identifier[0].toLowerCase())) return true;
+    }
   }
   return false;
 }

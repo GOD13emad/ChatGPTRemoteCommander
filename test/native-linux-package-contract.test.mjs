@@ -208,7 +208,8 @@ linuxOnlyTest('native Debian package version equals canonical dev train and adva
   const declaration=source.match(/^DEB_VERSION="[^"\n]+"$/m);
   assert.ok(declaration,'builder must derive a Debian-compatible version from the canonical source');
   assert.match(source,/^Version: \$DEB_VERSION$/m,'native dpkg control must use derived version');
-  const out=spawnSync('bash',['-c',declaration[0]+';printf "%s" "$DEB_VERSION"','rc012-package-version-test'],{
+  const out=spawnSync('bash',['-s','--'],{
+    input:declaration[0]+';printf "%s" "$DEB_VERSION"\n',
     encoding:'utf8',env:{...process.env,VERSION:'0.12.0-dev.15'}
   });
   assert.equal(out.status,0,out.stderr);
