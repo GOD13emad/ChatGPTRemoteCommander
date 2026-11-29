@@ -4,6 +4,7 @@ import {fileURLToPath} from 'node:url';
 import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import catalogContract from './workspace-catalog.cjs';
+import {dependencyGraph} from '../../tools/universal-install/dependency-plan.mjs';
 
 const dir=path.dirname(fileURLToPath(import.meta.url));
 const repo=path.resolve(dir,'../..');
@@ -32,6 +33,8 @@ if(unifiedContract.schema!=='rc-unified-installer-v1' ||
    unifiedContract.requiredEmbeddedCoreFiles.length<5 ||
    unifiedContract.presentation?.crossOsVisualParityAccepted!==false)
   throw Error('UNIFIED_CANDIDATE_CONTRACT_INVALID');
+for(const platform of ['linux','windows'])for(const architecture of ['x64','arm64'])
+  dependencyGraph({base:repo,platform,architecture});
 const core=path.join(stage,'core');
 const runGit=(args)=>execFileSync('git',args,{
   cwd:repo,encoding:'utf8',env:{...process.env,GIT_NO_LAZY_FETCH:'1'},timeout:20000
@@ -59,6 +62,7 @@ if(fs.existsSync(tar))throw Error('UNIFIED_ARCHIVE_PREEXISTS');
 try{
   execFileSync('git',['-c','core.autocrlf=false','archive','--format=tar','--output',tar,head,
     'src','tools','vendor','assets','config.json','package.json',
+    'installer/universal-install-contract.json','installer/products.json',
     'packaging/unified/owner-pinned-provenance.mjs',
     'packaging/unified/migration-preflight.mjs',
     // Preflight must be self-contained in the exact source-pinned native Core.

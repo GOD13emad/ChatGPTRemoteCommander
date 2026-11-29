@@ -413,3 +413,7 @@ storage, unknown legacy effects and failed supervisor startup retain their
 quarantine. No timeout, PID check or caller-supplied finished flag releases
 the claim. This source mechanism neither enrolls a production root/Worker
 nor elevates OS access or authorizes a live installation/cutover.
+
+## Dependency management — MMZ implementation gate
+
+The single native CLI now exposes `--dependency-plan`. The embedded contract orders declared direct prerequisites and product components, resolves release-approved version targets from the existing pins, and inventories native DEB prerequisites using dpkg/locally cached APT candidate metadata. A missing, older, unqualified, unobserved, or failed prerequisite blocks dependent readiness. Candidate discovery is not installation permission, and a cached APT candidate is not proof of current repository freshness. Newer installed OS packages are not downgraded. The packaged contract does not execute external binaries to discover their version. This is a read-only prerequisite plan, not an automatic updater or a claim that the full runtime dependency closure is accepted. Remaining work: qualify native Windows delivery, inventory the actual managed artifacts and all platform/feature dependencies, resolve signed compatible targets, apply through the existing native transaction with explicit OS-native consent, verify every effect and rollback, and test fresh/upgrade/repair/offline/failed dependency scenarios. No optional add-on, driver, enrollment, or unrelated OS package is silently installed or upgraded.
