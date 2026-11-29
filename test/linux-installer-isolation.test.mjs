@@ -269,6 +269,51 @@ test('existing custom Linux install is preserved when a later dependency fails',
 });
 
 
+test('portable Node reuses existing current before old inherited PATH or vendor fetch',linuxOnly,t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rc-node-bootstrap-reuse-'));
+ t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const body=fs.readFileSync(path.join(repository,'install.sh'),'utf8');
+ const funcs=body.slice(body.indexOf('node_version_patched() {'),body.indexOf('ensure_node_path() {'));
+ write(path.join(dir,'functions.sh'),funcs);
+ const arch=process.arch==='arm64'?'arm64':'x64';
+ const release='node-v22.23.5-linux-'+arch;
+ write(path.join(dir,'.runtime',release,'bin','node'),'#!/bin/sh\nprintf "v22.23.5\\n"\n',true);
+ write(path.join(dir,'.runtime',release,'bin','npm'),'#!/bin/sh\nprintf "10.0.0\\n"\n',true);
+ write(path.join(dir,'.runtime',release,'bin','npx'),'#!/bin/sh\nprintf "10.0.0\\n"\n',true);
+ fs.symlinkSync(release,path.join(dir,'.runtime','node-current'));
+ write(path.join(dir,'stale-bin','node'),'#!/bin/sh\nprintf "v22.23.2\\n"\n',true);
+ const script=['set -euo pipefail','source "$1/functions.sh"','INSTALL_DIR="$1"','INSTALL_PREREQS=1',
+  'need(){ command -v "$1" >/dev/null 2>&1; }',
+  'curl_fetch(){ printf called > "$INSTALL_DIR/unexpected"; return 33; }',
+  'install_portable_node',
+  'test "$(node --version)" = v22.23.5',
+  'test "$(readlink "$INSTALL_DIR/.runtime/node-current")" = "node-v22.23.5-linux-"$(uname -m | sed "s/x86_64/x64/;s/aarch64/arm64/")',
+  'test ! -e "$INSTALL_DIR/unexpected"','echo REUSE_PASS'].join('\n');
+ const proc=spawnSync('bash',['-c',script,'bash',dir],{encoding:'utf8',timeout:10000,
+   env:{...process.env,PATH:path.join(dir,'stale-bin')+':'+process.env.PATH}});
+ assert.equal(proc.status,0,proc.stdout+'\n'+proc.stderr);
+ assert.match(proc.stdout,/REUSE_PASS/);
+});
+
+test('portable Node refuses untrusted current link without fetching or replacing it',linuxOnly,t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rc-node-bootstrap-bad-link-'));
+ t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const src=fs.readFileSync(path.join(repository,'install.sh'),'utf8');
+ const body=src.slice(src.indexOf('node_version_patched() {'),src.indexOf('ensure_node_path() {'));
+ write(path.join(dir,'functions.sh'),body);
+ fs.mkdirSync(path.join(dir,'.runtime'),{recursive:true});
+ fs.symlinkSync('../untrusted',path.join(dir,'.runtime','node-current'));
+ const script=['set -euo pipefail','source "$1/functions.sh"','INSTALL_DIR="$1"','INSTALL_PREREQS=1',
+  'need(){ return 1; }',
+  'curl_fetch(){ printf touched > "$INSTALL_DIR/unexpected"; return 97; }',
+  'if install_portable_node > "$INSTALL_DIR/output" 2>&1; then exit 42; fi',
+  'grep -q NODE_BOOTSTRAP_CURRENT_CONFLICT "$INSTALL_DIR/output"',
+  'test "$(readlink "$INSTALL_DIR/.runtime/node-current")" = ../untrusted',
+  'test ! -e "$INSTALL_DIR/unexpected"','echo UNTRUSTED_DENIED_PASS'].join('\n');
+ const output=run('bash',['-c',script,'bash',dir]);
+ assert.match(output,/UNTRUSTED_DENIED_PASS/);
+});
+
 test('portable Node bootstrap rejects wrong keyring even inside a shell conditional',linuxOnly,t=>{
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rc-node-bootstrap-reject-'));
  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
