@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
-import {orderDependencies,dependencyGraph,createDependencyPlan,observeOsPackage,observeWindowsMachineTool,observeLinuxMachineTool,probeLinuxMachinePath} from '../tools/universal-install/dependency-plan.mjs';
+import {orderDependencies,dependencyGraph,createDependencyPlan,observeOsPackage,observeWindowsMachineTool,observeLinuxMachineTool,probeLinuxMachinePath,observeLinuxDotnet,observeWindowsAdditionalTools} from '../tools/universal-install/dependency-plan.mjs';
 const root=path.resolve(import.meta.dirname,'..');
 const read=f=>fs.readFileSync(path.join(root,f),'utf8');
 test('dependency graph rejects cycles, unknowns and duplicate ids',()=>{
@@ -165,4 +165,47 @@ test('shared software providers and dependency order prevent redundant effects i
    assert.equal(lookup(a).provider,lookup(b).provider);
   assert.equal(lookup('os-codex').mode,'unqualified-external');
  }
+});
+
+test('Linux binary candidates cover the expanded inventory without running discovered programs',()=>{
+ const seen=[];
+ const p=createDependencyPlan({platform:'linux',run:mock(null,'8.0').run,
+  inspectLinuxPath:file=>{seen.push(file);return {state:'OBSERVED',resolved:'/opt/tools/'+file.split('/').at(-1)};},
+  inspectLinuxDotnet:()=>({state:'INVENTORY_REQUIRED'})});
+ for(const id of ['os-npx','os-gh','os-rg','os-uv','os-uvx','os-tunnel-client','os-cloudflared','os-cua-driver','os-beszel','os-beszel-agent','os-llama-server','os-llama-cli','os-tailscale','os-ollama','os-codex']){
+  const n=p.ordered.find(x=>x.id===id);
+  assert.equal(n.state,'INSTALLED_TARGET_UNRESOLVED',id);
+  assert.equal(n.provenanceVerified,false);
+  assert.equal(n.readyForNextStage,false);
+ }
+ assert.ok(seen.includes('/usr/local/bin/uvx'));
+ assert.ok(seen.every(x=>/^\/usr\/(?:local\/)?bin\//.test(x)));
+});
+test('framework inventory requires a framework-specific marker and does not execute dotnet',()=>{
+ const absent=()=>{throw Object.assign(Error('missing'),{code:'ENOENT'});};
+ const dir='/usr/share/dotnet/shared/Microsoft.NETCore.App';
+ const marker=dir+'/10.0.2/Microsoft.NETCore.App.deps.json';
+ const io={lstatSync:p=>p===marker?{uid:0,mode:0o644,size:12,isFile:()=>true,isSymbolicLink:()=>false}:
+  (p===dir||marker.startsWith(p+'/')||p==='/')?{uid:0,mode:0o755,isDirectory:()=>true,isSymbolicLink:()=>false}:absent(),
+  readdirSync:p=>p===dir?['10.0.2','10.0.3-preview.1']:absent()};
+ const r=observeLinuxDotnet({id:'os-dotnet-runtime'},io);
+ assert.deepEqual(r.observedVersionHints,['10.0.2']);
+ assert.equal(r.state,'INSTALLED_TARGET_UNRESOLVED');
+ assert.equal(r.provenanceVerified,false);
+ assert.equal(observeLinuxDotnet({id:'os-dotnet-sdk'},io).state,'INVENTORY_REQUIRED');
+});
+test('Windows batched metadata refuses malformed replies and keeps framework versions unqualified',()=>{
+ if(process.platform!=='win32')return;
+ let calls=0;
+ const r=observeWindowsAdditionalTools((cmd,args)=>{
+  calls++;assert.match(cmd,/WindowsPowerShell/i);
+  assert.match(args.at(-1),/Microsoft.WindowsDesktop.App/);
+  assert.match(args.at(-1),/ReparsePoint/);
+  return {code:0,stdout:JSON.stringify({'os-dotnet-desktop':{seen:true,unresolved:false,versions:['10.0.2']},'os-uv':{seen:true,unresolved:false,versions:['invalid']}})};
+ });
+ assert.equal(calls,1);
+ assert.equal(r['os-dotnet-desktop'].state,'INSTALLED_TARGET_UNRESOLVED');
+ assert.equal(r['os-dotnet-desktop'].provenanceVerified,false);
+ assert.equal(r['os-uv'],undefined);
+ assert.deepEqual(observeWindowsAdditionalTools(()=>({code:1,stdout:''})),{});
 });

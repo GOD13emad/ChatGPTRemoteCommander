@@ -178,9 +178,90 @@ export function observeOsPackage(node,run=defaultRun){
 // executable and the resolved target. These are inventory hints, NOT an
 // executable provenance check; never execute the discovered program.
 const linuxLocations=Object.freeze({
- 'os-nodejs':['/usr/local/bin/node','/usr/bin/node'],
- 'os-npm':['/usr/local/bin/npm','/usr/bin/npm'],
- 'syncthing':['/usr/local/bin/syncthing','/usr/bin/syncthing']
+ "os-nodejs": [
+  "/usr/local/bin/node",
+  "/usr/bin/node"
+ ],
+ "os-npm": [
+  "/usr/local/bin/npm",
+  "/usr/bin/npm"
+ ],
+ "os-npx": [
+  "/usr/local/bin/npx",
+  "/usr/bin/npx"
+ ],
+ "os-git": [
+  "/usr/local/bin/git",
+  "/usr/bin/git"
+ ],
+ "os-pwsh7": [
+  "/usr/local/bin/pwsh",
+  "/usr/bin/pwsh"
+ ],
+ "os-python3": [
+  "/usr/local/bin/python3",
+  "/usr/bin/python3"
+ ],
+ "os-gh": [
+  "/usr/local/bin/gh",
+  "/usr/bin/gh"
+ ],
+ "os-rg": [
+  "/usr/local/bin/rg",
+  "/usr/bin/rg"
+ ],
+ "os-uv": [
+  "/usr/local/bin/uv",
+  "/usr/bin/uv"
+ ],
+ "os-uvx": [
+  "/usr/local/bin/uvx",
+  "/usr/bin/uvx"
+ ],
+ "os-tunnel-client": [
+  "/usr/local/bin/tunnel-client",
+  "/usr/bin/tunnel-client"
+ ],
+ "os-cloudflared": [
+  "/usr/local/bin/cloudflared",
+  "/usr/bin/cloudflared"
+ ],
+ "syncthing": [
+  "/usr/local/bin/syncthing",
+  "/usr/bin/syncthing"
+ ],
+ "os-cua-driver": [
+  "/usr/local/bin/cua-driver",
+  "/usr/bin/cua-driver"
+ ],
+ "os-beszel": [
+  "/usr/local/bin/beszel",
+  "/usr/bin/beszel"
+ ],
+ "os-beszel-agent": [
+  "/usr/local/bin/beszel-agent",
+  "/usr/bin/beszel-agent"
+ ],
+ "os-llama-server": [
+  "/usr/local/bin/llama-server",
+  "/usr/bin/llama-server"
+ ],
+ "os-llama-cli": [
+  "/usr/local/bin/llama-cli",
+  "/usr/bin/llama-cli"
+ ],
+ "os-tailscale": [
+  "/usr/local/bin/tailscale",
+  "/usr/bin/tailscale"
+ ],
+ "os-ollama": [
+  "/usr/local/bin/ollama",
+  "/usr/bin/ollama"
+ ],
+ "os-codex": [
+  "/usr/local/bin/codex",
+  "/usr/bin/codex"
+ ]
 });
 const systemDirectory=(p,io)=>{
  for(let cur=path.posix.dirname(p);;cur=path.posix.dirname(cur)){
@@ -228,7 +309,7 @@ export function observeLinuxMachineTool(node,inspect=probeLinuxMachinePath){
   'os-npm':/\/npm-v(\d+\.\d+\.\d+)\/bin\/npm-cli\.js$/,
   'syncthing':/\/syncthing-linux-(?:amd64|arm64)-v(\d+\.\d+\.\d+)\/syncthing$/
  };
- const hint=patterns[node.id].exec(p)?.[1]??null;
+ const hint=patterns[node.id]?.exec(p)?.[1]??null;
  return {state:'INSTALLED_TARGET_UNRESOLVED',machineLocationObserved:true,providerCount:1,
   observedVersionHint:hint,versionHintSource:hint?'machine-path-label-unverified':null,
   provenanceVerified:false,candidateSource:'requires-fresh-qualified-provider'};
@@ -267,8 +348,94 @@ export function observeWindowsMachineTool(node,run=defaultRun){
  return {state:'INSTALLED_TARGET_UNRESOLVED',installedVersion:v,machineLocationObserved:true,
   provenanceVerified:false,candidateSource:'requires-fresh-qualified-provider'};
 }
-export function createDependencyPlan({base=root,platform,architecture='x64',run=defaultRun,observe,inspectLinuxPath=probeLinuxMachinePath}={}){
+// Framework-specific marker inventory. Directory names are hints only.
+const dotnetFrameworks=Object.freeze({
+ 'os-dotnet-sdk':{dir:'sdk',marker:'dotnet.dll'},
+ 'os-dotnet-runtime':{dir:'shared/Microsoft.NETCore.App',marker:'Microsoft.NETCore.App.deps.json'},
+ 'os-aspnet-runtime':{dir:'shared/Microsoft.AspNetCore.App',marker:'Microsoft.AspNetCore.App.deps.json'},
+ 'os-dotnet-desktop':{dir:'shared/Microsoft.WindowsDesktop.App',marker:'Microsoft.WindowsDesktop.App.deps.json'}
+});
+const stableVersion=/^\d+\.\d+\.\d+$/;
+export function observeLinuxDotnet(node,io=fs){
+ const spec=dotnetFrameworks[node.id];
+ check(spec&&node.id!=='os-dotnet-desktop','DEPENDENCY_MACHINE_TOOL_INVALID');
+ const found=new Set();let unresolved=false;
+ for(const base of ['/usr/share/dotnet','/usr/lib/dotnet','/usr/local/share/dotnet','/opt/dotnet']){
+  const dir=path.posix.join(base,spec.dir);
+  try{
+   const st=io.lstatSync(dir);
+   if(!st.isDirectory()||st.isSymbolicLink()||st.uid!==0||(st.mode&0o022)!==0||!systemDirectory(dir,io)){unresolved=true;continue;}
+   const names=io.readdirSync(dir);
+   if(names.length>128){unresolved=true;continue;}
+   for(const v of names){
+    if(!stableVersion.test(v)||v.length>32)continue;
+    const marker=path.posix.join(dir,v,spec.marker);
+    try{
+     if(!systemDirectory(marker,io)){unresolved=true;continue;}
+     const m=io.lstatSync(marker);
+     if(m.isFile()&&!m.isSymbolicLink()&&m.uid===0&&(m.mode&0o022)===0&&m.size>0)found.add(v);
+     else unresolved=true;
+    }catch{unresolved=true;}
+   }
+  }catch(e){if(e?.code!=='ENOENT')unresolved=true;}
+ }
+ const versions=[...found].sort();
+ return {state:unresolved?'INVENTORY_REQUIRED':versions.length?'INSTALLED_TARGET_UNRESOLVED':'INVENTORY_REQUIRED',
+  observedVersionHints:versions,machineLocationObserved:versions.length>0,provenanceVerified:false,
+  incompleteInventory:unresolved||versions.length===0};
+}
+// Fixed Program Files candidates: custom locations are still unresolved.
+// Run one native metadata probe, never the tools being inventoried.
+const windowsCandidates=Object.freeze({
+ 'os-npx':'nodejs/npx.cmd',
+ 'os-python3':'Python/python.exe',
+ 'os-python-venv':'Python/Lib/venv/__init__.py',
+ 'os-gh':'GitHub CLI/gh.exe',
+ 'os-rg':'ripgrep/rg.exe',
+ 'os-uv':'uv/uv.exe',
+ 'os-uvx':'uv/uvx.exe',
+ 'os-tunnel-client':'OpenAI/Tunnel Client/tunnel-client.exe',
+ 'os-cloudflared':'cloudflared/cloudflared.exe',
+ 'syncthing':'Syncthing/syncthing.exe',
+ 'os-cua-driver':'Cua Driver/cua-driver.exe',
+ 'os-beszel':'Beszel/beszel.exe',
+ 'os-beszel-agent':'Beszel Agent/beszel-agent.exe',
+ 'os-llama-server':'llama.cpp/llama-server.exe',
+ 'os-llama-cli':'llama.cpp/llama-cli.exe',
+ 'os-tailscale':'Tailscale/tailscale.exe',
+ 'os-ollama':'Ollama/ollama.exe',
+ 'os-codex':'nodejs/node_modules/@openai/codex/package.json'
+});
+export function observeWindowsAdditionalTools(run=defaultRun){
+ const spec=JSON.stringify({files:windowsCandidates,frameworks:dotnetFrameworks});
+ const script=[
+  "$ErrorActionPreference='Stop'",
+  "$spec=ConvertFrom-Json '"+spec+"'",
+  "$root=[Environment]::GetFolderPath('ProgramFiles')",
+  "if(-not $root){throw 'PROGRAM_FILES_UNAVAILABLE'}",
+  "function SafePath([string]$p){$cur=$p;while($cur){$i=Get-Item -LiteralPath $cur -ErrorAction Stop;if($i.Attributes -band [IO.FileAttributes]::ReparsePoint){return $false};$parent=Split-Path -Parent $cur;if(-not $parent -or $parent -eq $cur){break};$cur=$parent};return $true}",
+  "$out=@{}",
+  "foreach($r in $spec.files.PSObject.Properties){$seen=$false;$bad=$false;try{$p=Join-Path $root $r.Value;if(Test-Path -LiteralPath $p -PathType Leaf){if(SafePath $p){$seen=$true}else{$bad=$true}}}catch{$bad=$true};$out[$r.Name]=@{seen=$seen;unresolved=$bad;versions=@()}}",
+  "foreach($r in $spec.frameworks.PSObject.Properties){$versions=@();$bad=$false;try{$dir=Join-Path (Join-Path $root 'dotnet') $r.Value.dir;if(Test-Path -LiteralPath $dir -PathType Container){if(-not (SafePath $dir)){$bad=$true}else{$entries=@(Get-ChildItem -LiteralPath $dir -Directory | Select-Object -First 129);if($entries.Count -gt 128){$bad=$true}else{foreach($e in $entries){if($e.Name -match '^\\d+\\.\\d+\\.\\d+$' -and $e.Name.Length -le 32){$p=Join-Path $e.FullName $r.Value.marker;if((Test-Path -LiteralPath $p -PathType Leaf) -and (SafePath $p)){$versions+= $e.Name}else{$bad=$true}}}}}}}catch{$bad=$true};$out[$r.Name]=@{seen=($versions.Count -gt 0);unresolved=$bad;versions=@($versions)}}",
+  "[Console]::Write((ConvertTo-Json -InputObject $out -Depth 4 -Compress))"
+ ].join(';');
+ const r=run(windowsNativePowerShell(),['-NoLogo','-NoProfile','-NonInteractive','-Command',script]);
+ let parsed;
+ try{if(r.unavailable||r.code!==0||r.stdout.length>128*1024)throw Error();parsed=JSON.parse(r.stdout);}catch{return {};}
+ const result={};
+ for(const id of [...Object.keys(windowsCandidates),...Object.keys(dotnetFrameworks)]){
+  const v=parsed?.[id];
+  if(!v||typeof v.seen!=='boolean'||typeof v.unresolved!=='boolean'||!Array.isArray(v.versions)
+    ||v.versions.length>128||v.versions.some(x=>typeof x!=='string'||x.length>32||!stableVersion.test(x)))continue;
+  result[id]={state:v.unresolved?'INVENTORY_REQUIRED':v.seen?'INSTALLED_TARGET_UNRESOLVED':'INVENTORY_REQUIRED',
+   machineLocationObserved:v.seen,observedVersionHints:[...new Set(v.versions)].sort(),
+   incompleteInventory:true,provenanceVerified:false};
+ }
+ return result;
+}
+export function createDependencyPlan({base=root,platform,architecture='x64',run=defaultRun,observe,inspectLinuxPath=probeLinuxMachinePath,inspectLinuxDotnet=observeLinuxDotnet}={}){
  const graph=dependencyGraph({base,platform,architecture});
+ const windowsExtra=!observe&&platform==='windows'?observeWindowsAdditionalTools(run):{};
  const evidence=observe??(node=>{
   if(node.mode==='os-package'){
    const packageEvidence=observeOsPackage(node,run);
@@ -280,9 +447,15 @@ export function createDependencyPlan({base=root,platform,architecture='x64',run=
    return packageEvidence;
   }
   if(node.mode==='machine-tool')return platform==='windows'?observeWindowsMachineTool(node,run):observeLinuxMachineTool(node,inspectLinuxPath);
-  if(platform==='linux'&&node.id==='syncthing'){
+  if(platform==='linux'&&Object.hasOwn(linuxLocations,node.id)){
    const machine=observeLinuxMachineTool(node,inspectLinuxPath);
    return machine.machineLocationObserved||machine.machineInventoryConflict||machine.state==='INVENTORY_UNAVAILABLE'?machine:{...machine,state:'QUALIFIED_TARGET_UNAVAILABLE'};
+  }
+  if(platform==='linux'&&Object.hasOwn(dotnetFrameworks,node.id))return inspectLinuxDotnet(node);
+  if(platform==='windows'&&node.requiredSoftware&&Object.hasOwn(windowsExtra,node.id))return windowsExtra[node.id];
+  if(platform==='linux'&&node.id==='os-python-venv'){
+   const receipt=observeOsPackage({mode:'os-package',package:'python3-venv'},run);
+   return {state:'INVENTORY_REQUIRED',packageEvidence:receipt,provenanceVerified:false};
   }
   if(node.mode==='inbox-runtime'){
    const r=run(windowsNativePowerShell(),['-NoLogo','-NoProfile','-NonInteractive','-Command',
