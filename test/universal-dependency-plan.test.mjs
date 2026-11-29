@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
-import {orderDependencies,dependencyGraph,createDependencyPlan,observeOsPackage,observeWindowsMachineTool,observeLinuxMachineTool,probeLinuxMachinePath,observeLinuxDotnet,observeWindowsAdditionalTools,groupRequiredProviders} from '../tools/universal-install/dependency-plan.mjs';
+import {orderDependencies,dependencyGraph,createDependencyPlan,observeOsPackage,observeWindowsMachineTool,observeLinuxMachineTool,probeLinuxMachinePath,observeLinuxDotnet,observeWindowsAdditionalTools,groupRequiredProviders,discoverProviderTargets} from '../tools/universal-install/dependency-plan.mjs';
 const root=path.resolve(import.meta.dirname,'..');
 const read=f=>fs.readFileSync(path.join(root,f),'utf8');
 test('dependency graph rejects cycles, unknowns and duplicate ids',()=>{
@@ -248,4 +248,55 @@ test('provider grouping preserves external prerequisite blockers',()=>{
  assert.ok(node.externalPrerequisites.includes('os-curl'));
  assert.ok(node.blockedExternalPrerequisites.includes('os-curl'));
  assert.equal(node.allCapabilitiesReady,false);
+});
+
+function catalogFixture(url,body){
+ return {ok:true,redirected:false,url,headers:{get:()=>null},body:(async function*(){yield Buffer.from(JSON.stringify(body));})()};
+}
+test('fresh target discovery is bounded, deduplicated and never qualifies metadata as an artifact',async()=>{
+ const calls=[],options=[];
+ const p=await discoverProviderTargets({platform:'linux',architecture:'x64',fetcher:async(url,opt)=>{
+  calls.push(url);options.push(opt);
+  let body={draft:false,prerelease:false,tag_name:'v1.2.3'};
+  if(url.includes('nodejs.org'))body=[
+   {version:'v27.0.0',lts:false,npm:'12.0.0',files:['linux-x64']},
+   {version:'v26.1.0',lts:'LTS',npm:'11.1.0',files:['linux-arm64']},
+   {version:'v24.10.0',lts:'LTS',npm:'11.0.0',files:['linux-x64']},
+   {version:'v24.9.0',lts:'LTS',npm:'10.0.0',files:['linux-x64']}];
+  if(url.includes('microsoft.com'))body={'releases-index':[
+   {'release-type':'sts','support-phase':'active','channel-version':'11.0','latest-release':'11.0.1','latest-sdk':'11.0.101'},
+   {'release-type':'lts','support-phase':'eol','channel-version':'8.0','latest-release':'8.0.99','latest-sdk':'8.0.999'},
+   {'release-type':'lts','support-phase':'active','channel-version':'10.0','latest-release':'10.0.2','latest-sdk':'10.0.102'}]};
+  if(url.includes('registry.npmjs.org'))body={name:'@openai/codex',version:'1.2.3',dist:{integrity:'sha512-'+Buffer.alloc(64).toString('base64')}};
+  if(url.includes('llama.cpp'))body={draft:false,prerelease:false,tag_name:'b1234'};
+  return catalogFixture(url,body);
+ }});
+ assert.equal(p.providerCount,17);
+ assert.equal(p.discovered,11);
+ assert.equal(calls.filter(u=>u.includes('henrygd/beszel')).length,1);
+ assert.ok(options.every(o=>o.redirect==='error'&&o.credentials==='omit'&&o.cache==='no-store'));
+ const byId=id=>p.ordered.find(r=>r.provider===id);
+ assert.equal(byId('nodejs').version,'24.10.0');
+ assert.equal(byId('nodejs').assetName,'node-v24.10.0-linux-x64.tar.xz');
+ assert.equal(byId('dotnet').version,'10.0.2');
+ assert.equal(byId('dotnet').sdkVersion,'10.0.102');
+ assert.equal(byId('llama-cpp').version,'b1234');
+ assert.equal(byId('git').status,'RELEASE_SOURCE_UNQUALIFIED');
+ assert.equal(byId('openai-tunnel-bundle').status,'SOURCE_PIN_ONLY');
+ assert.ok(p.ordered.every(r=>!r.executionAuthorized&&!r.compatibilityQualified&&!r.provenanceVerified));
+ assert.equal(p.allTargetsQualified,false);assert.equal(p.installationAuthorized,false);
+});
+test('release discovery rejects redirects, prereleases, invalid metadata and oversized bodies',async()=>{
+ const p=await discoverProviderTargets({platform:'windows',architecture:'arm64',fetcher:async(url)=>{
+  if(url.includes('nodejs.org'))return {...catalogFixture(url,[]),redirected:true};
+  if(url.includes('microsoft.com'))return {...catalogFixture(url,{}),headers:{get:()=>String(5*1024*1024)}};
+  if(url.includes('registry.npmjs.org'))return catalogFixture(url,{name:'other',version:'1.0.0'});
+  if(url.includes('llama.cpp'))return catalogFixture(url,{draft:false,prerelease:false,tag_name:'b1234'});
+  return catalogFixture(url,{draft:false,prerelease:true,tag_name:'v1.2.3'});
+ }});
+ assert.equal(p.discovered,1);
+ assert.equal(p.ordered.find(r=>r.provider==='nodejs').status,'CATALOG_UNAVAILABLE_OR_INVALID');
+ assert.equal(p.ordered.find(r=>r.provider==='dotnet').status,'CATALOG_UNAVAILABLE_OR_INVALID');
+ assert.equal(p.ordered.find(r=>r.provider==='codex-cli').status,'CATALOG_UNAVAILABLE_OR_INVALID');
+ assert.ok(p.ordered.every(r=>!r.executionAuthorized));
 });

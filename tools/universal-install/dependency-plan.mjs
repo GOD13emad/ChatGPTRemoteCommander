@@ -479,6 +479,144 @@ export function groupRequiredProviders(ordered){
   capabilityCount:plan.reduce((sum,g)=>sum+g.capabilities.length,0),
   changesApplied:false,artifactDeduplicationAccepted:false,ordered:plan};
 }
+
+// Fixed, public upstream metadata sources. No credentials, caller-supplied
+// endpoints, redirects, downloaded scripts, or package effects.
+const releaseRepos=Object.freeze({
+ powershell:'PowerShell/PowerShell',
+ 'github-cli':'cli/cli',
+ ripgrep:'BurntSushi/ripgrep',
+ 'astral-uv':'astral-sh/uv',
+ syncthing:'syncthing/syncthing',
+ 'beszel-hub':'henrygd/beszel',
+ 'beszel-agent':'henrygd/beszel',
+ 'llama-cpp':'ggml-org/llama.cpp',
+ ollama:'ollama/ollama'
+});
+const plainVersion=/^(0|[1-9]\d{0,7})\.(0|[1-9]\d{0,7})\.(0|[1-9]\d{0,7})$/;
+function comparePlain(a,b){
+ const aa=a.split('.').map(Number),bb=b.split('.').map(Number);
+ for(let i=0;i<3;i++)if(aa[i]!==bb[i])return aa[i]-bb[i];
+ return 0;
+}
+const officialNodeIndex='https://nodejs.org/dist/index.json';
+const officialDotnetIndex='https://builds.dotnet.microsoft.com/dotnet/release-metadata/releases-index.json';
+const officialCodexIndex='https://registry.npmjs.org/@openai%2fcodex/latest';
+const maxMetadataBytes=4*1024*1024;
+async function readReleaseMetadata(url,fetcher){
+ const response=await fetcher(url,{
+  redirect:'error',cache:'no-store',credentials:'omit',
+  headers:{Accept:'application/json','User-Agent':'Remote-Commander-Dependency-Discovery'},
+  signal:AbortSignal.timeout(10000)
+ });
+ if(!response?.ok||response.redirected||response.url!==url||!response.body)
+  throw Error('DEPENDENCY_CATALOG_HTTP_REJECTED');
+ const contentLength=response.headers?.get('content-length');
+ if(contentLength!==null&&contentLength!==undefined&&
+   (!/^\d+$/.test(contentLength)||Number(contentLength)>maxMetadataBytes))
+  throw Error('DEPENDENCY_CATALOG_TOO_LARGE');
+ const chunks=[];let size=0;
+ for await(const chunk of response.body){
+  size+=chunk.byteLength;
+  if(size>maxMetadataBytes)throw Error('DEPENDENCY_CATALOG_TOO_LARGE');
+  chunks.push(Buffer.from(chunk));
+ }
+ return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+}
+function nodeCandidate(value,platform,architecture){
+ check(Array.isArray(value)&&value.length<=10000,'DEPENDENCY_NODE_CATALOG_INVALID');
+ const file=platform==='linux'?'linux-'+architecture:'win-'+architecture+'-msi';
+ const rows=value.filter(r=>r&&typeof r.version==='string'&&r.version.startsWith('v')
+  &&plainVersion.test(r.version.slice(1))&&typeof r.lts==='string'&&r.lts.length>0&&r.lts.length<=80
+  &&typeof r.npm==='string'&&plainVersion.test(r.npm)&&Array.isArray(r.files)&&r.files.includes(file)
+  &&Number(r.version.split('.')[0].slice(1))>=22);
+ rows.sort((a,b)=>comparePlain(b.version.slice(1),a.version.slice(1)));
+ check(rows.length>0,'DEPENDENCY_NODE_CATALOG_NO_TARGET');
+ const row=rows[0],version=row.version.slice(1),asset=platform==='linux'
+  ?'node-v'+version+'-linux-'+architecture+'.tar.xz'
+  :'node-v'+version+'-'+architecture+'.msi';
+ return {version,bundledNpmVersion:row.npm,assetName:asset,
+  versionPolicy:'highest-listed-lts-with-platform-asset',assetDigest:null};
+}
+function dotnetCandidate(value){
+ const rows=value?.['releases-index'];
+ check(Array.isArray(rows)&&rows.length<=100,'DEPENDENCY_DOTNET_CATALOG_INVALID');
+ const accepted=rows.filter(r=>r&&r['release-type']==='lts'&&['active','maintenance'].includes(r['support-phase'])
+  &&plainVersion.test(r['latest-release'])&&plainVersion.test(r['latest-sdk'])
+  &&/^\d{1,3}\.\d{1,3}$/.test(r['channel-version'])
+  &&r['latest-release'].startsWith(r['channel-version']+'.')
+  &&r['latest-sdk'].startsWith(r['channel-version']+'.'));
+ accepted.sort((a,b)=>comparePlain(b['latest-release'],a['latest-release']));
+ check(accepted.length>0,'DEPENDENCY_DOTNET_CATALOG_NO_TARGET');
+ const row=accepted[0];
+ return {version:row['latest-release'],sdkVersion:row['latest-sdk'],channel:row['channel-version'],
+  versionPolicy:'highest-supported-lts-channel',assetDigest:null};
+}
+function githubCandidate(value,provider){
+ check(value&&value.draft===false&&value.prerelease===false&&typeof value.tag_name==='string','DEPENDENCY_RELEASE_NOT_STABLE');
+ const tag=value.tag_name,version=tag.startsWith('v')?tag.slice(1):tag;
+ check(provider==='llama-cpp'?/^b[1-9]\d{0,8}$/.test(tag):
+  provider==='git'?/^\d{1,8}\.\d{1,8}\.\d{1,8}\.windows\.[1-9]\d{0,7}$/.test(version):
+  plainVersion.test(version),'DEPENDENCY_RELEASE_TAG_INVALID');
+ // Upstream release identity is distinct from an exact OS artifact.
+ return {version:provider==='llama-cpp'?tag:version,releaseTag:tag,
+  versionPolicy:'upstream-latest-full-release',assetDigest:null};
+}
+function codexCandidate(value){
+ check(value?.name==='@openai/codex'&&plainVersion.test(value.version)&&
+  typeof value.dist?.integrity==='string'&&/^sha512-[A-Za-z0-9+/]{86}==$/.test(value.dist.integrity),
+  'DEPENDENCY_CODEX_CATALOG_INVALID');
+ return {version:value.version,registryIntegrity:value.dist.integrity,
+  versionPolicy:'registry-latest-stable-tag',assetDigest:null};
+}
+export async function discoverProviderTargets({base=root,platform,architecture='x64',fetcher=globalThis.fetch}={}){
+ const graph=dependencyGraph({base,platform,architecture});
+ const providers=[...new Set(graph.filter(n=>n.requiredSoftware).map(n=>n.provider))];
+ const requests=new Map();
+ function request(url){
+  if(!requests.has(url))requests.set(url,readReleaseMetadata(url,fetcher));
+  return requests.get(url);
+ }
+ const rows=new Array(providers.length);
+ let next=0;
+ const sourceFor=provider=>{
+  if(provider==='nodejs')return {url:officialNodeIndex,select:v=>nodeCandidate(v,platform,architecture)};
+  if(provider==='dotnet')return {url:officialDotnetIndex,select:dotnetCandidate};
+  if(provider==='codex-cli')return {url:officialCodexIndex,select:codexCandidate};
+  const repo=provider==='git'&&platform==='windows'?'git-for-windows/git':releaseRepos[provider];
+  if(repo)return {url:'https://api.github.com/repos/'+repo+'/releases/latest',select:v=>githubCandidate(v,provider)};
+  return null;
+ };
+ async function worker(){
+  for(;;){
+   const i=next++;
+   if(i>=providers.length)return;
+   const provider=providers[i],source=sourceFor(provider);
+   const common={provider,platform,architecture,compatibilityQualified:false,
+    provenanceVerified:false,executionAuthorized:false};
+   if(!source){
+    const pin=provider==='openai-tunnel-bundle'?'tunnel-client':provider==='cua-driver'?'cua-driver':null;
+    const pinned=pin&&json(base,'tools/'+pin+'-pin.json');
+    rows[i]={...common,status:pin?'SOURCE_PIN_ONLY':'RELEASE_SOURCE_UNQUALIFIED',
+     version:pin?pinned.version:null,source:pin?'source-pinned-contract':null};
+    continue;
+   }
+   try{
+    const v=source.select(await request(source.url));
+    rows[i]={...common,...v,status:'DISCOVERED_NOT_QUALIFIED',source:source.url};
+   }catch{
+    rows[i]={...common,status:'CATALOG_UNAVAILABLE_OR_INVALID',source:source.url,version:null};
+   }
+  }
+ }
+ await Promise.all(Array.from({length:Math.min(4,providers.length)},worker));
+ return {schema:'rc-native-provider-target-discovery-v1',platform,architecture,
+  targetPolicy:'latest-compatible-qualified',observedAt:new Date().toISOString(),
+  discovered:rows.filter(r=>r.status==='DISCOVERED_NOT_QUALIFIED').length,
+  providerCount:rows.length,allTargetsQualified:false,changesApplied:false,
+  installationAuthorized:false,ordered:rows};
+}
+
 export function createDependencyPlan({base=root,platform,architecture='x64',run=defaultRun,observe,inspectLinuxPath=probeLinuxMachinePath,inspectLinuxDotnet=observeLinuxDotnet}={}){
  const graph=dependencyGraph({base,platform,architecture});
  const windowsExtra=!observe&&platform==='windows'?observeWindowsAdditionalTools(run):{};
