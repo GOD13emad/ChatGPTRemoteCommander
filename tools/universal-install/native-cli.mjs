@@ -14,7 +14,7 @@ import {createNativeOsAdapter}
   from './native-os-adapters.mjs';
 import {createNativeFileJournal}
   from './native-journal.mjs';
-import {createDependencyPlan,discoverProviderTargets,verifyStagedProviderArtifacts} from './dependency-plan.mjs';
+import {createDependencyPlan,discoverProviderTargets,verifyStagedProviderArtifacts,resolveNativeOsPrerequisites} from './dependency-plan.mjs';
 
 const fail=s=>{throw Object.assign(new Error(s),{code:s});};
 function options(args){
@@ -209,8 +209,10 @@ export async function nativeCli(argv=process.argv.slice(2)){
   }
   if(argv.length===1&&argv[0]==='--dependency-targets')
     return discoverProviderTargets({platform:process.platform==='win32'?'windows':process.platform,architecture:process.arch});
-  if(argv.length===1&&argv[0]==='--dependency-plan')
-    return createDependencyPlan({platform:process.platform==='win32'?'windows':process.platform,architecture:process.arch});
+  if(argv.length===1&&argv[0]==='--dependency-plan'){
+    const target={platform:process.platform==='win32'?'windows':process.platform,architecture:process.arch};
+    return {...createDependencyPlan(target),nativeOsResolution:resolveNativeOsPrerequisites(target)};
+  }
   const {mode,file,guiApproval,signedApproval}=options(argv);
   const {input,provenanceManifestPath}=readManifest(file);
   const os=process.platform==='win32'?'windows':process.platform;

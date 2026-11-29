@@ -5,7 +5,7 @@ import path from 'node:path';
 import os from 'node:os';
 import {createHash} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
-import {orderDependencies,dependencyGraph,createDependencyPlan,observeOsPackage,observeWindowsMachineTool,observeLinuxMachineTool,probeLinuxMachinePath,observeLinuxDotnet,observeWindowsAdditionalTools,groupRequiredProviders,discoverProviderTargets,selectGithubArtifact,exactNodeChecksum,selectDotnetArtifacts,selectPythonArtifact,selectCodexArtifacts,exactSourceChecksum,verifyStagedDependencyArtifact,verifyStagedProviderArtifacts} from '../tools/universal-install/dependency-plan.mjs';
+import {orderDependencies,dependencyGraph,createDependencyPlan,observeOsPackage,observeWindowsMachineTool,observeLinuxMachineTool,probeLinuxMachinePath,observeLinuxDotnet,observeWindowsAdditionalTools,groupRequiredProviders,discoverProviderTargets,selectGithubArtifact,exactNodeChecksum,selectDotnetArtifacts,selectPythonArtifact,selectCodexArtifacts,exactSourceChecksum,verifyStagedDependencyArtifact,verifyStagedProviderArtifacts,resolveNativeOsPrerequisites} from '../tools/universal-install/dependency-plan.mjs';
 const root=path.resolve(import.meta.dirname,'..');
 const read=f=>fs.readFileSync(path.join(root,f),'utf8');
 test('dependency graph rejects cycles, unknowns and duplicate ids',()=>{
@@ -538,4 +538,47 @@ test('staged provider set rejects mutation of a previously verified member durin
   });
   assert.throws(()=>verifyStagedProviderArtifacts({...f,stagingDirectory:f.dir}),/DEPENDENCY_SET_CHANGED/);assert.equal(changed,true);
  }finally{t.mock.restoreAll();fs.rmSync(f.dir,{recursive:true,force:true});}
+});
+
+
+test('native APT solver consumes only declared OS-owned prerequisites, once, without effects',()=>{
+ const calls=[];
+ const opts={platform:'linux',run:(cmd,args)=>{calls.push({cmd,args});return {code:0,stdout:'0 upgraded, 0 newly installed, 0 to remove'};}};
+ const first=resolveNativeOsPrerequisites(opts),second=resolveNativeOsPrerequisites(opts);
+ assert.deepEqual(first,second);
+ assert.equal(first.state,'SOLVER_FEASIBLE');
+ assert.equal(first.installationAuthorized,false);
+ assert.equal(first.changesApplied,false);
+ assert.equal(first.catalogFreshnessVerified,false);
+ assert.equal(first.completeDependencyClosureAccepted,false);
+ assert.equal(calls.length,2);
+ assert.deepEqual(calls[0],calls[1]);
+ assert.equal(calls[0].cmd,'/usr/bin/apt-get');
+ assert.deepEqual(calls[0].args.slice(0,5),['--simulate','--no-remove','--no-install-recommends','install','--']);
+ for(const name of ['libc6','ca-certificates','curl','libx11-6','python3-gi'])assert.ok(first.packages.includes(name),name);
+ for(const name of ['nodejs','npm','git','python3'])assert.ok(!first.packages.includes(name),name);
+ assert.equal(new Set(first.packages).size,first.packages.length);
+});
+
+test('native APT solver failure, removal proposal, unavailable runner and unqualified Windows fail closed',()=>{
+ const resolve=run=>resolveNativeOsPrerequisites({platform:'linux',run});
+ assert.equal(resolve(()=>({code:100,stdout:''})).state,'SOLVER_REJECTED');
+ assert.equal(resolve(()=>({code:0,stdout:'Remv curl [8.0]\n'})).state,'SOLVER_REJECTED');
+ assert.equal(resolve(()=>({code:null,unavailable:true})).state,'SOLVER_UNAVAILABLE');
+ const w=resolveNativeOsPrerequisites({platform:'windows',run:()=>assert.fail('no Windows provider qualified yet')});
+ assert.equal(w.state,'NOT_QUALIFIED');
+ assert.equal(w.installationAuthorized,false);
+});
+
+test('native dependency CLI includes the native solver receipt without authorizing install',()=>{
+ if(!['linux','win32'].includes(process.platform)||!['x64','arm64'].includes(process.arch))return;
+ const cli=JSON.parse(read('installer/universal-install-contract.json')).nativeInstallAuthority;
+ const r=spawnSync(process.execPath,[path.join(root,cli),'--dependency-plan'],{encoding:'utf8',timeout:90000});
+ assert.equal(r.status,0,r.stderr);
+ const p=JSON.parse(r.stdout),s=p.nativeOsResolution;
+ assert.equal(s.schema,'rc-native-os-resolution-v1');
+ assert.equal(s.changesApplied,false);
+ assert.equal(s.installationAuthorized,false);
+ assert.equal(s.completeDependencyClosureAccepted,false);
+ assert.equal(p.installationAuthorized,false);
 });

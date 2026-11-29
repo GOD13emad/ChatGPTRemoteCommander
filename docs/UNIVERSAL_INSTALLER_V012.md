@@ -449,3 +449,23 @@ The same discovery CLI now resolves the entire .NET SDK/runtime/ASP.NET/Desktop 
 ### Declared provider-set byte verification (QA only)
 
 `native-cli.mjs --dependency-verify-staged '<target-row JSON>' <canonical-absolute-staging-directory>` is a read-only action. The target row comes from the existing discovery report (`ordered`); the local CLI binds OS and architecture, caps input at 16 KiB, rejects unresolved targets, duplicate/partial members and unexpected staging entries. The .NET SDK/runtime/ASP.NET/Desktop and Codex wrapper/native roles must be present with exact platform-specific filenames and versions. Other currently declared providers require one artifact. A 16 GiB aggregate bound and pre/post directory and member snapshots supplement the single-artifact verifier. The result verifies only bytes against supplied declared identities; it does not authenticate the metadata or publisher, qualify compatibility or an installer, authorize execution, or prove persistent custody after return. No download, extraction, package installation, or OS-wide effect. Future native effects must independently qualify provenance and rebind the verified artifact set.
+
+
+### Native package-manager resolution (NoPromote)
+
+The same native CLI dependency plan now includes a bounded read-only
+`nativeOsResolution` receipt. Linux delegates feasibility to the installed APT
+solver with `apt-get --simulate --no-remove --no-install-recommends install`,
+using only the declared OS-owned prerequisite set and no caller-supplied package
+arguments. Provider-owned software (e.g. machine Node, Git and Python) is not
+silently replaced by distribution aliases. The probe uses the current local
+catalog and performs no refresh, install, removal, service enrollment or
+privilege change. APT simulation is advisory, not an independently pinned
+transaction or proof of a complete dependency closure. Failure or unavailable
+APT is explicit; Windows returns NOT_QUALIFIED until a verified native provider
+adapter is admitted. WinGet/DSC is a candidate, not a required dependency or
+accepted effect implementation. See official APT documentation
+https://manpages.ubuntu.com/manpages/noble/man8/apt-get.8.html and WinGet
+https://learn.microsoft.com/en-us/windows/package-manager/configuration/ .
+The one native transaction coordinator remains the sole product effects authority.
+No live promotion or authorization flag changes.

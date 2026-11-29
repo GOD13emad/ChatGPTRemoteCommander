@@ -837,6 +837,32 @@ export async function discoverProviderTargets({base=root,platform,architecture='
   installationAuthorized:false,ordered:rows};
 }
 
+// Native APT is the solver for the OS-owned part of the dependency graph.
+// Never attempt to resolve provider-managed Node/Python/Git via distro aliases.
+// This is a read-only, cached-catalog feasibility probe, NOT an effect plan.
+export function resolveNativeOsPrerequisites({base=root,platform,architecture='x64',run=defaultRun}={}){
+ const graph=dependencyGraph({base,platform,architecture});
+ const scope='declared-os-owned-prerequisites';
+ const receipt=(state,extra={})=>Object.freeze({
+  schema:'rc-native-os-resolution-v1',platform,architecture,scope,state,
+  catalogFreshnessVerified:false,independentProvenanceVerified:false,
+  installationAuthorized:false,changesApplied:false,completeDependencyClosureAccepted:false,
+  ...extra});
+ if(platform!=='linux')return receipt('NOT_QUALIFIED',{backend:null,packages:[]});
+ const required=new Set(graph.flatMap(n=>n.requires));
+ const packages=[...new Set(graph.filter(n=>n.mode==='os-package'&&!n.provider
+   &&(n.required===true||required.has(n.id))).map(n=>n.package))].sort();
+ check(packages.length>0&&packages.every(n=>/^[a-z0-9][a-z0-9+.-]{0,63}$/.test(n)),
+  'DEPENDENCY_OS_RESOLUTION_INVALID');
+ const args=['--simulate','--no-remove','--no-install-recommends','install','--',...packages];
+ const r=run('/usr/bin/apt-get',args);
+ const details={backend:'apt-get',packages,simulated:true};
+ if(!r||r.unavailable||!Number.isInteger(r.code))return receipt('SOLVER_UNAVAILABLE',details);
+ if(r.code!==0||/^(?:Remv|Purg)\s/m.test(r.stdout??''))
+  return receipt('SOLVER_REJECTED',{...details,exitCode:r.code});
+ return receipt('SOLVER_FEASIBLE',{...details,exitCode:0});
+}
+
 export function createDependencyPlan({base=root,platform,architecture='x64',run=defaultRun,observe,inspectLinuxPath=probeLinuxMachinePath,inspectLinuxDotnet=observeLinuxDotnet}={}){
  const graph=dependencyGraph({base,platform,architecture});
  const windowsExtra=!observe&&platform==='windows'?observeWindowsAdditionalTools(run):{};
