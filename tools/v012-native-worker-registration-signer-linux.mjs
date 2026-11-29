@@ -15,8 +15,10 @@ import {createLinuxSignedBrokerTransport}
   from '../src/linux-native-tunnel-broker-client.mjs';
 import {createLinuxOwnerWorkerKeyEvidence}
   from '../src/v012-owner-worker-key-evidence-linux.mjs';
-import {createSystemdWorkerKeyProvider}
+import {createSystemdWorkerKeyProvider,createSystemdCredentialDirectoryLoader}
   from '../src/native-worker-key-provider-linux.mjs';
+import {inspectOwnerWorkerKeyCapsule}
+  from './provision-owner-worker-key-linux.mjs';
 import {signV012NativeWorkerEnrollment}
   from '../src/v012-native-worker-registration-signer.mjs';
 import {resolveLinuxNativeOwnerWitnessPaths}
@@ -31,16 +33,41 @@ const fail=code=>{throw Object.assign(new Error(code),{code});};
 const STAGES=new Set(['PRECHECK','TRANSPORT_BOOTSTRAP','DEVICE_EVIDENCE','OWNER_POLICY',
   'TRANSPORT_RECHECK','CREDENTIAL_LOAD','ENVELOPE']);
 const SAFE_CODE=/^(?:RC012_NATIVE_SIGNER|RC012_WORKER_SIGNING|NATIVE_WORKER_KEY|WORKER_IDENTITY)[A-Z0-9_]{0,80}$/;
+const SAFE_DEVICE_CODE=/^RC012_WORKER_KEY_[A-Z0-9_]{1,56}$/;
 const SAFE_PRECHECK_CODE=/^(?:RC012_OWNER_WITNESS|RC012_LINUX_OWNER_TRUST|RC012_WORKER_KEY)[A-Z0-9_]{0,80}$/;
 export function classifyNativeSignerStageFailure(stage,error){
  if(!STAGES.has(stage))return 'RC012_NATIVE_SIGNER_DENIED';
  try{
   const code=error?.code;
   if(typeof code==='string'&&(SAFE_CODE.test(code)
-    ||(stage==='PRECHECK'&&SAFE_PRECHECK_CODE.test(code))))return code;
+    ||(stage==='PRECHECK'&&SAFE_PRECHECK_CODE.test(code))
+    ||(stage==='DEVICE_EVIDENCE'&&SAFE_DEVICE_CODE.test(code))))return code;
  }catch{}
  return 'RC012_NATIVE_SIGNER_'+stage+'_UNCLASSIFIED';
 }
+// The user manager already decrypts/authenticates the exact LoadCredentialEncrypted
+// capsule at service start. Reuse that read-only mount for evidence, rather than
+// invoking a SECOND TPM/systemd-creds decrypt inside a restricted transient unit.
+export async function inspectSignedWorkerCapsuleWithSystemdCredential({
+  inspection,profile,loadCredential,inspector=inspectOwnerWorkerKeyCapsule
+}={}){
+  if(!inspection||typeof inspection!=='object'
+    ||typeof profile!=='string'||!PROFILE.test(profile)
+    ||typeof loadCredential!=='function'||typeof inspector!=='function')
+    fail('RC012_NATIVE_SIGNER_CREDENTIAL_SCOPE_REQUIRED');
+  const seed=await loadCredential(profile);
+  if(!Buffer.isBuffer(seed)||seed.length!==32){
+    seed?.fill?.(0);
+    fail('RC012_NATIVE_SIGNER_CREDENTIAL_SCOPE_REQUIRED');
+  }
+  try{
+    // The EXISTING capsule verifier still checks exact encrypted file hash,
+    // owner ACL, pinned peer, receipt and Ed25519 keyId. The seed supplied by
+    // systemd is wiped irrespective of success or failure.
+    return inspector({...inspection,unseal:()=>Buffer.from(seed)});
+  }finally{seed.fill(0);}
+}
+
 async function requireSignerStage(stage,step){
  try{return await step();}
  catch(error){fail(classifyNativeSignerStageFailure(stage,error));}
@@ -75,10 +102,14 @@ export async function oneShotNativeWorkerSigner({profile,readInput}={}){
     publicKeyPath:witness.publicKeyPath,
     resolveOwnerSidHash:owner.resolveOwnerSidHash
   }));
+  const credentialReader=createSystemdCredentialDirectoryLoader();
   const keyEvidence=createLinuxOwnerWorkerKeyEvidence({
     home,profile,hostId:pin.hostId,
     resolveOwnerSidHash:owner.resolveOwnerSidHash,
-    resolveTransportIdentity:transport.resolveTransportIdentity
+    resolveTransportIdentity:transport.resolveTransportIdentity,
+    inspect:inspection=>inspectSignedWorkerCapsuleWithSystemdCredential({
+      inspection,profile,loadCredential:credentialReader
+    })
   });
   const evidence=await requireSignerStage('DEVICE_EVIDENCE',()=>keyEvidence.resolveVerifiedWorkerKey());
   const raw=await readInput();

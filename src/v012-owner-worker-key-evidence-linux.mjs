@@ -82,7 +82,7 @@ export function createLinuxOwnerWorkerKeyEvidence({
     const pin=readLinuxOwnerTunnelPin({directory:pair,ownerUid:uid,nowMs:initial});
     if(pin.profileId!==profile||pin.hostId!==hostId||pin.ownerSidHash!==beforeSid)
       fail('RC012_OWNER_WORKER_KEY_EVIDENCE_TUNNEL_SCOPE_INVALID');
-    const capsule=inspect({
+    const capsule=await inspect({
       directory:credentialDir,profile,
       identity:{
         hostId,profileId:profile,expectedOwnerSidHash:beforeSid,

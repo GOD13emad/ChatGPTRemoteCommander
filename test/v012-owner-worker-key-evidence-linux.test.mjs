@@ -59,6 +59,24 @@ test('real owner-pin lookup plus injected capsule verifier derives bounded devic
     assert.equal(changed.capabilityPolicyDigest,e.capabilityPolicyDigest);
   }finally{f.close();}
 });
+test('asynchronous injected capsule proof awaits verified key before admitting owner identity', {skip:process.platform!=='linux'},async()=>{
+ const f=fixture();
+ try{
+  const e=createLinuxOwnerWorkerKeyEvidence({
+   home:path.resolve(path.dirname(f.pinFile),'../../../..'),
+   profile:'qa-profile',hostId:'qa-host',
+   resolveOwnerSidHash:async()=>f.state.ownerSidHash,
+   resolveTransportIdentity:async()=>f.state.transport(),
+   now:()=>f.state.now,
+   inspect:async()=>({verified:true,profileId:'qa-profile',
+     keyId:KEY,receiptSchema:2})
+  });
+  const proof=await e.resolveVerifiedWorkerKey();
+  assert.equal(proof.verified,true);
+  assert.equal(proof.keyId,KEY);
+ }finally{f.close();}
+});
+
 test('wrong live OS owner, corrupted PIN and stale native Tunnel all fail closed',
   {skip:process.platform!=='linux'},async()=>{
   for(const mode of ['owner','pin','offline','stale','unexpected-profile']){

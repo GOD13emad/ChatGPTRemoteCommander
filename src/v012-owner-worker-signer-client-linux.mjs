@@ -19,7 +19,7 @@ export function safeOwnerSignerFailureCode(stderr){
   return 'RC012_OWNER_SIGNER_UNIT_FAILED';
  const lines=stderr.trim().split(/\r?\n/);
  return lines.length===1
-  &&/^(?:RC012_NATIVE_SIGNER|RC012_WORKER_SIGNING|NATIVE_WORKER_KEY|WORKER_IDENTITY)[A-Z0-9_]{0,80}$/.test(lines[0])
+  &&/^(?:RC012_NATIVE_SIGNER|RC012_WORKER_SIGNING|RC012_WORKER_KEY|NATIVE_WORKER_KEY|WORKER_IDENTITY)[A-Z0-9_]{0,80}$/.test(lines[0])
   ?lines[0]:'RC012_OWNER_SIGNER_UNIT_FAILED';
 }
 

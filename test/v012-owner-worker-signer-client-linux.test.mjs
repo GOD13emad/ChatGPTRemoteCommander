@@ -39,6 +39,8 @@ test('bounded transient signer stderr classification never exposes mixed data',(
  const nl=String.fromCharCode(10);
  assert.equal(safeOwnerSignerFailureCode('RC012_NATIVE_SIGNER_INTENT_IDENTITY_MISMATCH'+nl),
   'RC012_NATIVE_SIGNER_INTENT_IDENTITY_MISMATCH');
+ assert.equal(safeOwnerSignerFailureCode('RC012_WORKER_KEY_SYSTEMD_CREDS_FAILED'+nl),
+  'RC012_WORKER_KEY_SYSTEMD_CREDS_FAILED');
  assert.equal(safeOwnerSignerFailureCode('NATIVE_WORKER_KEY_ID_MISMATCH'+nl),
   'NATIVE_WORKER_KEY_ID_MISMATCH');
  assert.equal(safeOwnerSignerFailureCode('SECRET'+nl+'RC012_NATIVE_SIGNER_INPUT_INVALID'+nl),

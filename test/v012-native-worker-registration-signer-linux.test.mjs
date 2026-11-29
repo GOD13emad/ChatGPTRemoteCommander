@@ -1,11 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {mkdtempSync,rmSync} from 'node:fs';
+import fs,{mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
-import {oneShotNativeWorkerSigner,classifyNativeSignerStageFailure}
+import {oneShotNativeWorkerSigner,classifyNativeSignerStageFailure,inspectSignedWorkerCapsuleWithSystemdCredential}
   from '../tools/v012-native-worker-registration-signer-linux.mjs';
+import {randomBytes,createHash} from 'node:crypto';
+import {keyIdForSeed,inspectOwnerWorkerKeyCapsule}
+  from '../tools/provision-owner-worker-key-linux.mjs';
 test('signer rejects absence of systemd encrypted credential without inspecting real identity',async()=>{
   await assert.rejects(oneShotNativeWorkerSigner({
     profile:'qa-profile',readInput:async()=>JSON.stringify({})
@@ -24,6 +27,53 @@ test('native signer CLI refuses unprovisioned invocation and cannot grant from s
   assert.equal(r.stdout,'');
 });
 
+test('systemd credential supplied by verified user manager matches exact ciphertext capsule receipt',async()=>{
+ if(process.platform!=='linux'||process.getuid?.()===0)return;
+ const home=mkdtempSync(path.join(tmpdir(),'rc012-signer-credential-capsule-'));
+ const directory=path.join(home,'worker-identity');
+ const profile='qa-profile',owner='a'.repeat(64),client='b'.repeat(64);
+ const identity={hostId:'qa-host',profileId:profile,
+  expectedOwnerSidHash:owner,expectedClientLeafDerSha256:client};
+ const originalSeed=randomBytes(32);
+ const ciphertext=Buffer.from('QA_CIPHERTEXT_NOT_A_REAL_SYSTEMD_SECRET_FILE');
+ const keyId=keyIdForSeed(originalSeed);
+ try{
+  fs.mkdirSync(directory,{mode:0o700});
+  fs.writeFileSync(path.join(directory,'worker-ed25519-seed.cred'),
+   ciphertext,{mode:0o600});
+  const receipt={schema:2,hostId:identity.hostId,profileId:profile,
+    ownerSidHash:owner,clientLeafDerSha256:client,keyId,
+    cipherSha256:createHash('sha256').update(ciphertext).digest('hex')};
+  fs.writeFileSync(path.join(directory,'worker-key-id.json'),
+    JSON.stringify(receipt)+'\n',{mode:0o600});
+  const inspection={directory,profile,identity,ownerUid:process.getuid()};
+  let loadedSeed=Buffer.from(originalSeed);
+  const valid=await inspectSignedWorkerCapsuleWithSystemdCredential({
+   inspection,profile,loadCredential:async()=>loadedSeed,
+   inspector:inspectOwnerWorkerKeyCapsule
+  });
+  assert.equal(valid.verified,true);
+  assert.equal(valid.keyId,keyId);
+  assert.ok(loadedSeed.every(x=>x===0),'transient systemd seed must be wiped');
+  loadedSeed=Buffer.alloc(32,8);
+  await assert.rejects(inspectSignedWorkerCapsuleWithSystemdCredential({
+   inspection,profile,loadCredential:async()=>loadedSeed,
+   inspector:inspectOwnerWorkerKeyCapsule
+  }),{code:'RC012_WORKER_KEY_IDENTITY_MISMATCH'});
+  assert.ok(loadedSeed.every(x=>x===0));
+  loadedSeed=Buffer.from(originalSeed);
+  fs.appendFileSync(path.join(directory,'worker-ed25519-seed.cred'),'.tamper');
+  await assert.rejects(inspectSignedWorkerCapsuleWithSystemdCredential({
+   inspection,profile,loadCredential:async()=>loadedSeed,
+   inspector:inspectOwnerWorkerKeyCapsule
+  }),{code:'RC012_WORKER_KEY_RECEIPT_INVALID'});
+  assert.ok(loadedSeed.every(x=>x===0));
+ }finally{
+  originalSeed.fill(0);ciphertext.fill(0);
+  rmSync(home,{recursive:true,force:true});
+ }
+});
+
 test('signer fail-closed diagnostic labels preserve trusted codes and hide untrusted exception details',()=>{
  const classify=classifyNativeSignerStageFailure;
  for(const stage of ['PRECHECK','TRANSPORT_BOOTSTRAP','DEVICE_EVIDENCE','TRANSPORT_RECHECK',
@@ -40,6 +90,10 @@ test('signer fail-closed diagnostic labels preserve trusted codes and hide untru
  assert.equal(classify('UNKNOWN_STAGE',new TypeError('secret')), 'RC012_NATIVE_SIGNER_DENIED');
  assert.equal(classify('CREDENTIAL_LOAD',{get code(){throw Error('secret')}}),
    'RC012_NATIVE_SIGNER_CREDENTIAL_LOAD_UNCLASSIFIED');
+ assert.equal(classify('DEVICE_EVIDENCE',{code:'RC012_WORKER_KEY_SYSTEMD_CREDS_FAILED'}),
+   'RC012_WORKER_KEY_SYSTEMD_CREDS_FAILED');
+ assert.equal(classify('ENVELOPE',{code:'RC012_WORKER_KEY_SYSTEMD_CREDS_FAILED'}),
+   'RC012_NATIVE_SIGNER_ENVELOPE_UNCLASSIFIED');
  assert.equal(classify('PRECHECK',{code:'RC012_OWNER_WITNESS_SOCKET_NOT_PINNED'}),
    'RC012_OWNER_WITNESS_SOCKET_NOT_PINNED');
  assert.equal(classify('PRECHECK',{code:'RC012_LINUX_OWNER_TRUST_FILE_UNSAFE'}),
