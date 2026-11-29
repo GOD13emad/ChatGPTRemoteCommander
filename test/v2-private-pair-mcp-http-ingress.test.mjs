@@ -2,7 +2,7 @@ import {CORE_VERSION} from '../src/runtime-version.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {Readable} from 'node:stream';
-import {createV2PrivatePairMcpIngress} from '../src/v2-private-pair-mcp-http-ingress.mjs';
+import {createV2PrivatePairMcpIngress,safePrivateIngressErrorCode} from '../src/v2-private-pair-mcp-http-ingress.mjs';
 
 const route=()=>({hostId:'pc1',profileId:'profileA',
   principalId:'accountA',conversationId:'chat1',operationId:'step1',
@@ -735,4 +735,16 @@ test('pair-attested identity still denies an invalid owner-side binding',async()
   await ingress.handle(makeRequest(tool('v2_private_owner_bind',{})),res);
   assert.equal(res.status,403);
   assert.equal(effects,0);
+});
+
+test('private ingress diagnostics reveal only bounded machine error classes',()=>{
+ assert.equal(safePrivateIngressErrorCode({code:'V2_PRIVATE_OPERATION_BINDING_REQUIRED'}),
+  'V2_PRIVATE_OPERATION_BINDING_REQUIRED');
+ assert.equal(safePrivateIngressErrorCode({code:'PRIVATE_MCP_HEADERS_INVALID'}),
+  'PRIVATE_MCP_HEADERS_INVALID');
+ for(const x of [{code:'SECRET_PRIVATE_TOKEN'}, {code:'V2_BOGUS\nTOKEN'},
+     {code:'V2_'+'X'.repeat(100)},{code:123},
+     new Proxy({},{get(){throw Error('SECRET');}})]){
+  assert.equal(safePrivateIngressErrorCode(x),'UNCLASSIFIED');
+ }
 });
