@@ -262,3 +262,34 @@ test('renewal concurrent with revocation stays denied',async()=>{
   assert.equal(await verify(f.request()),false);
   assert.equal(f.state.calls,1);
 });
+
+
+test('authority registration-change race retries with full signed reauthorization',async()=>{
+  const f=fixture();let attempts=0;
+  f.dependency.workerAuthority.authorizeWorker=async()=>{
+    attempts++;
+    if(attempts===1){
+      f.state.envelope=f.register({nonce:'3'.repeat(32)});
+      throw Object.assign(new Error('private'),{code:'WORKER_IDENTITY_REGISTRATION_CHANGED'});
+    }
+    return {authorized:true,workerId:f.workerId,keyId:f.state.envelope.keyId,
+      bindingId:BINDING,capabilityPolicyDigest:POLICY,grantRevision:1,
+      expiresAtMs:NOW+60000};
+  };
+  const verify=createV2PrivateSignedWorkerGrantAdapter(f.dependency);
+  assert.equal(await verify(f.request()),true);
+  assert.equal(attempts,2);
+});
+
+test('authority denies revoke or repeated registration change without a third attempt',async()=>{
+  for(const code of ['WORKER_IDENTITY_REVOKED','WORKER_IDENTITY_REGISTRATION_CHANGED']){
+    const f=fixture();let attempts=0;
+    f.dependency.workerAuthority.authorizeWorker=async()=>{
+      attempts++;
+      throw Object.assign(new Error('private'),{code});
+    };
+    const verify=createV2PrivateSignedWorkerGrantAdapter(f.dependency);
+    assert.equal(await verify(f.request()),false);
+    assert.equal(attempts,code==='WORKER_IDENTITY_REVOKED'?1:2);
+  }
+});

@@ -100,10 +100,20 @@ export function createV2PrivateSignedWorkerGrantAdapter({
         ||c.bindingId!==owner.bindingId
         ||c.ownerSidHash!==expectedOwnerSidHash
         ||c.tunnelIdHash!==expectedTunnelIdHash)return false;
-      const decision=await workerAuthority.authorizeWorker({
-        workerId,invocation:{tool:req.tool,arguments:req.arguments},
-        operationRoute:r
-      });
+      let decision;
+      try{
+        decision=await workerAuthority.authorizeWorker({
+          workerId,invocation:{tool:req.tool,arguments:req.arguments},
+          operationRoute:r
+        });
+      }catch(error){
+        // The authority itself has two signed-registry reads. A verified
+        // concurrent renewal may change its signature between those reads.
+        // No other authorization error is retryable, including revocation.
+        if(attempt===0&&error?.code==='WORKER_IDENTITY_REGISTRATION_CHANGED')
+          continue;
+        return false;
+      }
       const d=readPlainFields(decision,[
         'authorized','workerId','keyId','bindingId',
         'capabilityPolicyDigest','grantRevision','expiresAtMs'

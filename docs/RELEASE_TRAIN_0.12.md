@@ -1,4 +1,8 @@
-# Release Train 0.12 — 0.12.0-dev.72 source candidate (NoPromote)
+# Release Train 0.12 — 0.12.0-dev.73 source candidate (NoPromote)
+
+## Dev.73 signed-registry renewal consistency (2026-11-29)
+
+NoPromote integration candidate following installed dev.72. Native owner grants, Tunnel trust, J01 and revocation remain unchanged. Exact Worker admission may revalidate once when an Ed25519 renewal replaces the signature during the two registry reads or within the worker authority; the retry starts with fresh route, owner and signed-grant checks. Repeated changes, changed grant epoch and revocation deny. This is source-only and not a proven repair for the observed intermittent live `V2_GRANT_REQUIRED` at 07:18:38/07:19:21; no stable cutover or fleet acceptance.
 
 ## Dev.60 cross-platform clean-installer fixture source-closure repair — NoPromote
 
