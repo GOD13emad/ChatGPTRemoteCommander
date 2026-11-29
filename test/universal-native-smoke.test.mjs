@@ -120,3 +120,14 @@ test('hosted native matrix executes only the common dispatcher; Windows version 
   assert.match(migrate, /RC012_EXPLICIT_EXPECTED_VERSION_REQUIRED/);
   assert.doesNotMatch(migrate, /ExpectedVersion='0\.12\.0-dev\.[0-9]+'/);
 });
+
+test('Ubuntu 24.04 disposable server CI uses official signed HTTPS APT sources',()=>{
+ const workflow=fs.readFileSync(path.join(root,'.github/workflows/server-install-canary.yml'),'utf8');
+ assert.match(workflow,/runs-on: ubuntu-24\.04/);
+ assert.match(workflow,/ubuntu:24\.04/);
+ assert.match(workflow,/https:\/\/archive\.ubuntu\.com\/ubuntu/);
+ assert.match(workflow,/https:\/\/security\.ubuntu\.com\/ubuntu/);
+ assert.match(workflow,/Signed-By: \/usr\/share\/keyrings\/ubuntu-archive-keyring\.gpg/);
+ assert.match(workflow,/Acquire::Retries=3/);
+ assert.doesNotMatch(workflow,/--allow-unauthenticated|--no-check-certificate/);
+});
