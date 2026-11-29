@@ -17,6 +17,9 @@ const CLAIMS=Object.freeze([
 const ID=/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const HEX64=/^[a-f0-9]{64}$/;
 const BINDING=/^[a-f0-9]{32,64}$/;
+// Native encrypted signer can take 16-30s; a current scoped proof survives
+// this bounded handoff only while owner/grant/revocation rechecks also pass.
+const SIGNED_NATIVE_ISSUANCE_LAG_MS=45_000;
 const fail=code=>{throw Object.assign(new Error(code),{workerIdentityCode:code,code});};
 const hash=value=>createHash('sha256').update(value).digest('hex');
 const isPlain=value=>value!==null&&typeof value==='object'&&!Array.isArray(value)
@@ -431,7 +434,7 @@ export function createWorkerIdentityAuthority({
     if(claims.workerId!==identity.workerId
       ||!claimsMatch(claims,first,identity)
       ||claims.bindingId!==first.context.bindingId
-      ||claims.issuedAtMs<issued-15000
+      ||claims.issuedAtMs<issued-SIGNED_NATIVE_ISSUANCE_LAG_MS
       ||claims.expiresAtMs>Math.min(
         first.context.expiresAtMs,issued+maxEnrollmentTtlMs))
       fail('WORKER_IDENTITY_SIGNED_NATIVE_SCOPE_MISMATCH');

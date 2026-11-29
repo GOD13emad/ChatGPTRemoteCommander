@@ -74,7 +74,13 @@ export function createV2NativeOwnerSessionBindings({
     expire(handle,record,timestamp());
     let observed;
     try{observed=await trustedState(handle);}
-    catch{
+    catch(error){
+      // A transient native logind observation failure is not evidence of
+      // an owner/seat switch. Deny THIS request, retain the old epoch only
+      // for a fresh full recheck; no effect or automatic regrant occurs.
+      if(['NATIVE_OWNER_LOGIND_UNAVAILABLE',
+          'NATIVE_OWNER_LOGIND_RESPONSE_INCOMPLETE'].includes(error?.code))
+        fail('V2_SESSION_TRUST_OBSERVATION_UNAVAILABLE');
       if(active.get(handle)===record)active.delete(handle);
       fail('V2_SESSION_TRUST_LOST');
     }

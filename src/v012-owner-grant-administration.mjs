@@ -195,7 +195,7 @@ export function createV012OwnerGrantAdministration({
   function renewalFailureClass(error){
     try{
       const c=error?.code??error?.workerIdentityCode??error?.workflowCode;
-      return typeof c==='string'&&/^(?:RC012_|V012_|WORKER_IDENTITY_|V2_)[A-Z0-9_]{0,80}$/.test(c)
+      return typeof c==='string'&&/^(?:RC012_|V012_|WORKER_IDENTITY_|V2_|WORKFLOW_|NATIVE_OWNER_)[A-Z0-9_]{0,80}$/.test(c)
         ?c:'UNCLASSIFIED';
     }catch{return 'UNCLASSIFIED';}
   }
