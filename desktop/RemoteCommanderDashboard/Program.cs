@@ -135,8 +135,8 @@ internal sealed class DashboardForm : Form
             FlowDirection = FlowDirection.LeftToRight
         };
         actions.Controls.Add(Button("Refresh", async (_, _) => await RefreshAsync()));
-        actions.Controls.Add(Button("Open Logs", (_, _) => OpenPath(Path.Combine(stateRoot, "update-logs"))));
-        actions.Controls.Add(Button("Open Data", (_, _) => OpenPath(stateRoot)));
+        actions.Controls.Add(Button("Open Logs", (_, _) => OpenStateDirectory(logs: true)));
+        actions.Controls.Add(Button("Open Data", (_, _) => OpenStateDirectory(logs: false)));
         if (ToolInstalled("profile-enrollment-windows.ps1"))
             actions.Controls.Add(Button("Add Profiles", (_, _) => LaunchPowerShellTool("profile-enrollment-windows.ps1", "Profile Setup")));
         if (ToolInstalled("profile-manager-windows.ps1"))
@@ -473,39 +473,91 @@ internal sealed class DashboardForm : Form
     }
 
     private static bool ToolInstalled(string fileName) =>
-        File.Exists(Path.Combine(AppContext.BaseDirectory, fileName));
+        ToolPath(fileName) is { } tool && File.Exists(tool);
+
+    // All tool choices originate in the dashboard's fixed action list. No
+    // profile value, PATH fallback or arbitrary script name may select a tool.
+    private static string? ToolPath(string fileName)
+    {
+        var known = fileName switch
+        {
+            "profile-enrollment-windows.ps1" => "profile-enrollment-windows.ps1",
+            "profile-manager-windows.ps1" => "profile-manager-windows.ps1",
+            "operations-monitor-windows.ps1" => "operations-monitor-windows.ps1",
+            "admin-runtime-windows.ps1" => "admin-runtime-windows.ps1",
+            _ => null
+        };
+        return known is null || !Path.IsPathFullyQualified(AppContext.BaseDirectory)
+            ? null : Path.Combine(AppContext.BaseDirectory, known);
+    }
+
+    private void StartDashboardProcess(ProcessStartInfo start, string displayName)
+    {
+        if (!Path.IsPathFullyQualified(start.FileName) || !File.Exists(start.FileName))
+        {
+            MessageBox.Show(this, $"{displayName} is not installed at its expected path.",
+                "Remote Commander", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
+        try
+        {
+            using var process = Process.Start(start);
+            if (process is null) throw new InvalidOperationException();
+        }
+        catch (System.ComponentModel.Win32Exception)
+        {
+            MessageBox.Show(this, $"{displayName} could not be started. Check the installation and Windows policy.",
+                "Remote Commander", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+        catch (InvalidOperationException)
+        {
+            MessageBox.Show(this, $"{displayName} could not be started.",
+                "Remote Commander", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+    }
 
     private void LaunchPowerShellTool(string fileName, string displayName)
     {
-        var tool = Path.Combine(AppContext.BaseDirectory, fileName);
-        if (!File.Exists(tool))
+        var tool = ToolPath(fileName);
+        if (tool is null || !File.Exists(tool))
         {
             MessageBox.Show(this, $"{displayName} is not installed.", "Remote Commander",
                 MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
 
-        var pwsh = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
-            "PowerShell", "7", "pwsh.exe");
-        if (!File.Exists(pwsh)) pwsh = "pwsh.exe";
-
-        Process.Start(new ProcessStartInfo
+        var programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+        if (!Path.IsPathFullyQualified(programFiles))
         {
-            FileName = pwsh,
-            UseShellExecute = true,
-            WindowStyle = ProcessWindowStyle.Hidden,
-            Arguments = $"-NoLogo -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File \"{tool}\""
-        });
+            MessageBox.Show(this, "Windows Program Files could not be resolved.", "Remote Commander",
+                MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+        var pwsh = Path.Combine(programFiles, "PowerShell", "7", "pwsh.exe");
+        var start = new ProcessStartInfo(pwsh) { UseShellExecute = false };
+        start.ArgumentList.Add("-NoLogo");
+        start.ArgumentList.Add("-NoProfile");
+        // Preserve the OS's normal script execution policy; do not force a
+        // policy override. Keep the console visible if script execution fails.
+        start.ArgumentList.Add("-File");
+        start.ArgumentList.Add(tool);
+        StartDashboardProcess(start, displayName);
     }
 
     private void LaunchBrowser()
     {
+        var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        if (!Path.IsPathFullyQualified(local))
+        {
+            MessageBox.Show(this, "The local application directory could not be resolved.", "Remote Commander",
+                MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
         var candidates = new[]
         {
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "Programs", "Remote Commander Browser", "current", "chatgpt-cef-v2.exe"),
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "Programs", "Remote Commander Browser", "current", "RemoteCommanderBrowser.exe")
+            Path.Combine(local, "Programs", "Remote Commander Browser", "current", "chatgpt-cef-v2.exe"),
+            Path.Combine(local, "Programs", "Remote Commander Browser", "current", "RemoteCommanderBrowser.exe")
         };
         var target = candidates.FirstOrDefault(File.Exists);
         if (target is null)
@@ -514,13 +566,39 @@ internal sealed class DashboardForm : Form
                 MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
-        Process.Start(new ProcessStartInfo(target) { UseShellExecute = true });
+        StartDashboardProcess(new ProcessStartInfo(target) { UseShellExecute = false }, "Remote Commander Browser");
     }
 
-    private void OpenPath(string path)
+    private void OpenStateDirectory(bool logs)
     {
-        if (!Directory.Exists(path)) Directory.CreateDirectory(path);
-        Process.Start(new ProcessStartInfo("explorer.exe", $"\"{path}\"") { UseShellExecute = true });
+        var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        var windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        if (!Path.IsPathFullyQualified(local) || !Path.IsPathFullyQualified(windows))
+        {
+            MessageBox.Show(this, "The Windows or local application directory could not be resolved.",
+                "Remote Commander", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+        // The dashboard exposes only its own data and log directory.
+        var root = Path.Combine(local, "ChatGPTRemoteCommander");
+        var directory = logs ? Path.Combine(root, "update-logs") : root;
+        try
+        {
+            Directory.CreateDirectory(directory);
+            var start = new ProcessStartInfo(Path.Combine(windows, "explorer.exe")) { UseShellExecute = false };
+            start.ArgumentList.Add(directory);
+            StartDashboardProcess(start, "Windows Explorer");
+        }
+        catch (IOException)
+        {
+            MessageBox.Show(this, "The Commander data directory could not be opened.", "Remote Commander",
+                MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            MessageBox.Show(this, "Windows denied access to the Commander data directory.", "Remote Commander",
+                MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
     }
 
     private void CopyDiagnostics()
