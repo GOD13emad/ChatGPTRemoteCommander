@@ -140,6 +140,10 @@ test('owner Journal denial categories are bounded and never disclose exception t
  assert.equal(safeOwnerAdminDenialCode({code:'RC012_NATIVE_SIGNER_INTENT_IDENTITY_MISMATCH'}),
   'RC012_NATIVE_SIGNER_INTENT_IDENTITY_MISMATCH');
  assert.equal(safeOwnerAdminDenialCode({code:'WORKER_IDENTITY_BOGUS\nSECRET'}),'UNCLASSIFIED');
+ assert.equal(safeOwnerAdminDenialCode({code:'V2_WORKER_POLICY_NATIVE_OWNER_REQUIRED'}),'V2_WORKER_POLICY_NATIVE_OWNER_REQUIRED');
+ assert.equal(safeOwnerAdminDenialCode({code:'V2_WORKER_POLICY_PARENT_INACTIVE'}),'V2_WORKER_POLICY_PARENT_INACTIVE');
+ assert.equal(safeOwnerAdminDenialCode({code:'NATIVE_OWNER_ADMIN_REQUEST_INVALID'}),'NATIVE_OWNER_ADMIN_REQUEST_INVALID');
+ assert.equal(safeOwnerAdminDenialCode({code:'V2_WORKER_POLICY_BOGUS\nSECRET'}),'UNCLASSIFIED');
  assert.equal(safeOwnerAdminDenialCode({code:'PRIVATE_SECRET'}),'UNCLASSIFIED');
  assert.equal(safeOwnerAdminDenialCode(new Proxy({},{get(){throw Error('SECRET');}})),'UNCLASSIFIED');
 });

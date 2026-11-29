@@ -17,7 +17,7 @@ export function safeOwnerAdminDenialCode(error){
  try{
   const c=error?.code;
   return typeof c==='string'
-   &&/^(?:WORKER_IDENTITY|V012_OWNER_GRANT|V012_NATIVE_WORKER|RC012_OWNER_SIGNER|RC012_NATIVE_SIGNER|RC012_WORKER_SIGNING|RC012_NATIVE_WITNESS|NATIVE_WORKER_KEY)[A-Z0-9_]{0,80}$/.test(c)
+   &&/^(?:WORKER_IDENTITY|V012_OWNER_GRANT|V012_NATIVE_WORKER|RC012_OWNER_SIGNER|RC012_NATIVE_SIGNER|RC012_WORKER_SIGNING|RC012_NATIVE_WITNESS|NATIVE_WORKER_KEY|V2_WORKER_POLICY|NATIVE_OWNER_ADMIN)[A-Z0-9_]{0,80}$/.test(c)
    ?c:'UNCLASSIFIED';
  }catch{return 'UNCLASSIFIED';}
 }
@@ -137,8 +137,11 @@ export function createV012OwnerGrantAdminUnix({
       }catch(error){
         // Only a sanitized code enters the same-owner service Journal.
         // The Unix client still sees the exact opaque deny response.
-        if(action==='register_signed_worker'){
-          try{process.stderr.write('RC012_OWNER_SIGNED_REGISTER_DENIED '+
+        if(action==='register_signed_worker'
+          ||action==='approve_operation_policy'){
+          try{process.stderr.write((action==='register_signed_worker'
+            ?'RC012_OWNER_SIGNED_REGISTER_DENIED '
+            :'RC012_OWNER_OPERATION_POLICY_DENIED ')+
             safeOwnerAdminDenialCode(error)+'\n');}catch{}
         }
         socket.end('{"ok":false,"code":"OWNER_DENIED"}\n');
