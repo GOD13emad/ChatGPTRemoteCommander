@@ -138,7 +138,7 @@ test "$("$RUNTIME/node" --version)" = "v$NODE_VERSION"
 # a credential, opens a public listener, or starts a service as part of dpkg installation.
 TUNNEL_VERSION="$(node "$APP/tools/json-field.mjs" --file "$APP/tools/tunnel-client-pin.json" --field version)"
 TUNNEL_UPSTREAM="$(node "$APP/tools/json-field.mjs" --file "$APP/tools/tunnel-client-pin.json" --field upstreamCommit)"
-[[ "$TUNNEL_VERSION" == 0.0.15 && "$TUNNEL_UPSTREAM" =~ ^[0-9a-f]{40}$ ]] || {
+[[ "$TUNNEL_VERSION" == 0.0.21 && "$TUNNEL_UPSTREAM" == 714f2d67844b660af25754f1d19b0360b346b13b ]] || {
   echo 'NATIVE_TUNNEL_UNAPPROVED_PIN' >&2; exit 8;
 }
 /bin/bash "$APP/tools/install-tunnel-client-linux.sh" --install-dir "$STAGE/tunnel-download"

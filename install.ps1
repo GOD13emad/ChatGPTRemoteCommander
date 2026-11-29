@@ -10,7 +10,7 @@ param(
   [switch]$StartServer,
   [switch]$SkipTunnelClient,
   [switch]$SkipCuaDriver,
-  [string]$TunnelClientVersion = '0.0.15',
+  [string]$TunnelClientVersion = '0.0.21',
   [string]$SourceRef = 'v0.12.0',
   [string]$ExpectedCommit = '',
   [string]$SourceBundle = '',

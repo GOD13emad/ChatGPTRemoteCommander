@@ -162,7 +162,7 @@ for (const mode of ['standard', 'power']) test(`Linux custom no-start ${mode} re
 test('Linux custom no-start skip-tunnel-client fails closed when pinned client is missing', linuxOnly, t => {
   const f = fixture(t);
   const arch = process.arch === 'arm64' ? 'arm64' : 'amd64';
-  fs.rmSync(path.join(f.target, `tools/tunnel-client-v0.0.15-linux-${arch}`), { recursive: true, force: true });
+  fs.rmSync(path.join(f.target, `tools/tunnel-client-v${JSON.parse(fs.readFileSync(path.join(f.target,'tools/tunnel-client-pin.json'),'utf8')).version}-linux-${arch}`), { recursive: true, force: true });
   const routeBefore = fs.readFileSync(f.route);
   const result = spawnSync('bash', [f.installedScript, '--install-dir', f.target, '--source-ref', 'HEAD',
     '--expected-commit', f.commit, '--standard-mode', '--skip-tunnel-client'], {
