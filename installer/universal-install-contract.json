@@ -108,7 +108,12 @@
     "packaging/unified/migration-preflight.mjs",
     "packaging/unified/package.json",
     "packaging/unified/owner-dpapi-profile-recovery.ps1",
-    "packaging/unified/owner-systemd-creds-profile-recovery.sh"
+    "packaging/unified/owner-systemd-creds-profile-recovery.sh",
+    "installer/universal-install-contract.json",
+    "installer/products.json",
+    "tools/universal-install/dependency-plan.mjs",
+    "tools/tunnel-client-pin.json",
+    "tools/cua-driver-pin.json"
   ],
   "nativeCandidateRoot": "packaging/unified",
   "qaTransactionHelper": "tools/universal-install/engine.mjs",
@@ -140,7 +145,12 @@
     "packaging/unified/migration-preflight.mjs",
     "packaging/unified/package.json",
     "packaging/unified/owner-dpapi-profile-recovery.ps1",
-    "packaging/unified/owner-systemd-creds-profile-recovery.sh"
+    "packaging/unified/owner-systemd-creds-profile-recovery.sh",
+    "installer/universal-install-contract.json",
+    "installer/products.json",
+    "tools/universal-install/dependency-plan.mjs",
+    "tools/tunnel-client-pin.json",
+    "tools/cua-driver-pin.json"
   ],
   "nativeTransactionalEngine": {
     "schema": "rc-universal-native-transaction-v1",
@@ -181,5 +191,219 @@
     "hostedNativeEffectProof": "test/universal-native-coordinator-hosted.mjs",
     "hostedNativeEffectScope": "disposable GitHub runners only; no owner J01/Worker or production Core cutover"
   },
-  "nativeInstallAuthority": "tools/universal-install/native-cli.mjs"
+  "nativeInstallAuthority": "tools/universal-install/native-cli.mjs",
+  "dependencyManagement": {
+    "schema": "rc-native-dependency-plan-v1",
+    "policy": "latest-compatible-qualified",
+    "scope": "declared-direct-prerequisites",
+    "effectsAuthority": "tools/universal-install/native-cli.mjs",
+    "planner": "tools/universal-install/dependency-plan.mjs",
+    "planAction": "--dependency-plan",
+    "automaticOsUpgrade": false,
+    "liveEffectAccepted": false,
+    "completeDependencyClosureAccepted": false,
+    "linuxNodeVersion": "22.23.4",
+    "linuxPackages": [
+      {
+        "id": "os-libc6",
+        "package": "libc6",
+        "minimum": "2.31",
+        "requires": [],
+        "required": true
+      },
+      {
+        "id": "os-ca-certificates",
+        "package": "ca-certificates",
+        "requires": [],
+        "required": true
+      },
+      {
+        "id": "os-curl",
+        "package": "curl",
+        "minimum": "7.68",
+        "requires": [
+          "os-libc6",
+          "os-ca-certificates"
+        ],
+        "required": true
+      },
+      {
+        "id": "os-python3",
+        "package": "python3",
+        "requires": [
+          "os-libc6"
+        ],
+        "required": false
+      },
+      {
+        "id": "os-python3-pil",
+        "package": "python3-pil",
+        "requires": [
+          "os-python3"
+        ],
+        "required": false
+      },
+      {
+        "id": "os-python3-gi",
+        "package": "python3-gi",
+        "requires": [
+          "os-python3"
+        ],
+        "required": false
+      },
+      {
+        "id": "os-xdotool",
+        "package": "xdotool",
+        "requires": [
+          "os-libc6"
+        ],
+        "required": false
+      },
+      {
+        "id": "os-x11-utils",
+        "package": "x11-utils",
+        "requires": [
+          "os-libc6"
+        ],
+        "required": false
+      },
+      {
+        "id": "os-libx11",
+        "package": "libx11-6",
+        "requires": [
+          "os-libc6"
+        ],
+        "required": false
+      },
+      {
+        "id": "os-libxi",
+        "package": "libxi6",
+        "requires": [
+          "os-libx11"
+        ],
+        "required": false
+      },
+      {
+        "id": "os-libxkbcommon",
+        "package": "libxkbcommon0",
+        "requires": [
+          "os-libc6"
+        ],
+        "required": false
+      },
+      {
+        "id": "os-git",
+        "package": "git",
+        "requires": [
+          "os-libc6",
+          "os-ca-certificates"
+        ],
+        "required": false
+      },
+      {
+        "id": "os-tar",
+        "package": "tar",
+        "requires": [
+          "os-libc6"
+        ],
+        "required": false
+      },
+      {
+        "id": "os-unzip",
+        "package": "unzip",
+        "requires": [
+          "os-libc6"
+        ],
+        "required": false
+      },
+      {
+        "id": "os-xz",
+        "package": "xz-utils",
+        "requires": [
+          "os-libc6"
+        ],
+        "required": false
+      },
+      {
+        "id": "os-openssl",
+        "package": "openssl",
+        "requires": [
+          "os-libc6",
+          "os-ca-certificates"
+        ],
+        "required": false
+      },
+      {
+        "id": "os-nodejs",
+        "package": "nodejs",
+        "requires": [
+          "os-libc6",
+          "os-ca-certificates"
+        ],
+        "required": false,
+        "minimum": "22.23.4"
+      }
+    ],
+    "componentRequires": {
+      "core": [
+        "core-runtime"
+      ],
+      "browser-commander": [
+        "core",
+        "browser-runtime"
+      ],
+      "control-center": [
+        "core",
+        "electron-runtime"
+      ],
+      "transfer-mesh": [
+        "core",
+        "syncthing"
+      ],
+      "workflow-project-engine": [
+        "core"
+      ],
+      "local-ai-workers": [
+        "core",
+        "local-ai-runtime"
+      ],
+      "gui-same-owner": [
+        "core",
+        "cua-driver"
+      ],
+      "multi-user-access": [
+        "core"
+      ],
+      "updater-installer": [
+        "core"
+      ]
+    },
+    "sharedInfrastructurePolicy": {
+      "scope": "system-wide",
+      "target": "latest-compatible-qualified",
+      "refreshTrustedCatalogBeforeApply": true,
+      "verifyMachineScopeAfterApply": true,
+      "unrelatedOsUpgrade": false,
+      "allowDowngrade": false,
+      "requiresNativeConsent": true,
+      "managedRuntimeScope": "package-private",
+      "actualEffectsAccepted": false
+    },
+    "linuxSystemInfrastructure": [
+      "os-git",
+      "os-tar",
+      "os-unzip",
+      "os-xz",
+      "os-openssl",
+      "os-python3",
+      "os-nodejs",
+      "os-npm"
+    ],
+    "windowsSystemInfrastructure": [
+      "os-git",
+      "os-pwsh7",
+      "os-nodejs",
+      "os-npm"
+    ]
+  }
 }

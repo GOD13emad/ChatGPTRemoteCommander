@@ -455,19 +455,22 @@ test('hosted public native DEB path policy admits audited packaging files and re
     'packaging/unified/package.json',
     'packaging/unified/owner-dpapi-profile-recovery.ps1',
     'packaging/unified/owner-systemd-creds-profile-recovery.sh'];
+  const installerPaths=['installer','installer/products.json','installer/universal-install-contract.json'];
+  const historical=base.slice();
+  base.push(...installerPaths);
   const execute=(paths,types={})=>{
-    const listing=paths.map(rel=>{
-      const kind=types[rel]??(['packaging','packaging/unified'].includes(rel)?'drwxr-xr-x':'-rw-r--r--');
+    const listingFor=entries=>entries.map(rel=>{
+      const kind=types[rel]??(['packaging','packaging/unified','installer'].includes(rel)?'drwxr-xr-x':'-rw-r--r--');
       return kind+' root/root 10 2026-11-23 ./usr/lib/chatgpt-remote-commander/app/'+rel;
     }).join('\n');
     const code=[
       'import sys, subprocess',
-      'listing=sys.argv[1]',
-      'subprocess.check_output=lambda *args, **kwargs: listing',
+      'old_listing,new_listing=sys.argv[1:3]',
+      'subprocess.check_output=lambda args, **kwargs: old_listing if args[-1]=="old.deb" else new_listing',
       'sys.argv=["policy-test","old.deb","merged.deb"]',
       section[1]
     ].join('\n');
-    const result=spawnSync(process.platform==='win32'?'python':'python3',['-c',code,listing],{
+    const result=spawnSync(process.platform==='win32'?'python':'python3',['-c',code,listingFor(historical),listingFor(paths)],{
       cwd:repo,encoding:'utf8',timeout:process.platform==='win32'?30000:12000,windowsHide:true});
     assert.ifError(result.error); // A harness timeout must not pass as a policy rejection.
     return result;
@@ -476,7 +479,7 @@ test('hosted public native DEB path policy admits audited packaging files and re
   assert.equal(allowed.status,0,allowed.stderr);
   assert.match(allowed.stdout,/RC012_PUBLIC_NATIVE_APP_ALLOWLIST_PASS/u);
   for(const forbidden of ['packaging/unified/private.mjs','packaging/secret.json',
-    'extensions/specialist.mjs','docs/PROJECT_BRAIN.md']){
+    'extensions/specialist.mjs','docs/PROJECT_BRAIN.md','installer/private.json','installer/products.json.bak','installer/universal-install-contract.json/private']){
     const rejected=execute([...base,forbidden]);
     assert.notEqual(rejected.status,0,'must reject '+forbidden);
     assert.match(rejected.stderr,/RC012_PUBLIC_NATIVE_APP_PATH_DISALLOWED/u);
@@ -491,7 +494,7 @@ test('hosted public native DEB path policy admits audited packaging files and re
   }
   for(const required of ['packaging/unified/migration-preflight.mjs',
     'packaging/unified/package.json','packaging/unified/owner-dpapi-profile-recovery.ps1',
-    'packaging/unified/owner-systemd-creds-profile-recovery.sh']){
+    'packaging/unified/owner-systemd-creds-profile-recovery.sh',...installerPaths]){
     const missing=execute(base.filter(p=>p!==required));
     assert.notEqual(missing.status,0,'must reject missing required '+required);
     assert.match(missing.stderr,/RC012_PUBLIC_NATIVE_APP_REQUIRED_FILE_MISSING/u);
@@ -504,7 +507,10 @@ test('hosted public native DEB path policy admits audited packaging files and re
     ['packaging/unified/migration-preflight.mjs','crw-rw-rw-'],
     ['src/server-v0.3.mjs','lrwxrwxrwx'],
     ['src/server-v0.3.mjs','drwxr-xr-x'],
-    ['packaging','lrwxrwxrwx']
+    ['packaging','lrwxrwxrwx'],
+    ['installer','lrwxrwxrwx'],
+    ['installer/products.json','drwxr-xr-x'],
+    ['installer/universal-install-contract.json','lrwxrwxrwx']
   ]){
     const invalid=execute(base,{[rel]:kind});
     assert.notEqual(invalid.status,0,'must reject wrong entry type: '+rel);
@@ -533,14 +539,14 @@ test('hosted public native DEB path policy checks actual archive entry types bef
     'packaging/unified/owner-pinned-provenance.mjs','packaging/unified/migration-preflight.mjs',
     'packaging/unified/package.json','packaging/unified/owner-dpapi-profile-recovery.ps1',
     'packaging/unified/owner-systemd-creds-profile-recovery.sh'];
-  const build=(name,change)=>{
+  const build=(name,change,includeInstaller=true)=>{
     const dir=path.join(temp,name);
     const app=path.join(dir,'usr/lib/chatgpt-remote-commander/app');
     fs.mkdirSync(path.join(dir,'DEBIAN'),{recursive:true});
     fs.chmodSync(path.join(dir,'DEBIAN'),0o755);
     fs.writeFileSync(path.join(dir,'DEBIAN/control'),
       'Package: rc012-deb-type-fixture\nVersion: 1\nArchitecture: all\nMaintainer: QA <qa@example.invalid>\nDescription: disposable type fixture\n');
-    for(const rel of files){
+    for(const rel of [...files,...(includeInstaller?['installer/products.json','installer/universal-install-contract.json']:[])]){
       const dest=path.join(app,rel);
       fs.mkdirSync(path.dirname(dest),{recursive:true});
       fs.writeFileSync(dest,'fixture\n');
@@ -560,18 +566,24 @@ test('hosted public native DEB path policy checks actual archive entry types bef
     fs.symlinkSync('package.json',dest);
   };
   try{
+    const historical=build('historical',null,false);
     const valid=build('valid');
-    const positive=run(valid,valid);
+    const positive=run(historical,valid);
     assert.equal(positive.status,0,positive.stderr);
+    const missing=run(historical,build('missing-installer',null,false));
+    assert.notEqual(missing.status,0);
+    assert.match(missing.stderr,/RC012_PUBLIC_NATIVE_APP_REQUIRED_FILE_MISSING/u);
     for(const [name,change] of [
       ['provenance-link',app=>replaceWithLink(app,'packaging/unified/owner-pinned-provenance.mjs')],
       ['recovery-link',app=>replaceWithLink(app,'packaging/unified/owner-systemd-creds-profile-recovery.sh')],
       ['manifest-dir',app=>{const dest=path.join(app,'source-manifest.json');fs.unlinkSync(dest);fs.mkdirSync(dest);}],
       ['core-entry-link',app=>replaceWithLink(app,'src/server-v0.3.mjs')],
       ['core-entry-dir',app=>{const dest=path.join(app,'src/server-v0.3.mjs');fs.unlinkSync(dest);fs.mkdirSync(dest);}],
-      ['parent-file',app=>{const dest=path.join(app,'packaging/unified');fs.rmSync(dest,{recursive:true});fs.writeFileSync(dest,'fixture\n');}]
+      ['parent-file',app=>{const dest=path.join(app,'packaging/unified');fs.rmSync(dest,{recursive:true});fs.writeFileSync(dest,'fixture\n');}],
+      ['installer-link',app=>replaceWithLink(app,'installer/products.json')],
+      ['installer-extra',app=>fs.writeFileSync(path.join(app,'installer/private.json'),'fixture\n')]
     ]){
-      const bad=run(valid,build(name,change));
+      const bad=run(historical,build(name,change));
       assert.notEqual(bad.status,0,'must reject actual archive: '+name);
       assert.match(bad.stderr,/RC012_PUBLIC_NATIVE_APP_PATH_DISALLOWED/u);
     }

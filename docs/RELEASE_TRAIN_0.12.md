@@ -1,4 +1,8 @@
-# Release Train 0.12 — 0.12.0-dev.78 source candidate (NoPromote)
+# Release Train 0.12 — 0.12.0-dev.79 source candidate (NoPromote)
+
+## Dev.79 integrated MMZ system-wide dependency planning (2026-11-29)
+
+Latest exact MMZ PR #699 HEAD `b713aea87f798634eeca23ef5683c1ecac5a38e7` merges non-force with owner's dev.78 CI assertion repair (`af8c5a35dd37fb93ad422607481317063b1a76fc`). New dependency preflight is read-only; policies explicitly deny unrelated OS upgrade, require fresh qualified inventory, native owner consent and machine-scope verification before any eventual effect. It does not install packages or authorize auto-updates. MMZ durable Transfer Mesh journal observation fix prevents a stale worker-exit snapshot from overwriting a newer terminal record. MMZ source-pinned public prerequisite package tests are included. Source remains NoPromote; multi-host rollout, installer system-wide prerequisites, full OS CI and uninterrupted native Signed Worker live J01 cutover remain separate OPEN acceptance gates. A 512 MiB crash-resume QA on the Emad Labtop stalled on 81%-used tmpfs but passed in 2.2s on owner-local SSD without changing the original production Transfer Mesh code or the test timeouts; full suite re-run uses a private SSD TMPDIR to discriminate resource pressure from product failure.
 
 ## Dev.78 exact-head Linux CI regression reconciliation (2026-11-29)
 

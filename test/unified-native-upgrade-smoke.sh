@@ -55,7 +55,11 @@ prefix="./usr/lib/chatgpt-remote-commander/app/"
 allowed_dirs={"src","tools","vendor","assets"}
 allowed_files={"config.json","package.json","source-manifest.json","packaging/unified/owner-pinned-provenance.mjs","packaging/unified/migration-preflight.mjs","packaging/unified/package.json","packaging/unified/owner-dpapi-profile-recovery.ps1","packaging/unified/owner-systemd-creds-profile-recovery.sh"}
 allowed_scaffolding={"packaging","packaging/unified"}
+# Only the two committed public installer documents belong in candidate Core.
+# The immutable historical DEB keeps its original, narrower allowlist.
+candidate_installer_files={"installer/products.json","installer/universal-install-contract.json"}
 for pkg in sys.argv[1:]:
+    candidate=(pkg==sys.argv[-1])
     listing=subprocess.check_output(["dpkg-deb","--contents",pkg],text=True)
     seen=set()
     for row in listing.splitlines():
@@ -67,9 +71,9 @@ for pkg in sys.argv[1:]:
         if relative in seen:
             raise SystemExit("RC012_PUBLIC_NATIVE_APP_PATH_DISALLOWED "+relative)
         kind=row.lstrip()[:1]
-        if relative in allowed_files or relative=="src/server-v0.3.mjs":
+        if relative in allowed_files or relative=="src/server-v0.3.mjs" or (candidate and relative in candidate_installer_files):
             permitted=kind=="-"
-        elif relative in allowed_scaffolding:
+        elif relative in allowed_scaffolding or (candidate and relative=="installer"):
             permitted=kind=="d"
         else:
             permitted=head in allowed_dirs and kind in {"d","-"}
@@ -77,7 +81,8 @@ for pkg in sys.argv[1:]:
             raise SystemExit("RC012_PUBLIC_NATIVE_APP_PATH_DISALLOWED "+relative)
         seen.add(relative)
     required={"package.json","config.json","source-manifest.json","src/server-v0.3.mjs","packaging/unified/owner-pinned-provenance.mjs"}
-    if pkg==sys.argv[-1]:
+    if candidate:
+        required.update(candidate_installer_files|{"installer"})
         required.update({"packaging/unified/migration-preflight.mjs","packaging/unified/package.json","packaging/unified/owner-dpapi-profile-recovery.ps1","packaging/unified/owner-systemd-creds-profile-recovery.sh"})
     if not required.issubset(seen):
         raise SystemExit("RC012_PUBLIC_NATIVE_APP_REQUIRED_FILE_MISSING")

@@ -76,6 +76,10 @@ test('archive refuses shared permissions, symbolic and hard-linked database file
   let a;
   try{
     fs.mkdirSync(dir,{mode:0o755});
+    // Native/remote-command shells may inherit umask 077. Explicitly stage
+    // a forbidden 0755 directory rather than accidentally testing 0700.
+    fs.chmodSync(dir,0o755);
+    assert.equal(fs.statSync(dir).mode&0o777,0o755);
     assert.throws(()=>open({directory:dir}),{code:'CESSATION_ARCHIVE_DIRECTORY_NOT_PRIVATE'});
     fs.chmodSync(dir,0o700);
     fs.symlinkSync(dir,alias);

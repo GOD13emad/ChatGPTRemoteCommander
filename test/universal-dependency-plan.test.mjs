@@ -1,0 +1,95 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import {spawnSync} from 'node:child_process';
+import {orderDependencies,dependencyGraph,createDependencyPlan,observeOsPackage,observeWindowsMachineTool} from '../tools/universal-install/dependency-plan.mjs';
+const root=path.resolve(import.meta.dirname,'..');
+const read=f=>fs.readFileSync(path.join(root,f),'utf8');
+test('dependency graph rejects cycles, unknowns and duplicate ids',()=>{
+ assert.throws(()=>orderDependencies([{id:'aa',requires:['bb']},{id:'bb',requires:['aa']}]),/DEPENDENCY_CYCLE/);
+ assert.throws(()=>orderDependencies([{id:'aa',requires:['bb']}]),/DEPENDENCY_UNKNOWN/);
+ assert.throws(()=>orderDependencies([{id:'aa',requires:[]},{id:'aa',requires:[]}]),/DEPENDENCY_NODE_INVALID/);
+});
+for(const platform of ['linux','windows'])for(const architecture of ['x64','arm64']){
+ test('native dependency plan is ordered and version-pinned: '+platform+' '+architecture,()=>{
+  const plan=createDependencyPlan({platform,architecture,observe:n=>({state:n.id==='core-runtime'?'MISSING':'CURRENT_OR_NEWER'})});
+  const order=plan.ordered.map(n=>n.id);
+  for(const n of plan.ordered)for(const dep of n.requires)assert.ok(order.indexOf(dep)<order.indexOf(n.id),n.id);
+  assert.equal(plan.changesApplied,false);assert.equal(plan.installationAuthorized,false);
+  assert.equal(plan.completeDependencyClosureAccepted,false);
+  assert.equal(plan.ordered.find(n=>n.id==='tunnel-client').targetVersion,JSON.parse(read('tools/tunnel-client-pin.json')).version);
+  assert.ok(plan.ordered.find(n=>n.id==='core').blockedBy.includes('core-runtime'));
+  assert.ok(plan.ordered.find(n=>n.id==='transfer-mesh').blockedBy.includes('core'));
+  assert.ok(!plan.allDeclaredReady);
+  assert.equal(dependencyGraph({platform,architecture}).filter(n=>n.id==='core').length,1);
+ });
+}
+const node={mode:'os-package',package:'curl',minimum:'7.68'};
+function mock(installed,candidate){
+ const calls=[];
+ const run=(cmd,args)=>{
+  calls.push([cmd,args]);
+  if(cmd==='/usr/bin/dpkg-query')return installed===null?{code:1,stdout:'',stderr:'no packages found matching curl'}:{code:0,stdout:'install ok installed|'+installed};
+  if(cmd==='/usr/bin/apt-cache')return {code:0,stdout:'  Candidate: '+(candidate??'(none)')+'\n'};
+  assert.equal(cmd,'/usr/bin/dpkg');assert.equal(args[0],'--compare-versions');
+  const a=Number(args[1]),b=Number(args[3]);
+  return {code:(args[2]==='ge'?a>=b:a<b)?0:1,stdout:''};
+ };
+ return {run,calls};
+}
+for(const [installed,candidate,state] of [[null,'8.0','MISSING'],['7.60','8.0','UPDATE_AVAILABLE'],['9.0','8.0','CURRENT_OR_NEWER'],['7.0','7.1','QUALIFIED_TARGET_UNAVAILABLE'],['8.0',null,'INSTALLED_TARGET_UNRESOLVED']]){
+ test('read-only APT inventory: '+state,()=>{
+  const m=mock(installed,candidate);
+  assert.equal(observeOsPackage(node,m.run).state,state);
+  assert.ok(m.calls.every(([cmd])=>['/usr/bin/dpkg-query','/usr/bin/apt-cache','/usr/bin/dpkg'].includes(cmd)));
+  assert.equal(m.calls[0][1][1],'-f=${Status}|${Version}');
+ });
+}
+test('partial dpkg records and failed probes do not count as installed',()=>{
+ assert.equal(observeOsPackage(node,()=>({code:0,stdout:'deinstall ok config-files|8.0'})).state,'REPAIR_REQUIRED');
+ assert.equal(observeOsPackage(node,()=>({code:1,stdout:'',stderr:'database failure'})).state,'INVENTORY_UNAVAILABLE');
+ assert.equal(observeOsPackage(node,()=>({code:null,unavailable:true})).state,'INVENTORY_UNAVAILABLE');
+});
+test('native CLI exposes read-only plan and packager embeds contract',()=>{
+ const c=JSON.parse(read('installer/universal-install-contract.json'));
+ for(const f of [c.dependencyManagement.planner,'installer/universal-install-contract.json','installer/products.json','tools/tunnel-client-pin.json','tools/cua-driver-pin.json']){
+  assert.ok(c.requiredEmbeddedCoreFiles.includes(f),f);
+  assert.ok(c.requiredSourceFiles.includes(f),f);
+ }
+ assert.match(read('packaging/unified/prepare.mjs'),/dependencyGraph\(/);
+ assert.match(read('tools/build-native-linux-package.sh'),new RegExp('^NODE_VERSION='+c.dependencyManagement.linuxNodeVersion.replaceAll('.','\\.')+'$','m'));
+ if(!['linux','win32'].includes(process.platform)||!['x64','arm64'].includes(process.arch))return;
+ const r=spawnSync(process.execPath,[path.join(root,c.nativeInstallAuthority),'--dependency-plan'],{encoding:'utf8',timeout:60000});
+ assert.equal(r.status,0,r.stderr);
+ const p=JSON.parse(r.stdout);
+ assert.equal(p.schema,c.dependencyManagement.schema);
+ assert.equal(p.changesApplied,false);
+ assert.equal(p.installationAuthorized,false);
+});
+
+test('system-wide infrastructure precedes the private runtime and never grants installation',()=>{
+ for(const platform of ['linux','windows']){
+  const p=createDependencyPlan({platform,observe:n=>({state:n.id==='os-git'?'UPDATE_AVAILABLE':'CURRENT_OR_NEWER'})});
+  const group=p.ordered.find(n=>n.id==='system-infrastructure');
+  assert.equal(group.scope,'system-wide');
+  assert.ok(group.blockedBy.includes('os-git'));
+  assert.ok(p.ordered.find(n=>n.id==='core-runtime').blockedBy.includes(group.id));
+  assert.equal(p.ordered.find(n=>n.id==='electron-runtime').scope,'package-private');
+  assert.equal(p.sharedInfrastructureScope,'system-wide');
+  assert.equal(p.systemWideEffectsAccepted,false);
+ }
+});
+test('machine inventory does not execute discovered executables or claim freshness',()=>{
+ if(process.platform!=='win32')return;
+ const calls=[];
+ const r=observeWindowsMachineTool({id:'os-nodejs'},(cmd,args)=>{
+  calls.push({cmd,args});
+  return {code:0,stdout:'22.23.4'};
+ });
+ assert.equal(calls.length,1);
+ assert.match(calls[0].cmd,/WindowsPowerShell/i);
+ assert.match(calls[0].args.at(-1),/Get-Item/);
+ assert.equal(r.state,'INSTALLED_TARGET_UNRESOLVED');
+ assert.equal(r.provenanceVerified,false);
+});
