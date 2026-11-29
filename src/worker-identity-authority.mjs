@@ -491,7 +491,10 @@ export function createWorkerIdentityAuthority({
             &&old.claims[k]!==claims[k]))
           fail('WORKER_IDENTITY_RENEWAL_IDENTITY_CHANGED');
         expectedPreviousBindingId=old.claims.bindingId;
-        expectedPreviousState=expired?'EXPIRED_SAME_BINDING':'RENEWABLE';
+        // A fixed expiry can cross between this read and the durable CAS.
+        // The store must atomically accept either ACTIVE or EXPIRED for the
+        // *same* signed binding, and still enforce monotonic/identical claims.
+        expectedPreviousState='RENEWABLE_SAME_BINDING';
       }else{
         if(!revoked&&!expired)
           fail('WORKER_IDENTITY_ACTIVE_BINDING_CONFLICT');

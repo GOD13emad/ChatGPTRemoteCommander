@@ -1,4 +1,8 @@
-# Release Train 0.12 — 0.12.0-dev.80 source candidate (NoPromote)
+# Release Train 0.12 — 0.12.0-dev.81 source candidate (NoPromote)
+
+## Dev.81 signed Worker same-binding renewal atomic expiry transition (2026-11-29)
+
+Trial 27 on Emad Labtop used installed dev.80: native J01 and exact grants PASS, protected `system_status` returned dev.80 on port 51933, initial signer registration PASS and one auto-renew PASS, but protected operations still denied `V2_GRANT_REQUIRED`. New safe stage telemetry observed `RC012_RENEW_POST_SIGN_EVIDENCE_UNCLASSIFIED` and `WORKER_IDENTITY_REGISTRY_WRITE_FAILED`. One failed registry write was logged at 11:01:32 local against a prior signed enrollment that expired at 11:01:29, consistent with an ACTIVE-to-EXPIRED CAS race. Source now uses a narrowly scoped `RENEWABLE_SAME_BINDING` state predicate that accepts either ACTIVE or EXPIRED **inside the SQLite transaction**, but only for the same signed binding, same immutable owner/policy/keys, unchanged grant, monotonic newer issue/expiry and nonce, and within the existing 75-second renewal window; REVOKED remains denied. Other grant and authorization contracts are untouched. Deterministic replay/expiry regression and existing tests PASS; live stable cutover remains UNPROVEN until repeat real Signed Worker and exact operation continuity. Trial27 original owner Tunnel and Native read-only bootstrap scope were restored, dev.80 remains installed. NoPromote.
 
 ## Dev.80 latest MMZ required-capability preflight (2026-11-29)
 

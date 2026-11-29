@@ -440,6 +440,39 @@ test('durable worker registry permits signed renewal 60s before expiry under unc
  }finally{f.dispose();}
 });
 
+test('signed same-binding renewal CAS accepts expiry crossing without accepting another epoch',async()=>{
+ // The public journal uses the actual wall clock: do not fake Date.now here.
+ // Sign before expiry, then exercise both old ACTIVE and old EXPIRED at write.
+ for(const afterExpiry of [false,true]){
+  const f=fixture();
+  try{
+   const first=signedEnvelope(pair(),bindingA,afterExpiry?900:60_000);
+   assert.equal(f.registry.register(first.envelope,{
+    expectedPreviousBindingId:null,expectedPreviousState:'EMPTY'
+   }),true);
+   await new Promise(resolve=>setTimeout(resolve,15));
+   const next=signedEnvelope(first.keys,bindingA,120_000);
+   const unrelatedBinding=signedEnvelope(first.keys,bindingB,120_000);
+   assert.equal(f.registry.register(unrelatedBinding.envelope,{
+    expectedPreviousBindingId:bindingA,expectedPreviousState:'RENEWABLE_SAME_BINDING'
+   }),false,'a different owner binding cannot borrow the expiry-race rule');
+   if(afterExpiry)await new Promise(resolve=>setTimeout(resolve,
+     Math.max(1,first.envelope.claims.expiresAtMs-Date.now()+20)));
+   assert.equal(first.envelope.claims.expiresAtMs<=Date.now(),afterExpiry);
+   assert.equal(f.registry.register(next.envelope,{
+    expectedPreviousBindingId:bindingA,expectedPreviousState:'RENEWABLE_SAME_BINDING'
+   }),true,'same signed owner epoch survives the ACTIVE/EXPIRED clock boundary');
+   assert.equal(f.registry.get(first.workerId).signature,next.envelope.signature);
+   assert.equal(f.store.workerIdentityJournalStatus().eventCount,2);
+   const replay=()=>f.registry.register(first.envelope,{
+    expectedPreviousBindingId:bindingA,expectedPreviousState:'RENEWABLE_SAME_BINDING'
+   });
+   if(afterExpiry)assert.throws(replay,/WORKER_IDENTITY_ENVELOPE_EXPIRED/);
+   else assert.equal(replay(),false,'old proof cannot replace newer registered signature');
+  }finally{f.dispose();}
+ }
+});
+
 test('early same-binding Worker renewal rejects reused proof and protects current signature',async()=>{
  const f=fixture();
  try{

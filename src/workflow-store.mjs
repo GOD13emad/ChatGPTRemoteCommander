@@ -835,7 +835,7 @@ export class WorkflowStore {
     if (record.expiresAtMs <= now || record.envelope.claims.issuedAtMs > now)
       fail('WORKER_IDENTITY_ENVELOPE_EXPIRED');
     if (!['EMPTY','REVOKED','EXPIRED',
-          'RENEWABLE','EXPIRED_SAME_BINDING'].includes(expectedPreviousState)
+          'RENEWABLE','EXPIRED_SAME_BINDING','RENEWABLE_SAME_BINDING'].includes(expectedPreviousState)
       || (expectedPreviousState === 'EMPTY'
         ? expectedPreviousBindingId !== null
         : typeof expectedPreviousBindingId !== 'string' || !WORKER_BINDING_RE.test(expectedPreviousBindingId)))
@@ -851,13 +851,18 @@ export class WorkflowStore {
         const prior = workerIdentityEnvelope(JSON.parse(old.envelope));
         const state = old.state === 'REVOKED' ? 'REVOKED'
           : prior.expiresAtMs <= now ? 'EXPIRED' : 'ACTIVE';
-        const renewal=expectedPreviousState==='RENEWABLE'
-          ||expectedPreviousState==='EXPIRED_SAME_BINDING';
+        const renewal=['RENEWABLE','EXPIRED_SAME_BINDING',
+          'RENEWABLE_SAME_BINDING'].includes(expectedPreviousState);
         const expectedState=expectedPreviousState==='RENEWABLE'?'ACTIVE'
           :expectedPreviousState==='EXPIRED_SAME_BINDING'?'EXPIRED'
           :expectedPreviousState;
+        // ACTIVE -> EXPIRED is a clock transition, not an identity change.
+        // The signed same-binding renewal path can admit either atomically,
+        // but still cannot renew REVOKED or relax signature/claims rules.
+        const stateMatches=expectedPreviousState==='RENEWABLE_SAME_BINDING'
+          ?state==='ACTIVE'||state==='EXPIRED':state===expectedState;
         if(old.bindingId!==expectedPreviousBindingId
-          ||state!==expectedState
+          ||!stateMatches
           ||(renewal
             ?!workerSameBindingRenewalAllowed(prior,record,now)
             :prior.bindingId===record.bindingId))
