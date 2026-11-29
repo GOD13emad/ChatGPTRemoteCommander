@@ -2,10 +2,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { access } from 'node:fs/promises';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { resolveLinuxGuiBackend } from './gui-linux-session-route.mjs';
+import { resolveLinuxGuiBackend, createLinuxGuiRouteClient } from './gui-linux-session-route.mjs';
 import { performance } from 'node:perf_hooks';
 import { GUI_RULES, guiError, guiToolDefinitions, validateGuiInput } from './gui-contract.mjs';
-import { createGuiProcessClient, runGuiProcess } from './gui-process.mjs';
+import { createGuiProcessClient } from './gui-process.mjs';
 import { createGuiInputIncidentStore } from './gui-incident-store.mjs';
 import { evaluateGuiTakeover, mustReleaseGuiLease } from './gui-universal-policy.mjs';
 import { createGuiNativeSessionProvider } from './gui-native-session-provider.mjs';
@@ -17,38 +17,25 @@ const project = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const stopFile = path.join(project, 'var', 'GUI_STOP');
 const globalStopFile = process.platform === 'linux' ? path.join(process.env.XDG_STATE_HOME || path.join(process.env.HOME || '', '.local', 'state'), 'chatgpt-remote-commander', 'GUI_STOP') : null;
 const windowsHelper = path.join(project, 'tools', 'gui-control.ps1');
-// A legacy force flag is only a KDE hint, never proof of a Wayland seat.
-const selectedLinux = process.platform==='linux'
-  ? resolveLinuxGuiBackend() : null;
-const kdeDesktop = selectedLinux?.backend==='kde-wayland';
-const kdeOwnerX11 = selectedLinux?.backend==='kde-x11-readonly';
-const linuxHelper = path.join(project, 'tools', kdeOwnerX11 ?
-  'gui-control-x11.py' : kdeDesktop ?
-  'gui-control-kde-portal.py' : 'gui-control-linux.py');
-const backendSpec = platform => platform === 'win32'
-  ? { file: 'pwsh.exe', args: ['-NoLogo', '-NoProfile', '-NonInteractive', '-File', windowsHelper, '-Server'], oneShotArgs: ['-NoLogo', '-NoProfile', '-NonInteractive', '-File', windowsHelper] }
-  : platform === 'linux'
-    ? selectedLinux?.backend==='blocked' ? null : { file: 'python3', args: [linuxHelper, '--server'], oneShotArgs: [linuxHelper] }
-    : null;
-const defaultBackend = backendSpec(process.platform);
-const persistentHelper = defaultBackend ? createGuiProcessClient({ file: defaultBackend.file, args: defaultBackend.args, timeoutForRequest: request => (kdeDesktop || kdeOwnerX11) && request.action==='screenshot' ? 60000 : 15000 }) : null;
-const invokeDefault = request => {
-  if (selectedLinux && selectedLinux.backend!=='gnome') {
-    const current=resolveLinuxGuiBackend();
-    // Never silently carry a prior GUI lease across a seat/backend change.
-    if (selectedLinux.backend==='blocked' || current.backend!==selectedLinux.backend ||
-        current.sessionId!==selectedLinux.sessionId || current.display!==selectedLinux.display) {
-      persistentHelper?.close();
-      if (request.action==='status') return Promise.resolve({ok:true,available:false,inputAvailable:false,
-        reason:'GUI_NATIVE_SESSION_REBIND_REQUIRED'});
-      throw guiError('GUI_NATIVE_SESSION_REBIND_REQUIRED');
-    }
-  }
-  if (persistentHelper) return persistentHelper.invoke(request);
-  if (!defaultBackend) throw guiError('GUI_PLATFORM_BACKEND_UNSUPPORTED');
-  return runGuiProcess(request, { file: defaultBackend.file, args: defaultBackend.oneShotArgs });
+// The Windows helper retains its existing process lifecycle. Linux routes are
+// selected on unleased admission, not when the boot-time MCP module imports.
+const windowsSpec={file:'pwsh.exe',args:['-NoLogo','-NoProfile','-NonInteractive','-File',windowsHelper,'-Server']};
+const windowsClient=process.platform==='win32'?createGuiProcessClient(windowsSpec):null;
+const invokeWindows=request=>{
+  if(!windowsClient)throw guiError('GUI_PLATFORM_BACKEND_UNSUPPORTED');
+  return windowsClient.invoke(request);
 };
-const closeInvokeDefault = () => persistentHelper?.close();
+const createDefaultLinuxClient=()=>createLinuxGuiRouteClient({
+  resolve:()=>resolveLinuxGuiBackend(),
+  createClient:route=>{
+    const kdeDesktop=route.backend==='kde-wayland';
+    const kdeOwnerX11=route.backend==='kde-x11-readonly';
+    const linuxHelper=path.join(project,'tools',kdeOwnerX11?'gui-control-x11.py':kdeDesktop?
+      'gui-control-kde-portal.py' : 'gui-control-linux.py');
+    return createGuiProcessClient({file:'python3',args:[linuxHelper,'--server'],
+      timeoutForRequest:request=>(kdeDesktop||kdeOwnerX11)&&request.action==='screenshot'?60000:15000});
+  }
+});
 async function stopped() {
   for (const candidate of [stopFile, globalStopFile].filter(Boolean)) {
     try { await access(candidate); return true; }
@@ -64,7 +51,12 @@ const bound = (v, low, high, defaultValue) => Number.isSafeInteger(v) ? Math.max
  * application coordination; distinct trust levels require separate OS sessions.
  */
 export function createGuiController({ platform = process.platform, now = () => performance.now(), token = () => randomBytes(24).toString('hex'), isStopped = stopped,
-  invoke = invokeDefault, closeInvoke = closeInvokeDefault, incidentStore = createGuiInputIncidentStore(), takeoverProvider = undefined } = {}) {
+  invoke, closeInvoke, linuxRouteClient, incidentStore = createGuiInputIncidentStore(), takeoverProvider = undefined } = {}) {
+  const routeClient=linuxRouteClient??(platform==='linux'&&process.platform==='linux'&&!invoke
+    ? createDefaultLinuxClient():null);
+  invoke??=routeClient?(request,options)=>routeClient.invoke(request,options):invokeWindows;
+  closeInvoke??=routeClient?()=>routeClient.close():()=>windowsClient?.close();
+  const kdeDesktop=()=>routeClient?.backend()==='kde-wayland';
   const nativeTakeoverProvider = takeoverProvider !== undefined ? takeoverProvider :
     platform === 'win32' && process.platform === 'win32'
       ? createGuiNativeSessionProvider(createWindowsGuiNativeAdapter({projectRoot:project}))
@@ -113,8 +105,11 @@ export function createGuiController({ platform = process.platform, now = () => p
           windowsInputActions.has(request.action) &&
           typeof nativeTakeoverProvider?.invokeInput==='function')
         return nativeTakeoverProvider.invokeInput(request);
-      return invoke(platform==='linux' && kdeDesktop && cfg.kdePortalRuntime===true
-        ? {...request,kdePortalRuntime:true} : request);
+      // Only a status request without any live lease may rebind. The route
+      // client sends the portal flag exclusively to a verified Wayland helper.
+      return invoke(platform==='linux' && routeClient && cfg.kdePortalRuntime===true
+        ? {...request,kdePortalRuntime:true} : request,
+        {allowRebind:request.action==='status'&&!current()});
     };
     await emergencyRelease;
     async function releaseProtection(target, reason) {
@@ -331,7 +326,7 @@ export function createGuiController({ platform = process.platform, now = () => p
       // A crash between dispatch and native acknowledgment must not reset safety on restart.
       let pendingHandle = null;
       if (isInput) {
-        try { pendingHandle = await incidentStore.begin(name); if(platform==='linux' && kdeDesktop) request.nativeOperationId=pendingHandle.id; }
+        try { pendingHandle = await incidentStore.begin(name); if(platform==='linux' && kdeDesktop()) request.nativeOperationId=pendingHandle.id; }
         catch {
           const revoked = session; session = null; frame = null;
           await releaseProtection(revoked, 'INCIDENT_STORAGE_UNAVAILABLE');
@@ -360,7 +355,7 @@ export function createGuiController({ platform = process.platform, now = () => p
           const windowsMutexNotSubmitted = platform === 'win32' && name === 'gui_focus_window' &&
             error?.guiCode === 'GUI_NATIVE_BUSY' && error?.guiNotApplied === true &&
             error?.guiWindowsMutexPreDispatch === true;
-          const kdeNotApplied = platform === 'linux' && kdeDesktop &&
+          const kdeNotApplied = platform === 'linux' && kdeDesktop() &&
             error?.guiKdePreDispatch === true && error?.guiNotApplied === true &&
             ['GUI_KDE_PRECHECK_FAILED','GUI_FOREGROUND_OR_GEOMETRY_CHANGED'].includes(error?.guiCode);
           const provenNoEffect = linuxNotApplied || windowsMutexNotSubmitted || kdeNotApplied;

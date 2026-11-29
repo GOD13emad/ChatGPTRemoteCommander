@@ -1,4 +1,5 @@
 import {execFileSync} from 'node:child_process';
+import {guiError} from './gui-contract.mjs';
 
 // Only local, active, unlocked, same-UID logind user seats may select KDE.
 // An environment hint or historical force flag cannot authorize another seat.
@@ -43,4 +44,47 @@ export function resolveLinuxGuiBackend({env=process.env,uid=process.getuid?.(),
     return {backend:'kde-x11-readonly',sessionId:id,display:props.Display};
   }
   return {backend:'kde-wayland',sessionId:id,display:props.Display??''};
+}
+
+
+// Keep one verified desktop binding per GUI controller. A new status admission
+// may rebind only when no lease exists. An observed mismatch latches until
+// readmission; a return to the old display must not resurrect stale rights.
+export function createLinuxGuiRouteClient({resolve=()=>resolveLinuxGuiBackend(),createClient}){
+  let bound=null,client=null,invalidated=false,kdeSeen=false;
+  const same=(a,b)=>a&&b&&a.backend===b.backend&&
+    a.sessionId===b.sessionId&&a.display===b.display;
+  const observe=()=>{
+    const r=resolve();
+    if(r?.backend==='blocked'||r?.backend?.startsWith('kde-'))kdeSeen=true;
+    // Do not fall back from a KDE/blocked observation to an unverified GNOME hint.
+    return !r||(kdeSeen&&r.backend==='gnome')?blocked():r;
+  };
+  const close=()=>{client?.close();client=null;};
+  const refusal=request=>{
+    if(request.action==='status')return {ok:true,available:false,inputAvailable:false,
+      reason:'GUI_NATIVE_SESSION_REBIND_REQUIRED'};
+    throw guiError('GUI_NATIVE_SESSION_REBIND_REQUIRED');
+  };
+  return {
+    backend:()=>bound?.backend??'blocked',
+    close,
+    async invoke(request,{allowRebind=false}={}){
+      const current=observe();
+      if(allowRebind&&request.action==='status'){
+        if(invalidated||!same(bound,current)){close();bound=current;invalidated=false;}
+      }else if(invalidated||!same(bound,current)){
+        invalidated=true;close();return refusal(request);
+      }
+      if(!bound||bound.backend==='blocked')return refusal(request);
+      if(!client)client=createClient(bound);
+      const {kdePortalRuntime,...rest}=request;
+      const result=await client.invoke(bound.backend==='kde-wayland'&&kdePortalRuntime===true
+        ? {...rest,kdePortalRuntime:true}:rest);
+      if(!same(bound,observe())){
+        invalidated=true;close();return refusal(request);
+      }
+      return result;
+    }
+  };
 }
