@@ -218,6 +218,29 @@ test('pair J01 owner epoch, exact tool policy, pair source and operation target 
 });
 
 
+test('owner-context refusals identify fixed read stage but never expose native or caller values',async()=>{
+ const f=fixture();
+ const prior=process.stderr.write;
+ const observed=[];
+ try{
+  process.stderr.write=function(chunk){observed.push(String(chunk));return true;};
+  f.state.bound=false;
+  for(let n=0;n<3;n++)await assert.rejects(f.adapter.resolveOwnerContext(),
+   {code:'V012_NATIVE_WORKER_OWNER_CONTEXT_REQUIRED'});
+  assert.deepEqual(observed,['RC012_NATIVE_WORKER_OWNER_DENIAL BINDING_READ\n']);
+  f.state.bound=true;
+  const orig=f.stack.resolveOwnerContext;
+  f.stack.resolveOwnerContext=async()=>({...await orig(),tunnelIdHash:'0'.repeat(64)});
+  await assert.rejects(f.adapter.resolveOwnerContext(),
+   {code:'V012_NATIVE_WORKER_OWNER_CONTEXT_REQUIRED'});
+  assert.deepEqual(observed,[
+   'RC012_NATIVE_WORKER_OWNER_DENIAL BINDING_READ\n',
+   'RC012_NATIVE_WORKER_OWNER_DENIAL PAIR_CONTEXT\n'
+  ]);
+  assert.ok(observed.every(line=>!line.includes(OWNER)&&!line.includes(TUNNEL)));
+ }finally{process.stderr.write=prior;f.close();}
+});
+
 test('production binding composes real signed Worker, durable grants and receipt store through exact operation gate',async()=>{
   const f=fixture();
   let receipts;
