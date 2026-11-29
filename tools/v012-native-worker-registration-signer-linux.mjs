@@ -21,12 +21,14 @@ import {signV012NativeWorkerEnrollment}
   from '../src/v012-native-worker-registration-signer.mjs';
 import {resolveLinuxNativeOwnerWitnessPaths}
   from '../src/linux-native-owner-witness-paths.mjs';
+import {ownerApprovedProductionPolicyDigest}
+  from '../src/v012-owner-signer-approved-policy-linux.mjs';
 
 const PROFILE=/^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/;
 const fail=code=>{throw Object.assign(new Error(code),{code});};
 // A denial MUST remain a denial. Classify only the failing stage, never
 // reveal native credential material, device IDs, input contents or exceptions.
-const STAGES=new Set(['PRECHECK','TRANSPORT_BOOTSTRAP','DEVICE_EVIDENCE',
+const STAGES=new Set(['PRECHECK','TRANSPORT_BOOTSTRAP','DEVICE_EVIDENCE','OWNER_POLICY',
   'TRANSPORT_RECHECK','CREDENTIAL_LOAD','ENVELOPE']);
 const SAFE_CODE=/^(?:RC012_NATIVE_SIGNER|RC012_WORKER_SIGNING|NATIVE_WORKER_KEY|WORKER_IDENTITY)[A-Z0-9_]{0,80}$/;
 const SAFE_PRECHECK_CODE=/^(?:RC012_OWNER_WITNESS|RC012_LINUX_OWNER_TRUST|RC012_WORKER_KEY)[A-Z0-9_]{0,80}$/;
@@ -89,9 +91,15 @@ export async function oneShotNativeWorkerSigner({profile,readInput}={}){
   if(intent.hostId!==evidence.hostId||intent.profileId!==profile
     ||intent.ownerSidHash!==evidence.ownerSidHash
     ||intent.deviceIdHash!==evidence.deviceIdHash
-    ||intent.capabilityPolicyDigest!==evidence.capabilityPolicyDigest
     ||intent.tunnelIdHash!==current.tunnelIdHash)
     fail('RC012_NATIVE_SIGNER_INTENT_IDENTITY_MISMATCH');
+  // Independent signer may accept a broader digest ONLY when its exact
+  // worker, owner epoch, grant revision and ALL policy scopes match fresh
+  // native-owner-approved durable grants. Never infer consent from the intent.
+  if(intent.capabilityPolicyDigest!==evidence.capabilityPolicyDigest)
+    await requireSignerStage('OWNER_POLICY',()=>ownerApprovedProductionPolicyDigest({
+      home,profile,uid,evidence,intent
+    }));
   const privateKey=await requireSignerStage('CREDENTIAL_LOAD',()=>createSystemdWorkerKeyProvider({
     profileId:profile,expectedKeyId:evidence.keyId
   }).loadPrivateKey());
