@@ -6,7 +6,8 @@ import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {verifiedAttestationSubject,verifySignedNativeRelease,
   verifyPublicSignedNativeRelease,publicNativeAttestationBundles,
-  officialNativeVerifierBinary,assertSafeGhAttestationVersion,publicAttestationHttpsAgent}
+  officialNativeVerifierBinary,assertTrustedGhVerifierExecutable,
+  assertSafeGhAttestationVersion,publicAttestationHttpsAgent}
   from '../tools/universal-install/signed-native-provenance.mjs';
 import {windowsGuiApprovalScript}
   from '../tools/universal-install/native-cli.mjs';
@@ -259,19 +260,111 @@ test('real sigstore-go parsed URI SAN shape honors exact signer workflow boundar
    }),/UNIVERSAL_NATIVE_SIGSTORE_SUBJECT_MISMATCH/);
  }
 });
-test('user-local WinGet CLI path is consistent across fresh shell and scheduled task',()=>{
- const home='C:\\Users\\owner\\AppData\\Local';
- const expected=path.join(home,'Microsoft','WinGet','Links','gh.exe');
+test('official gh verifier selects only OS-anchored absolute executables, never PATH or a mutable WinGet alias',()=>{
+ const home='C:\\Users\\owner';
+ const native='C:\\Program Files\\GitHub CLI\\gh.exe';
+ const signedWinget=path.win32.join(home,'AppData','Local','Microsoft',
+   'WinGet','Packages','GitHub.cli_Microsoft.Winget.Source_8wekyb3d8bbwe',
+   'bin','gh.exe');
+ const poisonedAlias=path.win32.join(home,'AppData','Local','Microsoft','WinGet','Links','gh.exe');
+ const unsafeEnv={LOCALAPPDATA:'C:\\Untrusted',USERPROFILE:'C:\\Untrusted',PATH:'C:\\Untrusted'};
  assert.equal(officialNativeVerifierBinary({
-   platform:'win32',env:{LOCALAPPDATA:home},exists:f=>f===expected
- }),expected);
+   platform:'win32',home,env:unsafeEnv,exists:f=>f===native
+ }),native);
  assert.equal(officialNativeVerifierBinary({
-   platform:'win32',env:{LOCALAPPDATA:home},exists:()=>false
- }),'gh');
- assert.equal(officialNativeVerifierBinary({platform:'linux',env:{LOCALAPPDATA:home},
-   exists:()=>true}),'gh');
+   platform:'win32',home,env:unsafeEnv,exists:f=>f===signedWinget
+ }),signedWinget);
+ assert.throws(()=>officialNativeVerifierBinary({
+   platform:'win32',home,env:unsafeEnv,exists:f=>f===poisonedAlias
+ }),/UNIVERSAL_NATIVE_GH_EXECUTABLE_UNAVAILABLE/);
+ assert.equal(officialNativeVerifierBinary({
+   platform:'linux',home:'/home/owner',env:unsafeEnv,exists:f=>f==='/home/owner/.local/bin/gh'
+ }),'/home/owner/.local/bin/gh');
+ assert.throws(()=>officialNativeVerifierBinary({
+   platform:'linux',home:'/home/owner',env:unsafeEnv,exists:()=>false
+ }),/UNIVERSAL_NATIVE_GH_EXECUTABLE_UNAVAILABLE/);
 });
-
+test('gh binary is checked before attestation process launch; rejects a substitute or unverifiable signer',()=>{
+ const home='C:\\Users\\owner';
+ const native='C:\\Program Files\\GitHub CLI\\gh.exe';
+ const files=f=>f===native;
+ const regular=()=>({isFile:()=>true,isSymbolicLink:()=>false,
+   nlink:1,size:40000000,mode:0o100755,uid:0});
+ const sigOk=(binary,args,options)=>{
+   assert.equal(options.timeout,30000,'cold Windows-hosted module load needs a bounded 30s cap');
+   assert.equal(binary,'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe');
+   assert.equal(args[0],'-NoLogo');
+   assert.ok(args.includes('-EncodedCommand'));
+   const script=Buffer.from(args[args.indexOf('-EncodedCommand')+1],'base64').toString('utf16le');
+   assert.match(script,/Get-AuthenticodeSignature/);
+   assert.match(script,/Import-Module/);
+   assert.match(script,/\$PSHOME/);
+   assert.doesNotMatch(script,/PSModulePath/);
+   assert.match(script,/GitHub, Inc/);
+   assert.doesNotMatch(script,/Invoke-Expression|Start-Process/);
+   return {status:0,stdout:'RC012_GH_SIGNER_VALID',stderr:''};
+ };
+ assert.equal(assertTrustedGhVerifierExecutable(native,{
+   platform:'win32',home,exists:files,lstat:regular,run:sigOk
+ }),native);
+ assert.throws(()=>assertTrustedGhVerifierExecutable(native,{
+   platform:'win32',home,exists:files,lstat:regular,
+   run:()=>({status:2,stdout:''})
+ }),/UNIVERSAL_NATIVE_GH_EXECUTABLE_UNTRUSTED/);
+ assert.throws(()=>assertTrustedGhVerifierExecutable(native,{
+   platform:'win32',home,exists:files,lstat:regular,
+   run:()=>({status:null,error:{code:'ETIMEDOUT'},stdout:'',stderr:''})
+ }),/UNIVERSAL_NATIVE_GH_EXECUTABLE_UNTRUSTED/);
+ assert.throws(()=>assertTrustedGhVerifierExecutable(native,{
+   platform:'win32',home,exists:files,
+   lstat:()=>({...regular(),isSymbolicLink:()=>true}),run:sigOk
+ }),/UNIVERSAL_NATIVE_GH_EXECUTABLE_UNTRUSTED/);
+ assert.throws(()=>assertTrustedGhVerifierExecutable('C:\\Untrusted\\gh.exe',{
+   platform:'win32',home,exists:()=>true,lstat:regular,run:sigOk
+ }),/UNIVERSAL_NATIVE_GH_EXECUTABLE_UNTRUSTED/);
+});
+test('Linux official gh executable is OS-path anchored and not group/other writable',{
+ skip:process.platform!=='linux'
+},()=>{
+ const binary=officialNativeVerifierBinary();
+ assert.ok(path.isAbsolute(binary));
+ assert.equal(assertTrustedGhVerifierExecutable(binary),binary);
+ const home=process.env.HOME,oldPath=process.env.PATH;
+ try{
+   process.env.HOME='/tmp/poisoned-gh-path';
+   process.env.PATH='/tmp/poisoned-gh-path';
+   assert.equal(officialNativeVerifierBinary(),binary);
+ }finally{
+   if(home===undefined)delete process.env.HOME;
+   else process.env.HOME=home;
+   if(oldPath===undefined)delete process.env.PATH;
+   else process.env.PATH=oldPath;
+ }
+});
+test('Linux gh executable rejects writable, symlink or non-owner substitution',()=>{
+ const home='/home/owner';
+ const executable='/home/owner/.local/bin/gh';
+ const regular=()=>({isFile:()=>true,isSymbolicLink:()=>false,
+   nlink:1,size:40000000,mode:0o100755,uid:0});
+ const opts={platform:'linux',home,exists:f=>f===executable,lstat:regular};
+ assert.equal(assertTrustedGhVerifierExecutable(executable,opts),executable);
+ for(const bad of [
+   {isSymbolicLink:()=>true},
+   {mode:0o100777},
+   {size:12},
+   {uid:65534}
+ ]){
+   assert.throws(()=>assertTrustedGhVerifierExecutable(executable,{
+     ...opts,lstat:()=>({...regular(),...bad})
+   }),/UNIVERSAL_NATIVE_GH_EXECUTABLE_UNTRUSTED/);
+ }
+});
+test('Windows actual official gh binary has a valid GitHub Authenticode signature',{
+ skip:process.platform!=='win32'
+},()=>{
+ const binary=officialNativeVerifierBinary();
+ assert.equal(assertTrustedGhVerifierExecutable(binary),binary);
+});
 
 test('native provenance binds exact local bytes to the signed digest',()=>{
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-bound-digest-'));

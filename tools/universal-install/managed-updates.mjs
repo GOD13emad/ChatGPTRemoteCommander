@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
-import {createHash} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 import {verifyPublicSignedNativeRelease,windowsNativePowerShell} from './signed-native-provenance.mjs';
 import {verifyV012Publication,nativeV012ReleaseAssetSet,isV012InstalledVersion} from './release-admission-0.12.mjs';
 
@@ -88,12 +88,109 @@ function installedNativeVersion(){
   }
   fail('RC012_AUTO_UPDATE_PLATFORM_UNSUPPORTED');
 }
-// Public, read-only release discovery works on un-enrolled hosts: gh api
-// requires account sign-in even for public repositories. Candidate signature
-// verification remains a separate mandatory gate and is NOT replaced by HTTPS.
-export async function publicGitHubJson(endpoint,{fetcher=fetch}={}){
+// Public, read-only release discovery must respect GitHub's shared anonymous
+// API quota: a cooldown cannot be mistaken for an approved release. The small
+// owner-local state contains only an expiry, never credentials or cached
+// release approval material. Sigstore remains mandatory for staged candidates.
+const MAX_API_BACKOFF_MS=24*60*60*1000;
+const MIN_API_BACKOFF_MS=60*1000;
+const quotaFail=()=>fail('RC012_AUTO_UPDATE_PUBLIC_API_BACKOFF_STATE_UNTRUSTED');
+function defaultQuotaFile(){
+  const home=os.userInfo().homedir;
+  return process.platform==='win32'
+    ?path.join(home,'AppData','Local','ChatGPTRemoteCommander','native-auto-update',
+      'public-github-api-backoff.json')
+    :path.join(home,'.local','state','chatgpt-remote-commander','native-auto-update',
+      'public-github-api-backoff.json');
+}
+function quotaDirectory(dir,{create=false}={}){
+  if(create)fs.mkdirSync(dir,{recursive:true,mode:0o700});
+  const st=fs.lstatSync(dir,{throwIfNoEntry:false});
+  if(st&&(!st.isDirectory()||st.isSymbolicLink()
+    ||(typeof process.getuid==='function'&&st.uid!==process.getuid())
+    ||(process.platform!=='win32'&&(st.mode&0o022)!==0)))quotaFail();
+  return Boolean(st);
+}
+function quotaFileStat(file){
+  const st=fs.lstatSync(file,{throwIfNoEntry:false});
+  if(st&&(!st.isFile()||st.isSymbolicLink()||st.nlink!==1
+    ||st.size<20||st.size>256
+    ||(typeof process.getuid==='function'
+      &&(st.uid!==process.getuid()||(st.mode&0o077)!==0))))quotaFail();
+  return st;
+}
+export function publicGitHubBackoffStore({file=defaultQuotaFile()}={}){
+  if(typeof file!=='string'||!path.isAbsolute(file))quotaFail();
+  const dir=path.dirname(file);
+  return {
+    read(now=Date.now()){
+      if(!Number.isSafeInteger(now)||now<0)quotaFail();
+      if(!quotaDirectory(dir))return null;
+      const st=quotaFileStat(file);
+      if(!st)return null;
+      let data;
+      try{
+        const raw=fs.readFileSync(file);
+        if(raw.length!==st.size)quotaFail();
+        data=JSON.parse(raw.toString('utf8'));
+      }catch{quotaFail();}
+      if(data?.schema!==1||!Number.isSafeInteger(data.until)
+        ||data.until<0||data.until>now+MAX_API_BACKOFF_MS)quotaFail();
+      return data.until>now?data.until:null;
+    },
+    write(until,now=Date.now()){
+      if(!Number.isSafeInteger(now)||!Number.isSafeInteger(until)
+        ||until<now+MIN_API_BACKOFF_MS||until>now+MAX_API_BACKOFF_MS)quotaFail();
+      quotaDirectory(dir,{create:true});
+      quotaFileStat(file);
+      const staged=file+'.next-'+process.pid+'-'+randomUUID();
+      let complete=false;
+      try{
+        const fd=fs.openSync(staged,'wx',0o600);
+        try{
+          fs.writeFileSync(fd,JSON.stringify({schema:1,until}));
+          fs.fsyncSync(fd);
+        }finally{fs.closeSync(fd);}
+        quotaFileStat(staged);
+        fs.renameSync(staged,file);
+        complete=true;
+      }finally{if(!complete&&fs.existsSync(staged))fs.rmSync(staged);}
+      return until;
+    }
+  };
+}
+// On 403/429 + remaining=0, respect x-ratelimit-reset (UTC seconds).
+// On 429 or Retry-After, also enforce a minimum 60-second delay.
+// Never retry immediately, or switch to a personal account token.
+export function githubApiRateLimitMs(response,{now=Date.now()}={}){
+  if(![403,429].includes(response?.status)||!Number.isSafeInteger(now))return null;
+  const get=key=>{
+    const v=response?.headers?.get?.(key);
+    return typeof v==='string'?v.trim():null;
+  };
+  const remaining=get('x-ratelimit-remaining'),after=get('retry-after');
+  const reset=get('x-ratelimit-reset');
+  const seconds=after!==null&&/^\d{1,10}$/.test(after)?Number(after):null;
+  const epoch=reset!==null&&/^\d{1,11}$/.test(reset)?Number(reset):null;
+  if(remaining!=='0'&&seconds===null&&response.status!==429)return null;
+  const toReset=remaining==='0'&&Number.isSafeInteger(epoch)?epoch*1000-now:0;
+  const ms=Math.max(MIN_API_BACKOFF_MS,Number.isSafeInteger(seconds)?seconds*1000:0,
+    Number.isSafeInteger(toReset)?toReset:0);
+  return Math.min(MAX_API_BACKOFF_MS,ms);
+}
+function rateLimited(until){
+  throw Object.assign(new Error('RC012_AUTO_UPDATE_PUBLIC_API_RATE_LIMITED'),{
+    code:'RC012_AUTO_UPDATE_PUBLIC_API_RATE_LIMITED',
+    retryAt:new Date(until).toISOString()
+  });
+}
+export async function publicGitHubJson(endpoint,{
+  fetcher=fetch,quota=publicGitHubBackoffStore(),now=Date.now
+}={}){
   if(!/^(?:releases\?per_page=30|commits\/v[0-9]+\.[0-9]+\.[0-9]+|contents\/docs\/release-train-[0-9]+\.[0-9]+\.json\?ref=[a-f0-9]{40})$/.test(endpoint))
     fail('RC012_AUTO_UPDATE_PUBLIC_API_ROUTE_DENIED');
+  const pending=quota.read(now());
+  if(pending!==null)rateLimited(pending);
   let response;
   try{
     response=await fetcher('https://api.github.com/repos/'+REPO+'/'+endpoint,{
@@ -103,7 +200,11 @@ export async function publicGitHubJson(endpoint,{fetcher=fetch}={}){
     });
   }catch{fail('RC012_AUTO_UPDATE_PUBLIC_API_UNAVAILABLE');}
   if(response?.status===404)return null;
-  if(response?.status!==200)fail('RC012_AUTO_UPDATE_PUBLIC_API_REJECTED');
+  if(response?.status!==200){
+    const checkedAt=now(),ms=githubApiRateLimitMs(response,{now:checkedAt});
+    if(ms!==null)rateLimited(quota.write(checkedAt+ms,checkedAt));
+    fail('RC012_AUTO_UPDATE_PUBLIC_API_REJECTED');
+  }
   let content;
   try{content=await response.text();}
   catch{fail('RC012_AUTO_UPDATE_PUBLIC_API_UNAVAILABLE');}
@@ -294,7 +395,7 @@ async function main(args){
 }
 if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url)){
   main(process.argv.slice(2)).catch(e=>{
-    console.error(JSON.stringify({status:'RC012_AUTO_UPDATE_BLOCKED',code:e.code||'RC012_AUTO_UPDATE_FAILED'}));
+    console.error(JSON.stringify({status:'RC012_AUTO_UPDATE_BLOCKED',code:e.code||'RC012_AUTO_UPDATE_FAILED',...(e.retryAt?{retryAt:e.retryAt}:{})}));
     process.exitCode=2;
   });
 }
