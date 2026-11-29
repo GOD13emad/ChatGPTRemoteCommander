@@ -163,3 +163,43 @@ test('security: doctor only accepts the exact MCP path and explicit loopback por
   assert.equal(validateEndpoint('http://127.0.0.1:47831/mcp').href,
     'http://127.0.0.1:47831/mcp');
 });
+test('runDoctor rejects invalid programmatic timeouts before any request', async (t) => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () => { throw new Error('unexpected network request'); });
+  for (const timeoutMs of [0, -1, 499, 30001, Infinity, NaN, 500.5, '5000', null]) {
+    await assert.rejects(runDoctor({ timeoutMs }), /between 500 and 30000/);
+  }
+  assert.equal(fetch.mock.callCount(), 0);
+});
+
+test('runDoctor bounds chunked response bytes before reading the rest', async (t) => {
+  let canceled = 0, pulls = 0;
+  const fetch = t.mock.method(globalThis, 'fetch', async () => {
+    let count = 0;
+    return new Response(new ReadableStream({
+      pull(controller) {
+        count++; pulls++;
+        if (count > 3) { controller.error(new Error('BODY_READ_PAST_LIMIT')); return; }
+        controller.enqueue(new Uint8Array(1024 * 1024));
+      },
+      cancel() { canceled++; }
+    }, {highWaterMark: 0}), { status: 200 });
+  });
+  const result = await runDoctor({ timeoutMs: 500 });
+  assert.equal(result.ok, false);
+  assert.equal(fetch.mock.callCount(), 3);
+  assert.equal(canceled, 3);
+  assert.equal(pulls, 9);
+  for (const check of result.checks) assert.equal(check.detail, 'response too large');
+});
+
+test('runDoctor accepts both exact timeout boundaries and preserves Unicode JSON', async (t) => {
+  t.mock.method(globalThis, 'fetch', async (_url, init) => {
+    const body = init.method === 'GET' ? {status:'سالم'} :
+      {jsonrpc:'2.0',id:1,result:{tools:[]}};
+    return new Response(JSON.stringify(body), {status:200});
+  });
+  for (const timeoutMs of [500, 30000]) {
+    const result = await runDoctor({timeoutMs});
+    assert.equal(result.checks[0].detail,'سالم');
+  }
+});
