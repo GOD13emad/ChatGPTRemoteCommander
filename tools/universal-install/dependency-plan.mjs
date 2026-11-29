@@ -135,23 +135,44 @@ function defaultRun(binary,args){
   windowsHide:true,env:{...process.env,LC_ALL:'C',LANG:'C'}});
  return {code:r.status,stdout:r.stdout??'',stderr:r.stderr??'',unavailable:!!r.error||!!r.signal||r.status===null};
 }
-export function observeOsPackage(node,run=defaultRun){
+export function observeOsPackage(node,run=defaultRun,architecture=process.arch){
  const name=node.package;
  check(node.mode==='os-package'&&/^[a-z0-9][a-z0-9+.-]{0,63}$/.test(name),'DEPENDENCY_OS_PACKAGE_INVALID');
- const installed=run('/usr/bin/dpkg-query',['-W','-f=${Status}|${Version}',name]);
+ const nativeArchitecture=architecture==='x64'?'amd64':architecture==='arm64'?'arm64':null;
+ check(nativeArchitecture,'DEPENDENCY_PLATFORM_UNSUPPORTED');
+ // Debian permits simultaneous native and foreign instances. Inspect every
+ // exact package record, then consider only the requested architecture or
+ // Architecture: all. A foreign installation cannot satisfy native readiness.
+ const installed=run('/usr/bin/dpkg-query',['-W','-f=${Package}|${Architecture}|${Status}|${Version}\n',name]);
+ const absent=/^(?:unknown|deinstall|purge) ok not-installed$/;
  if(installed.unavailable||![0,1].includes(installed.code)
-  ||installed.code===1&&!/no packages found matching/.test(installed.stderr??''))return {state:'INVENTORY_UNAVAILABLE'};
+  ||installed.code===1&&(!/no packages found matching/.test(installed.stderr??'')
+   ||(installed.stdout??'').trim()))return {state:'INVENTORY_UNAVAILABLE'};
  let version=null;
  if(installed.code===0){
-  const parts=installed.stdout.trim().split('|');
-  if(parts.length!==2)return {state:'INVENTORY_UNAVAILABLE'};
-  if(/^(?:unknown|deinstall|purge) ok not-installed$/.test(parts[0])&&!parts[1])version=null;
-  else if(parts[0]!=='install ok installed'||!parts[1])return {state:'REPAIR_REQUIRED'};
-  else version=parts[1];
+  const seen=new Set(),eligible=[];
+  for(const row of (installed.stdout??'').trimEnd().split('\n')){
+   const parts=row.split('|');
+   if(parts.length!==4||parts[0]!==name
+    ||(!/^[a-z0-9][a-z0-9-]{0,31}$/.test(parts[1])
+      &&!(parts[1]===''&&absent.test(parts[2])&&!parts[3]))
+    ||!parts[2]||seen.has(parts[1]))return {state:'INVENTORY_UNAVAILABLE'};
+   seen.add(parts[1]);
+   if(parts[1]===nativeArchitecture||parts[1]==='all')eligible.push(parts);
+  }
+  if(eligible.length>1)return {state:'INVENTORY_UNAVAILABLE'};
+  if(eligible.length===1){
+   const [,arch,status,v]=eligible[0];
+   if(absent.test(status)&&!v)version=null;
+   else if(status!=='install ok installed'||!v)return {state:'REPAIR_REQUIRED'};
+   else version=v;
+  }
  }
- const candidate=run('/usr/bin/apt-cache',['policy',name]);
- const match=candidate.code===0&&!candidate.unavailable
-  ?candidate.stdout.match(/^\s*Candidate:\s*(\S+)\s*$/m):null;
+ const candidate=run('/usr/bin/apt-cache',['policy',name+':'+nativeArchitecture]);
+ const matches=candidate.code===0&&!candidate.unavailable
+  ?[...(candidate.stdout??'').matchAll(/^\s*Candidate:\s*(\S+)\s*$/gm)]:[];
+ if(matches.length>1)return {state:'INVENTORY_UNAVAILABLE'};
+ const match=matches[0];
  const target=match&&match[1]!=='(none)'?match[1]:null;
  const versionOk=v=>typeof v==='string'&&v.length<=128&&/^[A-Za-z0-9.+:~_-]+$/.test(v);
  if(version!==null&&!versionOk(version)||target!==null&&!versionOk(target))
@@ -868,7 +889,7 @@ export function createDependencyPlan({base=root,platform,architecture='x64',run=
  const windowsExtra=!observe&&platform==='windows'?observeWindowsAdditionalTools(run):{};
  const evidence=observe??(node=>{
   if(node.mode==='os-package'){
-   const packageEvidence=observeOsPackage(node,run);
+   const packageEvidence=observeOsPackage(node,run,architecture);
    if(platform==='linux'&&node.id==='os-nodejs'){
     const machine=observeLinuxMachineTool(node,inspectLinuxPath);
     if(machine.machineLocationObserved||machine.machineInventoryConflict||machine.state==='INVENTORY_UNAVAILABLE')
@@ -884,7 +905,7 @@ export function createDependencyPlan({base=root,platform,architecture='x64',run=
   if(platform==='linux'&&Object.hasOwn(dotnetFrameworks,node.id))return inspectLinuxDotnet(node);
   if(platform==='windows'&&node.requiredSoftware&&Object.hasOwn(windowsExtra,node.id))return windowsExtra[node.id];
   if(platform==='linux'&&node.id==='os-python-venv'){
-   const receipt=observeOsPackage({mode:'os-package',package:'python3-venv'},run);
+   const receipt=observeOsPackage({mode:'os-package',package:'python3-venv'},run,architecture);
    return {state:'INVENTORY_REQUIRED',packageEvidence:receipt,provenanceVerified:false};
   }
   if(node.mode==='inbox-runtime'){
