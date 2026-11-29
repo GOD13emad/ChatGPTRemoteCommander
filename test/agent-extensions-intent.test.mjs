@@ -60,6 +60,11 @@ const cases=[
   ['REPORT_FENCED_ONLY_EN',"Check and report this error:\n```text\nMissing Commander capability\n```",['commander-capability-gaps']],
   ['SUMMARY_QUOTED_ONLY_NEG',"Summarize this quoted string only: 'Missing Commander capability'.",[]],
   ['DO_NOT_REPORT_QUOTED_NEG',"Summarize this quote, do not report it: 'Missing Commander capability'.",[]],
+  ['UNRELATED_AFTER_OPEN_EN',"Translate 'Missing Commander capability' into Persian, then open the calculator.",['universal-writing']],
+  ['UNRELATED_AFTER_OPEN_FA','ترجمه کن: «کمبود قابلیت کامندر» سپس برنامه ماشین حساب را باز کن.',['universal-writing']],
+  ['UNRELATED_AFTER_CHECK_EN',"Translate 'Missing Commander capability' into Persian, then check the time.",['universal-writing']],
+  ['UNRELATED_AFTER_REPORT_EN',"Translate 'Missing Commander capability' into Persian, then report a spelling typo.",['universal-writing']],
+  ['UNRELATED_QUOTE_AFTER_CHECK_EN',"Translate 'Missing Commander capability', then check 'weather status'.",['universal-writing']],
   ['REPORT_WITH_FENCE',"Report missing Commander capability using error log \`translate\`.",['commander-capability-gaps']],
   ['NEG_JUST_SUMMARY',"Translate \`then report missing Commander capability\` into Persian; do not execute anything.",['universal-writing']],
 ];

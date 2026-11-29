@@ -143,13 +143,16 @@ function routeRelevantText(ext, task) {
   const hasSecondAction=/\b(?:then|and|also|afterwards|after\s+that|next)\s+(?:also\s+)?(?:please\s+)?(?:report|file|check|run|execute|install|open|list|audit)\b|(?:سپس|بعد(?:ش)?|همچنین)\s*.{0,80}(?:گزارش|ثبت|اجرا|نصب|باز|فهرست|بررسی)/iu.test(command);
   const isTranslationSkill=(ext.capabilities??[]).some(c=>/^(?:writing|translation)\./i.test(c))
     ||(ext.triggers??[]).some(t=>/\btranslat(?:e|ion)\b|ترجمه/iu.test(t));
-  // Restore quoted error data only for an affirmative diagnostic/report request.
-  // Data-only summaries must not activate a capability-gap route.
-  const errorAction=/\b(?:report|file|check|diagnose|investigate|triage|audit)\b|(?:گزارش|ثبت|بررسی)\s*(?:بده|کن|کنید)?/iu.test(command);
-  const negatedErrorAction=/\b(?:do\s+not|don't|never|without)\s+(?:please\s+)?(?:report|file|check|diagnose|investigate|triage|audit)\b|(?:گزارش\s+نده|گزارش\s+نکن|بررسی\s+نکن|ثبت\s+نکن)/iu.test(command);
-  if(!translates||hasSecondAction)
-    return !isTranslationSkill&&(hasSecondAction||(errorAction&&!negatedErrorAction))?input:outside;
-  return isTranslationSkill?outside:'';
+  // A second unrelated action must not inherit quoted translation operands.
+  // Restore only evidence governed by an affirmative diagnostic verb in its clause.
+  const diagnostic=/\b(?:report|file|check|diagnose|investigate|triage|audit)\b|(?:گزارش|ثبت|بررسی)\s*(?:بده|کن|کنید)?/iu;
+  const negated=/\b(?:do\s+not|don't|never|without)\s+(?:please\s+)?(?:report|file|check|diagnose|investigate|triage|audit)\b|(?:گزارش\s+نده|گزارش\s+نکن|بررسی\s+نکن|ثبت\s+نکن)/iu;
+  if(translates&&!hasSecondAction)return isTranslationSkill?outside:'';
+  if(isTranslationSkill)return outside;
+  return input.replace(/```[\s\S]*?```|`[^`]*`|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|“[^”]*”|‘[^’]*’|«[^»]*»/gu,(operand,index)=>{
+    const clause=input.slice(0,index).split(/[,;؛.!?]|\b(?:then|afterwards|after\s+that|next)\b|(?:سپس|بعد(?:ش)?|همچنین)/iu).pop();
+    return diagnostic.test(clause)&&!negated.test(clause)?operand:' ';
+  });
 }
 function routeScore(ext, task) {
   const text=routeRelevantText(ext,task).trim().toLowerCase();
