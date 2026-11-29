@@ -239,6 +239,9 @@ function worker(p){
 function inspect(p){
  const j=recordRead(p);
  if(j.status==='CANCEL_REQUESTED' && !running(j.pid)){
+  // The worker can commit a newer journal before its exit is observed.
+  const latest=recordRead(p);
+  if(JSON.stringify(latest)!==JSON.stringify(j))return latest;
   if(fs.existsSync(path.join(p.destination,'payload.bin'))){
    j.status='INTERRUPTED';j.errorCode='PUBLISH_RECOVERY_REQUIRED';save(p,j);return j;
   }
@@ -251,6 +254,9 @@ function inspect(p){
       !fs.existsSync(p.lock)||!running(JSON.parse(fs.readFileSync(p.lock,'utf8')).pid)
     ))
   )){
+  // Do not turn a completed or otherwise changed journal into a stale recovery state.
+  const latest=recordRead(p);
+  if(JSON.stringify(latest)!==JSON.stringify(j))return latest;
   j.status='INTERRUPTED';j.errorCode='WORKER_EXITED';save(p,j);
  }
  return j;
