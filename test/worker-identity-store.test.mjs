@@ -454,11 +454,15 @@ test('real WorkerIdentityAuthority renews the same approved signed epoch after e
    allowedTools:new Set(['worker.register','worker.revoke','read_text'])};
   const authority=authorityFor(f.store,state);
   const first=signedEnvelope(pair(),bindingA,500);
+  // Synchronize the injected authority clock *after* signing. On slower
+  // Windows runners the signature can be issued after the previous state.now,
+  // falsely rejecting an otherwise valid worker as future-dated/expired.
+  state.now=first.envelope.claims.issuedAtMs+1;
   const initial=await authority.registerSignedWorker({envelope:first.envelope});
   assert.equal(initial.signature,first.envelope.signature);
   await new Promise(resolve=>setTimeout(resolve,530));
-  state.now=Date.now();
   const next=signedEnvelope(first.keys,bindingA,119_000);
+  state.now=next.envelope.claims.issuedAtMs+1;
   const renewed=await authority.registerSignedWorker({envelope:next.envelope});
   assert.equal(renewed.signature,next.envelope.signature);
   assert.equal(renewed.claims.bindingId,bindingA);
