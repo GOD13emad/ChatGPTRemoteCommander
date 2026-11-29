@@ -445,3 +445,23 @@ The same discovery CLI now resolves the entire .NET SDK/runtime/ASP.NET/Desktop 
 ### Staged dependency byte integrity (QA only)
 
 `verifyStagedDependencyArtifact` validates an already-staged canonical regular single-link file against an exact SHA-256 or SHA-512 artifact identity, optional declared size, bounded streamed read (16 GiB maximum), and pre/post descriptor/path snapshots. It rejects malformed identity, wrong name, noncanonical paths, empty/unsafe files, size or digest mismatch and observed mutation during hashing. The caller must use an isolated staging directory and rebind verification before any later native effect; a successful receipt does not establish independent publisher provenance, installation authorization, or immunity to subsequent file replacement. No download, extraction, execution, installation, or service activation is performed.
+
+
+### Native package-manager resolution (NoPromote)
+
+The same native CLI dependency plan now includes a bounded read-only
+`nativeOsResolution` receipt. Linux delegates feasibility to the installed APT
+solver with `apt-get --simulate --no-remove --no-install-recommends install`,
+using only the declared OS-owned prerequisite set and no caller-supplied package
+arguments. Provider-owned software (e.g. machine Node, Git and Python) is not
+silently replaced by distribution aliases. The probe uses the current local
+catalog and performs no refresh, install, removal, service enrollment or
+privilege change. APT simulation is advisory, not an independently pinned
+transaction or proof of a complete dependency closure. Failure or unavailable
+APT is explicit; Windows returns NOT_QUALIFIED until a verified native provider
+adapter is admitted. WinGet/DSC is a candidate, not a required dependency or
+accepted effect implementation. See official APT documentation
+https://manpages.ubuntu.com/manpages/noble/man8/apt-get.8.html and WinGet
+https://learn.microsoft.com/en-us/windows/package-manager/configuration/ .
+The one native transaction coordinator remains the sole product effects authority.
+No live promotion or authorization flag changes.
