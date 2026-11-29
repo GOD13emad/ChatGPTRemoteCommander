@@ -96,7 +96,8 @@ export function createV2NativeOwnerSessionBindings({
       // an owner/seat switch. Deny THIS request, retain the old epoch only
       // for a fresh full recheck; no effect or automatic regrant occurs.
       if(['NATIVE_OWNER_LOGIND_UNAVAILABLE',
-          'NATIVE_OWNER_LOGIND_RESPONSE_INCOMPLETE'].includes(error?.code))
+          'NATIVE_OWNER_LOGIND_RESPONSE_INCOMPLETE',
+          'NATIVE_OWNER_LOGIND_RESPONSE_INVALID'].includes(error?.code))
         fail('V2_SESSION_TRUST_OBSERVATION_UNAVAILABLE');
       if(active.get(handle)===record){
         active.delete(handle);

@@ -177,7 +177,7 @@ test('owner identity change while native consent awaits prevents binding creatio
 test('transient logind observation denies the call without erasing current approved native epoch',async()=>{
  const f=fixture();
  const state=f.state;
- let unavailable=false;
+ let unavailable=false,invalidCode='NATIVE_OWNER_LOGIND_UNAVAILABLE';
  f.bindings.close();
  const b=createV2NativeOwnerSessionBindings({
   attestPlatformSession:async()=>({
@@ -186,7 +186,7 @@ test('transient logind observation denies the call without erasing current appro
   resolveOwnerRoute:async()=>route,
   observedNativeSession:async()=>{
    if(unavailable)throw Object.assign(new Error('temporary native probe issue'),
-    {code:'NATIVE_OWNER_LOGIND_UNAVAILABLE'});
+    {code:invalidCode});
    return state.seat;
   },
   resolveOwnerSidHash:async()=>state.ownerSidHash,
@@ -195,10 +195,15 @@ test('transient logind observation denies the call without erasing current appro
  });
  try{
   const initial=await b.bindTrusted('platform-proof');
-  unavailable=true;
-  await assert.rejects(b.resolveNativeOwnerContext('qa-chat'),
-    {code:'V2_SESSION_TRUST_OBSERVATION_UNAVAILABLE'});
-  assert.equal(b.size,1,'a failed observation is not a consent grant or a revocation');
+  for(const code of ['NATIVE_OWNER_LOGIND_UNAVAILABLE',
+     'NATIVE_OWNER_LOGIND_RESPONSE_INCOMPLETE',
+     'NATIVE_OWNER_LOGIND_RESPONSE_INVALID']){
+    invalidCode=code;unavailable=true;
+    await assert.rejects(b.resolveNativeOwnerContext('qa-chat'),
+      {code:'V2_SESSION_TRUST_OBSERVATION_UNAVAILABLE'});
+    assert.equal(b.size,1,
+      'malformed/incomplete logind output cannot prove a native seat switch');
+  }
   unavailable=false;
   const recovered=await b.resolveNativeOwnerContext('qa-chat');
   assert.equal(recovered.bindingId,initial.bindingId);
