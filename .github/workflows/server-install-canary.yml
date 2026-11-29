@@ -128,7 +128,11 @@ jobs:
           # bundle read-only; TLS verification and Ubuntu APT signatures stay on.
           test -s /etc/ssl/certs/ca-certificates.crt
           ca_args=(--mount 'type=bind,source=/etc/ssl/certs/ca-certificates.crt,target=/etc/ssl/certs/ca-certificates.crt,readonly')
-          docker run --rm "${dns_args[@]}" "${ca_args[@]}"             -e RC_SOURCE_REF="$RC_SOURCE_REF             -e RC_EXPECTED_COMMIT="$RC_EXPECTED_COMMIT"             -v "$GITHUB_WORKSPACE:/src:ro"             ubuntu:24.04 bash -lc '
+          docker run --rm "${dns_args[@]}" "${ca_args[@]}" \
+            -e RC_SOURCE_REF="$RC_SOURCE_REF" \
+            -e RC_EXPECTED_COMMIT="$RC_EXPECTED_COMMIT" \
+            -v "$GITHUB_WORKSPACE:/src:ro" \
+            ubuntu:24.04 bash -lc '
               set -euo pipefail
               # Mirror the Linux CI helper dependency used by the D-Bus/Portal
               # contract tests. This is isolated QA-only setup, not a desktop
