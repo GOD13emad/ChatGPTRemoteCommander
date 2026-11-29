@@ -73,8 +73,36 @@ export function dependencyGraph({base=root,platform,architecture='x64'}={}){
  add('os-npm',['os-nodejs'],'machine-tool',null);
  const infrastructure=linux?d.linuxSystemInfrastructure:d.windowsSystemInfrastructure;
  check(Array.isArray(infrastructure)&&infrastructure.length>0,'DEPENDENCY_INFRASTRUCTURE_INVALID');
- add('system-infrastructure',infrastructure,'policy-group',null,{scope:'system-wide'});
  const baseDeps=linux?d.linuxPackages.filter(x=>x.required).map(x=>x.id):['os-powershell'];
+ const software=d.requiredSoftware,policy=d.requiredSoftwarePolicy;
+ check(Array.isArray(software)&&software.length===27&&new Set(software.map(r=>r.id)).size===27
+  &&new Set(software.map(r=>r.name)).size===27&&policy?.scope==='system-wide'
+  &&policy.target==='latest-compatible-qualified'&&policy.deduplicateProviderEffects===true
+  &&policy.allApplicableCapabilitiesRequired===true&&policy.activationSeparate===true
+  &&policy.inventoryAndEffectsAccepted===false,'DEPENDENCY_REQUIRED_SOFTWARE_INVALID');
+ for(const item of software){
+  check(idPattern.test(item.id)&&idPattern.test(item.provider)
+   &&typeof item.name==='string'&&item.name.length>0&&item.name.length<=80
+   &&Array.isArray(item.requires)&&Array.isArray(item.platforms)&&item.platforms.length>0
+   &&new Set(item.platforms).size===item.platforms.length&&item.platforms.every(p=>['linux','windows'].includes(p)),
+   'DEPENDENCY_REQUIRED_SOFTWARE_ROW_INVALID');
+  check(item.id==='os-dotnet-desktop'?item.platforms.join()==='windows'
+   :item.platforms.slice().sort().join()==='linux,windows','DEPENDENCY_REQUIRED_SOFTWARE_PLATFORM_INVALID');
+  if(!item.platforms.includes(platform))continue;
+  const existing=nodes.find(n=>n.id===item.id);
+  if(existing){
+   check(existing.scope==='system-wide','DEPENDENCY_REQUIRED_SOFTWARE_SCOPE_INVALID');
+   existing.requires=[...new Set([...existing.requires,...item.requires])];
+   Object.assign(existing,{softwareName:item.name,provider:item.provider,requiredSoftware:true});
+  }else{
+   // No unsupported package-manager ID, executable or download is assumed.
+   // Shared capability aliases retain a provider ID; resolution/effects remain unqualified.
+   add(item.id,[...new Set([...baseDeps,...item.requires])],'unqualified-external',null,
+    {scope:'system-wide',softwareName:item.name,provider:item.provider,requiredSoftware:true});
+  }
+ }
+ const applicable=software.filter(r=>r.platforms.includes(platform)).map(r=>r.id);
+ add('system-infrastructure',[...new Set([...infrastructure,...applicable])],'policy-group',null,{scope:'system-wide'});
  add('electron-runtime',baseDeps,'bundled',gui.devDependencies.electron);
  if(linux)add('node-runtime',baseDeps,'bundled',d.linuxNodeVersion);
  add('core-runtime',[linux?'node-runtime':'electron-runtime','system-infrastructure'],'component',pkg.version);
@@ -92,8 +120,7 @@ export function dependencyGraph({base=root,platform,architecture='x64'}={}){
  const browser=json(base,'installer/products.json').products.find(x=>x.id==='browser')?.platforms?.[platform];
  check(browser&&versionPattern.test(browser.version)&&hashPattern.test(browser.sha256),'DEPENDENCY_BROWSER_PIN_INVALID');
  add('browser-runtime',['core-runtime'],'conditional-artifact',browser.version,{sha256:browser.sha256});
- add('syncthing',['core-runtime'],'unqualified-external',null,{scope:'system-wide'});
- add('local-ai-runtime',['core-runtime'],'unqualified-external',null);
+ add('local-ai-runtime',['core-runtime','os-llama-server','os-llama-cli','os-ollama'],'unqualified-external',null);
  for(const id of c.commonComponents){
   const requires=[...d.componentRequires[id]];
   if(id==='gui-same-owner'&&linux)requires.push('os-python3-pil','os-python3-gi','os-xdotool','os-x11-utils');
@@ -278,5 +305,8 @@ export function createDependencyPlan({base=root,platform,architecture='x64',run=
  return {schema,platform,architecture,scope:'declared-direct-prerequisites',completeDependencyClosureAccepted:false,
   targetPolicy:'latest-compatible-qualified',sharedInfrastructureScope:'system-wide',
   systemWideEffectsAccepted:false,changesApplied:false,installationAuthorized:false,
+  requiredSoftware:{total:27,applicable:result.filter(x=>x.requiredSoftware).length,
+   ready:result.filter(x=>x.requiredSoftware&&x.readyForNextStage).length,
+   notApplicable:platform==='linux'?[{id:'os-dotnet-desktop',name:'.NET Desktop Runtime',reason:'WINDOWS_ONLY_FRAMEWORK'}]:[]},
   allDeclaredReady:result.every(x=>x.readyForNextStage),ordered:result};
 }

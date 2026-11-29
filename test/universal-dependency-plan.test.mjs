@@ -132,3 +132,37 @@ test('dpkg unknown not-installed record is missing rather than damaged',()=>{
  const r=observeOsPackage(node,(cmd,args)=>cmd==='/usr/bin/dpkg-query'?{code:0,stdout:'unknown ok not-installed|'}:m.run(cmd,args));
  assert.equal(r.state,'MISSING');
 });
+
+test('all 27 owner-required software capabilities are present once, with explicit platform applicability',()=>{
+ const expected=["Node.js","npm","npx","Git","PowerShell","Python","Python venv","GitHub CLI (gh)","ripgrep (rg)","uv","uvx","OpenAI Tunnel Client","Cloudflared","Syncthing","Cua Driver","Beszel","Beszel Agent","llama.cpp","llama-server","llama-cli","Tailscale",".NET SDK",".NET Runtime",".NET Desktop Runtime","ASP.NET Core Runtime","Ollama","Codex CLI"];
+ const c=JSON.parse(read('installer/universal-install-contract.json')).dependencyManagement;
+ assert.deepEqual(c.requiredSoftware.map(x=>x.name),expected);
+ for(const platform of ['linux','windows'])for(const architecture of ['x64','arm64']){
+  const p=createDependencyPlan({platform,architecture,observe:n=>({state:n.id==='os-uv'?'MISSING':'CURRENT_OR_NEWER'})});
+  const required=p.ordered.filter(n=>n.requiredSoftware);
+  assert.equal(p.requiredSoftware.total,27);
+  assert.equal(required.length,platform==='linux'?26:27);
+  assert.equal(new Set(required.map(x=>x.softwareName)).size,required.length);
+  assert.ok(required.every(n=>n.scope==='system-wide'));
+  const group=p.ordered.find(n=>n.id==='system-infrastructure');
+  assert.ok(required.every(n=>group.requires.includes(n.id)));
+  assert.ok(group.blockedBy.includes('os-uv'));
+  assert.ok(group.blockedBy.includes('os-uvx'));
+  assert.equal(p.requiredSoftware.notApplicable.length,platform==='linux'?1:0);
+  assert.equal(p.changesApplied,false);
+  assert.equal(p.installationAuthorized,false);
+ }
+});
+test('shared software providers and dependency order prevent redundant effects in the declared plan',()=>{
+ for(const platform of ['linux','windows']){
+  const graph=dependencyGraph({platform});
+  const lookup=id=>graph.find(n=>n.id===id);
+  for(const [a,b] of [['os-nodejs','os-npm'],['os-npm','os-npx'],['os-python3','os-python-venv'],['os-uv','os-uvx'],['os-tunnel-client','os-cloudflared'],['os-llama-cpp','os-llama-server'],['os-llama-cpp','os-llama-cli'],['os-dotnet-sdk','os-dotnet-runtime'],['os-dotnet-runtime','os-aspnet-runtime'],['os-npm','os-codex']]){
+   assert.ok(graph.indexOf(lookup(a))<graph.indexOf(lookup(b)),a+' before '+b);
+   assert.ok(lookup(b).requires.includes(a));
+  }
+  for(const [a,b] of [['os-nodejs','os-npm'],['os-npm','os-npx'],['os-python3','os-python-venv'],['os-uv','os-uvx'],['os-tunnel-client','os-cloudflared'],['os-llama-cpp','os-llama-server'],['os-llama-cpp','os-llama-cli'],['os-dotnet-sdk','os-dotnet-runtime'],['os-dotnet-sdk','os-aspnet-runtime']])
+   assert.equal(lookup(a).provider,lookup(b).provider);
+  assert.equal(lookup('os-codex').mode,'unqualified-external');
+ }
+});
