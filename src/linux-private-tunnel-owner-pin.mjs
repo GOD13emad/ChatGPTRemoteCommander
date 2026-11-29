@@ -5,6 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {isProxy} from 'node:util/types';
+import {randomBytes} from 'node:crypto';
 import {createLinuxTunnelClientObserver}
   from './native-tunnel-client-observer-linux.mjs';
 import {createNativeTunnelAttestor}
@@ -59,7 +60,7 @@ export function normalizeLinuxOwnerTunnelPin(value,{nowMs=Date.now()}={}){
   return Object.freeze({...out});
 }
 
-export function readLinuxOwnerTunnelPin({
+function readPinSnapshot({
   directory,ownerUid=process.getuid?.(),nowMs=Date.now()
 }={}){
   if(!Number.isSafeInteger(ownerUid)||ownerUid<0)
@@ -79,15 +80,103 @@ export function readLinuxOwnerTunnelPin({
       ||(snap.mode&0o077)!==0||snap.dev!==before.dev||snap.ino!==before.ino
       ||snap.size!==before.size)
       fail('RC012_LINUX_OWNER_TRUST_FILE_CHANGED');
-    contents=fs.readFileSync(fd,{encoding:'utf8'});
+    contents=fs.readFileSync(fd);
     const after=fs.fstatSync(fd);
     if(snap.dev!==after.dev||snap.ino!==after.ino||snap.size!==after.size
       ||snap.mtimeMs!==after.mtimeMs)
       fail('RC012_LINUX_OWNER_TRUST_FILE_CHANGED');
   }finally{if(fd!==undefined)fs.closeSync(fd);}
-  let parsed;try{parsed=JSON.parse(contents);}
+  let parsed;try{parsed=JSON.parse(contents.toString('utf8'));}
   catch{fail('RC012_LINUX_OWNER_TRUST_JSON_INVALID');}
-  return normalizeLinuxOwnerTunnelPin(parsed,{nowMs});
+  return {record:normalizeLinuxOwnerTunnelPin(parsed,{nowMs}),bytes:contents};
+}
+
+export function readLinuxOwnerTunnelPin(options={}){
+  return readPinSnapshot(options).record;
+}
+
+// Explicit relocation only, never an implicit enrollment or binary upgrade.
+// Production caller must attest the new live native process and obtain
+// visible owner approval. All account, host, cert and binary hashes stay fixed.
+export const LINUX_PACKAGED_TUNNEL_EXECUTABLE='/usr/lib/chatgpt-remote-commander/tunnel/tunnel-client';
+export function planLinuxPackagedTunnelPinMigration({old,observed,nowMs=Date.now()}={}){
+  const before=normalizeLinuxOwnerTunnelPin(old,{nowMs});
+  const after=normalizeLinuxOwnerTunnelPin(observed,{nowMs});
+  if(before.expectedExecutablePath===LINUX_PACKAGED_TUNNEL_EXECUTABLE
+    ||after.expectedExecutablePath!==LINUX_PACKAGED_TUNNEL_EXECUTABLE
+    ||KEYS.some(k=>!['expectedExecutablePath','enrolledAtMs'].includes(k)
+      &&before[k]!==after[k])
+    ||after.enrolledAtMs<before.enrolledAtMs)
+    fail('RC012_LINUX_PACKAGED_TUNNEL_PIN_MIGRATION_SCOPE');
+  return after;
+}
+function replacePinBytes({directory,ownerUid,expected,bytes,nowMs}){
+  const dest=path.join(directory,FILE);
+  const check=()=>readPinSnapshot({directory,ownerUid,nowMs}).bytes.equals(expected);
+  if(!check())fail('RC012_LINUX_PACKAGED_TUNNEL_PIN_CHANGED');
+  const temp=path.join(directory,'.rc012-packaged-pin-'+randomBytes(12).toString('hex'));
+  let fd;
+  try{
+    fd=fs.openSync(temp,fs.constants.O_WRONLY|fs.constants.O_CREAT
+      |fs.constants.O_EXCL|fs.constants.O_NOFOLLOW,0o600);
+    fs.writeFileSync(fd,bytes);fs.fsyncSync(fd);fs.closeSync(fd);fd=undefined;
+    if(!check())fail('RC012_LINUX_PACKAGED_TUNNEL_PIN_CHANGED');
+    fs.renameSync(temp,dest);
+    const parent=fs.openSync(directory,fs.constants.O_RDONLY|fs.constants.O_DIRECTORY);
+    try{fs.fsyncSync(parent);}finally{fs.closeSync(parent);}
+    if(!readPinSnapshot({directory,ownerUid,nowMs}).bytes.equals(bytes))
+      fail('RC012_LINUX_OWNER_TRUST_READBACK_MISMATCH');
+  }finally{
+    if(fd!==undefined)fs.closeSync(fd);
+    if(fs.existsSync(temp))fs.unlinkSync(temp);
+  }
+}
+export async function migrateLinuxPackagedTunnelPin({
+  directory,record,authorizeOwner,verifyCurrent,ownerUid=process.getuid?.(),nowMs=Date.now()
+}={}){
+  if(typeof authorizeOwner!=='function'||typeof verifyCurrent!=='function')
+    fail('RC012_LINUX_OWNER_TRUST_ENROLLMENT_REQUIRED');
+  const original=readPinSnapshot({directory,ownerUid,nowMs});
+  const next=planLinuxPackagedTunnelPinMigration({old:original.record,observed:record,nowMs});
+  const unchanged=()=>readPinSnapshot({directory,ownerUid,nowMs}).bytes.equals(original.bytes);
+  if(await authorizeOwner(next)!==true)fail('RC012_LINUX_OWNER_TRUST_CONSENT_REQUIRED');
+  if(!unchanged()||await verifyCurrent(next)!==true||!unchanged())
+    fail('RC012_LINUX_OWNER_TRUST_CHANGED_DURING_CONSENT');
+  const backup=path.join(directory,'owner-tunnel-trust.before-packaged-executable.json');
+  let fd;
+  try{
+    fd=fs.openSync(backup,fs.constants.O_WRONLY|fs.constants.O_CREAT
+      |fs.constants.O_EXCL|fs.constants.O_NOFOLLOW,0o600);
+    fs.writeFileSync(fd,original.bytes);fs.fsyncSync(fd);
+  }catch(error){
+    if(error.code!=='EEXIST')throw error;
+    const st=fs.lstatSync(backup);
+    if(!st.isFile()||st.isSymbolicLink()||st.uid!==ownerUid||st.nlink!==1
+      ||(st.mode&0o077)!==0||st.size!==original.bytes.length)
+      fail('RC012_LINUX_PACKAGED_TUNNEL_PIN_BACKUP_CONFLICT');
+    const read=fs.openSync(backup,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
+    try{
+      const snap=fs.fstatSync(read);
+      if(snap.dev!==st.dev||snap.ino!==st.ino||!fs.readFileSync(read).equals(original.bytes))
+        fail('RC012_LINUX_PACKAGED_TUNNEL_PIN_BACKUP_CONFLICT');
+    }finally{fs.closeSync(read);}
+  }finally{if(fd!==undefined)fs.closeSync(fd);}
+  const parent=fs.openSync(directory,fs.constants.O_RDONLY|fs.constants.O_DIRECTORY);
+  try{fs.fsyncSync(parent);}finally{fs.closeSync(parent);}
+  const bytes=Buffer.from(JSON.stringify(next)+'\n');
+  try{
+    replacePinBytes({directory,ownerUid,expected:original.bytes,bytes,nowMs});
+    if(await verifyCurrent(next)!==true
+      ||!readPinSnapshot({directory,ownerUid,nowMs}).bytes.equals(bytes))
+      fail('RC012_LINUX_OWNER_TRUST_CHANGED_DURING_CONSENT');
+  }catch(error){
+    const current=readPinSnapshot({directory,ownerUid,nowMs}).bytes;
+    if(current.equals(bytes))
+      replacePinBytes({directory,ownerUid,expected:bytes,bytes:original.bytes,nowMs});
+    else if(!current.equals(original.bytes))fail('RC012_LINUX_PACKAGED_TUNNEL_PIN_ROLLBACK_CONFLICT');
+    throw error;
+  }
+  return Object.freeze({record:next,reused:false,ownerConsentRequested:true,backupCreated:true});
 }
 
 // Native profile-to-private-pair directory selection shared by provisioning,
