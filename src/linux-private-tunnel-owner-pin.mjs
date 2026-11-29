@@ -19,13 +19,16 @@ const KEYS=Object.freeze(['schema','kind','hostId','profileId','ownerSidHash',
   'expectedClientLeafDerSha256','enrolledAtMs']);
 const fail=code=>{throw Object.assign(new Error(code),{code});};
 
-function safeDirectory(dir,uid){
+function safeDirectory(dir,uid,expected){
   if(process.platform!=='linux'||typeof dir!=='string'||!path.isAbsolute(dir)
     ||dir.includes('\0')||dir.length>4096)fail('RC012_LINUX_OWNER_TRUST_DIRECTORY_REQUIRED');
   const stat=fs.lstatSync(dir);
   if(!stat.isDirectory()||stat.isSymbolicLink()||stat.uid!==uid
-    ||(stat.mode&0o077)!==0)
+    ||(stat.mode&0o077)!==0||fs.realpathSync.native(dir)!==dir)
     fail('RC012_LINUX_OWNER_TRUST_DIRECTORY_UNSAFE');
+  if(expected&&(stat.dev!==expected.dev||stat.ino!==expected.ino))
+    fail('RC012_LINUX_OWNER_TRUST_DIRECTORY_CHANGED');
+  return Object.freeze({dev:stat.dev,ino:stat.ino});
 }
 
 export function normalizeLinuxOwnerTunnelPin(value,{nowMs=Date.now()}={}){
@@ -61,11 +64,11 @@ export function normalizeLinuxOwnerTunnelPin(value,{nowMs=Date.now()}={}){
 }
 
 function readPinSnapshot({
-  directory,ownerUid=process.getuid?.(),nowMs=Date.now()
+  directory,ownerUid=process.getuid?.(),nowMs=Date.now(),expectedDirectory
 }={}){
   if(!Number.isSafeInteger(ownerUid)||ownerUid<0)
     fail('RC012_LINUX_OWNER_TRUST_OWNER_INVALID');
-  safeDirectory(directory,ownerUid);
+  const directoryIdentity=safeDirectory(directory,ownerUid,expectedDirectory);
   const filename=path.join(directory,FILE);
   const before=fs.lstatSync(filename);
   if(!before.isFile()||before.isSymbolicLink()||before.uid!==ownerUid
@@ -88,7 +91,8 @@ function readPinSnapshot({
   }finally{if(fd!==undefined)fs.closeSync(fd);}
   let parsed;try{parsed=JSON.parse(contents.toString('utf8'));}
   catch{fail('RC012_LINUX_OWNER_TRUST_JSON_INVALID');}
-  return {record:normalizeLinuxOwnerTunnelPin(parsed,{nowMs}),bytes:contents};
+  safeDirectory(directory,ownerUid,directoryIdentity);
+  return {record:normalizeLinuxOwnerTunnelPin(parsed,{nowMs}),bytes:contents,directoryIdentity};
 }
 
 export function readLinuxOwnerTunnelPin(options={}){
@@ -110,9 +114,9 @@ export function planLinuxPackagedTunnelPinMigration({old,observed,nowMs=Date.now
     fail('RC012_LINUX_PACKAGED_TUNNEL_PIN_MIGRATION_SCOPE');
   return after;
 }
-function replacePinBytes({directory,ownerUid,expected,bytes,nowMs}){
+function replacePinBytes({directory,ownerUid,expected,bytes,nowMs,expectedDirectory}){
   const dest=path.join(directory,FILE);
-  const check=()=>readPinSnapshot({directory,ownerUid,nowMs}).bytes.equals(expected);
+  const check=()=>readPinSnapshot({directory,ownerUid,nowMs,expectedDirectory}).bytes.equals(expected);
   if(!check())fail('RC012_LINUX_PACKAGED_TUNNEL_PIN_CHANGED');
   const temp=path.join(directory,'.rc012-packaged-pin-'+randomBytes(12).toString('hex'));
   let fd;
@@ -121,13 +125,21 @@ function replacePinBytes({directory,ownerUid,expected,bytes,nowMs}){
       |fs.constants.O_EXCL|fs.constants.O_NOFOLLOW,0o600);
     fs.writeFileSync(fd,bytes);fs.fsyncSync(fd);fs.closeSync(fd);fd=undefined;
     if(!check())fail('RC012_LINUX_PACKAGED_TUNNEL_PIN_CHANGED');
+    safeDirectory(directory,ownerUid,expectedDirectory);
     fs.renameSync(temp,dest);
-    const parent=fs.openSync(directory,fs.constants.O_RDONLY|fs.constants.O_DIRECTORY);
-    try{fs.fsyncSync(parent);}finally{fs.closeSync(parent);}
-    if(!readPinSnapshot({directory,ownerUid,nowMs}).bytes.equals(bytes))
+    const parent=fs.openSync(directory,fs.constants.O_RDONLY|fs.constants.O_DIRECTORY|fs.constants.O_NOFOLLOW);
+    try{
+      const st=fs.fstatSync(parent);
+      if(st.dev!==expectedDirectory.dev||st.ino!==expectedDirectory.ino)
+        fail('RC012_LINUX_OWNER_TRUST_DIRECTORY_CHANGED');
+      fs.fsyncSync(parent);
+    }finally{fs.closeSync(parent);}
+    if(!readPinSnapshot({directory,ownerUid,nowMs,expectedDirectory}).bytes.equals(bytes))
       fail('RC012_LINUX_OWNER_TRUST_READBACK_MISMATCH');
   }finally{
     if(fd!==undefined)fs.closeSync(fd);
+    // Never remove a temporary pathname from a substituted directory.
+    safeDirectory(directory,ownerUid,expectedDirectory);
     if(fs.existsSync(temp))fs.unlinkSync(temp);
   }
 }
@@ -137,11 +149,14 @@ export async function migrateLinuxPackagedTunnelPin({
   if(typeof authorizeOwner!=='function'||typeof verifyCurrent!=='function')
     fail('RC012_LINUX_OWNER_TRUST_ENROLLMENT_REQUIRED');
   const original=readPinSnapshot({directory,ownerUid,nowMs});
+  const expectedDirectory=original.directoryIdentity;
+  const snapshot=()=>readPinSnapshot({directory,ownerUid,nowMs,expectedDirectory});
   const next=planLinuxPackagedTunnelPinMigration({old:original.record,observed:record,nowMs});
-  const unchanged=()=>readPinSnapshot({directory,ownerUid,nowMs}).bytes.equals(original.bytes);
+  const unchanged=()=>snapshot().bytes.equals(original.bytes);
   if(await authorizeOwner(next)!==true)fail('RC012_LINUX_OWNER_TRUST_CONSENT_REQUIRED');
   if(!unchanged()||await verifyCurrent(next)!==true||!unchanged())
     fail('RC012_LINUX_OWNER_TRUST_CHANGED_DURING_CONSENT');
+  safeDirectory(directory,ownerUid,expectedDirectory);
   const backup=path.join(directory,'owner-tunnel-trust.before-packaged-executable.json');
   let fd;
   try{
@@ -161,18 +176,24 @@ export async function migrateLinuxPackagedTunnelPin({
         fail('RC012_LINUX_PACKAGED_TUNNEL_PIN_BACKUP_CONFLICT');
     }finally{fs.closeSync(read);}
   }finally{if(fd!==undefined)fs.closeSync(fd);}
-  const parent=fs.openSync(directory,fs.constants.O_RDONLY|fs.constants.O_DIRECTORY);
-  try{fs.fsyncSync(parent);}finally{fs.closeSync(parent);}
+  safeDirectory(directory,ownerUid,expectedDirectory);
+  const parent=fs.openSync(directory,fs.constants.O_RDONLY|fs.constants.O_DIRECTORY|fs.constants.O_NOFOLLOW);
+  try{
+    const st=fs.fstatSync(parent);
+    if(st.dev!==expectedDirectory.dev||st.ino!==expectedDirectory.ino)
+      fail('RC012_LINUX_OWNER_TRUST_DIRECTORY_CHANGED');
+    fs.fsyncSync(parent);
+  }finally{fs.closeSync(parent);}
   const bytes=Buffer.from(JSON.stringify(next)+'\n');
   try{
-    replacePinBytes({directory,ownerUid,expected:original.bytes,bytes,nowMs});
+    replacePinBytes({directory,ownerUid,expected:original.bytes,bytes,nowMs,expectedDirectory});
     if(await verifyCurrent(next)!==true
-      ||!readPinSnapshot({directory,ownerUid,nowMs}).bytes.equals(bytes))
+      ||!snapshot().bytes.equals(bytes))
       fail('RC012_LINUX_OWNER_TRUST_CHANGED_DURING_CONSENT');
   }catch(error){
-    const current=readPinSnapshot({directory,ownerUid,nowMs}).bytes;
+    const current=snapshot().bytes;
     if(current.equals(bytes))
-      replacePinBytes({directory,ownerUid,expected:bytes,bytes:original.bytes,nowMs});
+      replacePinBytes({directory,ownerUid,expected:bytes,bytes:original.bytes,nowMs,expectedDirectory});
     else if(!current.equals(original.bytes))fail('RC012_LINUX_PACKAGED_TUNNEL_PIN_ROLLBACK_CONFLICT');
     throw error;
   }
@@ -218,10 +239,10 @@ export async function enrollLinuxOwnerTunnelPin({
     ||typeof authorizeOwner!=='function'||typeof verifyCurrent!=='function')
     fail('RC012_LINUX_OWNER_TRUST_ENROLLMENT_REQUIRED');
   const normalized=normalizeLinuxOwnerTunnelPin(record,{nowMs});
-  safeDirectory(directory,ownerUid);
+  const expectedDirectory=safeDirectory(directory,ownerUid);
   const dest=path.join(directory,FILE);
   if(fs.existsSync(dest)){
-    const existing=readLinuxOwnerTunnelPin({directory,ownerUid,nowMs});
+    const existing=readLinuxOwnerTunnelPin({directory,ownerUid,nowMs,expectedDirectory});
     if(JSON.stringify(existing)!==JSON.stringify(normalized))
       fail('RC012_LINUX_OWNER_TRUST_ALREADY_ENROLLED');
     return Object.freeze({record:existing,reused:true,ownerConsentRequested:false});
@@ -230,27 +251,34 @@ export async function enrollLinuxOwnerTunnelPin({
   // not a command-line flag. Caller enforces unchanged owner/pid/health epoch.
   if(await authorizeOwner(normalized)!==true)
     fail('RC012_LINUX_OWNER_TRUST_CONSENT_REQUIRED');
+  safeDirectory(directory,ownerUid,expectedDirectory);
   if(await verifyCurrent(normalized)!==true)
     fail('RC012_LINUX_OWNER_TRUST_CHANGED_DURING_CONSENT');
-  safeDirectory(directory,ownerUid);
+  safeDirectory(directory,ownerUid,expectedDirectory);
   const blob=JSON.stringify(normalized)+'\n';
   if(Buffer.byteLength(blob)>4096)fail('RC012_LINUX_OWNER_TRUST_FILE_BOUNDS');
-  let fd,created=false;
+  let fd,created=false,createdIdentity;
   try{
     fd=fs.openSync(dest,fs.constants.O_WRONLY|fs.constants.O_CREAT
       |fs.constants.O_EXCL|fs.constants.O_NOFOLLOW,0o600);
     created=true;
+    createdIdentity=fs.fstatSync(fd);
     fs.writeFileSync(fd,blob,{encoding:'utf8'});
     fs.fsyncSync(fd);
     fs.closeSync(fd);fd=undefined;
-    const reread=readLinuxOwnerTunnelPin({directory,ownerUid,nowMs});
+    const reread=readLinuxOwnerTunnelPin({directory,ownerUid,nowMs,expectedDirectory});
     if(JSON.stringify(reread)!==JSON.stringify(normalized))
       fail('RC012_LINUX_OWNER_TRUST_READBACK_MISMATCH');
     return Object.freeze({record:reread,reused:false,ownerConsentRequested:true});
   }catch(error){
     if(created){
       try{if(fd!==undefined)fs.closeSync(fd);}catch{}
-      try{fs.unlinkSync(dest);}catch{}
+      try{
+        safeDirectory(directory,ownerUid,expectedDirectory);
+        const current=fs.lstatSync(dest);
+        if(createdIdentity&&current.dev===createdIdentity.dev&&current.ino===createdIdentity.ino)
+          fs.unlinkSync(dest);
+      }catch{}
     }
     throw error;
   }
@@ -270,10 +298,17 @@ export async function createPinnedLinuxPrivateTunnelIdentity({
 }={}){
   if(typeof resolveOwnerSidHash!=='function'||typeof now!=='function')
     fail('RC012_LINUX_OWNER_TRUST_BOOTSTRAP_REQUIRED');
-  const pin=readLinuxOwnerTunnelPin({directory,nowMs:now()});
+  const initial=readPinSnapshot({directory,nowMs:now()});
+  const pin=initial.record,expectedDirectory=initial.directoryIdentity;
+  const requireSamePin=()=>{
+    const current=readPinSnapshot({directory,nowMs:now(),expectedDirectory});
+    if(!current.bytes.equals(initial.bytes))
+      fail('RC012_LINUX_OWNER_TRUST_PIN_CHANGED');
+  };
   const ownerBefore=await resolveOwnerSidHash();
   if(ownerBefore!==pin.ownerSidHash)
     fail('RC012_LINUX_OWNER_TRUST_CURRENT_OWNER_MISMATCH');
+  requireSamePin();
   const params={
     profileId:pin.profileId,
     expectedExecutablePath:pin.expectedExecutablePath,
@@ -291,7 +326,7 @@ export async function createPinnedLinuxPrivateTunnelIdentity({
   const first=await native.resolveTransportIdentity();
   if(first.ownerSidHash!==pin.ownerSidHash||first.authenticated!==true)
     fail('RC012_LINUX_OWNER_TRUST_NATIVE_TUNNEL_MISMATCH');
-  const baseline=JSON.stringify(pin);
+  requireSamePin();
   const expectedTunnelIdHash=first.tunnelIdHash;
   return Object.freeze({
     source:'owner-enrolled-linux-private-tunnel',
@@ -300,12 +335,12 @@ export async function createPinnedLinuxPrivateTunnelIdentity({
     expectedClientLeafDerSha256:pin.expectedClientLeafDerSha256,
     expectedTunnelIdHash,
     async resolveTransportIdentity(){
-      const current=readLinuxOwnerTunnelPin({directory,nowMs:now()});
-      if(JSON.stringify(current)!==baseline)
-        fail('RC012_LINUX_OWNER_TRUST_PIN_CHANGED');
+      requireSamePin();
       if(await resolveOwnerSidHash()!==pin.ownerSidHash)
         fail('RC012_LINUX_OWNER_TRUST_CURRENT_OWNER_MISMATCH');
+      requireSamePin();
       const observed=await native.resolveTransportIdentity();
+      requireSamePin();
       if(observed.tunnelIdHash!==expectedTunnelIdHash
         ||observed.ownerSidHash!==pin.ownerSidHash)
         fail('RC012_LINUX_OWNER_TRUST_TUNNEL_INSTANCE_CHANGED');
