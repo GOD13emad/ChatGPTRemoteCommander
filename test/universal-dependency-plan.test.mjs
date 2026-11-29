@@ -5,7 +5,7 @@ import path from 'node:path';
 import os from 'node:os';
 import {createHash} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
-import {orderDependencies,dependencyGraph,createDependencyPlan,observeOsPackage,observeWindowsMachineTool,observeLinuxMachineTool,probeLinuxMachinePath,observeLinuxDotnet,observeWindowsAdditionalTools,groupRequiredProviders,discoverProviderTargets,selectGithubArtifact,resolveLlamaStableArtifact,exactNodeChecksum,selectDotnetArtifacts,selectPythonArtifact,selectCodexArtifacts,exactSourceChecksum,verifyStagedDependencyArtifact,verifyStagedProviderArtifacts,resolveNativeOsPrerequisites} from '../tools/universal-install/dependency-plan.mjs';
+import {orderDependencies,dependencyGraph,createDependencyPlan,observeOsPackage,observeWindowsMachineTool,observeLinuxMachineTool,probeLinuxMachinePath,observeLinuxDotnet,observeWindowsAdditionalTools,groupRequiredProviders,discoverProviderTargets,selectGithubArtifact,resolveLlamaStableArtifact,exactNodeChecksum,selectDotnetArtifacts,selectPythonArtifact,selectCodexArtifacts,exactSourceChecksum,verifyStagedDependencyArtifact,verifyStagedProviderArtifacts,resolveNativeOsPrerequisites,verifyNodeVendorProvenance} from '../tools/universal-install/dependency-plan.mjs';
 import {publicGitHubBackoffStore} from '../tools/universal-install/managed-updates.mjs';
 const root=path.resolve(import.meta.dirname,'..');
 const read=f=>fs.readFileSync(path.join(root,f),'utf8');
@@ -705,4 +705,16 @@ test('untrusted quota state blocks GitHub without blocking other vendor catalogs
  assert.equal(p.githubBackoffStateUnavailable,true);
  assert.ok(p.ordered.some(x=>x.status==='CATALOG_BACKOFF_UNAVAILABLE'));
  assert.equal(p.installationAuthorized,false);
+});
+
+test('Node vendor verifier rejects wrong target and unpinned keyring without invoking GPG',{skip:process.platform!=='linux'},()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rc-node-vendor-test-'));
+ try{
+  const keyringPath=path.join(dir,'untrusted.kbx'),signaturePath=path.join(dir,'SHASUMS256.txt.asc');
+  fs.writeFileSync(keyringPath,'not the official keyring');fs.writeFileSync(signaturePath,'unsigned');
+  const target={provider:'nodejs',platform:'linux',architecture:'x64',version:'26.13.1',
+   artifacts:[{name:'node-v26.13.1-linux-x64.tar.xz',digestAlgorithm:'sha256',digest:'a'.repeat(64)}]};
+  assert.throws(()=>verifyNodeVendorProvenance({target:{...target,provider:'git'},stagingDirectory:dir,signaturePath,keyringPath}),/DEPENDENCY_NODE_TARGET_INVALID/);
+  assert.throws(()=>verifyNodeVendorProvenance({target,stagingDirectory:dir,signaturePath,keyringPath}),/DEPENDENCY_NODE_KEYRING_PIN_MISMATCH/);
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });

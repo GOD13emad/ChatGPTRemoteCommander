@@ -14,7 +14,7 @@ import {createNativeOsAdapter}
   from './native-os-adapters.mjs';
 import {createNativeFileJournal}
   from './native-journal.mjs';
-import {createDependencyPlan,discoverProviderTargets,verifyStagedProviderArtifacts,resolveNativeOsPrerequisites} from './dependency-plan.mjs';
+import {createDependencyPlan,discoverProviderTargets,verifyStagedProviderArtifacts,resolveNativeOsPrerequisites,verifyNodeVendorProvenance} from './dependency-plan.mjs';
 
 import {publicGitHubBackoffStore} from './managed-updates.mjs';
 
@@ -201,6 +201,12 @@ export async function nativeApproval(plan,{
   }finally{rl.close();}
 }
 export async function nativeCli(argv=process.argv.slice(2)){
+  if(argv[0]==='--dependency-verify-node-vendor'){
+    if(argv.length!==5||Buffer.byteLength(argv[1])>16384)fail('UNIVERSAL_NATIVE_CLI_ARGUMENTS_INVALID');
+    let target;
+    try{target=JSON.parse(argv[1]);}catch{fail('UNIVERSAL_NATIVE_CLI_ARGUMENTS_INVALID');}
+    return verifyNodeVendorProvenance({target,stagingDirectory:argv[2],signaturePath:argv[3],keyringPath:argv[4]});
+  }
   if(argv[0]==='--dependency-verify-staged'){
     if(argv.length!==3||typeof argv[1]!=='string'||Buffer.byteLength(argv[1])>16384)
       fail('UNIVERSAL_NATIVE_CLI_ARGUMENTS_INVALID');

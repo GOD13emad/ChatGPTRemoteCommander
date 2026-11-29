@@ -1,5 +1,6 @@
 // Read-only preflight for the single native installer. Never installs packages.
 import fs from 'node:fs';
+import os from 'node:os';
 import {createHash} from 'node:crypto';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -1131,4 +1132,54 @@ export function verifyStagedProviderArtifacts({base=root,target,stagingDirectory
   if(typeof error?.code==='string'&&/^DEPENDENCY_(?:SET|ARTIFACT)_[A-Z_]+$/.test(error.code))throw error;
   throw Object.assign(Error('DEPENDENCY_SET_READ_FAILED'),{code:'DEPENDENCY_SET_READ_FAILED'});
  }
+}
+
+// Candidate trust pin from the official Node.js release-keys repository.
+// Rotate by reviewed source change, never by accepting a caller's keyring digest.
+const nodeReleaseKeyring=Object.freeze({
+ commit:'481637f813e912c4aa3622d7964ab426c97b8e8d',
+ sha256:'140f2ad5260fd62773b6243ce8e1d3009645d558f121b8262c55e383dc285932'
+});
+function readNodeEvidence(file,limit){
+ check(typeof file==='string'&&path.isAbsolute(file)&&path.normalize(file)===file,
+  'DEPENDENCY_NODE_EVIDENCE_PATH_INVALID');
+ let fd;
+ try{
+  const first=fs.lstatSync(file,{bigint:true});
+  check(first.isFile()&&!first.isSymbolicLink()&&first.nlink===1n&&first.size>0n&&first.size<=BigInt(limit)&&fs.realpathSync.native(file)===file,'DEPENDENCY_NODE_EVIDENCE_UNSAFE');
+  const same=(a,b)=>a.dev===b.dev&&a.ino===b.ino&&a.mode===b.mode&&a.nlink===b.nlink&&a.size===b.size&&a.mtimeNs===b.mtimeNs&&a.ctimeNs===b.ctimeNs;
+  fd=fs.openSync(file,fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW??0)|(fs.constants.O_NONBLOCK??0));
+  check(same(first,fs.fstatSync(fd,{bigint:true})),'DEPENDENCY_NODE_EVIDENCE_CHANGED');
+  const data=Buffer.alloc(Number(first.size));let offset=0;
+  while(offset<data.length){const n=fs.readSync(fd,data,offset,data.length-offset,null);check(n>0,'DEPENDENCY_NODE_EVIDENCE_CHANGED');offset+=n;}
+  check(same(first,fs.fstatSync(fd,{bigint:true}))&&same(first,fs.lstatSync(file,{bigint:true})),'DEPENDENCY_NODE_EVIDENCE_CHANGED');
+  return data;
+ }finally{if(fd!==undefined)fs.closeSync(fd);}
+}
+// Linux verification host can verify signed checksums for any of the four
+// target platforms. This is evidence only, not a native install or a release grant.
+export function verifyNodeVendorProvenance({target,stagingDirectory,signaturePath,keyringPath}={}){
+ check(process.platform==='linux','DEPENDENCY_NODE_VERIFIER_HOST_UNSUPPORTED');
+ const {platform,architecture,version}=target??{};
+ checkTarget(platform,architecture);
+ check(target.provider==='nodejs'&&plainVersion.test(version)&&target.artifacts?.length===1,'DEPENDENCY_NODE_TARGET_INVALID');
+ const asset=target.artifacts[0],name='node-v'+version+'-'+(platform==='linux'?'linux-'+architecture+'.tar.xz':architecture+'.msi');
+ check(asset.name===name&&asset.digestAlgorithm==='sha256'&&hashPattern.test(asset.digest),'DEPENDENCY_NODE_TARGET_INVALID');
+ const keyring=readNodeEvidence(keyringPath,2*1024*1024);
+ check(createHash('sha256').update(keyring).digest('hex')===nodeReleaseKeyring.sha256,'DEPENDENCY_NODE_KEYRING_PIN_MISMATCH');
+ const signed=readNodeEvidence(signaturePath,128*1024);
+ const scratch=fs.mkdtempSync(path.join(os.tmpdir(),'rc-node-gpgv-'));
+ try{
+  const key=path.join(scratch,'pubring.kbx');
+  fs.writeFileSync(key,keyring,{flag:'wx',mode:0o600});
+  const result=spawnSync('/usr/bin/gpgv',['--homedir',scratch,'--keyring',key,'--output','-'],{
+   input:signed,encoding:'utf8',timeout:15000,maxBuffer:128*1024,windowsHide:true});
+  check(!result.error&&result.status===0&&typeof result.stdout==='string','DEPENDENCY_NODE_SIGNATURE_INVALID');
+  check(exactNodeChecksum(result.stdout,name)===asset.digest,'DEPENDENCY_NODE_SIGNED_DIGEST_MISMATCH');
+  const receipt=verifyStagedProviderArtifacts({target,stagingDirectory,platform,architecture});
+  return Object.freeze({...receipt,schema:'rc-node-vendor-proof-v1',vendorSignatureVerified:true,
+   keyringCommit:nodeReleaseKeyring.commit,keyringSha256:nodeReleaseKeyring.sha256,
+   signedChecksumDigest:asset.digest,independentProvenanceVerified:true,
+   compatibilityQualified:false,executionAuthorized:false,changesApplied:false});
+ }finally{fs.rmSync(scratch,{recursive:true,force:true});}
 }
