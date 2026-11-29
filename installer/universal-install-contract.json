@@ -218,6 +218,14 @@
         "required": true
       },
       {
+        "id": "os-gpgv",
+        "package": "gpgv",
+        "requires": [
+          "os-libc6"
+        ],
+        "required": true
+      },
+      {
         "id": "os-curl",
         "package": "curl",
         "minimum": "7.68",

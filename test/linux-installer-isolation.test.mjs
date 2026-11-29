@@ -291,3 +291,35 @@ test('portable Node bootstrap rejects wrong keyring even inside a shell conditio
  assert.match(output,/REJECT_PASS/);
  assert.equal(fs.readFileSync(path.join(dir,'.runtime/previous/marker'),'utf8'),'old');
 });
+
+
+test('APT bootstrap delegates safe planning, applies once and verifies package status',linuxOnly,t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rc-apt-bootstrap-test-'));
+ t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const source=fs.readFileSync(path.join(repository,'install.sh'),'utf8');
+ write(path.join(dir,'functions.sh'),source.slice(source.indexOf('install_os_packages() {'),source.indexOf('invoke_existing_safe_update() {')));
+ const script=[
+ 'set -euo pipefail','source "$1/functions.sh"','INSTALL_PREREQS=1','scenario="$2"','export scenario',
+ 'id(){ printf "0\\n"; }','need(){ [[ "$1" == apt-get ]]; }','sleep(){ :; }',
+ 'apt-get(){ printf "%s\\n" "$*" >> "$QA_LOG"; if [[ "$*" == *" update" ]]; then [[ "$scenario" != refresh ]]; elif [[ "$*" == *--simulate* ]]; then if [[ "$scenario" == remove ]]; then echo "Remv curl"; elif [[ "$scenario" == solver ]]; then return 100; else echo "0 to remove"; fi; else [[ "$scenario" != effect ]]; fi; }',
+ 'env(){ shift; "$@"; }',
+ 'dpkg-query(){ if [[ "$scenario" == post ]]; then printf unpacked; else printf installed; fi; }',
+ 'export QA_LOG="$1/log"'
+ ].join('\n');
+ // Use a normal named environment variable; mock only the package manager
+ // boundary and never touch the real package database.
+ const fixed=script.replaceAll('$QA_LOG','$QA_LOG').replace('export 1_LOG=','export QA_LOG=');
+ for(const scenario of ['ok','refresh','remove','solver','effect','post']){
+  fs.writeFileSync(path.join(dir,'log'),'');
+  const output=run('bash',['-c',fixed+'\nif install_os_packages; then echo SUCCESS; else echo REJECT; fi','bash',dir,scenario]);
+  const calls=fs.readFileSync(path.join(dir,'log'),'utf8').trim().split('\n');
+  const effects=calls.filter(x=>x.includes('install -y'));
+  assert.equal(effects.length,['ok','effect','post'].includes(scenario)?1:0,scenario);
+  assert.equal(calls.filter(x=>x.endsWith(' update')).length,scenario==='refresh'?3:1);
+  assert.match(output,scenario==='ok'?/SUCCESS/:/REJECT/);
+  for(const line of calls.filter(x=>x.includes(' install '))){
+   assert.match(line,/--no-remove --no-install-recommends/);
+   assert.match(line,/\bgpgv\b/);
+  }
+ }
+});
