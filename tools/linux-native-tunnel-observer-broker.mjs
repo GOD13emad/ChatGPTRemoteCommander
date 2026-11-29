@@ -16,6 +16,8 @@ import {createLinuxNativeTunnelClaims,signLinuxNativeTunnelProof}
   from '../src/linux-native-tunnel-broker-proof.mjs';
 import {resolveLinuxNativeWitnessEnrollmentMode}
   from '../src/linux-native-witness-enrollment-mode.mjs';
+import {createBoundedNativeWitnessQueue}
+  from '../src/linux-native-witness-bounded-queue.mjs';
 
 const fail=code=>{throw Object.assign(new Error(code),{code});};
 const ID=/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
@@ -85,7 +87,7 @@ async function main(){
     resolveOwnerSidHash:ownerV2.resolveOwnerSidHash,
     ...v2Observer
   });
-  let busy=false;
+  const witnessQueue=createBoundedNativeWitnessQueue({maxPending:4});
   const respond=(res,status,obj)=>{
     res.writeHead(status,{'content-type':'application/json',
       'cache-control':'no-store','x-content-type-options':'nosniff'});
@@ -96,9 +98,9 @@ async function main(){
       ||req.headers.origin!==undefined
       ||req.headers['content-type']!=='application/json')
       return respond(res,403,{error:'DENIED'});
-    if(busy)return respond(res,429,{error:'BUSY'});
-    busy=true;
-    try{
+    try{return await witnessQueue.run(async()=>{
+      // Admission is bounded, not an identity grant. No nonce is signed
+      // until this caller reaches the head and passes every native check.
       let data='',bytes=0;
       for await(const chunk of req){
         bytes+=chunk.length;
@@ -138,9 +140,13 @@ async function main(){
         claims,privateKeyPem:signingKey
       });
       return respond(res,200,packet);
-    }catch(error){
-      return respond(res,403,{error:'ATTESTATION_REFUSED'});
-    }finally{busy=false;}
+    });}catch(error){
+      // A full bounded queue is the only retryable refusal. All failed
+      // native proofs, signature checks and identities remain hard-denied.
+      const busy=error?.code==='RC012_NATIVE_WITNESS_BUSY';
+      return respond(res,busy?429:403,
+        {error:busy?'BUSY':'ATTESTATION_REFUSED'});
+    }
   });
   server.on('clientError',(_err,socket)=>socket.destroy());
   process.umask(0o077);
