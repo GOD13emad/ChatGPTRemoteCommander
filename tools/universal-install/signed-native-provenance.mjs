@@ -74,11 +74,25 @@ const WINDOWS_GH_WINGET_SUFFIX=[
   'AppData','Local','Microsoft','WinGet','Packages',
   'GitHub.cli_Microsoft.Winget.Source_8wekyb3d8bbwe','bin','gh.exe'
 ];
+// Keep selection and immediate pre-execution revalidation on the same
+// regular-file/ownership/mode predicate. X_OK is an advisory OS access check;
+// the actual subprocess exit status remains mandatory. No symlink is executed.
+function trustedLinuxGhCandidate(file,{lstat=fs.lstatSync,access=fs.accessSync}={}){
+  try{
+    const st=lstat(file);
+    if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1
+      ||st.size<1024*1024||st.size>256*1024*1024
+      ||(st.mode&0o022)!==0||(st.mode&0o111)===0
+      ||(st.uid!==0&&st.uid!==(process.getuid?.()??-1)))return false;
+    access(file,fs.constants.X_OK);
+    return true;
+  }catch{return false;}
+}
 // The owner profile here is supplied by the OS, not by USERPROFILE, HOME or
 // LOCALAPPDATA. A WinGet "Links" alias is a reparse point and is never run.
 export function officialNativeVerifierBinary({
   platform=process.platform,home=os.userInfo().homedir,exists=fs.existsSync,
-  lstat=fs.lstatSync
+  lstat=fs.lstatSync,access=fs.accessSync
 }={}){
   if(typeof home!=='string'||home.length<3||home.includes('\0'))
     fail('UNIVERSAL_NATIVE_GH_EXECUTABLE_UNAVAILABLE');
@@ -89,16 +103,9 @@ export function officialNativeVerifierBinary({
         path.posix.join(home,'.local','bin','gh')]:[];
   for(const file of candidates){
     if(!exists(file))continue;
-    if(platform==='linux'){
-      // OS-installed wrappers may be symlinks (e.g. /usr/local/bin/gh).
-      // Never execute the link; try the next fixed canonical candidate.
-      let st;
-      try{st=lstat(file);}catch{continue;}
-      if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1
-        ||st.size<1024*1024||st.size>256*1024*1024
-        ||(st.mode&0o022)!==0
-        ||(st.uid!==0&&st.uid!==(process.getuid?.()??-1)))continue;
-    }
+    // OS-installed wrappers can be symlinks or non-executable regular files.
+    // Try only the next fixed candidate, never an arbitrary PATH entry.
+    if(platform==='linux'&&!trustedLinuxGhCandidate(file,{lstat,access}))continue;
     return file;
   }
   fail('UNIVERSAL_NATIVE_GH_EXECUTABLE_UNAVAILABLE');
@@ -110,23 +117,22 @@ export function officialNativeVerifierBinary({
 // can replace a binary after inspection; native OS actor isolation applies.
 export function assertTrustedGhVerifierExecutable(binary,{
   platform=process.platform,home=os.userInfo().homedir,exists=fs.existsSync,
-  lstat=fs.lstatSync,run=spawnSync
+  lstat=fs.lstatSync,access=fs.accessSync,run=spawnSync
 }={}){
   if(typeof binary!=='string')fail('UNIVERSAL_NATIVE_GH_EXECUTABLE_UNTRUSTED');
-  let expected,st;
-  try{
-    expected=officialNativeVerifierBinary({platform,home,exists,lstat});
-    st=lstat(binary);
-  }catch{fail('UNIVERSAL_NATIVE_GH_EXECUTABLE_UNTRUSTED');}
-  if(binary!==expected||!st.isFile()||st.isSymbolicLink()
-    ||st.nlink!==1||st.size<1024*1024||st.size>256*1024*1024)
-    fail('UNIVERSAL_NATIVE_GH_EXECUTABLE_UNTRUSTED');
+  let expected;
+  try{expected=officialNativeVerifierBinary({platform,home,exists,lstat,access});}
+  catch{fail('UNIVERSAL_NATIVE_GH_EXECUTABLE_UNTRUSTED');}
+  if(binary!==expected)fail('UNIVERSAL_NATIVE_GH_EXECUTABLE_UNTRUSTED');
   if(platform==='linux'){
-    // Only the system administrator or the current owner may replace the
-    // verifier; group/other write access is forbidden.
-    if((st.mode&0o022)!==0||(st.uid!==0&&st.uid!==(process.getuid?.()??-1)))
+    if(!trustedLinuxGhCandidate(binary,{lstat,access}))
       fail('UNIVERSAL_NATIVE_GH_EXECUTABLE_UNTRUSTED');
   }else if(platform==='win32'){
+    let st;
+    try{st=lstat(binary);}catch{fail('UNIVERSAL_NATIVE_GH_EXECUTABLE_UNTRUSTED');}
+    if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1
+      ||st.size<1024*1024||st.size>256*1024*1024)
+      fail('UNIVERSAL_NATIVE_GH_EXECUTABLE_UNTRUSTED');
     // Use the fixed Windows PowerShell 5.1 executable to inspect the REAL
     // WinGet package or Program Files gh.exe. No script argument or shell
     // interpolation can redirect it. Authenticode status and GitHub Inc.
