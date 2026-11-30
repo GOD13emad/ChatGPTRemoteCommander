@@ -8,14 +8,39 @@ import { ensureWindowsMonitorDirectories } from './browser-companion-windows-pri
 
 const MAX_BYTES = 64 * 1024;
 
-export function defaultBrowserCompanionRoot({ platform = process.platform, env = process.env, home = os.homedir() } = {}) {
-  if (platform === 'win32') {
-    const local = env.LOCALAPPDATA;
-    return local ? path.win32.join(local, 'ChatGPTRemoteCommander', 'browser-companion') : '';
+// Core's default root has the native account as its only path authority.
+// A relocated ambient XDG_STATE_HOME/LOCALAPPDATA cannot redirect private
+// browser metadata to a second tree. Explicit inputs are retained strictly for
+// isolated, separately-owned cross-platform QA fixtures.
+export function defaultBrowserCompanionRoot({ platform, env, home } = {}) {
+  if (platform !== undefined || env !== undefined || home !== undefined) {
+    const flavor = platform ?? process.platform;
+    const selectedEnv = env ?? {};
+    if (flavor === 'win32') {
+      const local = selectedEnv.LOCALAPPDATA;
+      return local ? path.win32.join(local, 'ChatGPTRemoteCommander', 'browser-companion') : '';
+    }
+    const state = selectedEnv.XDG_STATE_HOME;
+    return state ? path.posix.join(state, 'chatgpt-remote-commander', 'browser-companion')
+      : path.posix.join(home ?? os.homedir(), '.local', 'state', 'chatgpt-remote-commander', 'browser-companion');
   }
-  const state = env.XDG_STATE_HOME;
-  return state ? path.posix.join(state, 'chatgpt-remote-commander', 'browser-companion')
-    : path.posix.join(home, '.local', 'state', 'chatgpt-remote-commander', 'browser-companion');
+  try {
+    const ownerHome = os.userInfo().homedir;
+    if (typeof ownerHome !== 'string' || !path.isAbsolute(ownerHome) || ownerHome === '/'
+        || path.relative(ownerHome, os.homedir()) !== '') return '';
+    if (process.platform === 'win32') {
+      const ownerLocal = path.win32.join(ownerHome, 'AppData', 'Local');
+      const observed = process.env.LOCALAPPDATA;
+      if (typeof observed !== 'string' || !path.win32.isAbsolute(observed)
+          || path.win32.relative(ownerLocal, observed) !== '') return '';
+      return path.win32.join(ownerLocal, 'ChatGPTRemoteCommander', 'browser-companion');
+    }
+    const ownerState = path.posix.join(ownerHome, '.local', 'state');
+    const observed = process.env.XDG_STATE_HOME;
+    if (observed !== undefined && (typeof observed !== 'string'
+        || !path.posix.isAbsolute(observed) || path.posix.relative(ownerState, observed) !== '')) return '';
+    return path.posix.join(ownerState, 'chatgpt-remote-commander', 'browser-companion');
+  } catch { return ''; }
 }
 
 // Keep the existing base for the native CEF reader, but never publish a
