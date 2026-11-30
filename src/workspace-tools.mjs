@@ -3,6 +3,7 @@
 // capability result, not a reason to bypass named-pipe ACL or alter GUI policy.
 import os from 'node:os';
 import fs from 'node:fs/promises';
+import {constants} from 'node:fs';
 import {randomBytes} from 'node:crypto';
 import path from 'node:path';
 import {execFile} from 'node:child_process';
@@ -91,6 +92,32 @@ export async function defaultCuaCall(tool,args,{platform=process.platform,env=pr
  try{const body=JSON.parse(output);return body?.structuredContent??body;}
  catch{throw fail('WORKSPACE_DRIVER_INVALID_RESPONSE');}
 }
+// Read only the bounded frame produced in the private preview scratch directory.
+export async function readWorkspacePreviewFrame(file){
+ let fd;
+ const invalid=()=>fail('WORKSPACE_PREVIEW_INVALID_FRAME');
+ const safe=s=>s.isFile()&&!s.isSymbolicLink()&&s.nlink===1n
+   &&s.size>=24n&&s.size<=2097152n;
+ const same=(a,b)=>a.dev===b.dev&&a.ino===b.ino&&a.size===b.size
+   &&a.mode===b.mode&&a.nlink===b.nlink&&a.mtimeNs===b.mtimeNs&&a.ctimeNs===b.ctimeNs;
+ let png;
+ try{
+  fd=await fs.open(file,constants.O_RDONLY|(constants.O_NOFOLLOW??0)|(constants.O_NONBLOCK??0));
+  const before=await fd.stat({bigint:true}),leaf=await fs.lstat(file,{bigint:true});
+  if(!safe(before)||!safe(leaf)||!same(before,leaf))throw invalid();
+  png=Buffer.alloc(Number(before.size));let offset=0;
+  while(offset<png.length){
+   const {bytesRead}=await fd.read(png,offset,png.length-offset,offset);
+   if(bytesRead<=0)throw invalid();
+   offset+=bytesRead;
+  }
+  const after=await fd.stat({bigint:true}),current=await fs.lstat(file,{bigint:true});
+  if(!safe(after)||!safe(current)||!same(before,after)||!same(after,current))throw invalid();
+ }catch{throw invalid();}finally{await fd?.close();}
+ if(!png.subarray(0,8).equals(Buffer.from('89504e470d0a1a0a','hex')))
+  throw fail('WORKSPACE_PREVIEW_INVALID_PNG');
+ return png;
+}
 export async function defaultCuaPreview(args,scope={}){
  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'rc-workspace-view-'));
  const file=path.join(dir,'frame.png');
@@ -99,12 +126,7 @@ export async function defaultCuaPreview(args,scope={}){
    ...args,display_only:true,include_accessibility_tree:false,
    max_image_dimension:1200
   },{...scope,screenshotFile:file});
-  const st=await fs.lstat(file);
-  if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1||st.size<24||st.size>2*1024*1024)
-   throw fail('WORKSPACE_PREVIEW_INVALID_FRAME');
-  const png=await fs.readFile(file);
-  if(!png.subarray(0,8).equals(Buffer.from('89504e470d0a1a0a','hex')))
-   throw fail('WORKSPACE_PREVIEW_INVALID_PNG');
+  const png=await readWorkspacePreviewFrame(file);
   return {meta,imageBytes:png};
  }finally{await fs.rm(dir,{recursive:true,force:true});}
 }
