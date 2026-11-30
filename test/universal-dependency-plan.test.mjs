@@ -9,6 +9,13 @@ import {orderDependencies,dependencyGraph,createDependencyPlan,observeOsPackage,
 import {publicGitHubBackoffStore} from '../tools/universal-install/managed-updates.mjs';
 const root=path.resolve(import.meta.dirname,'..');
 const read=f=>fs.readFileSync(path.join(root,f),'utf8');
+test('GNOME native GUI depends on a declared GdkPixbuf typelib even with no APT recommends',()=>{
+ const graph=dependencyGraph({platform:'linux'});
+ const gir=graph.find(n=>n.id==='os-gir-gdkpixbuf');
+ assert.equal(gir?.package,'gir1.2-gdkpixbuf-2.0');
+ assert.deepEqual(gir.requires,['os-python3-gi']);
+ assert.ok(graph.find(n=>n.id==='gui-same-owner')?.requires.includes(gir.id));
+});
 test('dependency graph rejects cycles, unknowns and duplicate ids',()=>{
  assert.throws(()=>orderDependencies([{id:'aa',requires:['bb']},{id:'bb',requires:['aa']}]),/DEPENDENCY_CYCLE/);
  assert.throws(()=>orderDependencies([{id:'aa',requires:['bb']}]),/DEPENDENCY_UNKNOWN/);
