@@ -13,8 +13,8 @@ MUTTER_DEST='org.gnome.Mutter.RemoteDesktop'
 MUTTER_PATH='/org/gnome/Mutter/RemoteDesktop'
 MUTTER_IFACE='org.gnome.Mutter.RemoteDesktop'
 MUTTER_SESSION_IFACE='org.gnome.Mutter.RemoteDesktop.Session'
-TOKEN_PATH=os.path.join(os.environ.get('XDG_CONFIG_HOME',os.path.expanduser('~/.config')),'chatgpt-remote-commander','gui-extension-token')
-GLOBAL_STOP=os.path.join(os.environ.get('XDG_STATE_HOME',os.path.expanduser('~/.local/state')),'chatgpt-remote-commander','GUI_STOP')
+TOKEN_PATH=os.path.join((os.environ.get('XDG_CONFIG_HOME') or os.path.expanduser('~/.config')),'chatgpt-remote-commander','gui-extension-token')
+GLOBAL_STOP=os.path.join((os.environ.get('XDG_STATE_HOME') or os.path.expanduser('~/.local/state')),'chatgpt-remote-commander','GUI_STOP')
 OPERATION_TIMEOUT_S=6.0
 
 class GuiFailure(Exception):
