@@ -3,11 +3,10 @@
 // approves a package, or promotes a QA artifact automatically.
 import fs from 'node:fs';
 import path from 'node:path';
-import os from 'node:os';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {createHash} from 'node:crypto';
-import {assertUnaliasedDirectoryChain} from './managed-updates.mjs';
+import {assertUnaliasedDirectoryChain,nativeUpdaterOwnerHome,nativeUpdaterWindowsLocal} from './managed-updates.mjs';
 
 const me=path.dirname(fileURLToPath(import.meta.url));
 const sourceNames=['release-admission-0.12.mjs','signed-native-provenance.mjs','managed-updates.mjs'];
@@ -27,11 +26,11 @@ function located(command){
     fail('RC012_UPDATE_TIMER_BINARY_NOT_FOUND');
   return result;
 }
-function targetRoot(){
+export function targetRoot(){
   return process.platform==='win32'
-    ?path.join(process.env.LOCALAPPDATA||os.homedir(),
+    ?path.join(nativeUpdaterWindowsLocal(),
       'ChatGPTRemoteCommander','native-auto-updater')
-    :path.join(os.homedir(),'.local','lib',
+    :path.join(nativeUpdaterOwnerHome(),'.local','lib',
       'ChatGPTRemoteCommander','native-auto-updater');
 }
 // Linux units have their own parser, not shell syntax or host-OS paths.
@@ -135,8 +134,10 @@ export function deployManagedUpdaterSources({
 function linuxEnable(runner){
   const node=located('node'),gh=located('gh');
   const units=linuxUnitFiles({nodeBinary:node,ghBinary:gh,runner});
-  const root=path.join(os.homedir(),'.config','systemd','user');
+  const root=path.join(nativeUpdaterOwnerHome(),'.config','systemd','user');
+  assertUnaliasedDirectoryChain(root,'RC012_AUTO_UPDATE_TIMER_ALIAS_DENIED');
   fs.mkdirSync(root,{recursive:true,mode:0o700});
+  assertUnaliasedDirectoryChain(root,'RC012_AUTO_UPDATE_TIMER_ALIAS_DENIED');
   for(const [name,content] of [
     ['chatgpt-commander-native-autoupdate.service',units.service],
     ['chatgpt-commander-native-autoupdate.timer',units.timer]]){

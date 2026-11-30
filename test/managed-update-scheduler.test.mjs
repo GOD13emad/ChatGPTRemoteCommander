@@ -94,3 +94,35 @@ test('Linux staging unit rejects ambiguous path syntax before rendering',()=>{
  }
  assert.throws(()=>linuxUnitFiles({...safe,ghBinary:'/opt/a:b/gh'}),/UNSAFE_PATH/);
 });
+
+
+test('staging and scheduler share native owner roots and reject redirected environment without writes',async()=>{
+ const fs=await import('node:fs');
+ const os=await import('node:os');
+ const path=await import('node:path');
+ const {spawnSync}=await import('node:child_process');
+ const {stageDirectory}=await import('../tools/universal-install/managed-updates.mjs');
+ const {targetRoot}=await import('../tools/universal-install/managed-update-scheduler.mjs');
+ const home=os.userInfo().homedir;
+ const local=path.join(home,'AppData','Local','ChatGPTRemoteCommander');
+ assert.equal(stageDirectory(),process.platform==='win32'?path.join(local,'native-auto-update-staging'):
+  path.join(home,'.cache','chatgpt-remote-commander','native-auto-update-staging'));
+ assert.equal(targetRoot(),process.platform==='win32'?path.join(local,'native-auto-updater'):
+  path.join(home,'.local','lib','ChatGPTRemoteCommander','native-auto-updater'));
+ const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-updater-env-'));
+ try{
+  const updater=JSON.stringify(new URL('../tools/universal-install/managed-updates.mjs',import.meta.url).href);
+  const scheduler=JSON.stringify(new URL('../tools/universal-install/managed-update-scheduler.mjs',import.meta.url).href);
+  const script='import {stageDirectory} from '+updater+';import {targetRoot} from '+scheduler+
+   ';for(const fn of [stageDirectory,targetRoot]){try{fn();throw Error("unexpected acceptance")}catch(e){if(e.code!==process.argv[1])throw e;}}';
+  const check=(env,code)=>{
+   const r=spawnSync(process.execPath,['--input-type=module','-e',script,code],
+     {env,encoding:'utf8',timeout:6000});
+   assert.equal(r.status,0,r.stderr);
+  };
+  check({...process.env,HOME:tmp,USERPROFILE:tmp,LOCALAPPDATA:tmp},'RC012_AUTO_UPDATE_OWNER_HOME_MISMATCH');
+  if(process.platform==='win32')
+   check({...process.env,LOCALAPPDATA:tmp},'RC012_AUTO_UPDATE_LOCALAPPDATA_MISMATCH');
+  assert.deepEqual(fs.readdirSync(tmp),[]);
+ }finally{fs.rmSync(tmp,{recursive:true,force:true});}
+});
