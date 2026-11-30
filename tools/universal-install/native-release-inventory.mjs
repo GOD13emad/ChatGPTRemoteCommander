@@ -17,13 +17,20 @@ export async function inspectNativeReleaseInventory({version,directory,channel='
  if(process.platform==='win32'
       ?canonical.toLowerCase()!==expected.toLowerCase()
       :canonical!==expected)deny();
- const root=fs.lstatSync(canonical);
+ // Bind the inventory to one canonical staging directory and a stable
+ // membership epoch. An attacker must not insert/delete/rename assets after
+ // the initial readdir snapshot while their separately hashed bytes pass.
+ const root=fs.lstatSync(canonical,{bigint:true});
  if(!root.isDirectory()||root.isSymbolicLink()
-    ||(process.platform!=='win32'&&(root.uid!==process.getuid()||(root.mode&0o022)!==0)))deny();
+    ||(process.platform!=='win32'
+      &&(root.uid!==BigInt(process.getuid())||(root.mode&0o022n)!==0n)))deny();
  const recheckRoot=()=>{
-  const latest=fs.lstatSync(canonical);
-  if(!latest.isDirectory()||latest.isSymbolicLink()||latest.dev!==root.dev||latest.ino!==root.ino
-     ||(process.platform!=='win32'&&(latest.uid!==root.uid||(latest.mode&0o022)!==0))
+  const latest=fs.lstatSync(canonical,{bigint:true});
+  if(!latest.isDirectory()||latest.isSymbolicLink()
+     ||latest.dev!==root.dev||latest.ino!==root.ino
+     ||latest.mode!==root.mode||latest.mtimeNs!==root.mtimeNs||latest.ctimeNs!==root.ctimeNs
+     ||(process.platform!=='win32'
+       &&(latest.uid!==root.uid||(latest.mode&0o022n)!==0n))
      ||fs.realpathSync.native(directory)!==canonical)deny();
  };
  const entries=fs.readdirSync(canonical,{withFileTypes:true});
@@ -47,6 +54,12 @@ export async function inspectNativeReleaseInventory({version,directory,channel='
    assets.push({name,state:'uploaded',size:Number(pinned.snapshot.size),digest:'sha256:'+pinned.sha256});
   }catch{deny();}
  }
+ // A second exact-membership snapshot closes the gap between enumeration
+ // and descriptor-bound hashing, including coarse-timestamp filesystems.
+ const finalEntries=fs.readdirSync(canonical,{withFileTypes:true});
+ if(finalEntries.length!==names.length||finalEntries.some(e=>
+    !e.isFile()||e.isSymbolicLink()||!names.includes(e.name)))deny();
+ recheckRoot();
  const release={tag_name:'v'+version,assets,
    ...(channel==='development'?{channel,draft:true,prerelease:true}:{})};
  const validate=channel==='development'?nativeV012DevCandidateAssetSet:nativeV012ReleaseAssetSet;
