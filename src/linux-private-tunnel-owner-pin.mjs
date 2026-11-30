@@ -31,6 +31,36 @@ function safeDirectory(dir,uid,expected){
   return Object.freeze({dev:stat.dev,ino:stat.ino});
 }
 
+// Shared, exact existing OS-account Tunnel YAML inventory. The caller's
+// requested profile is only a comparison selector; never concatenate it
+// directly into a private file or workspace path.
+export function selectOwnerEnrollmentProfile({home,requested,ownerUid}={}){
+  if(process.platform!=='linux'||typeof requested!=='string'
+    ||!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(requested)
+    ||requested==='.'||requested==='..'
+    ||typeof home!=='string'||!path.isAbsolute(home))
+    fail('RC012_SELECTED_OWNER_TUNNEL_PROFILE_REQUIRED');
+  const dir=path.join(home,'.config','tunnel-client');
+  try{safeDirectory(dir,ownerUid);}
+  catch(error){
+    if(error?.code==='RC012_LINUX_OWNER_TRUST_DIRECTORY_UNSAFE')
+      fail('RC012_OWNER_PAIR_DIRECTORY_NOT_PRIVATE');
+    throw error;
+  }
+  const known=fs.readdirSync(dir,{withFileTypes:true})
+    .filter(entry=>entry.isFile()
+      &&/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\.yaml$/.test(entry.name))
+    .map(entry=>entry.name.slice(0,-5))
+    .find(candidate=>candidate===requested);
+  if(!known)fail('RC012_SELECTED_OWNER_TUNNEL_PROFILE_REQUIRED');
+  const record=path.join(dir,known+'.yaml');
+  const st=fs.lstatSync(record);
+  if(!st.isFile()||st.isSymbolicLink()||st.uid!==ownerUid||st.nlink!==1
+    ||(st.mode&0o077)!==0||st.size<1||st.size>16384)
+    fail('RC012_OWNER_PAIR_FILE_NOT_PRIVATE');
+  return known;
+}
+
 export function normalizeLinuxOwnerTunnelPin(value,{nowMs=Date.now()}={}){
   if(!value||typeof value!=='object'||Array.isArray(value)||isProxy(value)
     ||![Object.prototype,null].includes(Object.getPrototypeOf(value)))

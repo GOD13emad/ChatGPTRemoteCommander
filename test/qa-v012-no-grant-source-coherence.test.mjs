@@ -4,12 +4,31 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createV012PrivateCoreRuntime} from '../src/v012-private-core-runtime.mjs';
-import {assertOwnerPairEnrollmentScope}
+import {assertOwnerPairEnrollmentScope,createOwnerPrivatePairBootstrap}
   from '../src/rc012-owner-enrolled-no-grant-bootstrap-linux.mjs';
 
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const core=path.join(root,'tools/qa-v012-broker-core-no-grant-linux.mjs');
 const runner=path.join(root,'tools/qa-v012-protected-broker-run-linux.sh');
+
+test('no-grant bootstrap rejects redirected HOME before reading owner PIN or Tunnel', {
+ skip:process.platform!=='linux'
+},async()=>{
+ const old={HOME:process.env.HOME,RC012_OWNER_BOOTSTRAP_SCOPE:process.env.RC012_OWNER_BOOTSTRAP_SCOPE,
+  RC012_OWNER_TUNNEL_PROFILE:process.env.RC012_OWNER_TUNNEL_PROFILE,
+  RC012_OWNER_PRIVATE_HTTPS_PORT:process.env.RC012_OWNER_PRIVATE_HTTPS_PORT};
+ try{
+  process.env.HOME='/tmp/rc012-forged-home-no-grant';
+  process.env.RC012_OWNER_BOOTSTRAP_SCOPE='OWNER_ENROLLED_NO_GRANT';
+  process.env.RC012_OWNER_TUNNEL_PROFILE='Emad';
+  process.env.RC012_OWNER_PRIVATE_HTTPS_PORT='47832';
+  await assert.rejects(createOwnerPrivatePairBootstrap({
+    profileId:'MMZ-test',configSha256:'0'.repeat(64)
+  }),{code:'RC012_OWNER_BOOTSTRAP_HOME_UNTRUSTED'});
+ }finally{for(const [k,v] of Object.entries(old)){
+  if(v===undefined)delete process.env[k];else process.env[k]=v;
+ }}
+});
 
 test('private native worker registration uses only the Core-owned durable WorkflowStore',()=>{
  const workflow=fs.readFileSync(path.join(root,'src/workflow-tools.mjs'),'utf8');

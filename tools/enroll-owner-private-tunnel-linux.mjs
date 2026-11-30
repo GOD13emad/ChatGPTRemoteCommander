@@ -14,7 +14,7 @@ import {createNativeTunnelAttestor}
   from '../src/native-tunnel-attestor.mjs';
 import {readLinuxOwnerTunnelPin,enrollLinuxOwnerTunnelPin,
   LINUX_PACKAGED_TUNNEL_EXECUTABLE,planLinuxPackagedTunnelPinMigration,
-  migrateLinuxPackagedTunnelPin}
+  migrateLinuxPackagedTunnelPin,selectOwnerEnrollmentProfile}
   from '../src/linux-private-tunnel-owner-pin.mjs';
 import {resolveLinuxNativeWitnessEnrollmentMode}
   from '../src/linux-native-witness-enrollment-mode.mjs';
@@ -41,23 +41,7 @@ function ownerFile(file,uid,size=65536){
  * account's own profile inventory. Raw argv names are only selectors; no
  * sensitive path component is constructed from caller-supplied text.
  */
-export function selectOwnerEnrollmentProfile({home,requested,ownerUid}={}){
-  if(typeof requested!=='string'
-    ||!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(requested)
-    ||requested==='.'||requested==='..'
-    ||typeof home!=='string'||!path.isAbsolute(home))
-    fail('RC012_SELECTED_OWNER_TUNNEL_PROFILE_REQUIRED');
-  const dir=path.join(home,'.config','tunnel-client');
-  ownerDirectory(dir,ownerUid);
-  const known=fs.readdirSync(dir,{withFileTypes:true})
-    .filter(entry=>entry.isFile()&&/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\.yaml$/.test(entry.name))
-    .map(entry=>entry.name.slice(0,-5))
-    .find(candidate=>candidate===requested);
-  if(!known)fail('RC012_SELECTED_OWNER_TUNNEL_PROFILE_REQUIRED');
-  ownerFile(path.join(dir,known+'.yaml'),ownerUid,16384);
-  return known;
-}
-
+export {selectOwnerEnrollmentProfile};
 /**
  * Resolve the owner-local pair directory for the exact Tunnel profile.
  * Historical single-profile Emad uses the default pair only while the
