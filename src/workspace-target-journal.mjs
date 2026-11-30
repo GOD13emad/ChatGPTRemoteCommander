@@ -30,8 +30,19 @@ const defaultDir=()=>{
    throw err('WORKSPACE_JOURNAL_OWNER_ROOT_MISMATCH');
  return path.posix.join(state,'chatgpt-remote-commander','workspace-pending-v1');
 };
-export function createWorkspaceTargetJournal({dir=defaultDir(),id=randomUUID,now=()=>new Date().toISOString()}={}){
- if(!path.isAbsolute(dir))throw err('WORKSPACE_JOURNAL_DIR_INVALID');
+export function createWorkspaceTargetJournal({dir,id=randomUUID,now=()=>new Date().toISOString()}={}){
+ if(dir===undefined){
+  try{dir=defaultDir();}
+  catch(e){
+   if(e?.code!=='WORKSPACE_JOURNAL_OWNER_ROOT_MISMATCH')throw e;
+   // A bad native owner root can disable only target mutations, never the
+   // whole Core, even when workspace-tools is imported during startup.
+   // Every journal method rejects; no alternate location is opened/created.
+   const deny=async()=>{throw err('WORKSPACE_JOURNAL_OWNER_ROOT_MISMATCH');};
+   return Object.freeze({pending:deny,begin:deny,resolve:deny});
+  }
+ }
+ if(typeof dir!=='string'||!path.isAbsolute(dir))throw err('WORKSPACE_JOURNAL_DIR_INVALID');
  const file=target=>{
   if(!safeTarget(target))throw err('WORKSPACE_JOURNAL_TARGET_INVALID');
   return path.join(dir,key(target)+'.json');

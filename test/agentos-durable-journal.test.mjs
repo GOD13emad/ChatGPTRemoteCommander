@@ -44,10 +44,18 @@ test('workspace pending-effect journal fails closed for redirected ambient nativ
  skip:!['win32','linux'].includes(process.platform)
 },()=>{
  const url=new URL('../src/workspace-target-journal.mjs',import.meta.url).href;
+ const workspace=new URL('../src/workspace-tools.mjs',import.meta.url).href;
  const script=[
   'import {createWorkspaceTargetJournal} from '+JSON.stringify(url)+';',
-  'try{createWorkspaceTargetJournal();process.exitCode=91;}',
+  'const journal=createWorkspaceTargetJournal();',
+  'for(const op of [()=>journal.pending("native:3401:80302"),',
+  '()=>journal.begin("native:3401:80302","workspace_native_ui_invoke","req1"),',
+  '()=>journal.resolve("native:3401:80302",{})]){',
+  'try{await op();process.exitCode=91;}',
   'catch(e){if(e.code!=="WORKSPACE_JOURNAL_OWNER_ROOT_MISMATCH")process.exitCode=92;}',
+  '}',
+  'await import('+JSON.stringify(workspace)+');',
+  'if(!process.exitCode)process.stdout.write("CORE_STARTUP_NO_EFFECT_PASS\\n");',
  ].join('\n');
  const env={...process.env};
  if(process.platform==='win32')env.LOCALAPPDATA='Z:\\unsafe\\workspace-state';
@@ -56,6 +64,7 @@ test('workspace pending-effect journal fails closed for redirected ambient nativ
   env,encoding:'utf8',timeout:10000,windowsHide:true
  });
  assert.equal(result.status,0,result.stderr||result.stdout);
+ assert.match(result.stdout,/CORE_STARTUP_NO_EFFECT_PASS/);
 });
 test('real file journal admits native receipt then resolves on preserved foreground',async t=>{
  const {journal,calls,controller}=scenario(t);
