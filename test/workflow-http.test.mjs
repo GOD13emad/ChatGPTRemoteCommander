@@ -29,6 +29,20 @@ async function port(){
  }
  throw Error('WORKFLOW_HTTP_NO_SAFE_LOOPBACK_PORT');
 }
+// A real TCP listener on this exact loopback port proves it is occupied.
+// This avoids waiting on another listener's non-HTTP socket on Windows.
+async function occupiedTcpPort(p){
+ return new Promise((resolve,reject)=>{
+  const socket=net.createConnection({host:'127.0.0.1',port:p});
+  const timer=setTimeout(()=>{socket.destroy();reject(Error('WORKFLOW_HTTP_PORT_PROBE_TIMEOUT'));},750);
+  socket.once('connect',()=>{clearTimeout(timer);socket.destroy();resolve(true);});
+  socket.once('error',error=>{
+   clearTimeout(timer);socket.destroy();
+   if(error?.code==='ECONNREFUSED')resolve(false);
+   else reject(error);
+  });
+ });
+}
 async function fixture(enabled,{forceNoCessation=false}={}){
  const root=fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(),'rc-wf-http-'))),app=path.join(root,'app'),project=path.join(root,'project');
  fs.mkdirSync(project);fs.mkdirSync(app);fs.cpSync(path.join(repo,'src'),path.join(app,'src'),{recursive:true});
@@ -60,6 +74,10 @@ async function fixture(enabled,{forceNoCessation=false}={}){
   const deadline=Date.now()+30000;
   for(let attempt=0;attempt<3;attempt++){
    if(attempt){p=await port();config.port=p;expectedHash=writeConfig();}
+   if(await occupiedTcpPort(p)){
+    if(attempt===2)throw Error('WORKFLOW_HTTP_PORT_OCCUPIED_RETRY_EXHAUSTED');
+    continue;
+   }
    output='';
    child=spawn(process.execPath,[path.join(app,'src','server-v0.3.mjs')],{cwd:app,env:{...process.env,...(forceNoCessation?{XDG_RUNTIME_DIR:''}:{}),REMOTE_COMMANDER_CONFIG:cfg},stdio:['ignore','pipe','pipe']});
    child.stdout.on('data',d=>output=(output+d).slice(-20000));
@@ -92,7 +110,7 @@ async function fixture(enabled,{forceNoCessation=false}={}){
   await fs.promises.rm(root,{recursive:true,force:true,maxRetries:60,retryDelay:100});
  }};
 }
-test('fixture retries only a real loopback EADDRINUSE race and retains config-hash verification',async()=>{
+test('fixture recovers a proven occupied loopback port and retains config-hash verification',async()=>{
  const f=await fixture(false),originalPort=f.p;
  const sockets=new Set();
  const blocker=net.createServer(socket=>{
