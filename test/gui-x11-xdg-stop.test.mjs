@@ -70,3 +70,14 @@ test('KDE/X11 refuses relative XDG state before any owner-session observation',
       assert.equal(result.stop, path.join(home, '.local/state/chatgpt-remote-commander/GUI_STOP'));
     } finally { rmSync(home, {recursive:true, force:true}); }
   });
+
+test('Linux GUI Python sources parse without touching the actual desktop',
+  {skip: process.platform !== 'linux'}, () => {
+    const gnomeHelper = fileURLToPath(new URL('../tools/gui-control-linux.py', import.meta.url));
+    const syntax = spawnSync('python3', ['-B', '-c',
+      'import ast,sys; [ast.parse(open(p,encoding="utf-8").read()) for p in sys.argv[1:]]',
+      gnomeHelper, helper], {
+        encoding:'utf8', timeout:5000, maxBuffer:65536
+      });
+    assert.equal(syntax.status, 0, syntax.error?.message || syntax.stderr);
+  });
