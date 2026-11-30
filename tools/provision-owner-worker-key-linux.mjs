@@ -202,7 +202,7 @@ export async function rebindOwnerWorkerKeyCapsule({
   const parent=path.dirname(directory);
   privateDir(parent,ownerUid);
   const lock=path.join(parent,'.worker-key-rebind.lock');
-  let fd,temp=null,committed=false,archive=null;
+  let fd,temp=null,committed=false,archive=null,historyFd;
   try{
     fd=fs.openSync(lock,fs.constants.O_WRONLY|fs.constants.O_CREAT
       |fs.constants.O_EXCL|fs.constants.O_NOFOLLOW,0o600);
@@ -224,25 +224,40 @@ export async function rebindOwnerWorkerKeyCapsule({
     const history=path.join(parent,'worker-identity-receipt-history');
     fs.mkdirSync(history,{recursive:true,mode:0o700});
     privateDir(history,ownerUid);
-    archive=path.join(history,'v1-'+previous.receiptSha256+'.json');
-    let af;
-    try{
-      af=fs.openSync(archive,fs.constants.O_WRONLY
-        |fs.constants.O_CREAT|fs.constants.O_EXCL
-        |fs.constants.O_NOFOLLOW,0o600);
-    }catch(error){
-      if(error?.code!=='EEXIST')throw error;
+    // Keep the approved owner-private history inode alive for publication,
+    // rollback lookup and fsync. No path-based write after validation.
+    historyFd=fs.openSync(history,fs.constants.O_RDONLY|fs.constants.O_DIRECTORY
+      |fs.constants.O_NOFOLLOW|(fs.constants.O_NONBLOCK??0));
+    const pinnedHistory=fs.fstatSync(historyFd),firstHistory=fs.lstatSync(history);
+    if(!pinnedHistory.isDirectory()||pinnedHistory.uid!==ownerUid
+      ||(pinnedHistory.mode&0o077)!==0||!firstHistory.isDirectory()
+      ||firstHistory.isSymbolicLink()||firstHistory.dev!==pinnedHistory.dev
+      ||firstHistory.ino!==pinnedHistory.ino)
+      fail('RC012_WORKER_KEY_HISTORY_DIRECTORY_CHANGED');
+    const historyIsCurrent=()=>{
+      let current;
+      try{current=fs.lstatSync(history);}
+      catch{fail('RC012_WORKER_KEY_HISTORY_DIRECTORY_CHANGED');}
+      if(!current.isDirectory()||current.isSymbolicLink()
+        ||current.dev!==pinnedHistory.dev||current.ino!==pinnedHistory.ino)
+        fail('RC012_WORKER_KEY_HISTORY_DIRECTORY_CHANGED');
+    };
+    archive=path.posix.join('/proc/self/fd',String(historyFd),
+      'v1-'+previous.receiptSha256+'.json');
+    if(fs.existsSync(archive)){
       if(hash(privateFile(archive,ownerUid,4096))!==previous.receiptSha256)
         fail('RC012_WORKER_KEY_REBIND_ARCHIVE_CONFLICT');
-    }
-    if(af!==undefined){
+    }else{
+      const af=fs.openSync(archive,fs.constants.O_WRONLY
+        |fs.constants.O_CREAT|fs.constants.O_EXCL
+        |fs.constants.O_NOFOLLOW,0o600);
       try{fs.writeFileSync(af,previousBytes);fs.fsyncSync(af);}
       finally{fs.closeSync(af);}
     }
     // The archive directory entry must be durable BEFORE replacing the
     // active owner receipt. A crash must not erase the only v1 rollback copy.
-    const historyFd=fs.openSync(history,fs.constants.O_RDONLY|fs.constants.O_DIRECTORY);
-    try{fs.fsyncSync(historyFd);}finally{fs.closeSync(historyFd);}
+    historyIsCurrent();
+    fs.fsyncSync(historyFd);
     previousBytes.fill(0);
     if(await verifyCurrent()!==true)
       fail('RC012_WORKER_KEY_REBIND_TUNNEL_CHANGED');
@@ -275,6 +290,7 @@ export async function rebindOwnerWorkerKeyCapsule({
     }
     throw e;
   }finally{
+    if(historyFd!==undefined)fs.closeSync(historyFd);
     if(temp&&fs.existsSync(temp))fs.unlinkSync(temp);
     if(fd!==undefined)releaseOwnedLock(lock,fd,ownerUid);
   }
