@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import {spawnSync} from 'node:child_process';
 import {executeNativeTransaction,verifyNativePlanInput}
   from '../tools/universal-install/native-transaction.mjs';
 import {createNativeFileJournal}
@@ -447,4 +448,29 @@ test('fresh first install and native uninstall require distinct owner approval',
     assert.equal(rollback.transactionId,installed.transactionId);
     assert.equal(f.getVersion(),null);
   }
+});
+
+
+test('native journal rejects environment-selected alternate owner roots before creating a lock',()=>{
+  const scratch=fs.mkdtempSync(path.join(os.tmpdir(),'rc-native-journal-env-'));
+  try{
+    const module=new URL('../tools/universal-install/native-journal.mjs',import.meta.url).href;
+    const outside=path.parse(os.userInfo().homedir).root;
+    const script=`import {createNativeFileJournal} from ${JSON.stringify(module)};
+      const fail=(fn,code)=>{try{fn();throw Error('UNEXPECTED_ACCEPTANCE')}catch(e){if(e.code!==code)throw e;}};
+      fail(()=>createNativeFileJournal(), 'UNIVERSAL_NATIVE_JOURNAL_OWNER_HOME_MISMATCH');
+      fail(()=>createNativeFileJournal({directory:process.argv[1]}), 'UNIVERSAL_NATIVE_JOURNAL_OUTSIDE_OWNER');`;
+    const check=script;
+    const env={...process.env,HOME:scratch,USERPROFILE:scratch,LOCALAPPDATA:scratch};
+    const r=spawnSync(process.execPath,['--input-type=module','-e',check,outside],{env,encoding:'utf8',timeout:5000});
+    assert.equal(r.status,0,r.stderr);
+    if(process.platform==='win32'){
+      const onlyLocal={...process.env,LOCALAPPDATA:scratch};
+      const result=spawnSync(process.execPath,['--input-type=module','-e',
+        'import {createNativeFileJournal} from '+JSON.stringify(module)+';try{createNativeFileJournal();process.exit(1)}catch(e){if(e.code!=="UNIVERSAL_NATIVE_JOURNAL_LOCALAPPDATA_MISMATCH")throw e;}'],
+        {env:onlyLocal,encoding:'utf8',timeout:5000});
+      assert.equal(result.status,0,result.stderr);
+    }
+    assert.deepEqual(fs.readdirSync(scratch),[]);
+  }finally{fs.rmSync(scratch,{recursive:true,force:true});}
 });
