@@ -140,10 +140,20 @@ linuxOnlyTest('native package verifier refuses FIFO raced into the checked outpu
   fs.writeFileSync(out,bytes);
   const fifo=path.join(dir,'fifo'),hook=path.join(dir,'hook.mjs');
   execFileSync('mkfifo',[fifo]);
-  fs.writeFileSync(hook,`import fs from 'node:fs';const original=fs.lstatSync;let n=0;fs.lstatSync=function(p,...a){const stat=original.call(fs,p,...a);if(p===${JSON.stringify(out)}&&++n===2){fs.renameSync(p,p+'.original');fs.renameSync(${JSON.stringify(fifo)},p);}return stat;};`);
+  // Fixed executable fixture; paths remain data passed through the environment.
+  fs.writeFileSync(hook,`import fs from 'node:fs';
+ const target=process.env.RC012_QA_PACKAGE_FIFO_TARGET;
+ const fifo=process.env.RC012_QA_PACKAGE_FIFO_SOURCE;
+ if(!target||!fifo)throw Error('QA_PACKAGE_FIFO_ENV_REQUIRED');
+ const original=fs.lstatSync;let n=0;
+ fs.lstatSync=function(p,...a){const stat=original.call(fs,p,...a);
+  if(p===target&&++n===2){fs.renameSync(p,p+'.original');fs.renameSync(fifo,p);}
+  return stat;};`);
   const cli=path.join(root,'tools','native-package-output-guard.mjs');
-  const result=spawnSync(process.execPath,['--import',hook,cli,'verify',dir,out,digest],
-    {encoding:'utf8',timeout:3000});
+  const result=spawnSync(process.execPath,['--import',hook,cli,'verify',dir,out,digest],{
+    encoding:'utf8',timeout:3000,
+    env:{...process.env,RC012_QA_PACKAGE_FIFO_TARGET:out,RC012_QA_PACKAGE_FIFO_SOURCE:fifo}
+  });
   assert.equal(result.error,undefined,result.error?.message);
   assert.notEqual(result.status,0,result.stderr);
   assert.match(result.stderr,/NATIVE_PACKAGE_OUTPUT_TARGET_UNSAFE/);
