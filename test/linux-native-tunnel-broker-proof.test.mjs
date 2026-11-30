@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {generateKeyPairSync} from 'node:crypto';
+import {createNativeWitnessRotationGuard,isVerifiedPinnedTunnelRotation}
+  from '../src/linux-native-witness-rotation-guard.mjs';
 import {
   createLinuxNativeTunnelClaims,signLinuxNativeTunnelProof,
   verifyLinuxNativeTunnelProof
@@ -73,4 +75,59 @@ test('proxies and accessors never become trusted claims',()=>{
   assert.throws(()=>signLinuxNativeTunnelProof({
     claims:new Proxy(claims,{}),privateKeyPem:priv,now
   }),{code:'RC012_BROKER_NATIVE_PROOF_INVALID'});
+});
+
+const rotationError=()=>Object.assign(Error('trusted epoch changed'),
+  {code:'RC012_LINUX_OWNER_TRUST_TUNNEL_INSTANCE_CHANGED'});
+test('only freshly verified pinned Tunnel rotation triggers one Witness restart',()=>{
+ let restarts=0,stopped=0,callback=null,unref=0;
+ const guard=createNativeWitnessRotationGuard({
+  probe:async()=>{},shutdown:()=>{restarts++;},
+  setTimer:fn=>{callback=fn;return {unref(){unref++;}};},
+  clearTimer:()=>{stopped++;}
+ });
+ guard.start();
+ assert.equal(typeof callback,'function');
+ assert.equal(unref,1);
+ for(const code of ['NATIVE_TUNNEL_HEALTH_UNVERIFIED',
+  'RC012_NATIVE_WITNESS_BUSY','RC012_LINUX_OWNER_TRUST_CURRENT_OWNER_MISMATCH',
+  'RC012_LINUX_OWNER_TRUST_PIN_CHANGED']){
+  assert.equal(guard.requestRestart(Object.assign(Error(code),{code})),false);
+ }
+ assert.equal(restarts,0);
+ assert.equal(guard.requestRestart(rotationError()),true);
+ assert.equal(guard.requestRestart(rotationError()),false);
+ assert.equal(restarts,1);
+ assert.equal(stopped,1);
+});
+test('native broker periodic check recycles only on authenticated epoch change',async()=>{
+ let failure=null,restarts=0;
+ const guard=createNativeWitnessRotationGuard({
+  probe:async()=>{if(failure)throw failure;},
+  shutdown:()=>{restarts++;}
+ });
+ assert.equal(await guard.poll(),false);
+ failure=Object.assign(Error('offline'),{code:'NATIVE_TUNNEL_HEALTH_UNVERIFIED'});
+ assert.equal(await guard.poll(),false);
+ assert.equal(restarts,0);
+ failure=rotationError();
+ assert.equal(await guard.poll(),true);
+ assert.equal(await guard.poll(),false);
+ assert.equal(restarts,1);
+ assert.equal(isVerifiedPinnedTunnelRotation(failure),true);
+ assert.equal(isVerifiedPinnedTunnelRotation(new Error(failure.message)),false);
+});
+test('native rotation guard does not overlap asynchronous native proofs',async()=>{
+ let release,probes=0;
+ const guard=createNativeWitnessRotationGuard({
+  probe:()=>{probes++;return new Promise(resolve=>{release=resolve;});},
+  shutdown:()=>{throw Error('unexpected restart');}
+ });
+ const one=guard.poll();
+ assert.equal(await guard.poll(),false);
+ assert.equal(probes,1);
+ release();
+ assert.equal(await one,false);
+ guard.stop();
+ assert.equal(await guard.poll(),false);
 });
