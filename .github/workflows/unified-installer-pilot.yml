@@ -147,7 +147,7 @@ jobs:
         run: node test/universal-native-coordinator-hosted.mjs --run --expected-commit "${{ github.event.pull_request.head.sha || github.sha }}"
       # The native Core and merged candidate now correctly share one version.
       # A real upgrade must start from different, independently attested bytes.
-      # Source-pinned dev.45 rollback baseline from the verified 2026-11-28
+      # Source-pinned dev.45 rollback baseline from the successful 2026-11-28
       # workflow_dispatch. The current historic dev.12 artifact expired under
       # GitHub's seven-day QA retention; a different-hash cache cannot replace it.
       # This is still a TEMPORARY QA baseline: expiry must remain a hard failure,
