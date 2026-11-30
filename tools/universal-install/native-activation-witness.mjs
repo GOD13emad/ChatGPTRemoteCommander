@@ -12,6 +12,16 @@ import {createLinuxSignedBrokerTransport}
 
 const fail=code=>{throw Object.assign(new Error(code),{code});};
 
+// Only fixed, known broker rejection categories may become CLI diagnostics.
+// Never turn an authentication rejection into readiness or retry a denial.
+export function activationWitnessFailureCode(error){
+  const code=error?.code??error?.message;
+  return ['RC012_NATIVE_WITNESS_DENIED','RC012_NATIVE_WITNESS_BUSY',
+    'RC012_NATIVE_WITNESS_TIMEOUT'].includes(code)
+    ?code:'RC012_ACTIVATION_WITNESS_PROOF_FAILED';
+}
+
+
 export async function observeLinuxActivationWitness({profile,socketPath,publicKeyPath}={}){
   if(process.platform!=='linux')fail('RC012_ACTIVATION_WITNESS_PLATFORM_INVALID');
   const uid=process.getuid(),home=os.userInfo().homedir;
@@ -24,14 +34,17 @@ export async function observeLinuxActivationWitness({profile,socketPath,publicKe
   const ownerHash=await owner.resolveOwnerSidHash();
   if(pin.profileId!==profile||pin.ownerSidHash!==ownerHash)
     fail('RC012_ACTIVATION_WITNESS_OWNER_MISMATCH');
-  const transport=await createLinuxSignedBrokerTransport({
-    hostId:pin.hostId,profileId:profile,expectedOwnerSidHash:ownerHash,
-    expectedClientLeafDerSha256:pin.expectedClientLeafDerSha256,
-    expectedExecutableSha256:pin.expectedExecutableSha256,
-    pinFile:path.join(directory,'owner-tunnel-trust.json'),...paths,
-    resolveOwnerSidHash:owner.resolveOwnerSidHash
-  });
-  const proof=await transport.resolveTransportIdentity();
+  let proof;
+  try{
+    const transport=await createLinuxSignedBrokerTransport({
+      hostId:pin.hostId,profileId:profile,expectedOwnerSidHash:ownerHash,
+      expectedClientLeafDerSha256:pin.expectedClientLeafDerSha256,
+      expectedExecutableSha256:pin.expectedExecutableSha256,
+      pinFile:path.join(directory,'owner-tunnel-trust.json'),...paths,
+      resolveOwnerSidHash:owner.resolveOwnerSidHash
+    });
+    proof=await transport.resolveTransportIdentity();
+  }catch(error){fail(activationWitnessFailureCode(error));}
   if(proof.authenticated!==true||proof.controlPlanePollOk!==true
     ||proof.healthzStatus!==200||proof.readyzStatus!==200
     ||proof.profileId!==profile||proof.ownerSidHash!==ownerHash)

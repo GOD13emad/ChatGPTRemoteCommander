@@ -239,3 +239,13 @@ test('read-only activation Witness status rejects invalid arguments and foreign 
     ?/^RC012_OWNER_WITNESS_/:/^RC012_NATIVE_WINDOWS_WITNESS_STATUS_NOT_QUALIFIED$/);
   assert.equal(result.liveCoreChanged,false);
 });
+
+test('activation Witness emits only bounded broker denial categories',async()=>{
+  const {activationWitnessFailureCode}=await import('../tools/universal-install/native-activation-witness.mjs');
+  for(const code of ['RC012_NATIVE_WITNESS_DENIED','RC012_NATIVE_WITNESS_BUSY',
+    'RC012_NATIVE_WITNESS_TIMEOUT']){
+    assert.equal(activationWitnessFailureCode(new Error(code)),code);
+  }
+  assert.equal(activationWitnessFailureCode(new Error('untrusted detail')),
+    'RC012_ACTIVATION_WITNESS_PROOF_FAILED');
+});
