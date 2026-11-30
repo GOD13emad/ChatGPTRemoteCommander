@@ -71,3 +71,15 @@ test('Dashboard machine process identities are fixed to supported trusted locati
  assert.match(core,/new ProcessStartInfo\(TrustedExplorer\) \{ UseShellExecute = false \}/);
  assert.doesNotMatch(core,/ProcessStartInfo\(Path\.Combine\(windows/);
 });
+
+
+test('Notion token importer path override exists only in non-release Debug builds',()=>{
+ const notion=fs.readFileSync(path.join(ui,'NotionSetupForm.cs'),'utf8');
+ const marker=notion.indexOf('Environment.GetEnvironmentVariable("REMOTE_COMMANDER_NOTION_CLI_ROOT")');
+ assert.ok(marker>0);
+ const open=notion.lastIndexOf('#if DEBUG',marker);
+ const close=notion.indexOf('#endif',marker);
+ assert.ok(open>0&&close>marker,'untrusted developer importer root is Debug-only');
+ assert.ok(notion.includes('Path.Combine(\n            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)') ||
+   notion.includes('Path.Combine(\r\n            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)'));
+});
