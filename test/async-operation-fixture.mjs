@@ -39,7 +39,12 @@ function fixtureTarget(requested,names){
     ordinaryDirectory(parent,true);ordinaryDirectory(cwd,false);
   }else deny();
   if(typeof requested!=='string'||!path.isAbsolute(requested))deny();
-  const known=names.find(name=>path.relative(path.join(cwd,name),requested)==='');
+  // Windows can pass the parent's DOS 8.3 path (RUNNER~1) while native cwd
+  // resolves to its long name. Resolve only the directory for comparison;
+  // never use the caller's path to open a file or choose an effect root.
+  const requestedParent=fs.realpathSync.native(path.dirname(requested));
+  if(path.relative(cwd,requestedParent)!=='')deny();
+  const known=names.find(name=>path.basename(requested)===name);
   if(!known)deny();
   return path.join(cwd,known);
 }

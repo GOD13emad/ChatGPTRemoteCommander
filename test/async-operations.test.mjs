@@ -159,6 +159,17 @@ test('async file fixtures reject foreign paths and aliased effects before writin
     assert.equal(await fs.readFile(target,'utf8'),'xx');
     assert.equal(run(['write',target,'ok']).status,0);
     assert.equal(await fs.readFile(target,'utf8'),'ok');
+    // The string spelling of an OS-owned temp root need not match on Windows.
+    // Both aliases must still resolve to the one native private cwd.
+    if(process.platform==='win32'){
+      const alternate=path.join(path.dirname(root),path.basename(root).toUpperCase(),'effect.txt');
+      assert.equal(run(['effect',alternate,'1']).status,0);
+    }else{
+      const alias=path.join(outside,'alias');
+      await fs.symlink(root,alias,'dir');
+      assert.equal(run(['effect',path.join(alias,'effect.txt'),'1']).status,0);
+      await fs.unlink(alias);
+    }
     assert.equal(await fs.readFile(foreign,'utf8'),'unchanged');
   }finally{await fs.rm(root,{recursive:true,force:true});await fs.rm(outside,{recursive:true,force:true});}
 });
