@@ -61,7 +61,7 @@ function defaultRun(cmd,args){
  if(r.error||r.signal||r.status!==0)fail('RC012_SYSTEMD_USER_COMMAND_FAILED');
  return String(r.stdout||'');
 }
-function exactUnit(raw,dropinPath){
+function exactUnit(raw,dropinPath,{allowStoppedCandidate=false}={}){
  if(typeof raw!=='string'||raw.length>8192)fail('RC012_SYSTEMD_UNIT_STATUS_UNTRUSTED');
  const lines=raw.split(/\r?\n/).filter(Boolean);
  const props=Object.create(null);
@@ -71,9 +71,12 @@ function exactUnit(raw,dropinPath){
   props[key]=line.slice(eq+1);
  }
  if(Object.keys(props).sort().join('|')!=='ActiveState|DropInPaths|MainPID'
-  ||props.ActiveState!=='active'||!/^[1-9]\d*$/.test(props.MainPID)
   ||props.DropInPaths!==dropinPath)
   fail('RC012_SYSTEMD_UNIT_NOT_READY');
+ const running=props.ActiveState==='active'&&/^[1-9]\d*$/.test(props.MainPID);
+ const stopped=allowStoppedCandidate
+  &&['failed','inactive'].includes(props.ActiveState)&&props.MainPID==='0';
+ if(!running&&!stopped)fail('RC012_SYSTEMD_UNIT_NOT_READY');
  return Number(props.MainPID);
 }
 function fixedPlan(plan,action,from,to){
@@ -101,14 +104,14 @@ export function createNativeLinuxProductionService({
  const file=path.join(home,'.config','systemd','user',unit+'.d',dropin);
  const backup=file+'.rc012-baseline';
  let observedDigest=null;
- function read(){
+ function read({allowStoppedCandidate=false}={}){
   trustedTree(file,uid);
   const raw=fs.readFileSync(file);
   const observed=parseFile(raw,modules);
   if(observedDigest!==null&&observedDigest!==sha(raw))
    fail('RC012_SYSTEMD_DROPIN_OUT_OF_BAND_CHANGED');
   const pid=exactUnit(run('systemctl',['--user','show',unit,
-    '-p','MainPID','-p','ActiveState','-p','DropInPaths']),file);
+    '-p','MainPID','-p','ActiveState','-p','DropInPaths']),file,{allowStoppedCandidate});
   // The independent 0.11 legacy unit is never a target of service mutation.
   const old=run('systemctl',['--user','show','chatgpt-remote-commander.service',
     '-p','MainPID','-p','ActiveState']);
@@ -124,7 +127,9 @@ export function createNativeLinuxProductionService({
   const from=action==='activate'?CANARY:PROD;
   const to=action==='activate'?PROD:CANARY;
   fixedPlan(plan,action,from,to);
-  const before=read();
+  // Rollback must still be callable if a failed production bootstrap made the
+  // candidate service failed/0-PID. The protected legacy Core MUST remain active.
+  const before=read({allowStoppedCandidate:action==='rollback'});
   if(before.scope!==from)fail('RC012_SYSTEMD_SCOPE_PRECONDITION_FAILED');
   const raw=fs.readFileSync(file);
   if(sha(raw)!==before.sha256)fail('RC012_SYSTEMD_DROPIN_CHANGED');
@@ -150,9 +155,9 @@ export function createNativeLinuxProductionService({
   const target=action==='activate'?render(raw,from,to,modules):fs.readFileSync(backup);
   const dir=path.dirname(file);
   const temp=path.join(dir,'.rc012-staging-'+plan.transactionId.slice(0,32));
-  const fd=fs.openSync(temp,'wx',0o600);
-  try{fs.writeFileSync(fd,target);fs.fsyncSync(fd);}finally{fs.closeSync(fd);}
   try{
+   const fd=fs.openSync(temp,'wx',0o600);
+   try{fs.writeFileSync(fd,target);fs.fsyncSync(fd);}finally{fs.closeSync(fd);}
    if(sha(fs.readFileSync(file))!==before.sha256)
     fail('RC012_SYSTEMD_PRE_RENAME_CHANGED');
    fs.renameSync(temp,file);

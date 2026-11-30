@@ -31,7 +31,7 @@ function fixture(){
   ''
  ].join('\n');
  fs.writeFileSync(file,baseline,{mode:0o600});
- let pid=501,old=42,restartFails=false,changedOnRead=false;
+ let pid=501,old=42,restartFails=false,changedOnRead=false,candidateState='active';
  const calls=[];
  const run=(binary,args)=>{
   assert.equal(binary,'systemctl');
@@ -39,7 +39,7 @@ function fixture(){
   if(args[1]==='show'){
    if(args[2]===unit){
     if(changedOnRead){changedOnRead=false;fs.appendFileSync(file,'# race from another writer\n');}
-    return `ActiveState=active\nDropInPaths=${file}\nMainPID=${pid}\n`;
+    return `ActiveState=${candidateState}\nDropInPaths=${file}\nMainPID=${candidateState==='active'?pid:0}\n`;
    }
    assert.equal(args[2],'chatgpt-remote-commander.service');
    return `MainPID=${old}\nActiveState=active\n`;
@@ -47,13 +47,13 @@ function fixture(){
   if(args[1]==='daemon-reload')return '';
   if(args[1]==='restart'){
    assert.equal(args[2],unit);
-   if(restartFails)throw Object.assign(Error('USER_SERVICE_RESTART_FAILED'),{code:'USER_SERVICE_RESTART_FAILED'});
-   pid++;return '';
+   if(restartFails){candidateState='failed';throw Object.assign(Error('USER_SERVICE_RESTART_FAILED'),{code:'USER_SERVICE_RESTART_FAILED'});}
+   candidateState='active';pid++;return '';
   }
   throw Error('unexpected systemctl command '+args.join(' '));
  };
  const adapter=createNativeLinuxProductionService({home,run,uid:process.getuid()});
- return {adapter,home,dir,file,baseline,calls,
+ return {adapter,run,home,dir,file,baseline,calls,
   setRestartFail:v=>{restartFails=v;},setLegacyPid:v=>{old=v;},
   changeOnRead:()=>{changedOnRead=true;},
   cleanup:()=>fs.rmSync(home,{recursive:true,force:true})};
@@ -127,7 +127,7 @@ testLinux('service restart error is retained for shared transaction rollback (no
  const f=fixture();try{
   f.setRestartFail(true);
   assert.throws(()=>f.adapter.activate(activePlan),{code:'USER_SERVICE_RESTART_FAILED'});
-  assert.equal(f.adapter.read().scope,PROD);
+  assert.throws(()=>f.adapter.read(),{code:'RC012_SYSTEMD_UNIT_NOT_READY'});
   f.setRestartFail(false);
   assert.equal(f.adapter.restore(activePlan).scope,CAN);
   assert.equal(fs.readFileSync(f.file,'utf8'),f.baseline);
@@ -178,5 +178,38 @@ testLinux('production service module paths cannot be injected through adapter op
     run:(...args)=>{throw Error('irrelevant')}});
   // Module override ignored: true pinned canonical on real service snapshot.
   assert.equal(typeof x.read,'function');
+ }finally{f.cleanup();}
+});
+
+testLinux('failed temporary write removes staged file and preserves service bytes',()=>{
+ const f=fixture();
+ const write=fs.writeFileSync;
+ try{
+  fs.writeFileSync=function(fd,bytes,...rest){
+   if(typeof fd==='number'&&Buffer.isBuffer(bytes)
+     &&bytes.includes(Buffer.from(PROD)))
+    throw Object.assign(Error('TEST_INJECTED_STAGING_IO_FAILURE'),
+      {code:'TEST_INJECTED_STAGING_IO_FAILURE'});
+   return write(fd,bytes,...rest);
+  };
+  assert.throws(()=>f.adapter.activate(activePlan),
+    {code:'TEST_INJECTED_STAGING_IO_FAILURE'});
+ }finally{fs.writeFileSync=write;}
+ try{
+  assert.equal(fs.readFileSync(f.file,'utf8'),f.baseline);
+  assert.deepEqual(fs.readdirSync(f.dir).filter(x=>x.startsWith('.rc012-staging-')),[]);
+  assert.equal(f.calls.filter(x=>x.includes('restart')).length,0);
+ }finally{f.cleanup();}
+});
+testLinux('separate recovered adapter restores the single retained baseline without stale memory',()=>{
+ const f=fixture();try{
+  f.adapter.activate(activePlan);
+  assert.equal(f.adapter.verify(),true);
+  const recovered=createNativeLinuxProductionService({home:f.home,uid:process.getuid(),run:f.run});
+  assert.equal(recovered.read().scope,PROD);
+  assert.equal(recovered.restore(activePlan).scope,CAN);
+  assert.equal(fs.readFileSync(f.file,'utf8'),f.baseline);
+  assert.equal(fs.statSync(f.file).mode&0o077,0);
+  assert.equal(recovered.verifyRestored(),true);
  }finally{f.cleanup();}
 });
