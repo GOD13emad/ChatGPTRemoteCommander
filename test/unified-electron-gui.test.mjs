@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {createRequire} from 'node:module';
 import {fileURLToPath} from 'node:url';
-import {defaultBrowserCompanionRoot,writeBrowserCompanionInstanceMonitor} from '../src/browser-companion-monitor.mjs';
+import {defaultBrowserCompanionRoot,browserCompanionInstanceRoot,writeBrowserCompanionInstanceMonitor} from '../src/browser-companion-monitor.mjs';
 
 const here=path.dirname(fileURLToPath(import.meta.url));
 const root=path.resolve(here,'..');
@@ -21,8 +21,14 @@ test('real packaged GUI: sandboxed renderer and preview Start/Stop, isolated fro
     assert.ok(fs.existsSync(exe),'native OS executable is missing');
     const {_electron}=require('playwright-core');
     const isolated=fs.mkdtempSync(path.join(os.tmpdir(),'rc-unified-e2e-'));
-    const launchEnv={...process.env,APPDATA:isolated,XDG_CONFIG_HOME:isolated,LOCALAPPDATA:isolated,XDG_STATE_HOME:isolated};
-    let app=null;
+    // A hosted Windows runner has a disposable native OS account. The
+    // Companion monitor must use its real LocalAppData; manual runs retain
+    // strict isolated profiles and prove ambient redirection is denied.
+    const nativeMonitorCI=process.platform==='win32'&&process.env.GITHUB_ACTIONS==='true'
+      &&process.env.RC_TEST_PACKAGED_GUI==='1';
+    const launchEnv={...process.env,APPDATA:isolated,XDG_CONFIG_HOME:isolated,
+      ...(nativeMonitorCI?{}:{LOCALAPPDATA:isolated,XDG_STATE_HOME:isolated})};
+    let app=null,monitorFixturePath=null;
     try{
       app=await _electron.launch({executablePath:exe,args:['--user-data-dir='+isolated],
         env:launchEnv,timeout:25000});
@@ -64,8 +70,16 @@ test('real packaged GUI: sandboxed renderer and preview Start/Stop, isolated fro
       await page.waitForFunction(()=>document.querySelector('#monitor-result')?.textContent?.length>0);
       assert.equal(await page.locator('#monitor-select').isDisabled(),true);
       assert.equal(await page.evaluate(async()=>{try{await window.commander.monitorSelect('../escape');return false}catch{return true}}),true);
-      const monitorBase=defaultBrowserCompanionRoot({env:launchEnv});
-      assert.ok(!path.relative(isolated,monitorBase).startsWith('..'));
+      const monitorBase=nativeMonitorCI?defaultBrowserCompanionRoot()
+        :defaultBrowserCompanionRoot({env:launchEnv});
+      if(nativeMonitorCI){
+        const ownerLocal=path.win32.join(os.userInfo().homedir,'AppData','Local');
+        assert.equal(path.win32.relative(ownerLocal,process.env.LOCALAPPDATA),'');
+        assert.ok(!path.win32.relative(ownerLocal,monitorBase).startsWith('..'));
+      }else{
+        assert.ok(!path.relative(isolated,monitorBase).startsWith('..'));
+      }
+      if(nativeMonitorCI){
       const instance={profile:'gui-qa-fixture',port:51913};
       const fixture={identity:{...instance,deviceName:'qa',version:'0.12.0-dev.13',
         configSha256:'a'.repeat(64),platform:process.platform},
@@ -74,7 +88,11 @@ test('real packaged GUI: sandboxed renderer and preview Start/Stop, isolated fro
         workflows:{enabled:true,engineEnabled:true,runCount:7},
         workspace:{hasMore:true,workflows:[{id:'fixture-one',revision:3,lifecycle:'WAITING_CHAT',schedulerEnabled:true}]},
         extensions:{items:[{id:'qa-extension',version:'1'}]},relay:{enabled:true,ready:true,extensionId:'fixture-event',attempts:2,relayProcessExitedZero:1,dropped:0,inFlight:false,deliveryConfirmed:false},operations:{active:2,lockedKeys:3}};
+      // Do not overwrite any existing native account's monitor scope.
+      monitorFixturePath=browserCompanionInstanceRoot(monitorBase,instance);
+      assert.equal(fs.existsSync(monitorFixturePath),false,'native QA monitor scope already exists');
       const written=await writeBrowserCompanionInstanceMonitor(monitorBase,instance,fixture);
+      assert.equal(path.dirname(written.target),monitorFixturePath);
       const scopeId=path.basename(path.dirname(written.target));
       await page.locator('#monitor-refresh').click();
       await page.locator('#monitor-instance option[value="'+scopeId+'"]').waitFor({state:'attached',timeout:8000});
@@ -101,7 +119,12 @@ test('real packaged GUI: sandboxed renderer and preview Start/Stop, isolated fro
       assert.notEqual(await page.locator('#dashboard-gui').innerText(),'Available (reported)');
       assert.equal(await page.locator('#workspace-status').textContent(),'Unknown');
       console.log('RC012_CEF_INSTANCE_PICKER_GUI_FIXTURE_PASS');
-
+      }else{
+        // Ambient profile relocation must never select a second private
+        // monitor journal in the real packaged application.
+        await page.locator('#monitor-refresh').click();
+        assert.equal(await page.locator('#monitor-select').isDisabled(),true);
+      }
 
       const before=await page.locator('#status').innerText();
       assert.match(before,/source/);
@@ -127,6 +150,12 @@ test('real packaged GUI: sandboxed renderer and preview Start/Stop, isolated fro
         null,{timeout:12000});
     }finally{
       try{if(app)await app.close();}finally{
+        if(monitorFixturePath){
+          const ownerBase=defaultBrowserCompanionRoot();
+          const scoped=browserCompanionInstanceRoot(ownerBase,{profile:'gui-qa-fixture',port:51913});
+          assert.equal(monitorFixturePath,scoped,'only exact native CI scope may be cleaned');
+          fs.rmSync(monitorFixturePath,{recursive:true,force:true,maxRetries:8,retryDelay:180});
+        }
         fs.rmSync(isolated,{recursive:true,force:true,maxRetries:8,retryDelay:180});
       }
     }
