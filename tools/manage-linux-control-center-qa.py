@@ -66,7 +66,7 @@ def ensure_parents(prefix: Path):
             ordinary(directory, directory=True)
 
 
-def read_payload(folder: Path):
+def read_payload(folder: Path, *, include_bytes=False):
     # Bind the source directory and each member to a live file descriptor.
     # Path.lstat followed by Path.read_bytes is vulnerable to leaf replacement
     # between authorization and read; no pathname is reopened after validation.
@@ -145,7 +145,9 @@ def read_payload(folder: Path):
             refuse("CHECKSUM_MISMATCH")
     if seen != expected_names:
         refuse("CHECKSUM_INVENTORY")
-    return doc
+    # Carry verified bytes forward to installation: never re-open untrusted
+    # source pathnames after descriptor-based manifest and hash validation.
+    return (doc, raw) if include_bytes else doc
 
 
 def remove_owned(folder: Path):
@@ -194,7 +196,7 @@ def safe_children(prefix):
 
 
 def install(source: Path, prefix: Path):
-    incoming = read_payload(source)
+    incoming, source_bytes = read_payload(source, include_bytes=True)
     safe_children(prefix)
     current, previous = prefix / "current", prefix / "previous"
     if current.exists():
@@ -211,7 +213,7 @@ def install(source: Path, prefix: Path):
     try:
         for file in sorted(FILES):
             destination = stage / file
-            destination.write_bytes((source / file).read_bytes())
+            destination.write_bytes(source_bytes[file])
             destination.chmod(0o700 if file == "run-control-center.sh" else 0o600)
         read_payload(stage)
         if current.exists():
