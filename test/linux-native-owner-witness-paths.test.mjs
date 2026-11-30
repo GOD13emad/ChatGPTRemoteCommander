@@ -5,7 +5,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import http from 'node:http';
 import {createHash,generateKeyPairSync,sign} from 'node:crypto';
-import {createLinuxSignedBrokerTransport,isTransientNativeWitnessFailure}
+import {createLinuxSignedBrokerTransport,isTransientNativeWitnessFailure,
+  readLinuxNativeOwnerPrivateFile}
   from '../src/linux-native-tunnel-broker-client.mjs';
 import {createLinuxNativeTunnelClaims,signLinuxNativeTunnelProof}
   from '../src/linux-native-tunnel-broker-proof.mjs';
@@ -20,6 +21,38 @@ const publicKeyPath=path.join(home,'.local/state/chatgpt-remote-commander',
 const good=()=>({
   home,uid,profile,socketPath:'/run/user/'+uid+'/private-attestor/proof.sock',
   publicKeyPath
+});
+
+test('private native witness file rejects a same-owner replacement after its path check',
+ {skip:process.platform!=='linux'},()=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-witness-inode-swap-'));
+  const selected=path.join(root,'selected.pem');
+  const alternate=path.join(root,'alternate.pem');
+  const original=path.join(root,'original.pem');
+  fs.writeFileSync(selected,'trusted-initial-content',{mode:0o600});
+  fs.writeFileSync(alternate,'substituted-untrusted-content',{mode:0o600});
+  assert.equal(readLinuxNativeOwnerPrivateFile(selected,uid,128).toString('utf8'),
+    'trusted-initial-content');
+  const originalLstat=fs.lstatSync;
+  let swapped=false;
+  try{
+    fs.lstatSync=function(candidate,...args){
+      const stat=originalLstat(candidate,...args);
+      if(!swapped&&candidate===selected){
+        swapped=true;
+        fs.renameSync(selected,original);
+        fs.renameSync(alternate,selected);
+      }
+      return stat;
+    };
+    assert.throws(()=>readLinuxNativeOwnerPrivateFile(selected,uid,128),
+      /RC012_NATIVE_WITNESS_PATH_(?:UNSAFE|CHANGED)/,
+      'a file checked before replacement must never return replacement bytes');
+    assert.equal(swapped,true);
+  }finally{
+    fs.lstatSync=originalLstat;
+    fs.rmSync(root,{recursive:true,force:true});
+  }
 });
 
 test('only BUSY or TIMEOUT may be retried; pin and identity denial remain final',()=>{
