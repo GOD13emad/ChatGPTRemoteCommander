@@ -11,6 +11,7 @@ import secrets
 import stat
 import subprocess
 import time
+import uuid
 from pathlib import Path
 import gi
 gi.require_version("Gio","2.0")
@@ -18,6 +19,10 @@ gi.require_version("GLib","2.0")
 from gi.repository import Gio, GLib
 from kde_workspace_observer import snapshot
 from kde_emergency_stop import EmergencyStop
+
+# Match the controller's fixed project-local GUI stop, never an arbitrary
+# request-selected file whose name happens to end with var/GUI_STOP.
+PROJECT_STOP = Path(__file__).resolve().parent.parent / "var" / "GUI_STOP"
 
 # Linux/X11 owner-window enumeration. Read-only metadata; never focuses a window.
 # On Wayland this method returns no window enumeration rather than bypassing portals.
@@ -132,7 +137,7 @@ class Runtime:
         local=req.get("stopFile")
         if (self.state/"GUI_STOP").exists():
             return True
-        return isinstance(local,str) and local.endswith("/var/GUI_STOP") and Path(local).exists()
+        return isinstance(local,str) and local == str(PROJECT_STOP) and PROJECT_STOP.exists()
 
     def admit(self,req):
         # Controller creates this exact write-ahead record BEFORE mutating helper
@@ -149,8 +154,16 @@ class Runtime:
             raise PrecheckError("GUI_KDE_PRECHECK_FAILED")
 
     def record(self,phase,req):
-        ident=req.get("nativeOperationId")
-        if not isinstance(ident,str) or not re.fullmatch(r"[a-zA-Z0-9-]{8,128}",ident):
+        raw_id=req.get("nativeOperationId")
+        try:
+            # The JS controller uses crypto.randomUUID(); canonical UUID
+            # serialization is the sole filename component, not raw request data.
+            if not isinstance(raw_id,str):
+                raise ValueError("not a string")
+            ident=str(uuid.UUID(raw_id))
+            if ident != raw_id:
+                raise ValueError("noncanonical UUID")
+        except (ValueError,TypeError,AttributeError):
             raise PrecheckError("GUI_KDE_PRECHECK_FAILED")
         folder=self.state/"native-operation-phases-v1"
         folder.mkdir(mode=0o700,parents=True,exist_ok=True)
