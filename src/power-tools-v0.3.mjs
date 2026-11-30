@@ -551,7 +551,7 @@ export async function searchFiles(ctx, input) {
   const depth = Math.max(0, Math.min(Number(input.depth ?? 6), 32));
   assertEnumerationScope({ target: root, depth, operation: 'search_files' });
   const pattern = String(input.pattern ?? '');
-  const flags = input.ignoreCase === false ? 'g' : 'gi';
+  const flags = input.ignoreCase === false ? '' : 'i';
   const matcher = input.regex === true ? new RegExp(pattern, flags) : new RegExp(pattern.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), flags);
   const options = {
     matcher, searchContent: input.searchContent === true,
