@@ -261,6 +261,7 @@ export async function rebindOwnerWorkerKeyCapsule({
     previousBytes.fill(0);
     if(await verifyCurrent()!==true)
       fail('RC012_WORKER_KEY_REBIND_TUNNEL_CHANGED');
+    historyIsCurrent();
     if(hash(privateFile(receipt,ownerUid,4096))!==previous.receiptSha256)
       fail('RC012_WORKER_KEY_REBIND_RECEIPT_CHANGED');
     temp=path.join(parent,'.worker-key-rebind-'
