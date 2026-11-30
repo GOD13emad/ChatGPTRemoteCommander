@@ -8,6 +8,7 @@ import argparse
 import hashlib
 import json
 import os
+import pwd
 import re
 import secrets
 import stat
@@ -41,10 +42,13 @@ def ordinary(path: Path, directory=False):
 
 
 def home_root():
-    home_text = os.environ.get("HOME")
-    if not home_text or not Path(home_text).is_absolute() or home_text == "/":
+    # HOME may be overridden by an untrusted caller. Production installations
+    # must be rooted in the OS account database, not a forged environment.
+    native_home = pwd.getpwuid(os.getuid()).pw_dir
+    if (not native_home or not Path(native_home).is_absolute()
+            or native_home == "/" or os.environ.get("HOME") != native_home):
         refuse("NO_PRIVATE_HOME")
-    home = Path(home_text)
+    home = Path(native_home)
     # Reject aliases along the absolute HOME path, not only the final path.
     for parent in reversed((home, *home.parents)):
         if parent.is_symlink():
@@ -318,7 +322,7 @@ def uninstall(prefix: Path):
     print("QA_USERLOCAL_UNINSTALL_PASS")
 
 
-def main():
+def main(*, qa_fixture_prefix: Path | None = None):
     parser = argparse.ArgumentParser()
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--install", action="store_true")
@@ -330,7 +334,9 @@ def main():
     args = parser.parse_args()
     if not args.ack_qa_only:
         refuse("EXPLICIT_QA_ACK_REQUIRED")
-    prefix = home_root()
+    # Only the separate unit-test harness supplies an isolated synthetic
+    # prefix via an in-process call. Real CLI execution always pins OS HOME.
+    prefix = home_root() if qa_fixture_prefix is None else qa_fixture_prefix
     if args.install:
         source = Path(__file__).absolute().parent
         read_payload(source)

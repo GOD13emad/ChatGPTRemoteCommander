@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+import pwd
 import importlib.util
 from unittest.mock import patch
 from pathlib import Path
@@ -40,7 +41,28 @@ class UserLocalLifecycleTests(unittest.TestCase):
         self.env = {**os.environ, "HOME": str(self.home)}
 
     def run_manager(self, flag, *, source=None, ack=True):
-        args = [sys.executable, str((source or self.source) / "manage-userlocal.py"), flag]
+        # Run the real lifecycle entrypoint but inject only a test-owned
+        # temporary root in-process; the production CLI accepts no path
+        # override and derives its home strictly from OS owner identity.
+        runner = '''
+import importlib.util
+import os
+import sys
+from pathlib import Path
+sys.dont_write_bytecode = True
+p = sys.argv[1]
+spec = importlib.util.spec_from_file_location("qa_fixture_manager", p)
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+sys.argv = [p, *sys.argv[2:]]
+root = Path(os.environ["HOME"]) / ".local/share/RemoteCommander-ControlCenter-QA-Only"
+try:
+    sys.exit(m.main(qa_fixture_prefix=root))
+except (OSError, ValueError, KeyError, UnicodeError) as error:
+    print("QA_MANAGEMENT_REJECTED", str(error), file=sys.stderr)
+    sys.exit(2)
+'''
+        args = [sys.executable, "-c", runner, str((source or self.source) / "manage-userlocal.py"), flag]
         if ack:
             args.append("--ack-qa-only")
         return subprocess.run(args, env=self.env, capture_output=True, text=True, timeout=8)
@@ -167,6 +189,20 @@ class UserLocalLifecycleTests(unittest.TestCase):
         self.assertEqual((self.scope / "current/README.txt").read_bytes(), read_original)
         self.assertEqual(secret.read_bytes(), b"must-not-be-read-as-install-payload")
         self.assertTrue((self.source / "README.txt").is_symlink())
+
+    def test_native_home_identity_refuses_untrusted_home_override(self):
+        spec = importlib.util.spec_from_file_location(
+            "rc012_native_home_guard", ROOT / "tools/manage-linux-control-center-qa.py"
+        )
+        manager = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(manager)
+        real = pwd.getpwuid(os.getuid()).pw_dir
+        with patch.dict(os.environ, {"HOME": str(self.home)}):
+            with self.assertRaises(ValueError):
+                manager.home_root()
+        with patch.dict(os.environ, {"HOME": real}):
+            expected = Path(real) / ".local/share/RemoteCommander-ControlCenter-QA-Only"
+            self.assertEqual(manager.home_root(), expected)
 
     def test_home_missing_or_symlink_is_rejected_before_any_write(self):
         no_home = dict(self.env)
