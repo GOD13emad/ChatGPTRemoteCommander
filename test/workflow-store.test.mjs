@@ -406,3 +406,30 @@ test('not-applied attestation does not create an automatic retry',async()=>{cons
  f.s.reconcile({id:'sample',stepId:'first',expectedRevision:3,outcome:'not_applied',files:['proof.txt'],explanation:'Independent target inspection'});
  assert.ok(f.s.resume('sample').blockers.includes('WORKFLOW_REPLAN_REQUIRED'));await assert.rejects(call(f),/REQUIRES_RECONCILIATION/);
 }finally{f.dispose();}});
+
+
+test('workflow root scope is checked before any outside-root filesystem probe',t=>{
+ const f=fixture();
+ const outside=f.root+'-outside';
+ fs.mkdirSync(outside);
+ const probe=fs.lstatSync;
+ const observed=[];
+ const watch=t.mock.method(fs,'lstatSync',function(target,...args){
+   if(typeof target==='string'&&(path.resolve(target)===outside||path.resolve(target).startsWith(outside+path.sep)))
+     observed.push(target);
+   return probe.call(this,target,...args);
+ });
+ try{
+  const create=(id,root)=>f.s.create({id,root,goal:'Scope test',acceptance:['No external I/O'],steps:[{id:'one',title:'Inspect'}]});
+  for(const [id,target] of [['outside-existing',outside],['outside-missing',path.join(outside,'missing')],['outside-traversal',f.root+path.sep+'..'+path.sep+path.basename(outside)]]){
+   assert.throws(()=>create(id,target),/WORKFLOW_ROOT_OUT_OF_SCOPE/);
+  }
+  assert.deepEqual(observed,[]);
+  const nested=path.join(f.root,'nested');
+  fs.mkdirSync(nested);
+  assert.doesNotThrow(()=>create('inside-root',nested));
+ }finally{
+  watch.mock.restore();
+  f.dispose();fs.rmSync(outside,{recursive:true,force:true});
+ }
+});

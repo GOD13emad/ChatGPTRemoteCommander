@@ -203,9 +203,13 @@ function noLinks(target, existing = true) {
 }
 function rootWithin(target, roots) {
   if (typeof target !== 'string' || !path.isAbsolute(target)) fail('WORKFLOW_ABSOLUTE_ROOT_REQUIRED');
-  noLinks(target);
-  const actual = fs.realpathSync.native(target);
-  if (!fs.statSync(actual).isDirectory() || !roots.some(r => inside(r, actual))) fail('WORKFLOW_ROOT_OUT_OF_SCOPE');
+  // Reject out-of-scope input before probing the filesystem. The canonical
+  // check below is still required after rejecting symbolic aliases.
+  const resolved = path.resolve(target);
+  if (!roots.some(r => inside(r, resolved))) fail('WORKFLOW_ROOT_OUT_OF_SCOPE');
+  noLinks(resolved);
+  const actual = fs.realpathSync.native(resolved);
+  if (!roots.some(r => inside(r, actual)) || !fs.statSync(actual).isDirectory()) fail('WORKFLOW_ROOT_OUT_OF_SCOPE');
   return actual;
 }
 function clone(value) { return JSON.parse(canonical(value)); }
