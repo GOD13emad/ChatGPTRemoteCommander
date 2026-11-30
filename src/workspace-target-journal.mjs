@@ -50,22 +50,22 @@ export function createWorkspaceTargetJournal({dir,id=randomUUID,now=()=>new Date
  };
  async function pending(target){
   const f=file(target);
-  let info;
-  try{info=await fs.lstat(f);}
-  catch(e){if(e?.code==='ENOENT')return null;throw err('WORKSPACE_JOURNAL_UNAVAILABLE');}
-  if(!info.isFile()||info.isSymbolicLink()||info.nlink!==1||info.size<1||info.size>1600)
-    throw err('WORKSPACE_JOURNAL_UNAVAILABLE');
-  // The pending intent is authoritative: do not reopen by pathname after
-  // verifying lstat. Pin one file identity for the entire bounded read.
+  // Open the pending intent first, without a separate pathname stat/read
+  // pair. The descriptor identifies the only bytes accepted by this journal.
   const same=(a,b)=>a.isFile()&&!a.isSymbolicLink()&&a.nlink===1
     &&a.dev===b.dev&&a.ino===b.ino&&a.size===b.size
     &&a.mtimeMs===b.mtimeMs&&a.ctimeMs===b.ctimeMs;
   let value,handle;
+  try{handle=await fs.open(f,fsConstants.O_RDONLY|
+    (fsConstants.O_NOFOLLOW??0)|(fsConstants.O_NONBLOCK??0));}
+  catch(e){if(e?.code==='ENOENT')return null;throw err('WORKSPACE_JOURNAL_UNAVAILABLE');}
   try{
-   handle=await fs.open(f,fsConstants.O_RDONLY|
-     (fsConstants.O_NOFOLLOW??0)|(fsConstants.O_NONBLOCK??0));
    const opened=await handle.stat();
-   if(!same(opened,info))throw err('WORKSPACE_JOURNAL_UNAVAILABLE');
+   if(!opened.isFile()||opened.nlink!==1||opened.size<1||opened.size>1600)
+    throw err('WORKSPACE_JOURNAL_UNAVAILABLE');
+   // On Windows NOFOLLOW may be ignored: check the leaf before any read.
+   const first=await fs.lstat(f);
+   if(!same(first,opened))throw err('WORKSPACE_JOURNAL_UNAVAILABLE');
    const buffer=Buffer.alloc(opened.size+1);
    let received=0;
    while(received<buffer.length){
