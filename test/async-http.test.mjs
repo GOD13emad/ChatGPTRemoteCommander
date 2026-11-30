@@ -66,7 +66,7 @@ test('HTTP async operation returns immediately, retry is idempotent, and output 
 
   try {
     await fs.mkdir(serverRoot, { recursive: true });
-    await fs.mkdir(dataRoot, { recursive: true });
+    await fs.mkdir(dataRoot, { recursive: true, mode: 0o700 });
     const canonicalDataRoot = await fs.realpath(dataRoot);
     await fs.mkdir(toolsRoot, { recursive: true });
     await fs.cp(new URL('../src/', import.meta.url), path.join(serverRoot, 'src'), { recursive: true });
