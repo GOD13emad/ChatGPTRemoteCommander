@@ -365,6 +365,49 @@ test('separate Node processes cannot both win the machine-global initial registr
   }finally{f.dispose();}
 });
 
+test('machine-global Worker startup tolerates an actual competing SQLite writer beyond 3s', {timeout:20000}, async()=>{
+  const f=fixture();
+  const script=[
+    'const {DatabaseSync}=require("node:sqlite");',
+    'const db=new DatabaseSync(process.argv[1],{timeout:1000,allowExtension:false});',
+    'db.exec("BEGIN IMMEDIATE");',
+    'process.stdout.write("WRITER_LOCK_ACQUIRED\\n");',
+    'Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,4300);',
+    'db.exec("COMMIT");',
+    'db.close();'
+  ].join('\n');
+  const dbPath=path.join(f.root,'shared','root-leases','root-leases.sqlite');
+  const lock=spawn(process.execPath,['--no-warnings','-e',script,dbPath],{
+    windowsHide:true,stdio:['ignore','pipe','pipe']
+  });
+  let second;
+  let errorText='';
+  lock.stderr.setEncoding('utf8');
+  lock.stderr.on('data',chunk=>{errorText+=chunk.slice(0,1024);});
+  try {
+    await new Promise((resolve,reject)=>{
+      lock.stdout.once('data',chunk=>{
+        if(chunk.toString('utf8').includes('WRITER_LOCK_ACQUIRED'))resolve();
+        else reject(new Error('WORKER_LOCK_FIXTURE_UNEXPECTED_READY'));
+      });
+      lock.once('error',reject);
+      lock.once('exit',code=>reject(new Error('WORKER_LOCK_FIXTURE_PREMATURE_EXIT_'+code+':'+errorText)));
+    });
+    second=new WorkflowStore({...f.options,directory:path.join(f.root,'profile-saeed'),
+      authority:{profileId:'saeed'}});
+    assert.equal(second.workerIdentityJournalStatus().eventCount,0);
+    const code=await new Promise((resolve,reject)=>{
+      lock.once('close',code=>resolve(code));
+      lock.once('error',reject);
+    });
+    assert.equal(code,0,errorText);
+  }finally{
+    try{second?.close();}catch{}
+    if(lock.exitCode===null)lock.kill();
+    f.dispose();
+  }
+});
+
 test('durable registry works through the real authority contract across restart, authorization and revocation',async()=>{
   const f=fixture();
   let activeStore=f.store;
