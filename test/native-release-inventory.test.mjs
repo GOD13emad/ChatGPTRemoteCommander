@@ -103,14 +103,14 @@ test('CLI requires an explicit development channel and cannot promote a candidat
  assert.equal(nativeV012ReleaseAssetSet(result),null);
 });
 
-test('inventory rejects a symlink ancestor even when the final staging leaf is a directory',
- {skip: process.platform==='win32'}, async t=>{
+test('inventory rejects a symlink/junction ancestor even when the final staging leaf is a directory',
+ async t=>{
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-inventory-ancestor-'));
  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
  const actual=path.join(root,'actual');
  const alias=path.join(root,'alias');
  fs.mkdirSync(actual,{mode:0o700});
- fs.symlinkSync(actual,alias,'dir');
+ fs.symlinkSync(actual,alias,process.platform==='win32'?'junction':'dir');
  const directory=path.join(actual,'assets');
  fs.mkdirSync(directory,{mode:0o700});
  for(const [i,n] of names.entries())fs.writeFileSync(path.join(directory,n),Buffer.alloc(1500+i,i+1));
