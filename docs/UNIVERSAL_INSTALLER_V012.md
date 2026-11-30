@@ -613,3 +613,44 @@ The same observer accepts later stable/development release families from
 validator. Only this **read-only** observation is future-compatible; the
 separate Stable product manifest/admission rules must still explicitly qualify
 each actual future release train and independent package provenance.
+
+### Native Linux systemd candidate-service effect adapter (NoPromote)
+
+The existing *single* `native-cli` has a non-mutating Linux inspection route:
+
+```
+node tools/universal-install/native-cli.mjs --activation-service-status
+```
+
+The `tools/universal-install/native-production-systemd.mjs` service adapter
+reuses the **same** protected `default-v012` user-service instance and
+fixed installed Core-module paths, switching only the two pinned bootstrap declarations
+inside the owner's existing 0600 drop-in after the shared activation
+transaction's independent source/rollback checks, exact native owner approval,
+and exclusive crash-safe native journal. Its irreversible-effect boundary
+requires the common `READY` transaction plan under independent native
+owner approval and the same journal; it never edits the
+Tunnel, original 0.11 unit, unrelated services or an OS-level service.
+It validates exact owner UID, sole drop-in identity, no symlinks or group/world
+permissions, active candidate and legacy PIDs, original file hash and a durable
+owner-only baseline backup; uses atomic replace plus `fsync`, `systemctl --user
+daemon-reload` and restart of **only the candidate service**. It rechecks the
+candidate and legacy PID and rejects all other file bytes changing. On failure
+the common `executeProductionActivation` orchestrator must invoke the already
+implemented `restore()` and independently verify the baseline; an interrupted
+or uncertain result retains the original journal lock until reconciliation.
+
+This module is a *native Linux service effect primitive*, not a self-sufficient
+production installer. It does not independently produce a Signed Worker grant,
+J01 owner identity, trusted publisher proof or an approved package SHA.
+**No live activation command is exposed** by `native-cli`; only inspection is.
+Actual production activation requires integrating this effect primitive into
+a trusted owner-installed complete OS evidence/consent adapter and verifying
+protected tools after restart. The Windows native service identity and exact
+Task Scheduler/NSIS effect adapter remain unqualified; its status invocation
+explicitly fails closed rather than using an arbitrary existing Windows task.
+The stable/public-release and main MCP cutover are separate later gates.
+
+Reference platform APIs: systemd `systemctl --user show`, `daemon-reload`,
+`restart` and owner-scoped drop-ins. Use official systemd documentation; do
+not implement a duplicate background tunnel or create host-specific scripts.
