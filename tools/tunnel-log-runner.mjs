@@ -99,20 +99,21 @@ function assertSafeLoggerPath(file) {
 }
 function mkdirPrivate(dir) {
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const info = fs.lstatSync(dir);
-  if (!info.isDirectory() || info.isSymbolicLink()
-      || (process.platform !== 'win32' && info.uid !== process.getuid()))
-    fail('LOG_OUTPUT_ALIAS_DENIED');
   if (process.platform !== 'win32') {
+    // Open first and use the exact directory handle for inspection and chmod.
     const dfd = fs.openSync(dir, fs.constants.O_RDONLY |
       (fs.constants.O_DIRECTORY ?? 0) | (fs.constants.O_NOFOLLOW ?? 0));
     try {
-      const live = fs.fstatSync(dfd);
-      if (!live.isDirectory() || live.dev !== info.dev || live.ino !== info.ino ||
-          live.uid !== process.getuid()) fail('LOG_OUTPUT_ALIAS_DENIED');
+      const live = fs.fstatSync(dfd), info = fs.lstatSync(dir);
+      if (!live.isDirectory() || !info.isDirectory() || info.isSymbolicLink()
+          || live.dev !== info.dev || live.ino !== info.ino
+          || live.uid !== process.getuid()) fail('LOG_OUTPUT_ALIAS_DENIED');
       fs.fchmodSync(dfd, 0o700);
     } finally { fs.closeSync(dfd); }
   } else {
+    const info = fs.lstatSync(dir);
+    if (!info.isDirectory() || info.isSymbolicLink())
+      fail('LOG_OUTPUT_ALIAS_DENIED');
     try { fs.chmodSync(dir, 0o700); } catch {}
   }
 }
@@ -124,8 +125,47 @@ mkdirPrivate(path.dirname(cfg.statusFile));
 assertSafeLoggerPath(cfg.logFile);
 assertSafeLoggerPath(cfg.statusFile);
 
+// Keep the checked owner-private directory alive throughout the logger's
+// lifetime. Linux /proc/self/fd resolves beneath this inode even if the
+// originally admitted pathname is renamed and replaced after validation.
+// Public status JSON still reports cfg.logFile rather than an ephemeral fd.
+const pinnedDirectories = [];
+function pinOutputFile(file) {
+  if (process.platform !== 'linux') return file;
+  const dir = path.dirname(file);
+  const dirFd = fs.openSync(dir, fs.constants.O_RDONLY
+    | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW
+    | (fs.constants.O_NONBLOCK ?? 0));
+  try {
+    const current = fs.fstatSync(dirFd);
+    assertSafeLoggerPath(file);
+    const first = fs.lstatSync(dir);
+    if (!first.isDirectory() || first.isSymbolicLink()
+      || !current.isDirectory() || first.dev !== current.dev
+      || first.ino !== current.ino || current.uid !== process.getuid()
+      || (current.mode & 0o077) !== 0)
+      fail('LOG_OUTPUT_ALIAS_DENIED');
+    const latest = fs.lstatSync(dir);
+    if (!latest.isDirectory() || latest.isSymbolicLink()
+      || latest.dev !== current.dev || latest.ino !== current.ino)
+      fail('LOG_OUTPUT_ALIAS_DENIED');
+    pinnedDirectories.push(dirFd);
+    return path.posix.join('/proc/self/fd', String(dirFd), path.basename(file));
+  } catch (error) {
+    fs.closeSync(dirFd);
+    throw error;
+  }
+}
+const ioLogFile = pinOutputFile(cfg.logFile);
+const ioStatusFile = pinOutputFile(cfg.statusFile);
+process.once('exit', () => {
+  for (const dirFd of pinnedDirectories) {
+    try { fs.closeSync(dirFd); } catch {}
+  }
+});
+
 function archivePath(index) {
-  return cfg.logFile + '.' + index + '.gz';
+  return ioLogFile + '.' + index + '.gz';
 }
 
 function countArchives() {
@@ -151,13 +191,13 @@ function writeStatus(active, extra = {}) {
     lastRotationAt,
     ...extra
   };
-  const tmp = cfg.statusFile + '.tmp-' + process.pid;
+  const tmp = ioStatusFile + '.tmp-' + process.pid;
   fs.writeFileSync(tmp, JSON.stringify(body, null, 2) + '\n', { mode: 0o600, flag:'wx' });
   try {
     const f = fs.openSync(tmp, 'r');
     try { fs.fsyncSync(f); } finally { fs.closeSync(f); }
   } catch {}
-  fs.renameSync(tmp, cfg.statusFile);
+  fs.renameSync(tmp, ioStatusFile);
   // The atomic rename preserves the owner-private temporary inode's mode.
   // Avoid chmod by pathname after rename: that could follow a swapped link.
 }
@@ -165,7 +205,7 @@ function writeStatus(active, extra = {}) {
 function openCurrent() {
   if (fd !== null) return;
   assertSafeLoggerPath(cfg.logFile);
-  fd = fs.openSync(cfg.logFile, fs.constants.O_WRONLY | fs.constants.O_APPEND |
+  fd = fs.openSync(ioLogFile, fs.constants.O_WRONLY | fs.constants.O_APPEND |
     fs.constants.O_CREAT | (fs.constants.O_NOFOLLOW ?? 0), 0o600);
   const info = fs.fstatSync(fd);
   if (!info.isFile() || info.nlink !== 1 ||
@@ -222,8 +262,8 @@ function rotateArchives() {
 
 function rotateCurrent(reason) {
   closeCurrent();
-  if (fs.existsSync(cfg.logFile)) {
-    const recent = readTail(cfg.logFile, cfg.maxBytes);
+  if (fs.existsSync(ioLogFile)) {
+    const recent = readTail(ioLogFile, cfg.maxBytes);
     rotateArchives();
     const compressed = gzipSync(recent, { level: 6 });
     const tmp = archivePath(1) + '.tmp-' + process.pid;
@@ -234,7 +274,7 @@ function rotateCurrent(reason) {
       throw new Error('LOG_ARCHIVE_VERIFICATION_FAILED');
     }
     fs.renameSync(tmp, archivePath(1));
-    fs.rmSync(cfg.logFile, { force: true });
+    fs.rmSync(ioLogFile, { force: true });
     rotations += 1;
     lastRotationAt = new Date().toISOString();
   }
@@ -244,8 +284,8 @@ function rotateCurrent(reason) {
 
 function ensureStartupBound() {
   assertSafeLoggerPath(cfg.logFile);
-  if (!fs.existsSync(cfg.logFile)) return;
-  const size = fs.statSync(cfg.logFile).size;
+  if (!fs.existsSync(ioLogFile)) return;
+  const size = fs.statSync(ioLogFile).size;
   if (size > cfg.maxBytes) rotateCurrent('startup-legacy-oversize');
 }
 

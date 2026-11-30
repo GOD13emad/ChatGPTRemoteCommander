@@ -121,6 +121,48 @@ test('logger refuses a symlinked existing log file without modifying its externa
  assert.equal(fs.existsSync(status),false);
  assert.equal(fs.existsSync(path.join(base,'child.pid')),false);
 });
+test('Linux log output cannot follow a swapped parent after private-directory admission',async t=>{
+ if(process.platform!=='linux'){t.skip('Linux inode-pinned directory test');return;}
+ const base=await mkdtemp(path.join(os.tmpdir(),'rc-tunnel-postcheck-race-'));
+ t.after(()=>rm(base,{recursive:true,force:true}));
+ const owner=path.join(base,'owner'),moved=path.join(base,'original');
+ const foreign=path.join(base,'foreign'),marker=path.join(base,'race-triggered');
+ fs.mkdirSync(owner,{mode:0o700});
+ fs.mkdirSync(foreign,{mode:0o700});
+ const preload=path.join(base,'simulate-swap.cjs');
+ fs.writeFileSync(preload,[
+  'const fs=require("node:fs");',
+  'const path=require("node:path");',
+  'const original=fs.openSync;',
+  'let injected=false;',
+  'fs.openSync=function(file,flags,...args){',
+  '  if(!injected && typeof file==="string"',
+  '   && path.basename(file)==="tunnel.log"',
+  '   && typeof flags==="number"',
+  '   && (flags & fs.constants.O_CREAT)!==0){',
+  '    injected=true;',
+  '    fs.renameSync(process.env.RC_QA_OWNER_DIR,process.env.RC_QA_MOVED_DIR);',
+  '    fs.symlinkSync(process.env.RC_QA_FOREIGN_DIR,process.env.RC_QA_OWNER_DIR,"dir");',
+  '    fs.writeFileSync(process.env.RC_QA_SWAP_MARKER,"injected");',
+  '  }',
+  '  return original.call(this,file,flags,...args);',
+  '};'
+ ].join('\n'));
+ const r=await run([runner,'--log-file',path.join(owner,'tunnel.log'),
+  '--status-file',path.join(owner,'status.json'),'--',
+  process.execPath,fixture,path.join(base,'child.pid'),'1','1024'],{
+   env:{...process.env,NODE_OPTIONS:'--require='+preload,
+    RC_QA_OWNER_DIR:owner,RC_QA_MOVED_DIR:moved,
+    RC_QA_FOREIGN_DIR:foreign,RC_QA_SWAP_MARKER:marker}
+ });
+ assert.equal(fs.existsSync(marker),true,'race occurred at the log creation syscall');
+ assert.equal(fs.existsSync(path.join(foreign,'tunnel.log')),false,
+  'foreign directory must never receive owner log content');
+ assert.equal(r.code,2,'swapped public parent should fail closed');
+ assert.match(r.stderr,/LOG_OUTPUT_ALIAS_DENIED|LOG_OUTPUT_FILE_UNSAFE/);
+ assert.equal(fs.existsSync(path.join(base,'child.pid')),false);
+});
+
 test('tunnel log runner rejects nonabsolute or nonfile executable before log mutation', async t => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'rc-tunnel-launch-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
