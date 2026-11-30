@@ -51,8 +51,32 @@ export function createGuiInputIncidentStore({file,now=()=>new Date().toISOString
     if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1||st.size<1||st.size>2048)
       throw fail('GUI_INCIDENT_STORAGE_UNAVAILABLE');
     let raw,record;
-    try{raw=await fs.readFile(file,'utf8');record=JSON.parse(raw);}
-    catch{throw fail('GUI_INCIDENT_STORAGE_UNAVAILABLE');}
+    try{
+      // Bind validation and reads to one opened inode. A path-based read
+      // after lstat could follow a substituted symlink or block on a FIFO.
+      const flags=constants.O_RDONLY|(constants.O_NOFOLLOW??0)|(constants.O_NONBLOCK??0);
+      const fd=await fs.open(file,flags);
+      try{
+        const opened=await fd.stat();
+        if(!opened.isFile()||opened.nlink!==1||opened.size<1||opened.size>2048||
+          opened.dev!==st.dev||opened.ino!==st.ino||opened.size!==st.size)
+          throw fail('GUI_INCIDENT_STORAGE_UNAVAILABLE');
+        const bytes=Buffer.alloc(2049);
+        let count=0;
+        while(count<bytes.length){
+          const {bytesRead}=await fd.read(bytes,count,bytes.length-count,count);
+          if(bytesRead===0)break;
+          count+=bytesRead;
+        }
+        if(count<1||count>2048)throw fail('GUI_INCIDENT_STORAGE_UNAVAILABLE');
+        const current=await fs.lstat(file);
+        if(!current.isFile()||current.isSymbolicLink()||current.nlink!==1||
+          current.dev!==opened.dev||current.ino!==opened.ino)
+          throw fail('GUI_INCIDENT_STORAGE_UNAVAILABLE');
+        raw=bytes.toString('utf8',0,count);
+        record=JSON.parse(raw);
+      }finally{await fd.close();}
+    }catch{throw fail('GUI_INCIDENT_STORAGE_UNAVAILABLE');}
     if(record?.schema!==SCHEMA||record.status!=='PENDING_NATIVE_EFFECT'||
       !INPUT_TOOLS.has(record.tool)||typeof record.id!=='string'||
       !/^[a-zA-Z0-9-]{8,128}$/.test(record.id)||
