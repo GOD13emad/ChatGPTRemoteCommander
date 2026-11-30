@@ -34,7 +34,7 @@ test('Windows native browser discovery never treats a parent chrome.exe substrin
   fs.writeFileSync(candidate,'not-an-executable', {flag:'wx'});
   const spawned=spawnSync(process.execPath,[path.join(dir,'cli.mjs'),'doctor'],{
    cwd:dir,encoding:'utf8',timeout:15000,windowsHide:true,maxBuffer:1024*1024,
-   env:{...process.env,PATH:'',RC_BROWSER_EXECUTABLE:'',ProgramFiles:root,
+   env:{SystemRoot:process.env.SystemRoot,TEMP:process.env.TEMP,TMP:process.env.TMP,USERPROFILE:process.env.USERPROFILE,PATH:'',RC_BROWSER_EXECUTABLE:'',ProgramFiles:root,
      ['ProgramFiles(x86)']:root,LOCALAPPDATA:path.join(base,'local-app-data')}
   });
   assert.equal(spawned.status,0,spawned.stderr);
