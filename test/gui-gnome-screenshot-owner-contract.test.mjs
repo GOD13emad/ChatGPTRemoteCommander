@@ -75,3 +75,72 @@ test('GNOME refuses screenshot symlink without deleting symlink or target',
   });
 
 
+
+test('GNOME withholds in-flight observation after STOP but retains mutation receipts and capture cleanup', {skip: process.platform !== 'linux'}, () => {
+  const home=mkdtempSync(path.join(os.tmpdir(),'rc012-observe-stop-'));
+  try {
+    const script=String.raw`
+import os,sys,types,json,runpy,pathlib
+root=pathlib.Path(sys.argv[2])
+pwd=types.ModuleType('pwd');pwd.getpwuid=lambda _:types.SimpleNamespace(pw_dir=str(root));sys.modules['pwd']=pwd
+gi=types.ModuleType('gi');gi.require_version=lambda *_:None;rep=types.ModuleType('gi.repository')
+for k in ('Gio','GLib','GdkPixbuf'):setattr(rep,k,types.SimpleNamespace())
+rep.GLib.get_user_runtime_dir=lambda:str(root/'runtime')
+gi.repository=rep;sys.modules['gi']=gi;sys.modules['gi.repository']=rep
+os.environ['HOME']=str(root)
+os.environ['XDG_STATE_HOME']=str(root/'.local/state')
+os.environ.pop('XDG_CONFIG_HOME',None)
+ns=runpy.run_path(sys.argv[1],run_name='no_desktop_stop_observation')
+g=ns['handle'].__globals__
+marker=pathlib.Path(ns['GLOBAL_STOP']);marker.parent.mkdir(parents=True)
+marker.symlink_to(root/'missing-target')
+assert ns['stopped']() is True
+assert ns['handle']({'action':'status'})=={'ok':False,'error':'GUI_LOCAL_STOP'}
+marker.unlink()
+def observe(*args,**kwargs):
+    marker.touch()
+    return {'ok':True,'windows':[{'title':'synthetic-window'}]}
+g['invoke_extension']=observe
+g['mutter_capabilities']=lambda:{'available':True}
+for action in ('status','cursor','listWindows','guard'):
+    result=ns['handle']({'action':action})
+    assert result=={'ok':False,'error':'GUI_LOCAL_STOP'},(action,result)
+    marker.unlink()
+# Keep observation success when STOP is absent.
+g['invoke_extension']=lambda *args,**kwargs:{'ok':True,'windows':[]}
+assert ns['handle']({'action':'listWindows'})=={'ok':True,'windows':[]}
+# STOP must not relabel an already-dispatched focus mutation.
+g['invoke_extension']=observe
+assert ns['handle']({'action':'focusWindow'}).get('ok') is True
+marker.unlink()
+# A capture received after STOP must still clean the verified temporary file.
+directory=root/'runtime/chatgpt-remote-commander/gui'
+for folder in (root/'runtime',root/'runtime/chatgpt-remote-commander',directory):folder.mkdir(mode=0o700)
+capture=directory/'shot-12345678-1234-1234-1234-123456789abc.png';capture.write_text('fixture')
+def capture_and_stop(*args,**kwargs):
+    marker.touch()
+    return {'ok':True,'path':str(capture)}
+g['invoke_extension']=capture_and_stop
+assert ns['handle']({'action':'screenshot'})=={'ok':False,'error':'GUI_LOCAL_STOP'}
+assert not capture.exists()
+marker.unlink()
+# If STOP is asserted during encoding, withhold the image and clean the file.
+capture.write_text('fixture')
+class Pix:
+    def get_width(self):return 10
+    def get_height(self):return 10
+rep.GdkPixbuf.Pixbuf=types.SimpleNamespace(new_from_file=lambda _:Pix())
+def encode(*args):
+    marker.touch()
+    return True,b'fixture','image/png',Pix()
+g['encode_pixbuf']=encode
+g['invoke_extension']=lambda *args,**kwargs:{'ok':True,'path':str(capture)}
+assert ns['handle']({'action':'screenshot'})=={'ok':False,'error':'GUI_LOCAL_STOP'}
+assert not capture.exists()
+print('PASS: observation STOP boundary')
+`;
+    const p=spawnSync('python3',['-c',script,helper,home],{encoding:'utf8',timeout:5000,maxBuffer:65536});
+    assert.equal(p.status,0,p.error?.message || p.stderr);
+    assert.match(p.stdout,/PASS: observation STOP boundary/);
+  } finally { rmSync(home,{recursive:true,force:true}); }
+});

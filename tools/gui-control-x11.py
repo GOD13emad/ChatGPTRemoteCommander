@@ -8,6 +8,7 @@ import base64
 import io
 import json
 import os
+import pwd
 import re
 import subprocess
 import sys
@@ -16,7 +17,19 @@ from datetime import datetime, timezone
 
 from PIL import ImageGrab
 
-GLOBAL_STOP = os.path.join(os.path.expanduser("~"), ".local", "state", "chatgpt-remote-commander", "GUI_STOP")
+# The POSIX owner record, not ambient HOME, selects the default STOP root.
+OWNER_HOME = pwd.getpwuid(os.getuid()).pw_dir
+if not os.path.isabs(OWNER_HOME) or os.path.normpath(OWNER_HOME) == "/":
+    raise RuntimeError("GUI_OWNER_STATE_HOME_INVALID")
+# A relative XDG root is invalid. The GUI observer must fail closed instead of
+# trusting process CWD for a native owner emergency STOP marker.
+_XDG_STATE_ROOT = os.environ.get("XDG_STATE_HOME")
+XDG_STATE_INVALID = bool(_XDG_STATE_ROOT and not os.path.isabs(_XDG_STATE_ROOT))
+GLOBAL_STOP = os.path.join(_XDG_STATE_ROOT if _XDG_STATE_ROOT and not XDG_STATE_INVALID
+                           else os.path.join(OWNER_HOME, ".local", "state"),
+                           "chatgpt-remote-commander", "GUI_STOP")
+# Also respect an older owner STOP marker after switching to a custom XDG root.
+OWNER_DEFAULT_STOP = os.path.join(OWNER_HOME, ".local", "state", "chatgpt-remote-commander", "GUI_STOP")
 _ALLOWED = {"status", "cursor", "listWindows", "screenshot"}
 _LIMIT = 32768
 
@@ -83,11 +96,22 @@ def _session():
     return None
 
 
+def _stop_marker_exists(marker):
+    # Never follow a STOP symlink. An unreadable marker fails closed.
+    try:
+        os.lstat(marker)
+        return True
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+
+
 def _stop(req):
-    if os.path.exists(GLOBAL_STOP):
+    if XDG_STATE_INVALID or _stop_marker_exists(GLOBAL_STOP) or _stop_marker_exists(OWNER_DEFAULT_STOP):
         return True
     value = req.get("stopFile")
-    return isinstance(value, str) and value.endswith("/var/GUI_STOP") and os.path.exists(value)
+    return isinstance(value, str) and value.endswith("/var/GUI_STOP") and _stop_marker_exists(value)
 
 
 def _num(value, minimum, maximum, default):
@@ -230,24 +254,33 @@ def _screenshot(display, width, height, req):
 def handle(req):
     if type(req) is not dict or len(json.dumps(req)) > _LIMIT:
         return {"ok": False, "error": "GUI_REQUEST_INVALID"}
+    if XDG_STATE_INVALID:
+        return {"ok": False, "error": "GUI_XDG_ROOT_INVALID"}
     if _stop(req):
         return {"ok": False, "error": "GUI_LOCAL_STOP"}
     action = req.get("action")
     if action not in _ALLOWED:
         return {"ok": False, "error": "GUI_X11_NATIVE_INPUT_NOT_PROMOTED"}
     if action == "status":
-        return _status()
+        result = _status()
+        return {"ok": False, "error": "GUI_LOCAL_STOP"} if _stop(req) else result
     session = _session()
+    if _stop(req):
+        return {"ok": False, "error": "GUI_LOCAL_STOP"}
     if session is None:
         return {"ok": False, "error": "GUI_OWNER_KDE_X11_SESSION_UNAVAILABLE"}
     display, width, height = session
     try:
         if action == "cursor":
-            return _cursor(display)
-        if action == "listWindows":
-            return _windows(display)
-        if action == "screenshot":
-            return _screenshot(display, width, height, req)
+            result = _cursor(display)
+        elif action == "listWindows":
+            result = _windows(display)
+        elif action == "screenshot":
+            result = _screenshot(display, width, height, req)
+        else:
+            return {"ok": False, "error": "GUI_UNKNOWN_TOOL"}
+        # An observation in flight must not return desktop data after STOP.
+        return {"ok": False, "error": "GUI_LOCAL_STOP"} if _stop(req) else result
     except NativeError as exc:
         return {"ok": False, "error": str(exc)}
     except Exception:
@@ -258,7 +291,7 @@ def handle(req):
 def main():
     if "--self-test" in sys.argv:
         print(json.dumps({"ok": True, "protocol": 1, "input": False,
-                          "supported": sorted(_ALLOWED), "stopped": os.path.exists(GLOBAL_STOP)}))
+                          "supported": sorted(_ALLOWED), "stopped": _stop({})}))
         return 0
     if "--server" in sys.argv:
         print('{"ok":true,"ready":true,"protocol":1}', flush=True)

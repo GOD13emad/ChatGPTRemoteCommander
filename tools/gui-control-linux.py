@@ -39,11 +39,21 @@ def remaining_ms(deadline, cap=2500):
     left=int((deadline-time.monotonic())*1000)
     if left <= 0: fail('GUI_OPERATION_TIMEOUT')
     return max(1,min(cap,left))
+def stop_marker_exists(marker):
+    # A dangling symlink or unreadable local STOP marker is a stop state.
+    try:
+        os.lstat(marker)
+        return True
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+
 def stopped(req=None):
     if not owner_environment_valid(): return True
-    if os.path.exists(GLOBAL_STOP): return True
+    if stop_marker_exists(GLOBAL_STOP): return True
     p=req.get('stopFile') if isinstance(req,dict) else None
-    return isinstance(p,str) and os.path.normpath(p)==os.path.normpath(PROJECT_STOP) and os.path.exists(PROJECT_STOP)
+    return isinstance(p,str) and os.path.normpath(p)==os.path.normpath(PROJECT_STOP) and stop_marker_exists(PROJECT_STOP)
 def check(req, deadline):
     if stopped(req): fail('GUI_LOCAL_STOP')
     if time.monotonic() >= deadline: fail('GUI_OPERATION_TIMEOUT')
@@ -452,16 +462,23 @@ def handle(req):
     action=req.get('action')
     if action=='status':
         ext=invoke_extension(req,3000)
+        if stopped(req): return guierr('GUI_LOCAL_STOP')
         if not ext.get('ok'): return {'ok':True,'available':False,'backend':'gnome-mutter-remote-desktop','reason':ext.get('error','GUI_GNOME_EXTENSION_UNAVAILABLE'),'screens':[]}
         rd=mutter_capabilities(); caps=dict(ext.get('capabilities') or {}); caps['mouse']=rd['available']; caps['keyboard']=rd['available']
         ext.update({'available':bool(ext.get('available',True) and rd['available']),'backend':'gnome-mutter-remote-desktop','inputTransport':'org.gnome.Mutter.RemoteDesktop','mutterRemoteDesktop':rd,'capabilities':caps})
+        if stopped(req): return guierr('GUI_LOCAL_STOP')
         return ext
     if action in {'move','moveRelative','scroll','click','drag','typeText','keyPress'}:
         try: return handle_input(req)
         except GuiFailure as e: return guierr(e.code)
         except Exception: return guierr('GUI_MUTTER_REMOTE_DESKTOP_FAILED')
     r=invoke_extension(req,6000)
-    if action=='screenshot' and r.get('ok'): return convert_screenshot(req,r)
+    if action=='screenshot' and r.get('ok'):
+        r=convert_screenshot(req,r)
+    # Never disclose observation results after local STOP; preserve receipts
+    # for already-dispatched mutations. Screenshot cleanup still runs.
+    if action in {'cursor','listWindows','screenshot','guard'} and stopped(req):
+        return guierr('GUI_LOCAL_STOP')
     return r
 
 def main():
