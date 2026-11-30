@@ -1,3 +1,4 @@
+import {readPinnedPowerFile} from './pinned-power-file-read.mjs';
 import os from 'node:os';
 import {assertAllowedShellCommand} from './blocked-shell-policy.mjs';
 import {boundedCommandTimeout} from './command-timeout-limits.mjs';
@@ -114,11 +115,8 @@ export async function fileInfo(ctx, input) {
 
 export async function readAnyFile(ctx, input) {
   const target = resolveTarget(ctx, input.path);
-  const info = await stat(target);
-  if (!info.isFile()) throw new Error('path is not a file');
   const maxBytes = Number(power(ctx).maxFileBytes ?? 8 * 1024 * 1024);
-  if (info.size > maxBytes) throw new Error(`file exceeds Power Mode maxFileBytes (${maxBytes})`);
-  const buffer = await readFile(target);
+  const buffer = await readPinnedPowerFile(target,maxBytes);
   const encoding = input.encoding === 'base64' ? 'base64' : 'utf8';
   return {
     path: target, bytes: buffer.length, sha256: digest(buffer), encoding,
