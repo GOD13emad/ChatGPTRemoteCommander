@@ -195,6 +195,21 @@ function hash(file,job){
   return sha.digest('hex');
  }finally{buf.fill(0);fs.closeSync(fd);}
 }
+function readTransferManifest(file){
+ const fd=fs.openSync(file,fs.constants.O_RDONLY|transferFileFlags);
+ try{
+  const before=transferSnapshot(fd,file);
+  assertion(before.nlink===1n&&before.size>0n&&before.size<=65536n,'PUBLISHED_MANIFEST_DIFFERENT');
+  const bytes=Buffer.alloc(Number(before.size));
+  for(let offset=0;offset<bytes.length;){
+   const count=fs.readSync(fd,bytes,offset,bytes.length-offset,offset);
+   assertion(count>0,'PUBLISHED_MANIFEST_DIFFERENT');
+   offset+=count;
+  }
+  assertion(sameTransferSnapshot(before,transferSnapshot(fd,file)),'PUBLISHED_MANIFEST_DIFFERENT');
+  return JSON.parse(bytes.toString('utf8'));
+ }finally{fs.closeSync(fd);}
+}
 function openPartial(file){
  try{return fs.openSync(file,fs.constants.O_RDWR|transferFileFlags);}
  catch(e){if(e?.code!=='ENOENT')throw e;}
@@ -213,10 +228,13 @@ function copyJob(p,j){
   const verified=hash(source,j);
   assertion(hash(existingPayload)===verified,'PUBLISHED_PAYLOAD_HASH_MISMATCH');
   const expected={schema:'ctmesh-v1',id:j.id,from:j.from,to:j.peer,name:j.name,bytes:j.bytes,sha256:verified,createdAt:j.createdAt};
-  if(fs.existsSync(existingManifest)){
-    const m=JSON.parse(fs.readFileSync(existingManifest,'utf8'));
-    assertion(JSON.stringify(m)===JSON.stringify(expected),'PUBLISHED_MANIFEST_DIFFERENT');
-  }else{fs.writeFileSync(existingManifest,JSON.stringify(expected)+'\n',{flag:'wx',mode:0o600});}
+  try{
+    fs.writeFileSync(existingManifest,JSON.stringify(expected)+'\n',{flag:'wx',mode:0o600});
+  }catch(error){
+    if(error?.code!=='EEXIST')throw error;
+    const manifest=readTransferManifest(existingManifest);
+    assertion(JSON.stringify(manifest)===JSON.stringify(expected),'PUBLISHED_MANIFEST_DIFFERENT');
+  }
   j.sha256=verified;j.copiedBytes=j.bytes;j.status='PUBLISHED';save(p,j);return;
  }
  assertInternalFile(p.part);
