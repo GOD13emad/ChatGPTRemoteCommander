@@ -74,3 +74,16 @@ test('symlink leaf is rejected even when it targets a regular file',async t=>{
   try{fs.symlinkSync(file,alias);}catch(e){if(process.platform==='win32'&&e.code==='EPERM')return;throw e;}
   await assert.rejects(readPinnedPowerFile(alias,100),/POWER_FILE_CHANGED/);
 });
+
+
+test('a symlinked or junctioned parent is rejected even when its leaf is regular',async t=>{
+  const root=fixture();
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  const directory=path.join(root,'actual');
+  const alias=path.join(root,'redirected');
+  fs.mkdirSync(directory);
+  fs.writeFileSync(path.join(directory,'safe.txt'),'safe-bytes');
+  try{fs.symlinkSync(directory,alias,process.platform==='win32'?'junction':'dir');}
+  catch(error){if(process.platform==='win32'&&error.code==='EPERM')return;throw error;}
+  await assert.rejects(readPinnedPowerFile(path.join(alias,'safe.txt'),100),/POWER_FILE_CHANGED/);
+});
