@@ -201,6 +201,21 @@ test('real file journal uses exclusive lock and does not remove unknown-effect l
       .includes('NATIVE_EFFECT_STARTED'),true);
   }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
+test('native journal event append cannot follow a substituted symlink',async t=>{
+ const parent=fs.mkdtempSync(path.join(os.homedir(),'rc-universal-native-symlink-'));
+ t.after(()=>fs.rmSync(parent,{recursive:true,force:true}));
+ const dir=path.join(parent,'journal'),outside=path.join(parent,'important-owner-notes');
+ const j=createNativeFileJournal({directory:dir}),transaction='f'.repeat(64);
+ await j.claim(transaction);
+ fs.writeFileSync(outside,'owner-information-must-remain',{mode:0o600});
+ try{fs.symlinkSync(outside,path.join(dir,'events.jsonl'));}
+ catch(error){if(error.code==='EPERM'){t.skip('symlink privileges unavailable');return;}throw error;}
+ await assert.rejects(j.write('VERIFIED',{action:'apply'}),
+   {code:'UNIVERSAL_NATIVE_JOURNAL_EVENT_UNTRUSTED'});
+ assert.equal(fs.readFileSync(outside,'utf8'),'owner-information-must-remain');
+ await j.close();
+ assert.equal(fs.existsSync(path.join(dir,'install.lock')),true);
+});
 test('success journal releases only the owned lock, never records secrets',async()=>{
   const root=fs.mkdtempSync(path.join(os.homedir(),'rc-universal-native-qa-'));
   try{
