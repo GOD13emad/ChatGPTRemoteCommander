@@ -120,19 +120,29 @@ function closeCurrent() {
 }
 
 function readTail(file, maxBytes) {
-  const stat = fs.statSync(file);
-  const length = Math.min(stat.size, maxBytes);
-  const start = Math.max(0, stat.size - length);
-  const buf = Buffer.alloc(length);
-  if (length === 0) return buf;
-  const source = fs.openSync(file, 'r');
+  // Allocate from the size of the actual open regular file, not an
+  // earlier pathname lookup. Bound the allocation at its point of use.
+  const source = fs.openSync(file, fs.constants.O_RDONLY |
+    (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0));
   try {
-    const count = fs.readSync(source, buf, 0, length, start);
-    if (count !== length) throw new Error('LOG_TAIL_SHORT_READ');
+    const stat = fs.fstatSync(source);
+    if (!stat.isFile()) throw new Error('LOG_TAIL_NOT_REGULAR');
+    const length = Math.min(stat.size, maxBytes);
+    if (!Number.isSafeInteger(length) || length < 0 || length > 67108864)
+      throw new Error('LOG_TAIL_LIMIT');
+    const start = stat.size - length;
+    const buf = Buffer.alloc(length);
+    if (length === 0) return buf;
+    let offset = 0;
+    while (offset < length) {
+      const count = fs.readSync(source, buf, offset, length - offset, start + offset);
+      if (count === 0) throw new Error('LOG_TAIL_SHORT_READ');
+      offset += count;
+    }
+    return buf;
   } finally {
     fs.closeSync(source);
   }
-  return buf;
 }
 
 function rotateArchives() {

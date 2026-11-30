@@ -21,6 +21,8 @@ FILES = {"control_center.py", "dashboard_ui.py", "notion_panel.py", "products.js
 
 class UserLocalLifecycleTests(unittest.TestCase):
     def setUp(self):
+        # Synthetic private package fixtures must not inherit a permissive host umask.
+        self.addCleanup(os.umask, os.umask(0o077))
         self.temp = tempfile.TemporaryDirectory(prefix="rc-gtk-userlocal-")
         self.addCleanup(self.temp.cleanup)
         self.base = Path(self.temp.name)
@@ -230,6 +232,63 @@ class UserLocalLifecycleTests(unittest.TestCase):
         self.assertEqual(r.returncode, 2)
         self.assertFalse((self.base / "no-such-file").exists())
         self.assertTrue((self.scope / "current").is_dir())
+
+
+class FdBoundReadSecurityTests(unittest.TestCase):
+    def test_descriptor_read_refuses_symlink_swap_without_touching_target(self):
+        with tempfile.TemporaryDirectory(prefix="rc-gtk-fd-swap-") as temp:
+            root = Path(temp)
+            payload = root / "payload"
+            payload.mkdir(mode=0o700)
+            members = {}
+            for name in FILES - {"MANIFEST.json", "SHA256SUMS.txt"}:
+                members[name] = ("synthetic fixture " + name).encode()
+            manifest = {
+                "schema": 1, "product": "remote-commander-linux-control-center-qa-preview",
+                "installationPerformed": False, "nativeGuiAccepted": False,
+                "sourceCommit": "a" * 40,
+                "files": {name: hashlib.sha256(data).hexdigest()
+                          for name, data in members.items()},
+            }
+            members["MANIFEST.json"] = (json.dumps(manifest) + "\n").encode()
+            members["SHA256SUMS.txt"] = "".join(
+                hashlib.sha256(members[name]).hexdigest() + "  " + name + "\n"
+                for name in sorted(FILES - {"SHA256SUMS.txt"})
+            ).encode()
+            for name, data in members.items():
+                (payload / name).write_bytes(data)
+                (payload / name).chmod(0o600)
+            secret = root / "owner-private-secret"
+            secret.write_bytes(b"not part of the package")
+            spec = importlib.util.spec_from_file_location(
+                "rc012_qa_fd_manager", ROOT / "tools/manage-linux-control-center-qa.py"
+            )
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            self.assertEqual(module.read_payload(payload)["sourceCommit"], "a" * 40)
+            original_open = module.os.open
+            swapped = []
+
+            def change_member(name, flags, *args, **kwargs):
+                if name == "README.txt" and not swapped:
+                    (payload / name).unlink()
+                    (payload / name).symlink_to(secret)
+                    swapped.append(True)
+                return original_open(name, flags, *args, **kwargs)
+
+            with patch.object(module.os, "open", side_effect=change_member):
+                with self.assertRaises(OSError):
+                    module.read_payload(payload)
+            self.assertTrue(swapped)
+            self.assertEqual(secret.read_bytes(), b"not part of the package")
+            self.assertTrue((payload / "README.txt").is_symlink())
+            # A named pipe in place of a required regular member must fail
+            # without waiting for a writer or accessing other content.
+            (payload / "README.txt").unlink()
+            os.mkfifo(payload / "README.txt", 0o600)
+            with self.assertRaisesRegex(ValueError, "OWNER_OR_FILE_KIND"):
+                module.read_payload(payload)
+            self.assertEqual(secret.read_bytes(), b"not part of the package")
 
 
 if __name__ == "__main__":
