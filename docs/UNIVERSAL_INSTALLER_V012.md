@@ -575,3 +575,41 @@ Upstream building blocks: `systemctl --user` (systemd user services), official
 OpenAI Tunnel Client `mcp.oauth_discovery: disabled` for static mTLS, and GitHub
 Actions/Sigstore provenance. Authenticode publisher trust is a separate gate;
 a self-signed certificate carrying a project author is not a public publisher.
+
+### Real GitHub publication observation (single native CLI; read-only)
+
+The existing `tools/universal-install/native-cli.mjs` now exposes:
+
+```
+node tools/universal-install/native-cli.mjs --publication-status v0.12.0-dev.86 EXACT_40_HEX_SOURCE_HEAD
+```
+
+This performs the **same on-host, official** authenticated `gh api` GitHub REST
+release observation on Linux and Windows. `gh` is selected by the existing
+trusted native executable policy and checked for a safe version; **ambient
+`GH_TOKEN`, `GH_HOST`, proxy, TLS-CA and arbitrary PATH are not inherited**.
+The repository numeric ID/owner ID and the exact full name are pinned; an
+authenticated owner with GitHub `push` privilege is required before accepting
+a 404 release-by-tag as `UNPUBLISHED`. A public published release is checked
+against its actual Git reference and resolved commit (including annotated
+tags). A candidate's missing public release under a privileged owner is
+`UNPUBLISHED`; a public release with an exact source tag is
+`PUBLISHED_UNACCEPTED` until **independent** signed package, provenance,
+release-train and fleet admission finish. Unknown/draft, mismatched source,
+403/429, incomplete responses or absent owner access fail closed. All output is
+bounded and contains no GitHub credential, keys or signed-worker grants.
+
+This command cannot install, switch systemd/Windows services, register a
+Worker, publish a Release, approve Stable or migrate the ChatGPT connector.
+The product's OS activation adapter must still bind this observation and its
+repeat-after-consent result to the **same** signed native artifact and existing
+native journal before promoting a candidate. A passing CLI observation is
+**not** proof of that adapter or a real operational cutover. Uses the official
+GitHub REST `GET /repos/{owner}/{repo}/releases/tags/{tag}` and immutable repo
+ID/ref reads, not a new authentication service.
+
+The same observer accepts later stable/development release families from
+`0.12.0` onward (including `0.13.0` and `1.0.0`) through a bounded SemVer
+validator. Only this **read-only** observation is future-compatible; the
+separate Stable product manifest/admission rules must still explicitly qualify
+each actual future release train and independent package provenance.

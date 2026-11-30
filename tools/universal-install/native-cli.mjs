@@ -17,6 +17,7 @@ import {createNativeFileJournal}
 import {createDependencyPlan,discoverProviderTargets,verifyStagedProviderArtifacts,resolveNativeOsPrerequisites,verifyNodeVendorProvenance} from './dependency-plan.mjs';
 
 import {publicGitHubBackoffStore} from './managed-updates.mjs';
+import {observeNativeGitHubPublication} from './native-github-publication.mjs';
 
 const fail=s=>{throw Object.assign(new Error(s),{code:s});};
 function options(args){
@@ -201,6 +202,13 @@ export async function nativeApproval(plan,{
   }finally{rl.close();}
 }
 export async function nativeCli(argv=process.argv.slice(2)){
+  // Trusted owner GH CLI, explicit immutable repository ID and tag; read-only.
+  // A publication observation is NOT a grant, install, approval or cutover.
+  if(argv[0]==='--publication-status'){
+    if(argv.length!==3)fail('UNIVERSAL_NATIVE_CLI_ARGUMENTS_INVALID');
+    return {...await observeNativeGitHubPublication({tag:argv[1],sourceCommit:argv[2]}),
+      nativeEffect:false,ownerGrantIssued:false,stablePromotionApproved:false};
+  }
   if(argv[0]==='--dependency-verify-node-vendor'){
     if(argv.length!==5||Buffer.byteLength(argv[1])>16384)fail('UNIVERSAL_NATIVE_CLI_ARGUMENTS_INVALID');
     let target;
