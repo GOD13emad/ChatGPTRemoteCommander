@@ -35,7 +35,53 @@ function privateOwnerPath(file,uid,kind,max=8192){
     ||(kind==='file'&&(!stat.isFile()||stat.nlink!==1
       ||stat.size<1||stat.size>max)))
     fail('RC012_NATIVE_WITNESS_PATH_UNSAFE');
-  return kind==='file'?fs.readFileSync(file):true;
+  if(kind==='socket')return true;
+  // Hold the checked directory inode while resolving the leaf. The pathname
+  // is never read after lstat: bytes come only from the opened descriptor.
+  let dirFd,fileFd,data;
+  try{
+    dirFd=fs.openSync(dir,fs.constants.O_RDONLY|fs.constants.O_DIRECTORY
+      |fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK);
+    const pinnedDir=fs.fstatSync(dirFd);
+    if(!pinnedDir.isDirectory()||pinnedDir.dev!==folder.dev
+      ||pinnedDir.ino!==folder.ino||pinnedDir.uid!==uid
+      ||(pinnedDir.mode&0o077)!==0)
+      fail('RC012_NATIVE_WITNESS_DIRECTORY_UNSAFE');
+    fileFd=fs.openSync('/proc/self/fd/'+dirFd+'/'+path.basename(file),
+      fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK);
+    const opened=fs.fstatSync(fileFd);
+    if(!opened.isFile()||opened.nlink!==1||opened.uid!==uid
+      ||(opened.mode&0o077)!==0||opened.size<1||opened.size>max
+      ||opened.dev!==stat.dev||opened.ino!==stat.ino
+      ||opened.size!==stat.size)
+      fail('RC012_NATIVE_WITNESS_PATH_UNSAFE');
+    data=Buffer.alloc(opened.size);
+    let read=0;
+    while(read<data.length){
+      const size=fs.readSync(fileFd,data,read,data.length-read,read);
+      if(size<=0)fail('RC012_NATIVE_WITNESS_PATH_CHANGED');
+      read+=size;
+    }
+    const after=fs.fstatSync(fileFd),leafNow=fs.lstatSync(file);
+    const dirNow=fs.lstatSync(dir);
+    if(!leafNow.isFile()||leafNow.isSymbolicLink()||leafNow.nlink!==1
+      ||leafNow.dev!==opened.dev||leafNow.ino!==opened.ino
+      ||after.dev!==opened.dev||after.ino!==opened.ino
+      ||after.size!==opened.size||after.mtimeMs!==opened.mtimeMs
+      ||after.ctimeMs!==opened.ctimeMs
+      ||!dirNow.isDirectory()||dirNow.isSymbolicLink()
+      ||dirNow.dev!==pinnedDir.dev||dirNow.ino!==pinnedDir.ino)
+      fail('RC012_NATIVE_WITNESS_PATH_CHANGED');
+    return data;
+  }catch(error){data?.fill(0);throw error;}
+  finally{
+    if(fileFd!==undefined)fs.closeSync(fileFd);
+    if(dirFd!==undefined)fs.closeSync(dirFd);
+  }
+}
+// Read-only bounded witness fixture and the same production file admission path.
+export function readLinuxNativeOwnerPrivateFile(file,uid,max=8192){
+  return privateOwnerPath(file,uid,'file',max);
 }
 function proofRequest(socketPath,nonce,profileId){
   return new Promise((resolve,reject)=>{
