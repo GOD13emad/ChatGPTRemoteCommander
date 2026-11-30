@@ -145,3 +145,43 @@ test('KDE/X11 owner-default STOP ignores an inherited foreign or empty HOME',
       }
     } finally { rmSync(home, {recursive:true, force:true}); }
   });
+
+
+test('KDE X11 withholds in-flight observation and rechecks STOP after session resolution', {skip: process.platform !== 'linux'}, () => {
+  const home=mkdtempSync(path.join(os.tmpdir(),'rc012-observe-stop-'));
+  try {
+    const script=String.raw`
+import os,sys,types,json,runpy,pathlib
+root=pathlib.Path(sys.argv[2])
+pwd=types.ModuleType('pwd');pwd.getpwuid=lambda _:types.SimpleNamespace(pw_dir=str(root));sys.modules['pwd']=pwd
+pil=types.ModuleType('PIL');pil.ImageGrab=types.SimpleNamespace();sys.modules['PIL']=pil
+os.environ['HOME']=str(root)
+os.environ['XDG_STATE_HOME']=str(root/'state')
+ns=runpy.run_path(sys.argv[1],run_name='no_desktop_stop_observation')
+g=ns['handle'].__globals__
+marker=pathlib.Path(ns['GLOBAL_STOP']);marker.parent.mkdir(parents=True)
+g['_session']=lambda:(':fixture',640,480)
+def observe(*args,**kwargs):
+    marker.touch()
+    return {'ok':True,'readOnly':True,'windows':[{'title':'synthetic-window'}]}
+for name in ('_status','_cursor','_windows','_screenshot'):g[name]=observe
+for action in ('status','cursor','listWindows','screenshot'):
+    result=ns['handle']({'action':action})
+    assert result=={'ok':False,'error':'GUI_LOCAL_STOP'},(action,result)
+    marker.unlink()
+g['_windows']=lambda *_:{'ok':True,'windows':[]}
+assert ns['handle']({'action':'listWindows'})=={'ok':True,'windows':[]}
+def session_and_stop():
+    marker.touch()
+    return (':fixture',640,480)
+g['_session']=session_and_stop
+def not_dispatched(*_):raise AssertionError('observation dispatched after STOP')
+g['_windows']=not_dispatched
+assert ns['handle']({'action':'listWindows'})=={'ok':False,'error':'GUI_LOCAL_STOP'}
+print('PASS: observation STOP boundary')
+`;
+    const p=spawnSync('python3',['-c',script,helper,home],{encoding:'utf8',timeout:5000,maxBuffer:65536});
+    assert.equal(p.status,0,p.error?.message || p.stderr);
+    assert.match(p.stdout,/PASS: observation STOP boundary/);
+  } finally { rmSync(home,{recursive:true,force:true}); }
+});
