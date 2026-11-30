@@ -76,6 +76,19 @@ function run(args, options = {}) {
   });
 }
 
+test('tunnel child fixture rejects oversized allocation inputs before creating PID file',async t=>{
+  const dir=await mkdtemp(path.join(os.tmpdir(),'rc-tunnel-fixture-limit-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const pidFile=path.join(dir,'pid');
+  for(const [chunks,chunkBytes] of [
+    ['999999999','1'],['1','999999999'],['128','1048576']
+  ]){
+    const result=await run([fixture,pidFile,chunks,chunkBytes]);
+    assert.equal(result.code,2,result.stderr);
+    assert.match(result.stderr,/TUNNEL_FIXTURE_UNBOUNDED_INPUT/);
+    assert.equal(fs.existsSync(pidFile),false);
+  }
+});
 test('tunnel log runner rejects nonabsolute or nonfile executable before log mutation', async t => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'rc-tunnel-launch-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
