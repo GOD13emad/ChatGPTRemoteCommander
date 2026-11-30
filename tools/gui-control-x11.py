@@ -262,18 +262,25 @@ def handle(req):
     if action not in _ALLOWED:
         return {"ok": False, "error": "GUI_X11_NATIVE_INPUT_NOT_PROMOTED"}
     if action == "status":
-        return _status()
+        result = _status()
+        return {"ok": False, "error": "GUI_LOCAL_STOP"} if _stop(req) else result
     session = _session()
+    if _stop(req):
+        return {"ok": False, "error": "GUI_LOCAL_STOP"}
     if session is None:
         return {"ok": False, "error": "GUI_OWNER_KDE_X11_SESSION_UNAVAILABLE"}
     display, width, height = session
     try:
         if action == "cursor":
-            return _cursor(display)
-        if action == "listWindows":
-            return _windows(display)
-        if action == "screenshot":
-            return _screenshot(display, width, height, req)
+            result = _cursor(display)
+        elif action == "listWindows":
+            result = _windows(display)
+        elif action == "screenshot":
+            result = _screenshot(display, width, height, req)
+        else:
+            return {"ok": False, "error": "GUI_UNKNOWN_TOOL"}
+        # An observation in flight must not return desktop data after STOP.
+        return {"ok": False, "error": "GUI_LOCAL_STOP"} if _stop(req) else result
     except NativeError as exc:
         return {"ok": False, "error": str(exc)}
     except Exception:
