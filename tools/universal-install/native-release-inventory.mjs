@@ -14,15 +14,24 @@ export async function inspectNativeReleaseInventory({version,directory,channel='
  // Local CLI directory is an explicit input, but it must name one real
  // canonical directory throughout the inventory operation.
  if(path.normalize(directory)!==directory||path.relative(directory,fs.realpathSync.native(directory))!=='')deny();
+ const canonical=fs.realpathSync.native(directory);
+ const expected=path.normalize(directory);
+ if(process.platform==='win32'
+   ?canonical.toLowerCase()!==expected.toLowerCase()
+   :canonical!==expected)deny();
  const root=fs.lstatSync(directory,{bigint:true});
- if(!root.isDirectory()||root.isSymbolicLink())deny();
+ if(!root.isDirectory()||root.isSymbolicLink()
+    ||(process.platform!=='win32'
+        &&(root.uid!==BigInt(process.getuid())||(root.mode&0o022n)!==0n)))deny();
  const sameRoot=()=>{
   const st=fs.lstatSync(directory,{bigint:true});
   if(!st.isDirectory()||st.isSymbolicLink()||st.dev!==root.dev||st.ino!==root.ino
     ||st.mode!==root.mode||st.mtimeNs!==root.mtimeNs||st.ctimeNs!==root.ctimeNs
-    ||path.relative(directory,fs.realpathSync.native(directory))!=='')deny();
+    ||path.relative(directory,fs.realpathSync.native(directory))!==''
+    ||(process.platform!=='win32'&&(st.uid!==root.uid||(st.mode&0o022n)!==0n)))deny();
  };
  const entries=fs.readdirSync(directory,{withFileTypes:true});
+ sameRoot();
  const names=['Remote-Commander-Unified-'+version+'-Windows-x64.exe',
               'Remote-Commander-Unified-'+version+'-Linux-amd64.deb'];
  if(entries.length!==names.length||entries.some(e=>!e.isFile()||e.isSymbolicLink()||!names.includes(e.name)))deny();

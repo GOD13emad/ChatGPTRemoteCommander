@@ -7,10 +7,13 @@ function fail(code){throw Object.assign(new Error(code),{code});}
 
 export function resolveNativePackageOutput(root,requested,{mustBeAbsent=true}={}){
   let realRoot;
-  try{realRoot=fs.realpathSync(root);}catch{fail('NATIVE_PACKAGE_ROOT_INVALID');}
+  try{realRoot=fs.realpathSync.native(root);}catch{fail('NATIVE_PACKAGE_ROOT_INVALID');}
   const expected=path.join(realRoot,'dist','installer','Remote-Commander-Linux-amd64.deb');
-  const output=path.resolve(realRoot,requested??path.relative(realRoot,expected));
-  if(output!==expected)fail('NATIVE_PACKAGE_OUTPUT_OUTSIDE_ROOT');
+  // Validate caller request as a candidate only; the fixed canonical output
+  // is the exclusive filesystem path used below.
+  const requestedOutput=path.resolve(realRoot,requested??path.relative(realRoot,expected));
+  if(requestedOutput!==expected)fail('NATIVE_PACKAGE_OUTPUT_OUTSIDE_ROOT');
+  const output=expected;
   let current=realRoot;
   for(const part of ['dist','installer']){
     current=path.join(current,part);
