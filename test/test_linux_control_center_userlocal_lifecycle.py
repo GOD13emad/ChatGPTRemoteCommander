@@ -21,6 +21,8 @@ FILES = {"control_center.py", "dashboard_ui.py", "notion_panel.py", "products.js
 
 class UserLocalLifecycleTests(unittest.TestCase):
     def setUp(self):
+        # Synthetic private package fixtures must not inherit a permissive host umask.
+        self.addCleanup(os.umask, os.umask(0o077))
         self.temp = tempfile.TemporaryDirectory(prefix="rc-gtk-userlocal-")
         self.addCleanup(self.temp.cleanup)
         self.base = Path(self.temp.name)
@@ -280,6 +282,13 @@ class FdBoundReadSecurityTests(unittest.TestCase):
             self.assertTrue(swapped)
             self.assertEqual(secret.read_bytes(), b"not part of the package")
             self.assertTrue((payload / "README.txt").is_symlink())
+            # A named pipe in place of a required regular member must fail
+            # without waiting for a writer or accessing other content.
+            (payload / "README.txt").unlink()
+            os.mkfifo(payload / "README.txt", 0o600)
+            with self.assertRaisesRegex(ValueError, "OWNER_OR_FILE_KIND"):
+                module.read_payload(payload)
+            self.assertEqual(secret.read_bytes(), b"not part of the package")
 
 
 if __name__ == "__main__":
