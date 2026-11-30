@@ -83,3 +83,14 @@ test('Notion token importer path override exists only in non-release Debug build
  assert.ok(notion.includes('Path.Combine(\n            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)') ||
    notion.includes('Path.Combine(\r\n            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)'));
 });
+
+
+test('profile inventory rejects junctioned Core instance roots before reading records',()=>{
+ const inventory=fs.readFileSync(path.join(ui,'IsolatedProfileInventory.cs'),'utf8');
+ assert.match(inventory,/new DirectoryInfo\(stateRoot\)/);
+ assert.match(inventory,/new DirectoryInfo\(root\)/);
+ assert.match(inventory,/state\.Attributes\.HasFlag\(FileAttributes\.ReparsePoint\)/);
+ assert.match(inventory,/instances\.Attributes\.HasFlag\(FileAttributes\.ReparsePoint\)/);
+ assert.ok(inventory.indexOf('instances.Attributes.HasFlag(FileAttributes.ReparsePoint)') <
+   inventory.indexOf('Directory.EnumerateDirectories(root)'));
+});
