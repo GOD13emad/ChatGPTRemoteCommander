@@ -22,6 +22,11 @@ const MAX_STATE = 512 * 1024;
 const MAX_EVENTS = 10000;
 const MAX_EXPORT = 4 * 1024 * 1024;
 const MAX_FILE = 16 * 1024 * 1024;
+// Node's native SQLite busy-handler, per connection and before any schema
+// initialization. Windows root-lease CAS can overlap other profile startups;
+// waiting for the OS lock preserves transaction integrity and never retries a
+// committed mutation. The existing journal-mode/owner checks remain intact.
+const SQLITE_LOCK_WAIT_MS = 12_000;
 const WORKER_IDENTITY_ZERO = '0'.repeat(64);
 const WORKER_IDENTITY_MAX_EVENTS = 100_000;
 const WORKER_IDENTITY_MAX_TTL_MS = 86_400_000;
@@ -434,9 +439,9 @@ export class WorkflowStore {
         if (error?.code !== 'ENOENT') throw error;
       }
     }
-    this.#leaseDb = new DatabaseSync(this.#leaseDbPath, { allowExtension: false });
+    this.#leaseDb = new DatabaseSync(this.#leaseDbPath, { allowExtension: false, timeout: SQLITE_LOCK_WAIT_MS });
     fs.chmodSync(this.#leaseDbPath, 0o600);
-    this.#leaseDb.exec('PRAGMA busy_timeout=3000; PRAGMA trusted_schema=OFF;');
+    this.#leaseDb.exec('PRAGMA busy_timeout=12000; PRAGMA trusted_schema=OFF;');
     if (this.#leaseDb.prepare('PRAGMA journal_mode').get().journal_mode !== 'delete') fail('WORKFLOW_ROOT_LEASE_JOURNAL_MODE');
     this.#leaseDb.exec(`PRAGMA synchronous=EXTRA;
       CREATE TABLE IF NOT EXISTS root_leases(
@@ -515,10 +520,10 @@ export class WorkflowStore {
       throw error;
     }
 
-    this.#db = new DatabaseSync(this.#dbPath, { allowExtension: false });
+    this.#db = new DatabaseSync(this.#dbPath, { allowExtension: false, timeout: SQLITE_LOCK_WAIT_MS });
     try {
       fs.chmodSync(this.#dbPath, 0o600);
-      this.#db.exec('PRAGMA busy_timeout=3000; PRAGMA foreign_keys=ON; PRAGMA trusted_schema=OFF;');
+      this.#db.exec('PRAGMA busy_timeout=12000; PRAGMA foreign_keys=ON; PRAGMA trusted_schema=OFF;');
       // Do not silently convert an existing database made by another configuration.
       const mode = this.#db.prepare('PRAGMA journal_mode').get().journal_mode;
       if (mode !== 'delete') fail('WORKFLOW_UNEXPECTED_JOURNAL_MODE');

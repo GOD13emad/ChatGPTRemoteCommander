@@ -1,7 +1,7 @@
 // File inventory only: no release approval, signing, installation or publishing.
 import fs from 'node:fs';
 import path from 'node:path';
-import {createHash} from 'node:crypto';
+import {hashBoundNativeCandidate} from './signed-native-provenance.mjs';
 import {fileURLToPath} from 'node:url';
 import {nativeV012ReleaseAssetSet,nativeV012DevCandidateAssetSet} from './release-admission-0.12.mjs';
 
@@ -11,36 +11,55 @@ export async function inspectNativeReleaseInventory({version,directory,channel='
    channel==='development'?/^0\.12\.0-dev\.[1-9][0-9]*$/:null;
  if(!pattern||typeof version!=='string'||!pattern.test(version)
     ||typeof directory!=='string'||!path.isAbsolute(directory))deny();
- const root=fs.lstatSync(directory);
- if(!root.isDirectory()||root.isSymbolicLink())deny();
- const entries=fs.readdirSync(directory,{withFileTypes:true});
+ // A final-leaf lstat does not reject symlink/junction ancestors.
+ const canonical=fs.realpathSync.native(directory);
+ const expected=path.normalize(directory);
+ if(process.platform==='win32'
+      ?canonical.toLowerCase()!==expected.toLowerCase()
+      :canonical!==expected)deny();
+ // Bind the inventory to one canonical staging directory and a stable
+ // membership epoch. An attacker must not insert/delete/rename assets after
+ // the initial readdir snapshot while their separately hashed bytes pass.
+ const root=fs.lstatSync(canonical,{bigint:true});
+ if(!root.isDirectory()||root.isSymbolicLink()
+    ||(process.platform!=='win32'
+      &&(root.uid!==BigInt(process.getuid())||(root.mode&0o022n)!==0n)))deny();
+ const recheckRoot=()=>{
+  const latest=fs.lstatSync(canonical,{bigint:true});
+  if(!latest.isDirectory()||latest.isSymbolicLink()
+     ||latest.dev!==root.dev||latest.ino!==root.ino
+     ||latest.mode!==root.mode||latest.mtimeNs!==root.mtimeNs||latest.ctimeNs!==root.ctimeNs
+     ||(process.platform!=='win32'
+       &&(latest.uid!==root.uid||(latest.mode&0o022n)!==0n))
+     ||fs.realpathSync.native(directory)!==canonical)deny();
+ };
+ const entries=fs.readdirSync(canonical,{withFileTypes:true});
+ recheckRoot();
  const names=['Remote-Commander-Unified-'+version+'-Windows-x64.exe',
               'Remote-Commander-Unified-'+version+'-Linux-amd64.deb'];
  if(entries.length!==names.length||entries.some(e=>!e.isFile()||e.isSymbolicLink()||!names.includes(e.name)))deny();
  const assets=[];
  for(const name of names){
-  const filename=path.join(directory,name);
-  const original=fs.lstatSync(filename);
-  if(!original.isFile()||original.isSymbolicLink()||original.nlink!==1
-     ||original.size<1024||original.size>1536*1024*1024)deny();
-  const fd=fs.openSync(filename,fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW||0));
+  recheckRoot();
+  // Operate on the resolved file identity, not the untrusted candidate path.
+  // Canonical root and exact asset basename must remain unchanged.
+  const candidate=path.join(canonical,name);
+  const filename=fs.realpathSync.native(candidate);
+  if(filename!==candidate||path.dirname(filename)!==canonical)deny();
+  // Descriptor-bound and nonblocking: never hash a raced FIFO or symlink.
+  // Preserve the organization staging root and asset membership checks.
   try{
-   const before=fs.fstatSync(fd);
-   if(!before.isFile()||before.dev!==original.dev||before.ino!==original.ino
-      ||before.size!==original.size||before.nlink!==1)deny();
-   const hash=createHash('sha256');
-   const buffer=Buffer.alloc(64*1024);
-   let count=0;
-   for(let n;(n=fs.readSync(fd,buffer,0,buffer.length,null))>0;){
-    count+=n;if(count>before.size)deny();hash.update(buffer.subarray(0,n));
-   }
-   const after=fs.fstatSync(fd),linked=fs.lstatSync(filename);
-   if(count!==before.size||after.size!==before.size||after.mtimeMs!==before.mtimeMs
-      ||after.ctimeMs!==before.ctimeMs||linked.dev!==before.dev||linked.ino!==before.ino
-      ||linked.nlink!==1||linked.isSymbolicLink())deny();
-   assets.push({name,state:'uploaded',size:count,digest:'sha256:'+hash.digest('hex')});
-  }finally{fs.closeSync(fd);}
+   const pinned=hashBoundNativeCandidate(filename);
+   recheckRoot();
+   assets.push({name,state:'uploaded',size:Number(pinned.snapshot.size),digest:'sha256:'+pinned.sha256});
+  }catch{deny();}
  }
+ // A second exact-membership snapshot closes the gap between enumeration
+ // and descriptor-bound hashing, including coarse-timestamp filesystems.
+ const finalEntries=fs.readdirSync(canonical,{withFileTypes:true});
+ if(finalEntries.length!==names.length||finalEntries.some(e=>
+    !e.isFile()||e.isSymbolicLink()||!names.includes(e.name)))deny();
+ recheckRoot();
  const release={tag_name:'v'+version,assets,
    ...(channel==='development'?{channel,draft:true,prerelease:true}:{})};
  const validate=channel==='development'?nativeV012DevCandidateAssetSet:nativeV012ReleaseAssetSet;

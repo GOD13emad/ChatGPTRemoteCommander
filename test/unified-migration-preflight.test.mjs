@@ -12,6 +12,45 @@ import {planOwnerPrivateTunnelCutover} from '../tools/plan-owner-private-tunnel-
 const repo=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const modulePath=path.join(repo,'packaging/unified/migration-preflight.mjs');
 
+test('ambient owner directory cannot redirect read-only migration evidence',()=>{
+ const fixture=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-migration-forged-owner-'));
+ const vars=process.platform==='win32'?['APPDATA']:['HOME'];
+ const old=Object.fromEntries(vars.map(key=>[key,process.env[key]]));
+ const legacy=process.env.REMOTE_COMMANDER_OWNER_PROFILE_RECOVERY;
+ const fakeProfile='synthetic-migration-owner';
+ const folder=process.platform==='win32'?path.join(fixture,'tunnel-client')
+   :path.join(fixture,'.config','tunnel-client');
+ const binding=['mcp:','  server_urls:','    - channel: main',
+   '      url: "http://127.0.0.1:48833/mcp"'].join('\n');
+ try{
+  fs.mkdirSync(folder,{recursive:true,mode:0o700});
+  fs.chmodSync(folder,0o700);
+  fs.writeFileSync(path.join(folder,fakeProfile+'.yaml'),binding,{mode:0o600});
+  for(const key of vars)process.env[key]=fixture;
+  const read=process.platform==='win32'?readWindowsOwnerTunnelBinding:readLinuxOwnerTunnelBinding;
+  assert.equal(read({profileName:fakeProfile}).valid,false);
+  const explicit=process.platform==='win32'?{appData:fixture}:{home:fixture,ownerUid:process.getuid()};
+  assert.equal(read({...explicit,profileName:fakeProfile}).valid,true,
+    'otherwise-valid fixture proves denial is due to the ambient path');
+  const snapshot=inspectLocalPlatform(process.platform,{profileName:fakeProfile});
+  assert.equal(snapshot.inventoryReliable,false);
+  assert.equal(snapshot.tunnelProfileValid,false);
+  assert.equal(snapshot.profileBackupReceiptVerified,false);
+  assert.equal(assessMigration(snapshot).decision,'NO_PROMOTE');
+  assert.ok(assessMigration(snapshot).blocked.includes('INVENTORY_UNAVAILABLE'));
+  if(process.platform==='linux'){
+    process.env.REMOTE_COMMANDER_OWNER_PROFILE_RECOVERY=fixture;
+    assert.equal(verifyLinuxPrivateProfileBackup({home:fixture,profileName:fakeProfile}),false);
+  }
+ }finally{
+  for(const key of vars){
+   if(old[key]===undefined)delete process.env[key];else process.env[key]=old[key];
+  }
+  if(legacy===undefined)delete process.env.REMOTE_COMMANDER_OWNER_PROFILE_RECOVERY;
+  else process.env.REMOTE_COMMANDER_OWNER_PROFILE_RECOVERY=legacy;
+  fs.rmSync(fixture,{recursive:true,force:true});
+ }
+});
 test('Windows exact owner selector has no default or cross-profile credential fallback',()=>{
  const home=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-windows-scoped-profile-'));
  const folder=path.join(home,'tunnel-client');
@@ -704,7 +743,10 @@ test('owner-private exact one-tunnel plan preserves existing account ID/key and 
 });
 
 test('offline one-Tunnel owner inspection never emits profile contents or writes source',()=>{
-  const isolated=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-owner-tunnel-plan-'));
+  // The owner-private inspector intentionally rejects ambient APPDATA aliases.
+  // Canonicalize only the synthetic fixture root; keep production checks strict.
+  const isolated=fs.mkdtempSync(path.join(
+    fs.realpathSync.native(os.tmpdir()),'rc012-owner-tunnel-plan-'));
   const windows=process.platform==='win32';
   const profileName=windows?'chatgpt-remote-commander':'Emad';
   try{

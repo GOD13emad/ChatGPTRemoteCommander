@@ -34,3 +34,32 @@ test('the hosted real native executor refuses any owner host and incomplete sour
   assert.equal(JSON.parse(refused.stderr).reason,
     'RC012_HOSTED_NATIVE_COORDINATOR_CI_ONLY');
 });
+
+
+test('hosted native owner identity rejects a synthetic HOME before any package effect',()=>{
+  const scratch=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-hosted-home-'));
+  try{
+    const module=JSON.stringify(new URL('./universal-native-coordinator-hosted.mjs',import.meta.url).href);
+    const expression='import {assertHostedNativeOwnerHome} from '+module+
+      ';try{assertHostedNativeOwnerHome();process.exit(1)}catch(e){if(e.code!=="RC012_HOSTED_NATIVE_OWNER_HOME_MISMATCH")throw e;}';
+    const result=spawnSync(process.execPath,['--input-type=module','-e',expression],{
+      env:{...process.env,HOME:scratch,USERPROFILE:scratch},encoding:'utf8',timeout:5000
+    });
+    assert.equal(result.status,0,result.stderr);
+    assert.deepEqual(fs.readdirSync(scratch),[]);
+  }finally{fs.rmSync(scratch,{recursive:true,force:true});}
+});
+
+test('native lifecycle runs on genuine runner account before fixture suites',()=>{
+  const yaml=fs.readFileSync(path.join(root,'.github/workflows/unified-installer-pilot.yml'),'utf8');
+  const first=yaml.indexOf('Actual native first install and exact uninstall via ONE coordinator');
+  const rollback=yaml.indexOf('One common native install/upgrade/rollback lifecycle');
+  assert.ok(first>0&&rollback>first);
+  for(const name of ['Verify packaged profile reconfiguration','Verify native owner/Worker denial',
+    'Verify identical native transaction','Prove bundled Electron MV3 extension']){
+    assert.ok(yaml.indexOf(name)>rollback,name);
+  }
+  const source=fs.readFileSync(script,'utf8');
+  assert.doesNotMatch(source,/process[.]env[.]HOME\s*=/);
+  assert.match(source,/cleanFreshLinuxOwnerState\(ownerHome\)/);
+});

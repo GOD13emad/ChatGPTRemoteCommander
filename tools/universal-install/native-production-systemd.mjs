@@ -16,6 +16,7 @@ const CANARY='OWNER_PINNED_READ_ONLY_CANARY';
 const PROD='OWNER_PINNED_OPERATIONS_V1';
 const dropin='10-private-ingress-no-grant.conf';
 const allowed=['default-v012'];
+const witness='rc012-native-witness-default.service';
 function trustedTree(file,uid){
  const canonical=path.resolve(file);
  let cur=path.parse(canonical).root;
@@ -43,8 +44,49 @@ function parseFile(bytes,modules){
  if(![CANARY,PROD].includes(state)||!MOD.test(module)
     ||module!==modules[state]||!path.posix.isAbsolute(module))
   fail('RC012_SYSTEMD_BOOTSTRAP_POLICY_INVALID');
- // Both lines are unique; every other byte is immutable through this adapter.
+ // The two module/scope lines are unique. Production may also add only the
+ // exact pinned Witness BindsTo dependency; rollback restores the baseline.
  return {state,scopeLine:scope[0],moduleLine:boot[0]};
+}
+// A production Core must never remain active after its pinned Witness stops.
+// The owner-approved transaction owns this one standard systemd dependency;
+// rollback restores the byte-for-byte owner baseline from its retained copy.
+// Never replace the existing native Witness with a parallel supervisor.
+function bindPinnedWitness(bytes){
+ const lines=bytes.toString('utf8').split('\n');
+ const unit=lines.indexOf('[Unit]');
+ const next=lines.indexOf('[Service]');
+ if(unit<0||next<=unit||lines.lastIndexOf('[Unit]')!==unit)
+  fail('RC012_SYSTEMD_WITNESS_DEPENDENCY_UNTRUSTED');
+ const section=lines.slice(unit+1,next);
+ for(const dep of ['After','Wants','PartOf']){
+  if(section.filter(line=>line===dep+'='+witness).length!==1)
+   fail('RC012_SYSTEMD_WITNESS_DEPENDENCY_UNTRUSTED');
+ }
+ const binds=section.filter(line=>line.startsWith('BindsTo='));
+ if(binds.length>1||(binds.length===1&&binds[0]!=='BindsTo='+witness))
+  fail('RC012_SYSTEMD_WITNESS_DEPENDENCY_UNTRUSTED');
+ if(binds.length===0)lines.splice(unit+1+section.indexOf('PartOf='+witness)+1,0,
+   'BindsTo='+witness);
+ return Buffer.from(lines.join('\n'),'utf8');
+}
+function verifyPinnedWitnessLifecycle(run,unit){
+ const raw=run('systemctl',['--user','show',unit,
+   '-p','BindsTo','-p','After','-p','PartOf']);
+ if(typeof raw!=='string'||raw.length>8192)
+  fail('RC012_SYSTEMD_WITNESS_NOT_BOUND');
+ const props=Object.create(null);
+ for(const line of raw.split(/\r?\n/).filter(Boolean)){
+  const index=line.indexOf('=');
+  if(index<1)fail('RC012_SYSTEMD_WITNESS_NOT_BOUND');
+  const name=line.slice(0,index);
+  if(Object.hasOwn(props,name))fail('RC012_SYSTEMD_WITNESS_NOT_BOUND');
+  props[name]=line.slice(index+1);
+ }
+ if(Object.keys(props).sort().join('|')!=='After|BindsTo|PartOf'
+   ||['BindsTo','After','PartOf'].some(key=>
+    !props[key].split(/\s+/).includes(witness)))
+  fail('RC012_SYSTEMD_WITNESS_NOT_BOUND');
 }
 function render(bytes,old,next,modules){
  const from=parseFile(bytes,modules);
@@ -52,7 +94,8 @@ function render(bytes,old,next,modules){
  const out=bytes.toString('utf8')
   .replace(from.scopeLine,'Environment=RC012_OWNER_BOOTSTRAP_SCOPE='+next)
   .replace(from.moduleLine,'Environment=REMOTE_COMMANDER_PRIVATE_BOOTSTRAP_MODULE='+modules[next]);
- const nextBytes=Buffer.from(out,'utf8');
+ const nextBytes=next===PROD?bindPinnedWitness(Buffer.from(out,'utf8'))
+   :Buffer.from(out,'utf8');
  if(parseFile(nextBytes,modules).state!==next)fail('RC012_SYSTEMD_SCOPE_TRANSITION_INVALID');
  return nextBytes;
 }
@@ -133,6 +176,8 @@ export function createNativeLinuxProductionService({
   if(before.scope!==from)fail('RC012_SYSTEMD_SCOPE_PRECONDITION_FAILED');
   const raw=fs.readFileSync(file);
   if(sha(raw)!==before.sha256)fail('RC012_SYSTEMD_DROPIN_CHANGED');
+  // Preflight the complete production unit BEFORE creating backup/staging files.
+  const rendered=action==='activate'?render(raw,from,to,modules):null;
   if(action==='activate'){
    if(fs.existsSync(backup)){
     trustedTree(backup,uid);
@@ -152,7 +197,7 @@ export function createNativeLinuxProductionService({
     fail('RC012_SYSTEMD_BASELINE_BACKUP_CONFLICT');
    // Restore EXACT preserved bytes, not a made-up reset template.
   }
-  const target=action==='activate'?render(raw,from,to,modules):fs.readFileSync(backup);
+  const target=action==='activate'?rendered:fs.readFileSync(backup);
   const dir=path.dirname(file);
   const temp=path.join(dir,'.rc012-staging-'+plan.transactionId.slice(0,32));
   try{
@@ -168,6 +213,7 @@ export function createNativeLinuxProductionService({
   run('systemctl',['--user','daemon-reload']);
   run('systemctl',['--user','restart',unit]);
   const after=read();
+  if(action==='activate')verifyPinnedWitnessLifecycle(run,unit);
   if(after.scope!==to||after.legacyPid!==before.legacyPid||after.mainPid===before.mainPid)
     fail('RC012_SYSTEMD_SCOPE_OR_LEGACY_DRIFT');
   return Object.freeze({from,to,scope:after.scope,

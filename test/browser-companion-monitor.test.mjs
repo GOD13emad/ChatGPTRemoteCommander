@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import os from 'node:os';
 import path from 'node:path';
+import {spawnSync} from 'node:child_process';
 import { mkdtemp, mkdir, readFile, stat, rm, symlink, writeFile } from 'node:fs/promises';
 import {ensureWindowsMonitorDirectories} from '../src/browser-companion-windows-private.mjs';
 import { defaultBrowserCompanionRoot, sanitizeMonitorSnapshot, writeBrowserCompanionMonitor, browserCompanionInstanceRoot, writeBrowserCompanionInstanceMonitor, startBrowserCompanionMonitor, listBrowserCompanionInstances, selectBrowserCompanionInstance } from '../src/browser-companion-monitor.mjs';
@@ -11,6 +12,22 @@ test('default roots are platform-separated from Chromium profile data',()=>{
   assert.equal(defaultBrowserCompanionRoot({platform:'linux',env:{XDG_STATE_HOME:'/tmp/state'},home:'/home/u'}),'/tmp/state/chatgpt-remote-commander/browser-companion');
 });
 
+test('Core monitor refuses inherited XDG/local state relocation without stopping Core',()=>{
+ const source=new URL('../src/browser-companion-monitor.mjs',import.meta.url).href;
+ const script=[
+  'import {defaultBrowserCompanionRoot,startBrowserCompanionMonitor} from '+JSON.stringify(source)+';',
+  'if(defaultBrowserCompanionRoot()!=="")process.exitCode=91;',
+  'const monitor=startBrowserCompanionMonitor({snapshot:()=>({}),instance:{profile:"qa",port:48834}});',
+  'if(monitor.status().enabled)process.exitCode=92; monitor.stop();'
+ ].join('\n');
+ const env={...process.env};
+ if(process.platform==='win32')env.LOCALAPPDATA='Z:\\unsafe\\local';
+ else env.XDG_STATE_HOME='/tmp/rc012-monitor-forged-owner-state';
+ const run=spawnSync(process.execPath,['--input-type=module','-e',script],{
+  env,encoding:'utf8',timeout:10000,windowsHide:true
+ });
+ assert.equal(run.status,0,run.stderr||run.stdout);
+});
 test('monitor snapshot is bounded and strips untrusted extra fields',()=>{
   const s=sanitizeMonitorSnapshot({
     identity:{deviceName:'host',profile:'default',version:'0.10.19',configSha256:'a'.repeat(64),port:48832,platform:'linux',secret:'no'},
@@ -162,6 +179,19 @@ test('periodic server monitor remains bound to its exact instance and exposes on
   assert.match(x.status().scopeId,/^[a-f0-9]{64}$/);
   assert.equal(JSON.parse(await readFile(path.join(browserCompanionInstanceRoot(base,a),'commander-monitor.json'),'utf8')).identity.profile,a.profile);
   assert.equal(JSON.parse(await readFile(path.join(browserCompanionInstanceRoot(base,b),'commander-monitor.json'),'utf8')).identity.profile,b.profile);
+});
+test('Linux monitor refuses symlinked ancestors before private root creation',{skip:process.platform!=='linux'},async t=>{
+ const temp=await mkdtemp(path.join(os.tmpdir(),'rc-monitor-parent-alias-'));
+ t.after(()=>rm(temp,{recursive:true,force:true}));
+ const outside=path.join(temp,'outside');
+ await mkdir(outside,{mode:0o700});
+ const alias=path.join(temp,'alias');
+ await symlink(outside,alias,'dir');
+ const scope={profile:'qa',port:51913};
+ const target=path.join(alias,'private','browser-companion');
+ await assert.rejects(()=>writeBrowserCompanionInstanceMonitor(target,scope,
+   {identity:{profile:'qa',port:51913}},{}),/BROWSER_COMPANION_ROOT_UNSAFE/);
+ assert.deepEqual(await (await import('node:fs/promises')).readdir(outside),[]);
 });
 test('unsafe instance directory symlink is rejected without chmod or writing its destination',{skip:process.platform!=='linux'},async t=>{
   const base=await mkdtemp(path.join(os.tmpdir(),'rc-monitor-link-'));

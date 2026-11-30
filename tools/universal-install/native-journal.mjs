@@ -8,8 +8,33 @@ const id=/^[a-f0-9]{64}$/;
 const finiteString=s=>typeof s==='string'&&s.length<180
   &&!/[\u0000-\u001f\u007f]/.test(s);
 const fail=c=>{throw Object.assign(new Error(c),{code:c});};
+// Native account identity is the authority. Environment overrides must not
+// select a second lock or make an unrelated directory appear owner-local.
+function nativeHome(){
+  const home=os.userInfo().homedir;
+  if(typeof home!=='string'||!path.isAbsolute(home))
+    fail('UNIVERSAL_NATIVE_JOURNAL_OWNER_HOME_INVALID');
+  return path.resolve(home);
+}
+function defaultJournalDirectory(){
+  const home=nativeHome();
+  if(path.relative(home,os.homedir())!=='')
+    fail('UNIVERSAL_NATIVE_JOURNAL_OWNER_HOME_MISMATCH');
+  if(process.platform==='win32'){
+    const local=path.join(home,'AppData','Local');
+    // Refuse a relocated legacy lock instead of silently starting a second
+    // transaction journal. Nonstandard profiles require explicit migration.
+    if(!process.env.LOCALAPPDATA||path.relative(local,process.env.LOCALAPPDATA)!=='')
+      fail('UNIVERSAL_NATIVE_JOURNAL_LOCALAPPDATA_MISMATCH');
+    return path.join(local,'ChatGPTRemoteCommander','rc-universal-native-journal');
+  }
+  return path.join(home,'.local','state','chatgpt-remote-commander','rc-universal-native-journal');
+}
 function ownerRoot(dir){
-  if(!path.isAbsolute(dir)||!path.resolve(dir).startsWith(path.resolve(os.homedir())+path.sep))
+  if(typeof dir!=='string'||!path.isAbsolute(dir))
+    fail('UNIVERSAL_NATIVE_JOURNAL_OUTSIDE_OWNER');
+  const relative=path.relative(nativeHome(),path.resolve(dir));
+  if(!relative||relative==='..'||relative.startsWith('..'+path.sep)||path.isAbsolute(relative))
     fail('UNIVERSAL_NATIVE_JOURNAL_OUTSIDE_OWNER');
   let cur=path.parse(path.resolve(dir)).root;
   for(const part of path.resolve(dir).slice(cur.length).split(path.sep).filter(Boolean)){
@@ -20,14 +45,10 @@ function ownerRoot(dir){
   return path.resolve(dir);
 }
 export function createNativeFileJournal({
-  directory=process.platform==='win32'
-    ?path.join(process.env.LOCALAPPDATA||os.homedir(),
-      'ChatGPTRemoteCommander','rc-universal-native-journal')
-    :path.join(os.homedir(),'.local','state',
-      'chatgpt-remote-commander','rc-universal-native-journal')
+  directory=defaultJournalDirectory()
 }={}){
   const root=ownerRoot(directory);
-  let lockHandle=null,lockPath=path.join(root,'install.lock'),txn=null,terminal=false,recordAttempted=false;
+  let lockHandle=null,lockPath=path.join(root,'install.lock'),txn=null,terminal=false,recordAttempted=false,lockRecord=null;
   function checkLock(){
     if(!lockHandle||!id.test(txn||''))
       fail('UNIVERSAL_NATIVE_JOURNAL_LOCK_REQUIRED');
@@ -47,8 +68,8 @@ export function createNativeFileJournal({
         schema:'rc-universal-native-lock-v1',transactionId,
         pid:process.pid,openedAt:new Date().toISOString()
       })+'\n');
-      try{fs.writeSync(lockHandle,bytes);fs.fsyncSync(lockHandle);}
-      catch(e){fs.closeSync(lockHandle);lockHandle=null;throw e;}
+      try{fs.writeSync(lockHandle,bytes);fs.fsyncSync(lockHandle);lockRecord=Buffer.from(bytes);}
+      catch(e){fs.closeSync(lockHandle);lockHandle=null;lockRecord=null;throw e;}
     },
     async write(stage,data){
       checkLock();
@@ -70,22 +91,66 @@ export function createNativeFileJournal({
       })+'\n';
       // Set before I/O so a partial write cannot be treated as a clean abort.
       recordAttempted=true;
-      const fd=fs.openSync(path.join(root,'events.jsonl'),'a',0o600);
-      try{fs.writeSync(fd,line);fs.fsyncSync(fd);}finally{fs.closeSync(fd);}
+      // Journal appends are security evidence. Never follow a substituted
+      // owner-path symlink/FIFO or accept a replaced inode between checks.
+      ownerRoot(root);
+      const events=path.join(root,'events.jsonl');
+      let baseline;
+      try{baseline=fs.lstatSync(events);}catch(error){
+        if(error?.code!=='ENOENT')throw error;
+      }
+      const safe=file=>file.isFile()&&!file.isSymbolicLink()
+        &&file.nlink===1
+        &&(process.platform==='win32'||file.uid===process.getuid())
+        &&(process.platform==='win32'||(file.mode&0o077)===0);
+      if(baseline&&!safe(baseline))
+        fail('UNIVERSAL_NATIVE_JOURNAL_EVENT_UNTRUSTED');
+      let fd;
+      try{
+        fd=fs.openSync(events,fs.constants.O_WRONLY|fs.constants.O_APPEND|
+          fs.constants.O_CREAT|(fs.constants.O_NOFOLLOW??0)|(fs.constants.O_NONBLOCK??0),0o600);
+      }catch{fail('UNIVERSAL_NATIVE_JOURNAL_EVENT_UNTRUSTED');}
+      try{
+        const opened=fs.fstatSync(fd);
+        if(!safe(opened)||(baseline&&(baseline.dev!==opened.dev||baseline.ino!==opened.ino)))
+          fail('UNIVERSAL_NATIVE_JOURNAL_EVENT_UNTRUSTED');
+        fs.writeSync(fd,line);
+        fs.fsyncSync(fd);
+      }finally{fs.closeSync(fd);}
       if(['VERIFIED','ROLLBACK_VERIFIED','NO_CHANGE_VERIFIED','PRE_EFFECT_ABORTED'].includes(stage))
         terminal=true;
     },
     async close(){
       if(!lockHandle)return;
       const h=lockHandle;lockHandle=null;
-      fs.closeSync(h);
-      // After uncertain outcome preserve lock as an explicit recovery gate.
+      let held;
+      try{held=fs.fstatSync(h);}
+      finally{fs.closeSync(h);}
+      // An owner lock is one exact transaction inode. Reading a substituted
+      // pathname (or merely finding its transaction ID as a substring) does
+      // not authorize unlinking a foreign lock. Preserve uncertain effects.
       if(terminal){
-        const saved=fs.readFileSync(lockPath,'utf8');
-        if(!saved.includes('"transactionId":"'+txn+'"'))
+        ownerRoot(root);
+        let fd;
+        try{fd=fs.openSync(lockPath,fs.constants.O_RDONLY|
+          (fs.constants.O_NOFOLLOW??0)|(fs.constants.O_NONBLOCK??0));}
+        catch{fail('UNIVERSAL_NATIVE_LOCK_OWNER_DRIFT');}
+        try{
+          const live=fs.fstatSync(fd);
+          if(!live.isFile()||live.nlink!==1||live.dev!==held.dev||live.ino!==held.ino
+            ||(process.platform!=='win32'&&live.uid!==process.getuid())
+            ||live.size!==lockRecord?.length)
+            fail('UNIVERSAL_NATIVE_LOCK_OWNER_DRIFT');
+          const saved=fs.readFileSync(fd);
+          if(!saved.equals(lockRecord))fail('UNIVERSAL_NATIVE_LOCK_OWNER_DRIFT');
+        }finally{fs.closeSync(fd);}
+        const beforeUnlink=fs.lstatSync(lockPath);
+        if(!beforeUnlink.isFile()||beforeUnlink.isSymbolicLink()
+          ||beforeUnlink.dev!==held.dev||beforeUnlink.ino!==held.ino)
           fail('UNIVERSAL_NATIVE_LOCK_OWNER_DRIFT');
         fs.unlinkSync(lockPath);
       }
+      lockRecord=null;
     }
   });
 }

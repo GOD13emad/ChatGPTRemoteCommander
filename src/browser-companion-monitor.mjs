@@ -8,14 +8,39 @@ import { ensureWindowsMonitorDirectories } from './browser-companion-windows-pri
 
 const MAX_BYTES = 64 * 1024;
 
-export function defaultBrowserCompanionRoot({ platform = process.platform, env = process.env, home = os.homedir() } = {}) {
-  if (platform === 'win32') {
-    const local = env.LOCALAPPDATA;
-    return local ? path.win32.join(local, 'ChatGPTRemoteCommander', 'browser-companion') : '';
+// Core's default root has the native account as its only path authority.
+// A relocated ambient XDG_STATE_HOME/LOCALAPPDATA cannot redirect private
+// browser metadata to a second tree. Explicit inputs are retained strictly for
+// isolated, separately-owned cross-platform QA fixtures.
+export function defaultBrowserCompanionRoot({ platform, env, home } = {}) {
+  if (platform !== undefined || env !== undefined || home !== undefined) {
+    const flavor = platform ?? process.platform;
+    const selectedEnv = env ?? {};
+    if (flavor === 'win32') {
+      const local = selectedEnv.LOCALAPPDATA;
+      return local ? path.win32.join(local, 'ChatGPTRemoteCommander', 'browser-companion') : '';
+    }
+    const state = selectedEnv.XDG_STATE_HOME;
+    return state ? path.posix.join(state, 'chatgpt-remote-commander', 'browser-companion')
+      : path.posix.join(home ?? os.homedir(), '.local', 'state', 'chatgpt-remote-commander', 'browser-companion');
   }
-  const state = env.XDG_STATE_HOME;
-  return state ? path.posix.join(state, 'chatgpt-remote-commander', 'browser-companion')
-    : path.posix.join(home, '.local', 'state', 'chatgpt-remote-commander', 'browser-companion');
+  try {
+    const ownerHome = os.userInfo().homedir;
+    if (typeof ownerHome !== 'string' || !path.isAbsolute(ownerHome) || ownerHome === '/'
+        || path.relative(ownerHome, os.homedir()) !== '') return '';
+    if (process.platform === 'win32') {
+      const ownerLocal = path.win32.join(ownerHome, 'AppData', 'Local');
+      const observed = process.env.LOCALAPPDATA;
+      if (typeof observed !== 'string' || !path.win32.isAbsolute(observed)
+          || path.win32.relative(ownerLocal, observed) !== '') return '';
+      return path.win32.join(ownerLocal, 'ChatGPTRemoteCommander', 'browser-companion');
+    }
+    const ownerState = path.posix.join(ownerHome, '.local', 'state');
+    const observed = process.env.XDG_STATE_HOME;
+    if (observed !== undefined && (typeof observed !== 'string'
+        || !path.posix.isAbsolute(observed) || path.posix.relative(ownerState, observed) !== '')) return '';
+    return path.posix.join(ownerState, 'chatgpt-remote-commander', 'browser-companion');
+  } catch { return ''; }
 }
 
 // Keep the existing base for the native CEF reader, but never publish a
@@ -33,6 +58,22 @@ export function browserCompanionInstanceRoot(base, instance, { platform = proces
   return flavor.join(base, 'instances', id);
 }
 
+// A private final directory is not sufficient if an earlier pathname
+// component is a symbolic alias. Check before any recursive mkdir/rename.
+async function assertLinuxUnaliasedAncestors(root){
+  if(typeof root!=='string'||!path.posix.isAbsolute(root)||
+      root.split('/').some(segment=>segment==='.'||segment==='..'))
+    throw Error('BROWSER_COMPANION_ROOT_UNSAFE');
+  let cursor='/';
+  for(const part of root.split('/').filter(Boolean)){
+    cursor=path.posix.join(cursor,part);
+    let entry;
+    try{entry=await lstat(cursor);}
+    catch(error){if(error?.code==='ENOENT')continue;throw error;}
+    if(!entry.isDirectory()||entry.isSymbolicLink())
+      throw Error('BROWSER_COMPANION_ROOT_UNSAFE');
+  }
+}
 async function provePrivateRoot(root, { platform = process.platform } = {}) {
   const flavor = platform === 'win32' ? path.win32 : path.posix;
   if (!root || !flavor.isAbsolute(root)) throw new Error('BROWSER_COMPANION_ROOT_INVALID');
@@ -40,6 +81,7 @@ async function provePrivateRoot(root, { platform = process.platform } = {}) {
     await ensureWindowsMonitorDirectories([root]);
     return root;
   }
+  await assertLinuxUnaliasedAncestors(root);
   // Validate existing roots before changing permissions or writing. Do not
   // chmod an existing symlink, shared directory, or foreign-owned directory.
   let stat;
@@ -47,6 +89,7 @@ async function provePrivateRoot(root, { platform = process.platform } = {}) {
   catch (error) {
     if (error?.code !== 'ENOENT') throw error;
     await mkdir(root, { recursive: true, ...(platform === 'win32' ? {} : { mode: 0o700 }) });
+    await assertLinuxUnaliasedAncestors(root);
     stat = await lstat(root);
   }
   if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('BROWSER_COMPANION_ROOT_UNSAFE');
@@ -263,6 +306,7 @@ export async function writeBrowserCompanionInstanceMonitor(base, instance, input
 const SCOPE_ID=/^[a-f0-9]{64}$/;
 const MAX_SCOPES=128;
 async function inspectExistingPrivateDirectory(root) {
+  if(process.platform!=='win32')await assertLinuxUnaliasedAncestors(root);
   const st=await lstat(root);
   if(!st.isDirectory()||st.isSymbolicLink())throw Error('BROWSER_COMPANION_ROOT_UNSAFE');
   if(process.platform!=='win32'&&((st.mode&0o077)!==0||

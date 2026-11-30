@@ -63,7 +63,10 @@ NODE
 [[ ! -e "$OUT" && ! -L "$OUT" ]] || {
   echo 'NATIVE_LINUX_PACKAGE_OUTPUT_ALREADY_EXISTS' >&2; exit 5;
 }
-STAGE="$(mktemp -d /tmp/commander-v012-dpkg-build-XXXXXX)"
+# Honor the standard owner-selected scratch filesystem. /tmp may be a
+# per-user quota-limited tmpfs even when the source/data volume has capacity.
+# mktemp still creates a private unpredictable directory; never reuse a path.
+STAGE="$(mktemp -d -- "${TMPDIR:-/tmp}/commander-v012-dpkg-build-XXXXXX")"
 cleanup(){ rm -rf -- "$STAGE"; }
 trap cleanup EXIT INT TERM
 DEB="$STAGE/pkg"
@@ -163,7 +166,7 @@ Priority: optional
 Architecture: amd64
 Maintainer: Remote Commander maintainers
 Depends: libc6 (>= 2.31), ca-certificates, curl (>= 7.68)
-Recommends: python3, python3-pil, python3-gi, xdotool, x11-utils
+Recommends: python3, python3-pil, python3-gi, gir1.2-gdkpixbuf-2.0, xdotool, x11-utils
 Description: Single native Remote Commander application core (V0.12 QA)
  One dpkg-owned immutable code and Node runtime for all local profiles.
  Native owner admission, authenticated G1/J01 and fleet approval are

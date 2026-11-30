@@ -108,20 +108,13 @@ internal sealed class NotionSetupForm : Form
         }
     }
 
-    // Production Core is installed per user. The override is solely for
-    // explicit, developer-controlled preview testing; no arbitrary file URLs.
+    // Resolve only the installed owner-local script, never a redirected
+    // file or a caller-provided override.
     private static string FindImporter()
     {
-        var basePath = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "ChatGPTRemoteCommander", "app");
-
-        var file = Path.GetFullPath(Path.Combine(basePath, "tools", "notion-pat-import.mjs"));
-        var expected = Path.GetFullPath(Path.Combine(basePath, "tools"))
-            .TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
-        if (!file.StartsWith(expected, StringComparison.OrdinalIgnoreCase) || !File.Exists(file))
-            throw new InvalidOperationException("NOTION_REST_MODULE_NOT_INSTALLED");
-        return file;
+        return NotionImporterGate.Select(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData))
+            ?? throw new InvalidOperationException("NOTION_REST_MODULE_NOT_INSTALLED");
     }
 
     private async Task RefreshStatusAsync()

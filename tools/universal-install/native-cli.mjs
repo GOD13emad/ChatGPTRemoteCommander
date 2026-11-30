@@ -14,7 +14,7 @@ import {createNativeOsAdapter}
   from './native-os-adapters.mjs';
 import {createNativeFileJournal}
   from './native-journal.mjs';
-import {createDependencyPlan,discoverProviderTargets,verifyStagedProviderArtifacts,resolveNativeOsPrerequisites,verifyNodeVendorProvenance} from './dependency-plan.mjs';
+import {createDependencyPlan,discoverProviderTargets,verifyStagedProviderArtifacts,resolveNativeOsPrerequisites,verifyNodeVendorProvenance,readBoundedNativeEvidence} from './dependency-plan.mjs';
 
 import {publicGitHubBackoffStore} from './managed-updates.mjs';
 import {observeNativeGitHubPublication} from './native-github-publication.mjs';
@@ -32,10 +32,10 @@ function options(args){
     signedApproval:args[3]==='--attested-gui-approval'};
 }
 function readManifest(file){
-  const s=fs.lstatSync(file);
-  if(!s.isFile()||s.isSymbolicLink()||s.size<70||s.size>4096)
-    fail('UNIVERSAL_NATIVE_CLI_MANIFEST_UNTRUSTED');
-  const data=JSON.parse(fs.readFileSync(file,'utf8'));
+  let bytes;
+  try{bytes=readBoundedNativeEvidence(file,4096,{minimum:70});}
+  catch{fail('UNIVERSAL_NATIVE_CLI_MANIFEST_UNTRUSTED');}
+  const data=JSON.parse(bytes.toString('utf8'));
   if(!data||data.schema!=='rc-universal-native-install-manifest-v1')
     fail('UNIVERSAL_NATIVE_CLI_MANIFEST_SCHEMA_INVALID');
   const {schema,provenanceManifestPath=null,...input}=data;
@@ -204,6 +204,15 @@ export async function nativeApproval(plan,{
 export async function nativeCli(argv=process.argv.slice(2)){
   // Only read current native service status. Never write owner systemd or
   // override Windows Task Scheduler until that installed OS adapter is proven.
+  if(argv[0]==='--activation-witness-status'){
+    if(argv.length!==4)fail('UNIVERSAL_NATIVE_CLI_ARGUMENTS_INVALID');
+    if(process.platform!=='linux')
+      fail('RC012_NATIVE_WINDOWS_WITNESS_STATUS_NOT_QUALIFIED');
+    const {observeLinuxActivationWitness}=await import('./native-activation-witness.mjs');
+    return observeLinuxActivationWitness({
+      profile:argv[1],socketPath:argv[2],publicKeyPath:argv[3]
+    });
+  }
   if(argv[0]==='--activation-service-status'){
     if(argv.length!==1)fail('UNIVERSAL_NATIVE_CLI_ARGUMENTS_INVALID');
     if(process.platform!=='linux')

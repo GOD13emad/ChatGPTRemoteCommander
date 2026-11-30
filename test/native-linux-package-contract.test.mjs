@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
-import { spawnSync } from 'node:child_process';
+import { spawnSync, execFileSync } from 'node:child_process';
 import { resolveNativePackageOutput, verifyNativePackageOutput } from '../tools/native-package-output-guard.mjs';
 
 const root=path.resolve(import.meta.dirname,'..');
@@ -59,6 +59,8 @@ const linuxOnlyTest = process.platform === 'linux' ? test : test.skip;
 linuxOnlyTest('one native Linux package installs one dpkg-owned code root shared by all owner profiles',()=>{
   assert.equal(spawnSync('bash',['-n',builderPath]).status,0);
   assert.match(source,/dpkg-deb --root-owner-group --build/);
+  assert.match(source,/mktemp -d -- "\$\{TMPDIR:-\/tmp\}\/commander-v012-dpkg-build-XXXXXX"/,
+    'native QA staging must honor the owner-selected filesystem instead of hardcoding quota-limited /tmp');
   assert.doesNotMatch(source,/git -C "\$ROOT" archive --format=tar "\$HEAD"/,
     'native Core must not embed whole tracked repository');
   assert.match(source,/node "\$ROOT\/packaging\/unified\/prepare\.mjs"/,
@@ -109,13 +111,57 @@ linuxOnlyTest('native package output guard enforces no-clobber and staged-to-fin
   try{
     const dir=path.join(tmp,'dist','installer');fs.mkdirSync(dir,{recursive:true});
     const output=path.join(dir,'Remote-Commander-Linux-amd64.deb');
-    const bytes=Buffer.from('native-package-fixture');
+    const bytes=Buffer.alloc(1500,7);
     const sha=createHash('sha256').update(bytes).digest('hex');
     fs.writeFileSync(output,bytes);
     assert.throws(()=>resolveNativePackageOutput(tmp),{code:'NATIVE_PACKAGE_OUTPUT_ALREADY_EXISTS'});
     assert.equal(verifyNativePackageOutput(tmp,output,sha),sha);
     assert.throws(()=>verifyNativePackageOutput(tmp,output,'0'.repeat(64)),{code:'NATIVE_PACKAGE_OUTPUT_SHA256_MISMATCH'});
   }finally{fs.rmSync(tmp,{recursive:true,force:true});}
+});
+
+linuxOnlyTest('native package output guard rejects hardlinked artifact bytes',()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-native-package-hardlink-'));
+ try{
+  const out=path.join(dir,'dist','installer','Remote-Commander-Linux-amd64.deb');
+  fs.mkdirSync(path.dirname(out),{recursive:true});
+  const bytes=Buffer.alloc(1500,4),digest=createHash('sha256').update(bytes).digest('hex');
+  fs.writeFileSync(out,bytes);
+  const alias=path.join(dir,'alias');fs.linkSync(out,alias);
+  assert.throws(()=>verifyNativePackageOutput(dir,out,digest),{code:'NATIVE_PACKAGE_OUTPUT_TARGET_UNSAFE'});
+  assert.equal(fs.readFileSync(alias).equals(bytes),true);
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
+
+linuxOnlyTest('native package verifier refuses FIFO raced into the checked output without hanging',()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-native-package-fifo-'));
+ try{
+  const out=path.join(dir,'dist','installer','Remote-Commander-Linux-amd64.deb');
+  fs.mkdirSync(path.dirname(out),{recursive:true});
+  const bytes=Buffer.alloc(1500,7),digest=createHash('sha256').update(bytes).digest('hex');
+  fs.writeFileSync(out,bytes);
+  const fifo=path.join(dir,'fifo'),hook=path.join(dir,'hook.mjs');
+  execFileSync('mkfifo',[fifo]);
+  // Fixed executable fixture; paths remain data passed through the environment.
+  fs.writeFileSync(hook,`import fs from 'node:fs';
+ const target=process.env.RC012_QA_PACKAGE_FIFO_TARGET;
+ const fifo=process.env.RC012_QA_PACKAGE_FIFO_SOURCE;
+ if(!target||!fifo)throw Error('QA_PACKAGE_FIFO_ENV_REQUIRED');
+ const original=fs.lstatSync;let n=0;
+ fs.lstatSync=function(p,...a){const stat=original.call(fs,p,...a);
+  if(p===target&&++n===2){fs.renameSync(p,p+'.original');fs.renameSync(fifo,p);}
+  return stat;};`);
+  const cli=path.join(root,'tools','native-package-output-guard.mjs');
+  const result=spawnSync(process.execPath,['--import',hook,cli,'verify',dir,out,digest],{
+    encoding:'utf8',timeout:3000,
+    env:{...process.env,RC012_QA_PACKAGE_FIFO_TARGET:out,RC012_QA_PACKAGE_FIFO_SOURCE:fifo}
+  });
+  assert.equal(result.error,undefined,result.error?.message);
+  assert.notEqual(result.status,0,result.stderr);
+  assert.match(result.stderr,/NATIVE_PACKAGE_OUTPUT_TARGET_UNSAFE/);
+  assert.equal(fs.lstatSync(out).isFIFO(),true);
+  assert.equal(fs.statSync(out+'.original').size,1500);
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
 
 linuxOnlyTest('native package output guard rejects a symlink at the final artifact path',()=>{
@@ -208,7 +254,8 @@ linuxOnlyTest('native Debian package version equals canonical dev train and adva
   const declaration=source.match(/^DEB_VERSION="[^"\n]+"$/m);
   assert.ok(declaration,'builder must derive a Debian-compatible version from the canonical source');
   assert.match(source,/^Version: \$DEB_VERSION$/m,'native dpkg control must use derived version');
-  const out=spawnSync('bash',['-c',declaration[0]+';printf "%s" "$DEB_VERSION"','rc012-package-version-test'],{
+  const out=spawnSync('bash',['-s','--'],{
+    input:declaration[0]+';printf "%s" "$DEB_VERSION"\n',
     encoding:'utf8',env:{...process.env,VERSION:'0.12.0-dev.15'}
   });
   assert.equal(out.status,0,out.stderr);
@@ -219,22 +266,22 @@ linuxOnlyTest('native Debian package version equals canonical dev train and adva
 
 linuxOnlyTest('optional native desktop dependencies survive unified DEB control merge',()=>{
   const merger=fs.readFileSync(path.join(root,'packaging/unified/merge-native-deb.sh'),'utf8');
-  assert.match(source,/^Recommends: python3, python3-pil, python3-gi, xdotool, x11-utils$/m);
+  assert.match(source,/^Recommends: python3, python3-pil, python3-gi, gir1.2-gdkpixbuf-2.0, xdotool, x11-utils$/m);
   const start=merger.indexOf('def field(s,name,required=True):');
   const end=merger.indexOf("if field(gui_control,'Package')",start);
   assert.ok(start>=0&&end>start);
   assert.match(merger,/gui_control,recommends=merge_relationship\(gui_control,native_control,'Recommends',False\)/);
   const fixture=[
     merger.slice(start,end),
-    "native='Depends: libc6, ca-certificates\\nRecommends: python3, python3-pil, python3-gi, xdotool, x11-utils\\nDescription: Native\\n'",
+    "native='Depends: libc6, ca-certificates\\nRecommends: python3, python3-pil, python3-gi, gir1.2-gdkpixbuf-2.0, xdotool, x11-utils\\nDescription: Native\\n'",
     "gui='Depends: libgtk-3-0,\\n ca-certificates\\nRecommends: libappindicator3-1,\\n python3\\nDescription: GUI\\n multiline text\\n'",
     "s,deps=merge_relationship(gui,native,'Depends',True)",
     "s,rec=merge_relationship(s,native,'Recommends',False)",
     "assert deps==['libc6','ca-certificates','libgtk-3-0']",
-    "assert rec==['python3','python3-pil','python3-gi','xdotool','x11-utils','libappindicator3-1']",
+    "assert rec==['python3','python3-pil','python3-gi','gir1.2-gdkpixbuf-2.0','xdotool','x11-utils','libappindicator3-1']",
     "assert 'Description: GUI\\n multiline text\\n' in s",
     "s2,_=merge_relationship('Depends: libc6\\nDescription: GUI\\n',native,'Recommends',False)",
-    "assert 'Recommends: python3, python3-pil, python3-gi, xdotool, x11-utils\\n' in s2",
+    "assert 'Recommends: python3, python3-pil, python3-gi, gir1.2-gdkpixbuf-2.0, xdotool, x11-utils\\n' in s2",
     "try: field('Depends: libc6\\nDepends: curl\\n','Depends')",
     "except SystemExit as error: assert str(error)=='RC012_MERGE_DUPLICATE_CONTROL Depends'",
     "else: raise AssertionError('duplicate control accepted')"
@@ -280,6 +327,22 @@ linuxOnlyTest('native and merged dpkg builders strip group-write bits and verify
     verify=spawnSync('python3',[verifier,output],{encoding:'utf8',timeout:12000});
     assert.equal(verify.status,0,verify.stderr);
     assert.match(verify.stdout,/RC012_PACKAGE_CONTENT_PERMISSIONS_PASS/);
+    // An untrusted PATH may never substitute an executable for dpkg-deb.
+    const fakeBin=path.join(tmp,'untrusted-bin'),marker=path.join(tmp,'hijack-mark');
+    fs.mkdirSync(fakeBin);
+    const attacker=path.join(fakeBin,'dpkg-deb');
+    fs.writeFileSync(attacker,'#!/bin/sh\\nprintf exploited > "'+marker+'"\\nexit 88\\n'.replaceAll('\\n','\n'));
+    fs.chmodSync(attacker,0o755);
+    verify=spawnSync('python3',[verifier,output],{
+      encoding:'utf8',timeout:12000,env:{...process.env,PATH:fakeBin+path.delimiter+process.env.PATH}
+    });
+    assert.equal(verify.status,0,verify.stderr);
+    assert.equal(fs.existsSync(marker),false,'untrusted PATH executable ran');
+    const alias=path.join(tmp,'alias.deb');
+    fs.symlinkSync(output,alias);
+    verify=spawnSync('python3',[verifier,alias],{encoding:'utf8',timeout:12000});
+    assert.notEqual(verify.status,0,'symlinked archive accepted');
+    assert.match(verify.stderr,/RC012_PACKAGE_PERMISSIONS_ARCHIVE_INVALID/);
   }finally{fs.rmSync(tmp,{recursive:true,force:true});}
 });
 

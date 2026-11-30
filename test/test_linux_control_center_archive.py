@@ -60,7 +60,15 @@ class LinuxGtkPreviewArchiveTests(unittest.TestCase):
                 self.assertEqual(set(manifest["files"]), SOURCES | {"run-control-center.sh", "README.txt", "manage-userlocal.py"})
                 for name, sha in manifest["files"].items():
                     self.assertEqual(sha, hashlib.sha256(by_name[name]).hexdigest())
-                archive.extractall(root / "extract")
+                # Python zipfile.extractall uses the process umask rather than
+                # restoring the 0644 archive metadata. A 0002 runner umask
+                # otherwise makes products.json group-writable, correctly
+                # rejected by the read-only catalogue's security guard.
+                old_umask = os.umask(0o077)
+                try:
+                    archive.extractall(root / "extract")
+                finally:
+                    os.umask(old_umask)
             folder, = list((root / "extract").iterdir())
             home = root / "home"
             home.mkdir()

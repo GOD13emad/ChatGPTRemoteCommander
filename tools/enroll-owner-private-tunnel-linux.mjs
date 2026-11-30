@@ -14,7 +14,7 @@ import {createNativeTunnelAttestor}
   from '../src/native-tunnel-attestor.mjs';
 import {readLinuxOwnerTunnelPin,enrollLinuxOwnerTunnelPin,
   LINUX_PACKAGED_TUNNEL_EXECUTABLE,planLinuxPackagedTunnelPinMigration,
-  migrateLinuxPackagedTunnelPin}
+  migrateLinuxPackagedTunnelPin,selectOwnerEnrollmentProfile}
   from '../src/linux-private-tunnel-owner-pin.mjs';
 import {resolveLinuxNativeWitnessEnrollmentMode}
   from '../src/linux-native-witness-enrollment-mode.mjs';
@@ -36,6 +36,12 @@ function ownerFile(file,uid,size=65536){
   return fs.readFileSync(file);
 }
 
+/**
+ * Select an exact, existing ordinary owner-private YAML from the native
+ * account's own profile inventory. Raw argv names are only selectors; no
+ * sensitive path component is constructed from caller-supplied text.
+ */
+export {selectOwnerEnrollmentProfile};
 /**
  * Resolve the owner-local pair directory for the exact Tunnel profile.
  * Historical single-profile Emad uses the default pair only while the
@@ -133,16 +139,21 @@ async function main(){
   if(migrate)args.shift();
   if(process.platform!=='linux'||args.length!==2)
     fail('RC012_LINUX_TUNNEL_OWNER_ENROLL_ARGS_REQUIRED');
-  const [profileId,hostId]=args;
-  if(![profileId,hostId].every(s=>typeof s==='string'&&ID.test(s)
+  const [requestedProfile,hostId]=args;
+  if(![requestedProfile,hostId].every(s=>typeof s==='string'&&ID.test(s)
     &&s!=='.'&&s!=='..'))
     fail('RC012_LINUX_TUNNEL_OWNER_ENROLL_ARGS_REQUIRED');
-  const uid=process.getuid();
-  const directory=resolveLinuxOwnerPairEnrollmentDirectory({
-    home:os.homedir(),profileId
+  const uid=process.getuid(),home=os.userInfo().homedir;
+  if(typeof home!=='string'||!path.isAbsolute(home)||home==='/'
+    ||path.relative(home,os.homedir())!=='')
+    fail('RC012_LINUX_TUNNEL_OWNER_HOME_UNTRUSTED');
+  const profileId=selectOwnerEnrollmentProfile({
+    home,requested:requestedProfile,ownerUid:uid
   });
+  const directory=resolveLinuxOwnerPairEnrollmentDirectory({home,profileId});
   ownerDirectory(directory,uid);
-  const profile=activeHealthPort(profileId,uid);
+  const profile=activeHealthPort(profileId,uid,
+    path.join(home,'.config','tunnel-client'));
   const executable=currentTunnelExecutable(profileId,uid);
   const clientPem=ownerFile(path.join(directory,'client.crt'),uid);
   const cert=new X509Certificate(clientPem);

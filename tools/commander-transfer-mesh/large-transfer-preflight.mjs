@@ -30,15 +30,31 @@ export function evaluateLargeTransfer({bytes,freeBytes,pendingBytes=0n,maxSource
 }
 
 function opt(a,k,def){const i=a.indexOf('--'+k);return i<0?def:a[i+1];}
-// Match the enrolled durable sender's existing no-alias directory policy.
+function sameCanonicalPath(canonical,requested){
+  const normalized=path.normalize(requested);
+  return process.platform==='win32'
+    ? canonical.toLowerCase()===normalized.toLowerCase()
+    : canonical===normalized;
+}
+// The elected root, journal directories, and records must never be reached
+// through lexical aliases. File accesses below use only the native real path.
 function checkedDirectory(directory,{missing=false,root=false}={}){
-  let entry;
-  try{entry=fs.lstatSync(directory);}
-  catch(error){if(missing&&error?.code==='ENOENT')return false;throw error;}
+  let canonical;
+  try{canonical=fs.realpathSync.native(directory);}
+  catch(error){
+    if(missing&&error?.code==='ENOENT'){
+      // A dangling symlink cannot impersonate an absent jobs directory.
+      try{fs.lstatSync(directory);throw Error('PREFLIGHT_DIRECTORY_UNSAFE');}
+      catch(e){if(e?.code==='ENOENT')return false;throw e;}
+    }
+    throw error;
+  }
+  if(!sameCanonicalPath(canonical,directory))throw Error('PREFLIGHT_DIRECTORY_UNSAFE');
+  const entry=fs.lstatSync(canonical);
   if(!entry.isDirectory()||entry.isSymbolicLink())throw Error('PREFLIGHT_DIRECTORY_UNSAFE');
   if(root&&typeof process.getuid==='function'&&
     (entry.uid!==process.getuid()||(entry.mode&0o022)!==0))throw Error('PREFLIGHT_DIRECTORY_UNSAFE');
-  return true;
+  return canonical;
 }
 function checkedRoot(root){
   const chain=[];
@@ -51,10 +67,14 @@ function checkedRoot(root){
 const MAX_RECORD_BYTES=1024*1024;
 function readRecord(file){
   const deny=()=>{throw Error('PREFLIGHT_RECORD_UNSAFE');};
-  const before=fs.lstatSync(file);
+  const canonical=fs.realpathSync.native(file);
+  if(!sameCanonicalPath(canonical,file))deny();
+  const before=fs.lstatSync(canonical);
   if(!before.isFile()||before.isSymbolicLink()||before.nlink!==1||
     before.size<1||before.size>MAX_RECORD_BYTES)deny();
-  const fd=fs.openSync(file,fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW||0));
+  // A regular file can be replaced by a FIFO after lstat. Nonblocking open
+  // ensures fstat may reject a raced special file without hanging the Core.
+  const fd=fs.openSync(canonical,fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW||0)|(fs.constants.O_NONBLOCK||0));
   try{
     const live=fs.fstatSync(fd);
     if(!live.isFile()||live.nlink!==1||live.dev!==before.dev||live.ino!==before.ino||
@@ -67,7 +87,8 @@ function readRecord(file){
       if(!n)break;
       total+=n;
     }
-    const after=fs.fstatSync(fd),linked=fs.lstatSync(file);
+    const after=fs.fstatSync(fd),linked=fs.lstatSync(canonical);
+    if(!sameCanonicalPath(fs.realpathSync.native(file),canonical))deny();
     if(total!==before.size||after.size!==before.size||after.nlink!==1||
       after.mtimeMs!==live.mtimeMs||after.ctimeMs!==live.ctimeMs||
       !linked.isFile()||linked.isSymbolicLink()||linked.nlink!==1||
@@ -78,11 +99,11 @@ function readRecord(file){
 function readJournal(root){
   let pending=0n,active=0;
   const jobs=path.join(root,'jobs');
-  if(!checkedDirectory(jobs,{missing:true}))return {pending,active};
-  for(const p of fs.readdirSync(jobs,{withFileTypes:true})){
+  const canonicalJobs=checkedDirectory(jobs,{missing:true});
+  if(!canonicalJobs)return {pending,active};
+  for(const p of fs.readdirSync(canonicalJobs,{withFileTypes:true})){
     if(!PEERS.has(p.name))continue;
-    const peerDir=path.join(jobs,p.name);
-    checkedDirectory(peerDir);
+    const peerDir=checkedDirectory(path.join(canonicalJobs,p.name));
     for(const j of fs.readdirSync(peerDir,{withFileTypes:true})){
       if(!j.name.endsWith('.json'))continue;
       if(!j.isFile()||j.isSymbolicLink())throw Error('UNSAFE_JOB_RECORD');
@@ -103,10 +124,12 @@ const MAX_TRUSTED_BACKEND_BYTES=1024*1024;
 function checkedScriptDigest(file){
  let fd;
  try{
-  const before=fs.lstatSync(file);
+  const canonical=fs.realpathSync.native(file);
+  if(!sameCanonicalPath(canonical,file))return null;
+  const before=fs.lstatSync(canonical);
   if(!before.isFile()||before.isSymbolicLink()||before.nlink!==1
     ||before.size<1||before.size>MAX_TRUSTED_BACKEND_BYTES)return null;
-  fd=fs.openSync(file,fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW||0));
+  fd=fs.openSync(canonical,fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW||0)|(fs.constants.O_NONBLOCK||0));
   const live=fs.fstatSync(fd);
   if(!live.isFile()||live.nlink!==1||live.dev!==before.dev||live.ino!==before.ino
     ||live.size!==before.size)return null;
@@ -139,8 +162,10 @@ function compatible(root,alias,peer){
 }
 function main(){
  const argv=process.argv.slice(2);
- const root=path.resolve(opt(argv,'root',process.env.COMMANDER_TRANSFER_HOME||
+ const requestedRoot=path.resolve(opt(argv,'root',process.env.COMMANDER_TRANSFER_HOME||
    (process.platform==='win32'?path.join(process.env.LOCALAPPDATA||os.homedir(),'CommanderTransferPilot'):path.join(os.homedir(),'.local/share/commander-transfer-pilot'))));
+ const root=fs.realpathSync.native(requestedRoot);
+ if(!sameCanonicalPath(root,requestedRoot))throw Error('PREFLIGHT_DIRECTORY_UNSAFE');
  const role=opt(argv,'role','send'),peer=opt(argv,'peer'),num=opt(argv,'bytes',TEN_GIB.toString());
  if(!PEERS.has(peer)||!/^[1-9][0-9]*$/.test(num))throw Error('INVALID_PREFLIGHT_ARGUMENTS');
  checkedRoot(root);

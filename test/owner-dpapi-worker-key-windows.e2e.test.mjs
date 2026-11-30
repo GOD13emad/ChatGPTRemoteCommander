@@ -12,14 +12,17 @@ import {
 } from 'node:crypto';
 import {createWindowsDpapiWorkerKeyProvider}
   from '../src/native-worker-key-provider-windows.mjs';
+import {WINDOWS_SYSTEM_ROOT,WINDOWS_SYSTEM_POWERSHELL_EXE} from '../src/platform.mjs';
 
 const ps=path.join(path.dirname(fileURLToPath(import.meta.url)),
   '../tools/owner-dpapi-worker-key-windows.ps1');
 const PROFILE='chatgpt-remote-commander',HOST='qa-nonproduction';
 const PREFIX=Buffer.from('302e020100300506032b657004220420','hex');
 const sha=x=>createHash('sha256').update(x).digest('hex');
-const POWERSHELL=path.join(process.env.ProgramFiles??'C:\\Program Files',
-  'PowerShell','7','pwsh.exe');
+// Windows DPAPI E2E invokes the pinned trusted system-volume location,
+// never a test runner's mutable ProgramFiles environment variable.
+const POWERSHELL=path.win32.join(path.win32.parse(WINDOWS_SYSTEM_ROOT).root,
+  'Program Files','PowerShell','7','pwsh.exe');
 function runPs(args,env,input){
   return spawnSync(POWERSHELL,args,{
     env:env??process.env,input:input??Buffer.alloc(0),
@@ -110,16 +113,20 @@ test('isolated DPAPI Windows seed enroll/readback/revocation-like mismatch and n
     const provider=createWindowsDpapiWorkerKeyProvider({
       profileId:PROFILE,expectedKeyId:keyId,credentialPath:digestFile,
       ownerHashMode:'native-j01-v2',
-      // Reuse the SAME independently checked PowerShell 7 executable as
-      // DPAPI enrollment and verification in this synthetic hosted fixture.
-      // This does not alter production's independently pinned key provider.
-      powershellPath:POWERSHELL,
+      // Production always selects the fixed Windows system PowerShell.
+      // This disposable synthetic DPAPI E2E redirects its test executor to
+      // an independently pinned PowerShell 7 fixture, without changing the
+      // production executable identity or privileged owner admission.
+      powershellPath:WINDOWS_SYSTEM_POWERSHELL_EXE,
       // Preserve a bounded code-only diagnostic if hosted CI denies the
       // synthetic credential: no user SID, file path or ciphertext is printed.
       // Hosted CI can cold-start PowerShell more slowly under parallel QA.
       // Only this disposable test fixture gets an extended bounded reader
       // budget; production loader's 8s default is not changed.
-      execFileImpl:(file,args,options,cb)=>execFile(file,args,
+      execFileImpl:(file,args,options,cb)=>{
+        assert.equal(file,WINDOWS_SYSTEM_POWERSHELL_EXE,
+          'native worker may request only pinned system PowerShell');
+        execFile(POWERSHELL,args,
         {...options,timeout:20000},(error,stdout,stderr)=>{
           if(error){
             const detail=Buffer.isBuffer(stderr)
@@ -134,7 +141,8 @@ test('isolated DPAPI Windows seed enroll/readback/revocation-like mismatch and n
                 :error.killed?'CHILD_TIMEOUT':'CHILD_EXEC_FAILURE'));
           }
           cb(error,stdout,stderr);
-        }),
+        });
+      },
       // QA-only callback, fed by independently sampled current Windows SID.
       // Never reclassify it as production native WTS/J01 owner consent.
       resolveOwnerSidHash:async()=>owner

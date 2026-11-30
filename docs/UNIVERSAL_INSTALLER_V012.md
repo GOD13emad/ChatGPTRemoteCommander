@@ -581,7 +581,7 @@ a self-signed certificate carrying a project author is not a public publisher.
 The existing `tools/universal-install/native-cli.mjs` now exposes:
 
 ```
-node tools/universal-install/native-cli.mjs --publication-status v0.12.0-dev.86 EXACT_40_HEX_SOURCE_HEAD
+node tools/universal-install/native-cli.mjs --publication-status v0.12.0-dev.87 EXACT_40_HEX_SOURCE_HEAD
 ```
 
 This performs the **same on-host, official** authenticated `gh api` GitHub REST
@@ -654,3 +654,35 @@ The stable/public-release and main MCP cutover are separate later gates.
 Reference platform APIs: systemd `systemctl --user show`, `daemon-reload`,
 `restart` and owner-scoped drop-ins. Use official systemd documentation; do
 not implement a duplicate background tunnel or create host-specific scripts.
+
+
+### Native Linux service lifecycle qualification (NoPromote)
+
+The common production-systemd test suite has an explicit native user-manager
+QA case, using three temporary isolated units rather than a second supervisor:
+
+```sh
+RC012_NATIVE_SYSTEMD_LIFECYCLE_QA=1 node --test test/universal-production-systemd.test.mjs
+```
+
+The disposable graph uses the standard systemd `After`, `PartOf`,
+`BindsTo` and `Upholds` relationships and the upstream unit's
+`Restart=on-failure`. The test requires fail-closed downstream shutdown on
+unexpected upstream termination, new process identities for all three units
+after automatic recovery, downstream shutdown on explicit stop, unchanged
+production process identities, and removal of the exact QA units. Hosted
+or non-Linux tests skip this native-only case unless explicitly requested.
+
+This is a lifecycle prerequisite, not a production activation adapter. In
+particular the packaged opt-in Tunnel template currently orders itself after
+Core; a private Tunnel/Witness/Core graph must not introduce a reverse
+ordering cycle. The final owner-authorized adapter must bind the actual
+enrolled profile, prove a cycle-free service graph, check signed Witness
+readiness after startup, and invalidate stale Core/J01/Worker state when the
+pinned Tunnel instance changes. Do not restart an unrelated or Legacy
+Tunnel, automatically re-enroll a pin, or reuse expired owner approval.
+An actual network reconnection, authenticated ChatGPT G01, new native
+consent, Signed Worker registration/renewal and protected tool acceptance
+remain distinct operational gates.
+
+Platform reference: https://www.freedesktop.org/software/systemd/man/latest/systemd.unit.html

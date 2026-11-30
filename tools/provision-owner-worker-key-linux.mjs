@@ -41,12 +41,54 @@ function privateDir(p,uid){
     ||(s.mode&0o077)!==0||fs.realpathSync.native(p)!==p)
     fail('RC012_WORKER_KEY_DIRECTORY_NOT_PRIVATE');
 }
+// A lock may be unlinked only by the process holding its original inode.
+// Preserve a replacement lock as an unresolved owner-state conflict.
+function releaseOwnedLock(lockPath,fd,ownerUid){
+  if(fd===undefined)fail('RC012_WORKER_KEY_LOCK_OWNER_DRIFT');
+  let held;
+  try{held=fs.fstatSync(fd);}finally{fs.closeSync(fd);}
+  privateDir(path.dirname(lockPath),ownerUid);
+  let live;
+  try{live=fs.lstatSync(lockPath);}
+  catch{fail('RC012_WORKER_KEY_LOCK_OWNER_DRIFT');}
+  if(!held.isFile()||held.nlink!==1||held.uid!==ownerUid
+    ||!live.isFile()||live.isSymbolicLink()||live.nlink!==1
+    ||live.uid!==ownerUid||(live.mode&0o077)!==0
+    ||live.dev!==held.dev||live.ino!==held.ino)
+    fail('RC012_WORKER_KEY_LOCK_OWNER_DRIFT');
+  fs.unlinkSync(lockPath);
+}
 function privateFile(p,uid,max=262144){
-  const s=fs.lstatSync(p);
-  if(!s.isFile()||s.isSymbolicLink()||s.nlink!==1||s.uid!==uid
-    ||(s.mode&0o077)!==0||s.size<1||s.size>max)
+  // Pin the inode to a live descriptor before reading owner-key material.
+  // Reopening a path after lstat permits a concurrent symlink swap.
+  const initial=fs.lstatSync(p);
+  if(!initial.isFile()||initial.isSymbolicLink()||initial.nlink!==1||initial.uid!==uid
+    ||(initial.mode&0o077)!==0||initial.size<1||initial.size>max)
     fail('RC012_WORKER_KEY_FILE_NOT_PRIVATE');
-  return fs.readFileSync(p);
+  let fd;
+  try{
+    fd=fs.openSync(p,fs.constants.O_RDONLY
+      |fs.constants.O_NOFOLLOW|fs.constants.O_CLOEXEC|fs.constants.O_NONBLOCK);
+  }catch{fail('RC012_WORKER_KEY_FILE_NOT_PRIVATE');}
+  try{
+    const opened=fs.fstatSync(fd);
+    if(!opened.isFile()||opened.nlink!==1||opened.uid!==uid
+      ||(opened.mode&0o077)!==0||opened.size<1||opened.size>max
+      ||opened.dev!==initial.dev||opened.ino!==initial.ino)
+      fail('RC012_WORKER_KEY_FILE_NOT_PRIVATE');
+    const data=Buffer.alloc(opened.size+1);
+    let offset=0;
+    while(offset<data.length){
+      const count=fs.readSync(fd,data,offset,data.length-offset,null);
+      if(count===0)break;
+      offset+=count;
+    }
+    const after=fs.fstatSync(fd);
+    if(offset!==opened.size||after.size!==opened.size||after.mtimeMs!==opened.mtimeMs
+      ||after.ctimeMs!==opened.ctimeMs)
+      fail('RC012_WORKER_KEY_FILE_CHANGED');
+    return data.subarray(0,offset);
+  }finally{fs.closeSync(fd);}
 }
 export function keyIdForSeed(seed){
   if(!Buffer.isBuffer(seed)||seed.length!==32)
@@ -229,8 +271,26 @@ export async function rebindOwnerWorkerKeyCapsule({
     throw e;
   }finally{
     if(temp&&fs.existsSync(temp))fs.unlinkSync(temp);
-    if(fd!==undefined){fs.closeSync(fd);fs.unlinkSync(lock);}
+    if(fd!==undefined)releaseOwnedLock(lock,fd,ownerUid);
   }
+}
+// An owner cannot provision a security subtree by merely naming it in argv.
+// Select an already-existing ordinary per-pair directory from the verified
+// private native-owner state tree. The returned component is filesystem
+// inventory data, not a caller-controlled path component.
+export function selectOwnerProvisionedProfile({base,requested,ownerUid}={}){
+  if(typeof requested!=='string'||!PROFILE.test(requested)
+    ||requested.includes('..'))
+    fail('RC012_WORKER_KEY_OWNER_ARGS_REQUIRED');
+  privateDir(base,ownerUid);
+  const prefix='private-pair-security-';
+  const selected=fs.readdirSync(base,{withFileTypes:true})
+    .filter(entry=>entry.isDirectory()&&entry.name.startsWith(prefix))
+    .map(entry=>entry.name.slice(prefix.length))
+    .find(candidate=>PROFILE.test(candidate)&&!candidate.includes('..')
+      &&candidate===requested);
+  if(!selected)fail('RC012_WORKER_KEY_PINNED_SECURITY_REQUIRED');
+  return selected;
 }
 function sameSeat(a,b){
   return ['ownerSidHash','osSessionId','seatId','displayId',
@@ -247,11 +307,18 @@ async function main(){
     ||!['--preflight','--enroll','--rebind'].includes(process.argv[2])
     ||!PROFILE.test(process.argv[3])||process.argv[3].includes('..'))
     fail('RC012_WORKER_KEY_OWNER_ARGS_REQUIRED');
-  const mode=process.argv[2],profile=process.argv[3],uid=process.getuid();
-  const home=os.homedir(),base=path.join(home,'.local','state',
-    'chatgpt-remote-commander');
+  const uid=process.getuid();
+  const home=os.userInfo().homedir;
+  if(typeof home!=='string'||!path.isAbsolute(home)||home==='/'
+    ||path.relative(home,os.homedir())!=='')
+    fail('RC012_WORKER_KEY_OWNER_HOME_UNTRUSTED');
+  const base=path.join(home,'.local','state','chatgpt-remote-commander');
+  const profile=selectOwnerProvisionedProfile({
+    base,requested:process.argv[3],ownerUid:uid
+  });
+  const mode=process.argv[2];
   const security=path.join(base,'private-pair-security-'+profile);
-  privateDir(base,uid);privateDir(security,uid);
+  privateDir(security,uid);
   const pinnedDirectory=resolvePinnedOwnerTunnelDirectory({
     home,profile,ownerUid:uid
   });
@@ -375,7 +442,7 @@ async function main(){
       |fs.constants.O_WRONLY|fs.constants.O_NOFOLLOW,0o600);
     locked=true;
     fs.writeFileSync(lockFd,'RC012_OWNER_WORKER_KEY_PROVISION\n');
-    fs.fsyncSync(lockFd);fs.closeSync(lockFd);lockFd=undefined;
+    fs.fsyncSync(lockFd);
     const name='.worker-key-stage-'+randomBytes(12).toString('hex');
     stage=path.join(security,name);
     fs.mkdirSync(stage,{mode:0o700});
@@ -422,9 +489,12 @@ async function main(){
     }));
   }finally{
     secret.fill(0);
-    if(lockFd!==undefined)fs.closeSync(lockFd);
-    if(stage&&fs.existsSync(stage))fs.rmSync(stage,{recursive:true,force:false});
-    if(locked)fs.unlinkSync(lockFile);
+    try{
+      if(stage&&fs.existsSync(stage))fs.rmSync(stage,{recursive:true,force:false});
+    }finally{
+      if(locked)releaseOwnedLock(lockFile,lockFd,uid);
+      else if(lockFd!==undefined)fs.closeSync(lockFd);
+    }
   }
 }
 if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url))

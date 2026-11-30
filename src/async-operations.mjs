@@ -87,6 +87,26 @@ function profileKey(config) {
   return raw.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 80) || 'default';
 }
 
+// Native protected operations must not create state through an existing
+// symlinked ancestor. The final directory check alone happens too late:
+// recursive mkdir can otherwise cross a user-controlled ancestor alias.
+export async function assertUnaliasedNativeAsyncAncestors(directory) {
+  if (typeof directory !== 'string' || !path.isAbsolute(directory)
+    || directory.split(path.sep).some(part => part === '.' || part === '..')
+    || directory.includes('\0')) throw Error('ASYNC_NATIVE_ROOT_STORAGE_UNTRUSTED');
+  let cursor=path.parse(directory).root;
+  for(const segment of directory.slice(cursor.length).split(path.sep).filter(Boolean)){
+    cursor=path.join(cursor,segment);
+    let info;
+    try{info=await lstat(cursor);}
+    catch(error){
+      if(error?.code==='ENOENT')continue;
+      throw error;
+    }
+    if(!info.isDirectory()||info.isSymbolicLink())
+      throw Error('ASYNC_NATIVE_ROOT_STORAGE_UNTRUSTED');
+  }
+}
 export const asyncOperationDefinitions = [
   {
     name: 'operation_start',
@@ -203,7 +223,9 @@ export function createAsyncOperationTools({ config, prepare, workerPath, deliver
       return;
     }
     for(const dir of directories){
+      await assertUnaliasedNativeAsyncAncestors(dir);
       if(create)await mkdir(dir,{recursive:true,mode:0o700});
+      await assertUnaliasedNativeAsyncAncestors(dir);
       const info=await lstat(dir);
       if(!info.isDirectory()||info.isSymbolicLink()||info.uid!==process.getuid()
         ||(info.mode&0o077)!==0||await realpath(dir)!==dir)

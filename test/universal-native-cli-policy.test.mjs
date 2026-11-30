@@ -64,6 +64,37 @@ test('native --apply and --rollback refuse absent independent owner provenance e
   }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
 
+test('native CLI refuses aliased and oversized manifests before provenance or owner approval',()=>{
+  if(!['linux','windows'].includes(osName))return;
+  const dir=fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()),'rc-native-cli-bound-'));
+  try{
+    const file=path.join(dir,'manifest.json'),alias=path.join(dir,'alias.json');
+    const data={schema:'rc-universal-native-install-manifest-v1',platform:osName,
+      architecture:process.arch,expectedCommit:'a'.repeat(40),product:'ChatGPTRemoteCommander',
+      installationKind:'fresh',previous:null,candidate:{path:path.join(dir,'candidate.pkg'),sha256:'b'.repeat(64),version:'0.12.0-dev.10'}};
+    fs.writeFileSync(file,JSON.stringify(data),{mode:0o600});
+    const env={...process.env};
+    delete env.RC012_OWNER_PINNED_NATIVE_MANIFEST_SHA256;
+    delete env.RC012_OWNER_PINNED_SOURCE_HEAD;
+    const deny=p=>{
+      const r=run(['--apply','--manifest',p],env);
+      assert.equal(r.status,2,r.stderr);
+      assert.equal(JSON.parse(r.stderr).code,'UNIVERSAL_NATIVE_CLI_MANIFEST_UNTRUSTED');
+      assert.equal(JSON.parse(r.stderr).liveCoreChanged,false);
+    };
+    fs.linkSync(file,alias);
+    deny(alias);deny(file);
+    fs.unlinkSync(alias);
+    if(process.platform==='linux'){
+      fs.symlinkSync(file,alias);deny(alias);fs.unlinkSync(alias);
+      const linked=path.join(dir,'linked-dir');
+      fs.symlinkSync(dir,linked,'dir');deny(path.join(linked,'manifest.json'));fs.unlinkSync(linked);
+    }
+    fs.writeFileSync(alias,Buffer.alloc(4097,32));deny(alias);
+    assert.deepEqual(fs.readdirSync(dir).sort(),['alias.json','manifest.json']);
+  }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
+
 test('GUI native approval rejects an absent owner seat before displaying a dialog',async()=>{
   if(process.platform!=='linux')return;
   const {nativeApproval,resolveLinuxOwnerGuiSession}=await import(
@@ -220,4 +251,32 @@ test('native service status is inspection-only; cannot embed an owner approval o
   assert.equal(result.code,'RC012_NATIVE_WINDOWS_PRODUCTION_SERVICE_NOT_QUALIFIED');
   assert.equal(result.liveCoreChanged,false);
  }
+});
+
+test('read-only activation Witness status rejects invalid arguments and foreign paths',()=>{
+  for(const args of [
+    ['--activation-witness-status'],
+    ['--activation-witness-status','test','/tmp/proof.sock'],
+    ['--activation-witness-status','test','/tmp/proof.sock','/tmp/public.pem','--apply']
+  ]){
+    const r=run(args);
+    assert.equal(r.status,2);
+    assert.equal(JSON.parse(r.stderr).code,'UNIVERSAL_NATIVE_CLI_ARGUMENTS_INVALID');
+  }
+  const r=run(['--activation-witness-status','test','/tmp/proof.sock','/tmp/public.pem']);
+  assert.equal(r.status,2);
+  const result=JSON.parse(r.stderr);
+  assert.match(result.code,process.platform==='linux'
+    ?/^RC012_OWNER_WITNESS_/:/^RC012_NATIVE_WINDOWS_WITNESS_STATUS_NOT_QUALIFIED$/);
+  assert.equal(result.liveCoreChanged,false);
+});
+
+test('activation Witness emits only bounded broker denial categories',async()=>{
+  const {activationWitnessFailureCode}=await import('../tools/universal-install/native-activation-witness.mjs');
+  for(const code of ['RC012_NATIVE_WITNESS_DENIED','RC012_NATIVE_WITNESS_BUSY',
+    'RC012_NATIVE_WITNESS_TIMEOUT']){
+    assert.equal(activationWitnessFailureCode(new Error(code)),code);
+  }
+  assert.equal(activationWitnessFailureCode(new Error('untrusted detail')),
+    'RC012_ACTIVATION_WITNESS_PROOF_FAILED');
 });

@@ -11,7 +11,7 @@ import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {admittedDisposableHost,inspectUnifiedNativeSource}
   from '../tools/universal-install/native-smoke.mjs';
-import {createNativeOsAdapter}
+import {createNativeOsAdapter,cleanFreshLinuxOwnerState}
   from '../tools/universal-install/native-os-adapters.mjs';
 import {executeNativeTransaction}
   from '../tools/universal-install/native-transaction.mjs';
@@ -61,6 +61,15 @@ function hashFile(file){
 function gitHead(){
   return nativeCommand('git',['-C',root,'rev-parse','HEAD']).stdout;
 }
+// A fresh runner must use its actual native account, never an ambient
+// HOME override. This helper performs no native effects.
+export function assertHostedNativeOwnerHome(){
+  const home=os.userInfo().homedir;
+  check(typeof home==='string'&&path.isAbsolute(home)
+    &&path.relative(home,os.homedir())==='',
+    'RC012_HOSTED_NATIVE_OWNER_HOME_MISMATCH');
+  return home;
+}
 export async function hostedNativeCoordinatorProof(args=process.argv.slice(2)){
   check(args.length===3&&args[0]==='--run'
     &&args[1]==='--expected-commit'
@@ -88,16 +97,13 @@ export async function hostedNativeCoordinatorProof(args=process.argv.slice(2)){
   // Constrain any injected native sudo effect to this exact, hashed
   // artifact and package ID; never use runtime-supplied arbitrary commands.
   permittedArtifactPath=candidatePath;
-  // A hosted runner's HOME can be populated by earlier independent QA steps.
-  // Never weaken the real fresh-install owner-state guard or delete its files:
-  // use an explicitly disposable, empty owner HOME for this CI-only lifecycle.
-  const originalHome=process.env.HOME;
-  const qaHome=fs.mkdtempSync(path.join(process.env.RUNNER_TEMP,
-    'rc012-native-hosted-owner-'));
-  check(fs.lstatSync(qaHome).isDirectory()
-    &&fs.readdirSync(qaHome).length===0,
-    'RC012_HOSTED_FRESH_OWNER_HOME_UNTRUSTED');
-  process.env.HOME=qaHome;
+  // The actual hosted user owns this journal and native session.
+  // Run before fixture tests that may create owner state; refuse a dirty
+  // account instead of changing HOME or deleting pre-existing records.
+  const ownerHome=assertHostedNativeOwnerHome();
+  if(platform==='linux')
+    check(cleanFreshLinuxOwnerState(ownerHome),
+      'RC012_HOSTED_FRESH_OWNER_STATE_PRESENT');
   const adapter=createNativeOsAdapter({platform,
     architecture:'x64',run:nativeCommand});
   const journal=createNativeFileJournal();
@@ -131,11 +137,8 @@ export async function hostedNativeCoordinatorProof(args=process.argv.slice(2)){
   check(final.status==='READY_TO_FIRST_INSTALL'
     &&final.beforeVersion===null,
     'RC012_HOSTED_NATIVE_FINAL_ABSENCE_NOT_VERIFIED');
-  // Only this newly created CI fixture can be deleted, and only after the
-  // package was uninstalled and the shared coordinator verified native absence.
-  if(originalHome===undefined)delete process.env.HOME;
-  else process.env.HOME=originalHome;
-  fs.rmSync(qaHome,{recursive:true,force:true});
+  // The successful journal remains evidence on the disposable VM.
+  // Never recursively delete an owner home or existing Commander state.
   return Object.freeze({
     schema:'rc012-hosted-native-coordinator-v1',
     status:'DISPOSABLE_FIRST_INSTALL_AND_NATIVE_UNINSTALL_PASS',
