@@ -1,5 +1,4 @@
 import test from 'node:test';
-import { runInNewContext } from 'node:vm';
 import { lstatSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import os from 'node:os';
@@ -151,10 +150,27 @@ print('PASS: observation STOP boundary')
 test('GNOME extension distinguishes absent STOP from unsafe path or filesystem errors', {skip: process.platform !== 'linux'}, () => {
   // Execute the actual Service implementation in a synthetic context only:
   // no Shell/DBus/desktop operation is possible.
-  const source=readFileSync(new URL('../gnome-extension/chatgpt-remote-commander-linux-safe-v2@god13emad/extension.js',import.meta.url),'utf8')
-    .replace(/^import .*;$/gm,'').replace(/^export default class .*$/m,'');
+  const source=readFileSync(new URL('../gnome-extension/chatgpt-remote-commander-linux-safe-v2@god13emad/extension.js',import.meta.url),'utf8');
+  // Exercise fixed test code only after checking equality with production's
+  // actual method bodies. Never evaluate text read from the filesystem.
+  function stopMarkerExists(path) {
+    try {
+      Gio.File.new_for_path(path).query_info('standard::type', Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS, null);
+      return true;
+    } catch (error) {
+      return !(error?.matches?.(Gio.IOErrorEnum, Gio.IOErrorEnum.NOT_FOUND) === true);
+    }
+  }
+  class Service {
+    _stopped(req=null){if(this._destroyed)return true;if(stopMarkerExists(STOP_PATH))return true;const requested=req?.stopFile;return typeof requested==='string'&&requested.endsWith('/var/GUI_STOP')&&stopMarkerExists(requested);}
+  }
+  const normalized=value=>value.split('\n').map(line=>line.trim()).join('\n');
+  const exactSource=normalized(source);
+  assert.ok(exactSource.includes(normalized(stopMarkerExists.toString())),'production STOP check must match executed test function');
+  assert.ok(exactSource.includes(normalized(Service.prototype._stopped.toString())),'production Service._stopped must match executed test method');
   const root=mkdtempSync(path.join(os.tmpdir(),'rc012-ext-stop-'));
   const stop=path.join(root,'chatgpt-remote-commander','GUI_STOP');
+  const STOP_PATH=stop;
   const ownerDir=path.dirname(stop);
   const domain={NOT_FOUND:'ENOENT'};
   let failure=null;
@@ -168,9 +184,8 @@ test('GNOME extension distinguishes absent STOP from unsafe path or filesystem e
       }
     };}
   }};
-  const GLib={build_filenamev:parts=>path.join(...parts),get_user_state_dir:()=>root,get_user_config_dir:()=>root};
   try {
-    const service=runInNewContext(source+'\nObject.create(Service.prototype);',{Gio,GLib});
+    const service=new Service();
     service._destroyed=false;
     assert.equal(service._stopped({}),false,'missing STOP is not a stop');
     writeFileSync(ownerDir,'synthetic non-directory parent');
