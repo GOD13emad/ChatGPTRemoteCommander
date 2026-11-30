@@ -969,7 +969,11 @@ for(const scenario of ['success','failure','runner-failure']){
       fs.copyFileSync(path.join(root,'tools','run-owned-process-tree-windows.ps1'),runner);
       fs.copyFileSync(path.join(root,'tools','owned-command-child.ps1'),path.join(dir,'tools','owned-command-child.ps1'));
     }
-    fs.writeFileSync(path.join(dir,'package.json'),JSON.stringify({name:'rc-qualification-output-fixture',version:'1.0.0',private:true,scripts:{probe:'node probe.cjs'}}));
+    const probeCommand='call "'+process.execPath+'" probe.cjs';
+    fs.writeFileSync(path.join(dir,'package.json'),JSON.stringify({
+      name:'rc-qualification-output-fixture',version:'1.0.0',private:true,
+      scripts:{probe:probeCommand}
+    }));
     fs.writeFileSync(path.join(dir,'probe.cjs'),`process.stdout.write('RC_QUAL_STDOUT\\n'+'x'.repeat(16384),()=>process.stderr.write('RC_QUAL_STDERR\\n',()=>{process.exitCode=${expectedCode};}));\n`);
     const source=read('auto-update-windows.ps1');
     const begin=source.indexOf('function Run-Gate('),end=source.indexOf('function Run-GuiNativeSelfTest(');
