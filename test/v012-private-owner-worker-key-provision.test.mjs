@@ -262,6 +262,43 @@ test('realistic Tunnel restart leaves old signed worker receipt invalid until na
   }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
 
+test('worker rebind refuses archive publication after private history directory swap',{
+  skip:process.platform!=='linux'
+},async()=>{
+ const root=make(),f=capsule(root),history=path.join(root,'worker-identity-receipt-history');
+ const moved=path.join(root,'owner-history-moved'),outside=path.join(root,'outside');
+ fs.mkdirSync(outside,{mode:0o700});
+ const initial=fs.readFileSync(path.join(f.folder,'worker-key-id.json'));
+ const archiveName='v1-'+hash(initial)+'.json';
+ const original=fs.openSync;
+ let injected=false;
+ try{
+  fs.openSync=function(file,flags,...rest){
+   if(!injected&&typeof file==='string'&&path.basename(file)===archiveName
+      &&typeof flags==='number'&&(flags&fs.constants.O_CREAT)!==0){
+    injected=true;
+    fs.renameSync(history,moved);
+    fs.symlinkSync(outside,history,'dir');
+   }
+   return original.call(this,file,flags,...rest);
+  };
+  const error=await rebindOwnerWorkerKeyCapsule({
+   directory:f.folder,profile:id.profileId,identity:nextIdentity,
+   ownerUid:process.getuid(),unseal:()=>Buffer.from(f.seed),
+   authorizeOwner:async()=>true,verifyCurrent:async()=>true
+  }).then(()=>null,e=>e);
+  assert.equal(injected,true,'synthetic archive-parent replacement executed');
+  assert.equal(fs.existsSync(path.join(outside,archiveName)),false,
+   'rebind must never write an owner receipt into substituted archive parent');
+  assert.ok(error,'replaced public history path must be rejected');
+  assert.deepEqual(fs.readFileSync(path.join(f.folder,'worker-key-id.json')),initial,
+   'a failed rebind may not commit a new owner binding');
+ }finally{
+  fs.openSync=original;
+  fs.rmSync(root,{recursive:true,force:true});
+ }
+});
+
 test('worker rebind rejects stale owner, corrupted ciphertext and mid-approval Tunnel replacement',{skip:process.platform!=='linux'},async()=>{
   const root=make();
   try{
