@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import { createHash } from 'node:crypto';
 import { execFile, execFileSync } from 'node:child_process';
 import { promisify } from 'node:util';
-import { readTransferReceiptSidecar, writeTransferReceiptSidecar } from './transfer-receipts.mjs';
+import { readTransferReceiptSidecar, writeTransferReceiptSidecar, readBoundedTransferJson } from './transfer-receipts.mjs';
 
 const execFileAsync = promisify(execFile);
 const PEERS = Object.freeze(['PC', 'Linux', 'MMZ', 'EmadServer', 'Amirreza']);
@@ -72,29 +72,8 @@ function stableJson(value) {
 function receiptDigest(envelope) {
   return createHash('sha256').update(stableJson(envelope)).digest('hex');
 }
-function readBoundedJson(target, maxBytes = 65536) {
-  const directory = path.dirname(target);
-  const directoryInfo = fs.lstatSync(directory);
-  if (!directoryInfo.isDirectory() || directoryInfo.isSymbolicLink() ||
-    path.relative(path.resolve(directory), canonicalExisting(directory)) !== '')
-    throw new Error('TRANSFER_RECEIPT_RECORD_PARENT_UNTRUSTED');
-  const before = fs.lstatSync(target);
-  if (!before.isFile() || before.isSymbolicLink() || before.nlink !== 1 || before.size > maxBytes)
-    throw new Error('TRANSFER_RECEIPT_RECORD_UNTRUSTED');
-  const fd = fs.openSync(target, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
-  try {
-    const after = fs.fstatSync(fd);
-    if (!after.isFile() || after.dev !== before.dev || after.ino !== before.ino ||
-      after.size !== before.size || after.nlink !== 1) throw new Error('TRANSFER_RECEIPT_RECORD_CHANGED');
-    const bytes = Buffer.alloc(after.size);
-    let offset = 0;
-    while (offset < bytes.length) {
-      const n = fs.readSync(fd, bytes, offset, bytes.length - offset, offset);
-      if (n <= 0) throw new Error('TRANSFER_RECEIPT_RECORD_TRUNCATED');
-      offset += n;
-    }
-    return JSON.parse(bytes.toString('utf8'));
-  } finally { fs.closeSync(fd); }
+function readBoundedJson(target,maxBytes=65536){
+  return readBoundedTransferJson(target,maxBytes,{parentError:'TRANSFER_RECEIPT_RECORD_PARENT_UNTRUSTED'});
 }
 
 export function createTransferMeshTools({ config = {}, receiptAuthority = null } = {}) {

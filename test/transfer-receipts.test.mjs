@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import {
-  createTransferReceiptAuthority, readTransferReceiptSidecar, writeTransferReceiptSidecar
+  createTransferReceiptAuthority, readTransferReceiptSidecar, writeTransferReceiptSidecar, readBoundedTransferJson
 } from '../src/transfer-receipts.mjs';
 
 const ISSUER='commander-transfer';
@@ -237,6 +237,23 @@ test('shared challenge and receipt sidecars are immutable and bounded',async t=>
   assert.equal(readTransferReceiptSidecar(f.root,'PC','receipts','missing-001'),null);
 });
 
+test('receipt sidecar rejects modification during descriptor read before returning JSON',t=>{
+  const f=fixture();t.after(f.cleanup);
+  const id='changed-read-001';
+  const file=path.join(f.root,'pairs','PC','receipts',id+'.json');
+  writeTransferReceiptSidecar(f.root,'PC','receipts',id,{fixture:'original'});
+  const read=fs.readSync.bind(fs);
+  let changed=false;
+  t.mock.method(fs,'readSync',(...args)=>{
+    const n=read(...args);
+    if(n>0&&!changed){changed=true;fs.appendFileSync(file,' ');}
+    return n;
+  });
+  assert.throws(()=>readTransferReceiptSidecar(f.root,'PC','receipts',id),
+    errorCode('TRANSFER_RECEIPT_RECORD_CHANGED'));
+  assert.equal(changed,true);
+});
+
 test('receipt authority requires trusted identity, signer, owner authorization and a private ledger path',t=>{
   const f=fixture();t.after(f.cleanup);
   assert.throws(()=>createTransferReceiptAuthority({issuer:ISSUER,audience:AUDIENCE}),errorCode('TRANSFER_RECEIPT_AUTHORITY_REQUIRED'));
@@ -254,4 +271,16 @@ test('receipt protocol exposes no worker execution capability',async t=>{
     ['createChallenge','getIssuedReceipt','issueReceipt','validateIncomingChallenge','verifyReceipt'].sort());
   assert.equal(f.sender.execute,undefined);
   assert.equal(f.sender.run,undefined);
+});
+
+test('native Windows 8.3 parent alias preserves safe JSON record read',t=>{
+  if(process.platform!=='win32')return t.skip('Windows-specific NTFS alias');
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc39-alias-receipt-'));
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  const file=path.join(root,'item.json');
+  fs.writeFileSync(file,'{"safe":true}');
+  const canonical=fs.realpathSync.native(file);
+  if(path.resolve(canonical).toLowerCase()===path.resolve(file).toLowerCase())
+    return t.skip('No NTFS short-name alias on this Windows host');
+  assert.deepEqual(readBoundedTransferJson(file),{safe:true});
 });
