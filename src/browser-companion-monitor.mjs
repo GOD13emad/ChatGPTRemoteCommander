@@ -1,6 +1,6 @@
 import os from 'node:os';
 import path from 'node:path';
-import { mkdir, lstat, chmod, writeFile, rename, unlink, opendir, open } from 'node:fs/promises';
+import { mkdir, lstat, writeFile, rename, unlink, opendir, open } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
@@ -97,7 +97,32 @@ async function provePrivateRoot(root, { platform = process.platform } = {}) {
     if (typeof process.getuid === 'function' && stat.uid !== process.getuid()) throw new Error('BROWSER_COMPANION_ROOT_OWNER_MISMATCH');
     if ((stat.mode & 0o077) !== 0) throw new Error('BROWSER_COMPANION_ROOT_NOT_PRIVATE');
   }
-  return root;
+  return stat;
+}
+
+// A checked pathname can move before the asynchronous sidecar publication.
+// On Linux, retain its owner-private inode and publish through /proc/self/fd,
+// never by re-resolving a possibly replaced root path.
+async function holdLinuxMonitorRoot(root,first) {
+  if(process.platform!=='linux'||constants.O_NOFOLLOW===undefined
+    ||constants.O_DIRECTORY===undefined)throw Error('BROWSER_COMPANION_ROOT_UNSAFE');
+  let handle;
+  try{
+    handle=await open(root,constants.O_RDONLY|constants.O_DIRECTORY
+      |constants.O_NOFOLLOW|(constants.O_NONBLOCK??0));
+    const pinned=await handle.stat();
+    await assertLinuxUnaliasedAncestors(root);
+    const linked=await lstat(root);
+    const same=(a,b)=>a.dev===b.dev&&a.ino===b.ino;
+    if(!first?.isDirectory()||!pinned.isDirectory()||!linked.isDirectory()
+      ||linked.isSymbolicLink()||!same(first,pinned)||!same(pinned,linked)
+      ||pinned.uid!==process.getuid()||(pinned.mode&0o077)!==0)
+      throw Error('BROWSER_COMPANION_ROOT_UNSAFE');
+    return {handle,directory:'/proc/self/fd/'+handle.fd,dev:pinned.dev,ino:pinned.ino};
+  }catch(error){
+    if(handle)await handle.close();
+    throw error;
+  }
 }
 
 export function sanitizeMonitorSnapshot(input, now = Date.now()) {
@@ -246,8 +271,22 @@ export function sanitizeProjectSummary(input,monitor) {
 }
 
 export async function writeBrowserCompanionMonitor(root, input, options = {}) {
-  await provePrivateRoot(root, options);
-  return publishMonitor(root, input, options);
+  const first=await provePrivateRoot(root,options);
+  if((options.platform??process.platform)==='win32')return publishMonitor(root,input,options);
+  const pinned=await holdLinuxMonitorRoot(root,first);
+  try{
+    const receipt=await publishMonitor(pinned.directory,input,options);
+    let linked;
+    try{
+      await assertLinuxUnaliasedAncestors(root);
+      linked=await lstat(root);
+    }catch{throw Error('BROWSER_COMPANION_ROOT_CHANGED');}
+    if(!linked.isDirectory()||linked.isSymbolicLink()
+      ||linked.dev!==pinned.dev||linked.ino!==pinned.ino)
+      throw Error('BROWSER_COMPANION_ROOT_CHANGED');
+    // The returned path stays the public owner-local contract, not /proc/fd.
+    return {...receipt,target:path.posix.join(root,'commander-monitor.json')};
+  }finally{await pinned.handle.close();}
 }
 
 async function publishPrivateSnapshot(root, name, snapshot, options) {
@@ -257,9 +296,18 @@ async function publishPrivateSnapshot(root, name, snapshot, options) {
   const target = flavor.join(root, name + '.json');
   const temporary = flavor.join(root, '.' + name + '-' + process.pid + '-' + randomUUID() + '.tmp');
   try {
-    await writeFile(temporary, data, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
-    if ((options.platform ?? process.platform) !== 'win32') await chmod(temporary, 0o600);
-    await rename(temporary, target);
+    if ((options.platform ?? process.platform) === 'win32') {
+      await writeFile(temporary,data,{encoding:'utf8',mode:0o600,flag:'wx'});
+    } else {
+      // Make permission changes on the newly created FD, not a swappable path.
+      const handle=await open(temporary,constants.O_WRONLY|constants.O_CREAT
+        |constants.O_EXCL|constants.O_NOFOLLOW,0o600);
+      try{
+        await handle.writeFile(data,{encoding:'utf8'});
+        await handle.chmod(0o600);
+      }finally{await handle.close();}
+    }
+    await rename(temporary,target);
   } catch (error) {
     try { await unlink(temporary); } catch {}
     throw error;
