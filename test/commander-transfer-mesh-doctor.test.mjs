@@ -63,7 +63,7 @@ test('truthy nonboolean connected flags do not claim online',()=>{
 });
 
 test('standalone doctor fails closed on unconfigured installation',()=>{
- const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'ctmesh-doctor-offline-'));
+ const tmp=fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()),'ctmesh-doctor-offline-'));
  try{
   const script=fileURLToPath(new URL('../tools/commander-transfer-mesh/doctor.mjs',import.meta.url));
   const r=spawnSync(process.execPath,[script],{
@@ -80,7 +80,7 @@ test('standalone doctor fails closed on unconfigured installation',()=>{
 test('the doctor never launches the untrusted daemon binary in an environment-selected pilot root', {
   skip:process.platform!=='linux'
 },()=>{
-  const root=fs.mkdtempSync(path.join(os.tmpdir(),'ctmesh-doctor-untrusted-bin-'));
+  const root=fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()),'ctmesh-doctor-untrusted-bin-'));
   const marker=path.join(root,'binary-was-launched');
   try{
     fs.mkdirSync(path.join(root,'bin'));
@@ -103,7 +103,7 @@ test('the doctor never launches the untrusted daemon binary in an environment-se
   }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
 test('peer folder membership binds both verified local and expected peer IDs to the exact pair root',()=>{
- const root=fs.mkdtempSync(path.join(os.tmpdir(),'ctmesh-pair-audit-'));
+ const root=fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()),'ctmesh-pair-audit-'));
  try{
   fs.mkdirSync(path.join(root,'pairs','MMZ'),{recursive:true});
   const options={localDeviceId:peers.PC,peerId:peers.MMZ,root,peerName:'MMZ'};
@@ -137,8 +137,8 @@ test('doctor rejects forged daemon identity, wrong alias and malformed version',
   }
 });
 test('Transfer Mesh Doctor refuses pair-root and peer-folder symlink or junction redirection',()=>{
- const root=fs.mkdtempSync(path.join(os.tmpdir(),'ctmesh-doctor-pair-'));
- const outside=fs.mkdtempSync(path.join(os.tmpdir(),'ctmesh-doctor-outside-'));
+ const root=fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()),'ctmesh-doctor-pair-'));
+ const outside=fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()),'ctmesh-doctor-outside-'));
  try{
   fs.mkdirSync(path.join(root,'pairs'));
   const leaf=path.join(root,'pairs','MMZ');
@@ -161,7 +161,7 @@ test('Transfer Mesh Doctor refuses pair-root and peer-folder symlink or junction
 
 
 test('Transfer Mesh Doctor rejects an ancestor symlink above the owner root',()=>{
- const scratch=fs.mkdtempSync(path.join(os.tmpdir(),'ctmesh-doctor-ancestor-'));
+ const scratch=fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()),'ctmesh-doctor-ancestor-'));
  try{
   const real=path.join(scratch,'real'),alias=path.join(scratch,'alias');
   const normalRoot=path.join(real,'pilot');
@@ -179,7 +179,7 @@ test('Transfer Mesh Doctor rejects an ancestor symlink above the owner root',()=
 });
 
 test('standalone doctor refuses owner root junction without reading an aliased config',()=>{
- const scratch=fs.mkdtempSync(path.join(os.tmpdir(),'ctmesh-doctor-root-alias-'));
+ const scratch=fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()),'ctmesh-doctor-root-alias-'));
  try{
   const real=path.join(scratch,'real'),alias=path.join(scratch,'alias');
   fs.mkdirSync(real,{mode:0o700});
@@ -197,7 +197,7 @@ test('standalone doctor refuses owner root junction without reading an aliased c
 
 test('standalone doctor denies node file aliases before attempting any API connection',
  {skip:process.platform==='win32'},()=>{
- const scratch=fs.mkdtempSync(path.join(os.tmpdir(),'ctmesh-doctor-node-alias-'));
+ const scratch=fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()),'ctmesh-doctor-node-alias-'));
  try{
   const root=path.join(scratch,'root'),outside=path.join(scratch,'outside.json');
   fs.mkdirSync(root,{mode:0o700});
