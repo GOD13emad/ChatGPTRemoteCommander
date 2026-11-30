@@ -5,7 +5,7 @@ import path from 'node:path';
 import os from 'node:os';
 import {createHash} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
-import {orderDependencies,dependencyGraph,createDependencyPlan,observeOsPackage,observeWindowsMachineTool,observeLinuxMachineTool,probeLinuxMachinePath,observeLinuxDotnet,observeWindowsAdditionalTools,groupRequiredProviders,discoverProviderTargets,selectGithubArtifact,resolveLlamaStableArtifact,exactNodeChecksum,selectDotnetArtifacts,selectPythonArtifact,selectCodexArtifacts,exactSourceChecksum,verifyStagedDependencyArtifact,verifyStagedProviderArtifacts,resolveNativeOsPrerequisites,verifyNodeVendorProvenance} from '../tools/universal-install/dependency-plan.mjs';
+import {orderDependencies,dependencyGraph,createDependencyPlan,observeOsPackage,observeWindowsMachineTool,observeLinuxMachineTool,probeLinuxMachinePath,observeLinuxDotnet,observeWindowsAdditionalTools,groupRequiredProviders,discoverProviderTargets,selectGithubArtifact,resolveLlamaStableArtifact,exactNodeChecksum,selectDotnetArtifacts,selectPythonArtifact,selectCodexArtifacts,exactSourceChecksum,verifyStagedDependencyArtifact,verifyStagedProviderArtifacts,readBoundedNativeEvidence,resolveNativeOsPrerequisites,verifyNodeVendorProvenance} from '../tools/universal-install/dependency-plan.mjs';
 import {publicGitHubBackoffStore} from '../tools/universal-install/managed-updates.mjs';
 const root=path.resolve(import.meta.dirname,'..');
 const read=f=>fs.readFileSync(path.join(root,f),'utf8');
@@ -472,6 +472,23 @@ test('staged dependency denies hardlinked files and symlink aliases',{skip:proce
   assert.throws(()=>verifyStagedDependencyArtifact({artifact:a,filePath:file}),/DEPENDENCY_ARTIFACT_FILE_UNSAFE/);
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
+test('staged digest/evidence readers reject alias ancestors before reading bytes',{skip:process.platform==='win32'},()=>{
+ const rootDir=fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()),'rc-dep-root-'));
+ const dir=path.join(rootDir,'actual'),alias=path.join(rootDir,'alias');
+ try{
+  fs.mkdirSync(dir);
+  const bytes=Buffer.from('canonical descriptor-bound bytes');
+  const file=path.join(dir,'fixture.tgz');
+  fs.writeFileSync(file,bytes);
+  fs.symlinkSync(dir,alias,'dir');
+  const candidate=path.join(alias,'fixture.tgz');
+  const artifact={name:'fixture.tgz',digestAlgorithm:'sha256',digest:createHash('sha256').update(bytes).digest('hex')};
+  assert.throws(()=>verifyStagedDependencyArtifact({artifact,filePath:candidate}),/DEPENDENCY_ARTIFACT_FILE_UNSAFE/);
+  assert.throws(()=>readBoundedNativeEvidence(candidate,4096),/DEPENDENCY_NODE_EVIDENCE_UNSAFE/);
+  assert.equal(verifyStagedDependencyArtifact({artifact,filePath:file}).bytes,bytes.length);
+  assert.deepEqual(readBoundedNativeEvidence(file,4096),bytes);
+ }finally{fs.rmSync(rootDir,{recursive:true,force:true});}
+});
 test('staged dependency rejects a file changed during the hash read',t=>{
  const dir=fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()),'rc-dep-bytes-'));
  try{
@@ -525,6 +542,14 @@ test('staged provider set rejects partial, duplicate, wrong-role and wrong-platf
   assert.throws(()=>run({...f.target,architecture:'arm64'}),/DEPENDENCY_SET_TARGET_INVALID/);
   assert.throws(()=>run({...f.target,executionAuthorized:true}),/DEPENDENCY_SET_TARGET_INVALID/);
  }finally{fs.rmSync(f.dir,{recursive:true,force:true});}
+});
+test('staged provider rejects symlink/junction alias to its declared staging root',{skip:process.platform==='win32'},()=>{
+ const f=stagedProviderFixture(),alias=f.dir+'-alias';
+ try{
+  fs.symlinkSync(f.dir,alias,'dir');
+  assert.throws(()=>verifyStagedProviderArtifacts({...f,stagingDirectory:alias}),/DEPENDENCY_SET_PATH_INVALID/);
+  assert.equal(verifyStagedProviderArtifacts({...f,stagingDirectory:f.dir}).artifactCount,2);
+ }finally{fs.rmSync(alias,{force:true});fs.rmSync(f.dir,{recursive:true,force:true});}
 });
 test('staged provider set rejects extra, absent and corrupt members',()=>{
  const f=stagedProviderFixture(),run=()=>verifyStagedProviderArtifacts({...f,stagingDirectory:f.dir});
