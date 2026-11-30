@@ -104,6 +104,27 @@ test('run-project preflight rejects scripts that launch Codex', async t => {
   await assert.doesNotReject(assertNoCodexDelegatingScript(process.platform==='win32'?'python.exe':'python',[good],dir));
 });
 
+test('interpreter scripts that cannot be safely inspected are denied before dispatch',async t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rc-unverified-script-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const tooBig=path.join(dir,'large.py');
+  fs.writeFileSync(tooBig,'# benign synthetic fixture\n'+' '.repeat(2*1024*1024));
+  for(const candidate of [tooBig,path.join(dir,'not-readable.py')]){
+    await assert.rejects(assertNoCodexDelegatingScript('python',[candidate],dir),
+      error=>error?.code===POLICY_CODE,candidate);
+  }
+});
+
+test('ordinary interpreter inline programs remain allowed without file probes',async()=>{
+  const dir=process.cwd();
+  for(const [command,args] of [
+    ['python',['-c','print(1)']],
+    ['node',['-e','console.log(1)']],
+    ['bash',['-lc','printf ok']],
+    ['python',['-m','json.tool']]
+  ])await assert.doesNotReject(assertNoCodexDelegatingScript(command,args,dir));
+});
+
 test('shell preflight rejects script-mediated and package-manager Codex launches', async t => {
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rc-no-codex-shell-'));
   t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));

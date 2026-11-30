@@ -1,6 +1,6 @@
 import os from 'node:os';
 import path from 'node:path';
-import { readFile, stat } from 'node:fs/promises';
+import { readPinnedPowerFile } from './pinned-power-file-read.mjs';
 
 const POLICY_CODE = 'CODEX_DELEGATION_FORBIDDEN';
 const STATUS_CODE = 'CODEX_DELEGATION_DEFAULT_DENY';
@@ -117,6 +117,19 @@ function interpreterScript(program, args, cwd) {
     }
     return null;
   }
+  // Inline interpreter programs are not file paths. Inspect the inline
+  // source directly instead of probing a fabricated filesystem name.
+  const inlineIndex=list.findIndex(x=>
+    /^(?:-c|-e|--eval|-p|--print)$/i.test(x)
+    || (/^-(?:l|i|e)*c$/i.test(x) && ['bash','bash.exe','sh','sh.exe'].includes(base)));
+  if(inlineIndex>=0){
+    const source=list[inlineIndex+1]??'';
+    assertNoCodexCommand(source);
+    if(scriptLaunchesCodex(source))throw violation();
+    return null;
+  }
+  if(['python','python.exe','pythonw','pythonw.exe'].includes(base)
+     &&list.includes('-m'))return null;
   const candidate = list.find(x => x && !x.startsWith('-'));
   if (!candidate) return null;
   const resolved = unquote(candidate);
@@ -179,11 +192,12 @@ export async function assertNoCodexDelegatingScript(program, args, cwd, { allowC
 
   const script = interpreterScript(program, args, cwd);
   if (!script) return;
-  let info;
-  try { info = await stat(script); } catch { return; }
-  if (!info.isFile() || info.size > 2 * 1024 * 1024) return;
+  // A missing, oversized, substituted or unreadable interpreter script
+  // cannot be treated as an approved script. Inspect the descriptor-pinned
+  // bytes using the established shared Power Mode file reader.
   let text;
-  try { text = await readFile(script, 'utf8'); } catch { return; }
+  try { text = (await readPinnedPowerFile(script,2*1024*1024)).toString('utf8'); }
+  catch { throw violation(); }
   if (scriptLaunchesCodex(text)) throw violation();
 }
 
