@@ -86,6 +86,19 @@ test('async worker fixture bounds untrusted numeric arguments before allocating 
     assert.match(result.stderr,/QA_FIXTURE_INTEGER_OUT_OF_RANGE/);
   }
 });
+test('invalid async effect delay is rejected before creating a file',async()=>{
+  const {spawnSync}=await import('node:child_process');
+  const fs=await import('node:fs/promises');
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'rc-fixture-invalid-effect-'));
+  try{
+    const target=path.join(dir,'effect.txt');
+    const result=spawnSync(process.execPath,[fixture,'effect',target,'999999999'],{
+      encoding:'utf8',timeout:3000,maxBuffer:4096
+    });
+    assert.equal(result.status,2,result.stderr);
+    await assert.rejects(fs.stat(target),{code:'ENOENT'});
+  }finally{await fs.rm(dir,{recursive:true,force:true});}
+});
 test('lost acknowledgement retry reuses one operation and one external effect', async () => {
   await withManager(async ({ manager, root }) => {
     const effect = path.join(root, 'effect.txt');

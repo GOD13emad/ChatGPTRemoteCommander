@@ -15,7 +15,9 @@ function boundedFixtureInteger(value,fallback,maximum){
 }
 const [mode, arg1, arg2, arg3] = process.argv.slice(2);
 if (mode === 'sleep') {
-  await new Promise((resolve) => setTimeout(resolve, boundedFixtureInteger(arg1,100,120000)));
+  const delay=boundedFixtureInteger(arg1,100,120000);
+  if(delay>120000)process.exit(2);
+  await new Promise((resolve) => setTimeout(resolve, delay));
   process.stdout.write(arg2 || 'done');
 } else if (mode === 'linger-stdio') {
   const holdMs = boundedFixtureInteger(arg3,10000,120000);
@@ -42,10 +44,13 @@ if (mode === 'sleep') {
   process.exit(0);
 } else if (mode === 'large') {
   const bytes = boundedFixtureInteger(arg1,1024,4*1024*1024);
+  if(bytes>4194304)process.exit(2);
   process.stdout.write('x'.repeat(bytes));
 } else if (mode === 'effect') {
+  const delay=boundedFixtureInteger(arg2,100,120000);
+  if(delay>120000)process.exit(2);
   await appendFile(arg1, 'x', 'utf8');
-  await new Promise((resolve) => setTimeout(resolve, boundedFixtureInteger(arg2,100,120000)));
+  await new Promise((resolve) => setTimeout(resolve, delay));
   process.stdout.write('effect-done');
 } else if (mode === 'write') {
   await writeFile(arg1, arg2 || 'ok', 'utf8');
