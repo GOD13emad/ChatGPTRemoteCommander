@@ -29,6 +29,27 @@ test('publisher inventory agrees with updater asset-set policy, without implying
   assert.equal(a.digest,'sha256:'+createHash('sha256').update(data).digest('hex'));
  }
 });
+test('inventory rejects release-root membership changed immediately after the entry snapshot',async t=>{
+ const directory=fixture(t);
+ const original=fs.readdirSync;
+ let inserted=false;
+ try{
+  fs.readdirSync=function(input,...args){
+   const snapshot=original.call(this,input,...args);
+   if(!inserted&&input===directory){
+    inserted=true;
+    fs.writeFileSync(path.join(directory,'late-injected-untrusted.bin'),'not-a-release-asset');
+   }
+   return snapshot;
+  };
+  await assert.rejects(inspectNativeReleaseInventory({version,directory}),
+    /RC012_NATIVE_RELEASE_INVENTORY_DENIED/);
+  assert.equal(inserted,true,'membership-change hook must run');
+ }finally{
+  fs.readdirSync=original;
+ }
+});
+
 test('rejects historical mixed files, incomplete sets, directories and cross-train or dev versions',async t=>{
  const directory=fixture(t);
  const inspect=(v=version)=>inspectNativeReleaseInventory({version:v,directory});
