@@ -37,7 +37,8 @@ const ROLLBACK_CHECKS=Object.freeze(['nativeOwnerSeatReady',
   'originalTunnelPreserved']);
 const CHECKS=Object.freeze([
   'publisherProvenanceVerified','rollbackArtifactVerified',
-  'releasePublishedAndAccepted','ownerInstalledProductionEligible',
+  'releasePublishedAndAccepted','publicationObservationVerified',
+  'ownerInstalledProductionEligible',
   'nativeOwnerSeatReady','oneTunnelPinned','nativeWitnessReady',
   'signedWorkerKeyVerified','productionModuleIntegrityVerified',
   'productionServiceAdapterReady','protectedEndpointReady',
@@ -45,7 +46,7 @@ const CHECKS=Object.freeze([
 ]);
 const PRIVATE_CHECKS=Object.freeze(CHECKS.filter(k=>k!=='releasePublishedAndAccepted'));
 function snapshot(v){
-  const required=['schema','platform','architecture','sourceCommit',
+  const required=['schema','publicationState','platform','architecture','sourceCommit',
     'nativePackageSha256','originalTunnelSha256',
     'originalLegacyRuntimeSha256','packageVersion','bootstrapScope',...CHECKS];
   if(!v||typeof v!=='object'||isProxy(v)
@@ -55,6 +56,8 @@ function snapshot(v){
       return !d||!d.enumerable||!Object.hasOwn(d,'value');
     })||Object.getPrototypeOf(v)!==Object.prototype
     ||v.schema!==ACTIVATION_SCHEMA
+    ||!['UNPUBLISHED','PUBLISHED_UNACCEPTED','PUBLISHED_ACCEPTED','UNKNOWN'].includes(v.publicationState)
+    ||(v.publicationState==='PUBLISHED_ACCEPTED')!==v.releasePublishedAndAccepted
     ||!['windows','linux'].includes(v.platform)
     ||!['x64','arm64'].includes(v.architecture)
     ||!SHA.test(v.sourceCommit??'')||!HEX.test(v.nativePackageSha256??'')
@@ -79,9 +82,11 @@ export function planProductionActivation(raw,{action='plan',channel='stable'}={}
   if(action!=='rollback'){
     if(channel==='stable'&&!stableReleaseEligible(s.packageVersion))
       missing.push('stableCoreVersionRequired');
+    if(channel==='stable'&&s.publicationState!=='PUBLISHED_ACCEPTED')
+      missing.push('publicReleaseNotPublishedAccepted');
     if(channel==='candidate'&&!privateCandidateEligible(s.packageVersion))
       missing.push('privateCandidateDevVersionRequired');
-    if(channel==='candidate'&&s.releasePublishedAndAccepted)
+    if(channel==='candidate'&&s.publicationState!=='UNPUBLISHED')
       missing.push('candidateMustRemainUnpublished');
   }
   if(s.bootstrapScope==='OWNER_PINNED_OPERATIONS_V1'&&action!=='rollback')
@@ -93,8 +98,9 @@ export function planProductionActivation(raw,{action='plan',channel='stable'}={}
   const transactionId=hash([ACTIVATION_SCHEMA,s.platform,s.architecture,
     s.sourceCommit,s.packageVersion,s.nativePackageSha256,
     s.originalTunnelSha256,s.originalLegacyRuntimeSha256,
-    s.bootstrapScope,desired,action,channel]);
+    s.bootstrapScope,desired,action,channel,s.publicationState]);
   return Object.freeze({schema:ACTIVATION_SCHEMA,action,channel,transactionId,
+    publicationState:s.publicationState,
     platform:s.platform,architecture:s.architecture,
     sourceCommit:s.sourceCommit,packageVersion:s.packageVersion,
     originalTunnelSha256:s.originalTunnelSha256,

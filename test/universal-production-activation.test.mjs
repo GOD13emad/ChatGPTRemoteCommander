@@ -8,12 +8,13 @@ import {ACTIVATION_SCHEMA,planProductionActivation,executeProductionActivation}
   from '../tools/universal-install/production-activation.mjs';
 const source='a'.repeat(40),native='b'.repeat(64),tunnel='c'.repeat(64),legacy='d'.repeat(64);
 const fields=['publisherProvenanceVerified','rollbackArtifactVerified',
-  'releasePublishedAndAccepted','ownerInstalledProductionEligible',
+  'releasePublishedAndAccepted','publicationObservationVerified',
+  'ownerInstalledProductionEligible',
   'nativeOwnerSeatReady','oneTunnelPinned','nativeWitnessReady',
   'signedWorkerKeyVerified','productionModuleIntegrityVerified',
   'productionServiceAdapterReady','protectedEndpointReady',
   'originalLegacyServiceActive','originalTunnelPreserved'];
-function state(platform){return {schema:ACTIVATION_SCHEMA,platform,
+function state(platform){return {schema:ACTIVATION_SCHEMA,publicationState:'PUBLISHED_ACCEPTED',platform,
  architecture:'x64',sourceCommit:source,packageVersion:'0.12.0',
  nativePackageSha256:native,originalTunnelSha256:tunnel,
  originalLegacyRuntimeSha256:legacy,bootstrapScope:'OWNER_PINNED_READ_ONLY_CANARY',
@@ -54,7 +55,7 @@ for(const platform of ['linux','windows']){
  test(`${platform}: candidate, untrusted provenance, legacy absence, missing owner seat fail closed`,async()=>{
   const f=fixture(platform);
   for(const edit of [{packageVersion:'0.12.0-dev.86'},
-    {publisherProvenanceVerified:false},{releasePublishedAndAccepted:false},
+    {publisherProvenanceVerified:false},{releasePublishedAndAccepted:false,publicationState:'PUBLISHED_UNACCEPTED'},
     {ownerInstalledProductionEligible:false},{nativeOwnerSeatReady:false},
     {originalLegacyServiceActive:false},{signedWorkerKeyVerified:false}]){
     f.set(edit);
@@ -96,7 +97,7 @@ for(const platform of ['linux','windows']){
 test('rollback works if stable release later revoked or protected Core unavailable',async()=>{
  const f=fixture('linux');
  await executeProductionActivation({action:'activate',...f});
- f.set({releasePublishedAndAccepted:false,protectedEndpointReady:false,
+ f.set({releasePublishedAndAccepted:false,publicationState:'PUBLISHED_UNACCEPTED',protectedEndpointReady:false,
    publisherProvenanceVerified:false});
  const r=await executeProductionActivation({action:'rollback',...f});
  assert.equal(r.status,'ROLLBACK_VERIFIED');
@@ -123,7 +124,8 @@ test('active release-train candidate never authorizes live production activation
  const c=JSON.parse(fs.readFileSync(new URL('../docs/release-train-0.12.json',import.meta.url)));
  const host={...state('linux'),packageVersion:c.sourceVersion,
    releasePublishedAndAccepted:c.isStable===true
-     &&c.publishApproved===true&&c.installedPromotionApproved===true};
+     &&c.publishApproved===true&&c.installedPromotionApproved===true,
+   publicationState:'UNPUBLISHED'};
  const p=planProductionActivation(host,{action:'activate'});
  assert.equal(p.status,'BLOCKED');
  assert.ok(p.blockers.includes('stableCoreVersionRequired'));
@@ -161,7 +163,7 @@ test('one shared native activation supports later stable 0.13 and 1.0, never his
 for(const platform of ['linux','windows']){
  test(`${platform}: privately signed dev candidate may stage protected bootstrap without Stable tag`,async()=>{
   const f=fixture(platform);
-  f.set({packageVersion:'0.12.0-dev.86',releasePublishedAndAccepted:false});
+  f.set({packageVersion:'0.12.0-dev.86',releasePublishedAndAccepted:false,publicationState:'UNPUBLISHED'});
   const privatePlan=await executeProductionActivation({adapter:f.adapter,channel:'candidate'});
   assert.equal(privatePlan.status,'READY');
   assert.equal(privatePlan.channel,'candidate');
@@ -183,7 +185,7 @@ for(const platform of ['linux','windows']){
      'productionServiceAdapterReady','protectedEndpointReady',
      'originalLegacyServiceActive','originalTunnelPreserved']){
     const f=fixture(platform);
-    f.set({packageVersion:'0.12.0-dev.86',releasePublishedAndAccepted:false,[missing]:false});
+    f.set({packageVersion:'0.12.0-dev.86',releasePublishedAndAccepted:false,publicationState:'UNPUBLISHED',[missing]:false});
     const result=await executeProductionActivation({action:'activate',channel:'candidate',...f});
     assert.equal(result.status,'BLOCKED');
     assert.ok(result.blockers.includes(missing));
@@ -194,13 +196,13 @@ for(const platform of ['linux','windows']){
 test('stable and candidate consent transaction IDs differ, no public promotion by private proof',()=>{
  const a=state('linux');
  const c=planProductionActivation({...a,packageVersion:'0.12.0-dev.86',
-   releasePublishedAndAccepted:false},{action:'activate',channel:'candidate'});
+   releasePublishedAndAccepted:false,publicationState:'UNPUBLISHED'},{action:'activate',channel:'candidate'});
  const s=planProductionActivation(a,{action:'activate',channel:'stable'});
  assert.equal(c.status,'READY');assert.equal(s.status,'READY');
  assert.notEqual(c.transactionId,s.transactionId);
  for(const published of [true,false]){
   const illegal=planProductionActivation({...a,packageVersion:'0.12.0-dev.86',
-    releasePublishedAndAccepted:published},{action:'activate',channel:'stable'});
+    releasePublishedAndAccepted:published,publicationState:published?'PUBLISHED_ACCEPTED':'PUBLISHED_UNACCEPTED'},{action:'activate',channel:'stable'});
   assert.equal(illegal.status,'BLOCKED');
  }
  const publishedDev=planProductionActivation({...a,packageVersion:'0.12.0-dev.86',
@@ -213,7 +215,7 @@ test('stable and candidate consent transaction IDs differ, no public promotion b
 test('actual current dev release-train can enter only private evaluation after external source/rollback proof',()=>{
  const c=JSON.parse(fs.readFileSync(new URL('../docs/release-train-0.12.json',import.meta.url)));
  const evidence={...state('linux'),packageVersion:c.sourceVersion,
-    releasePublishedAndAccepted:c.publishApproved===true};
+    releasePublishedAndAccepted:c.publishApproved===true,publicationState:'UNPUBLISHED'};
  const candidate=planProductionActivation(evidence,{action:'activate',channel:'candidate'});
  const publicStable=planProductionActivation(evidence,{action:'activate',channel:'stable'});
  assert.equal(candidate.status,'READY','synthetic trusted evidence proves contract feasibility only');
@@ -224,3 +226,49 @@ test('actual current dev release-train can enter only private evaluation after e
    {action:'activate',channel:'candidate'});
  assert.equal(noSig.status,'BLOCKED');
 });
+
+for(const platform of ['linux','windows']){
+ test(`${platform}: published but not accepted cannot impersonate an unpublished candidate`,async()=>{
+  const base={...state(platform),packageVersion:'0.12.0-dev.86',
+   publicationState:'PUBLISHED_UNACCEPTED',releasePublishedAndAccepted:false};
+  for(const channel of ['candidate','stable']){
+   const p=planProductionActivation(base,{action:'activate',channel});
+   assert.equal(p.status,'BLOCKED');
+   assert.ok(p.blockers.includes(channel==='candidate'?'candidateMustRemainUnpublished':'publicReleaseNotPublishedAccepted'));
+  }
+  const f=fixture(platform);
+  f.set({packageVersion:'0.12.0-dev.86',publicationState:'PUBLISHED_UNACCEPTED',releasePublishedAndAccepted:false});
+  const refused=await executeProductionActivation({action:'activate',channel:'candidate',...f});
+  assert.equal(refused.status,'BLOCKED');
+  assert.deepEqual(f.calls,[]);
+ });
+ test(`${platform}: unknown or unverifiable publication evidence blocks both channels`,()=>{
+  const s=state(platform);
+  for(const value of ['UNKNOWN','PUBLISHED_UNACCEPTED']){
+   const p={...s,publicationState:value,releasePublishedAndAccepted:false};
+   for(const channel of ['candidate','stable'])
+    assert.equal(planProductionActivation(p,{action:'activate',channel}).status,'BLOCKED');
+  }
+  for(const channel of ['candidate','stable']){
+   const p=planProductionActivation({...s,publicationObservationVerified:false},{action:'activate',channel});
+   assert.equal(p.status,'BLOCKED');
+   assert.ok(p.blockers.includes('publicationObservationVerified'));
+  }
+  assert.throws(()=>planProductionActivation({...s,publicationState:'UNPUBLISHED',
+    releasePublishedAndAccepted:true}),{code:'RC012_ACTIVATION_INSPECTION_UNTRUSTED'});
+  assert.throws(()=>planProductionActivation({...s,publicationState:'PUBLISHED_ACCEPTED',
+    releasePublishedAndAccepted:false}),{code:'RC012_ACTIVATION_INSPECTION_UNTRUSTED'});
+  assert.throws(()=>planProductionActivation({...s,publicationState:'REST_API_NOT_CHECKED'}),
+    {code:'RC012_ACTIVATION_INSPECTION_UNTRUSTED'});
+ });
+ test(`${platform}: publication revocation after native consent aborts before effect`,async()=>{
+  const f=fixture(platform);
+  const approval=async p=>{
+   f.set({publicationState:'PUBLISHED_UNACCEPTED',releasePublishedAndAccepted:false});
+   return {kind:'native-owner-production-approval',transactionId:p.transactionId,approved:true};
+  };
+  await assert.rejects(executeProductionActivation({action:'activate',...f,authorize:approval}),
+   {code:'RC012_ACTIVATION_PRE_EFFECT_STATE_CHANGED'});
+  assert.deepEqual(f.calls,['claim','PRE_EFFECT_ABORTED','close']);
+ });
+}

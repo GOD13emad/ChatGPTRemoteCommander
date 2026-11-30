@@ -517,13 +517,32 @@ and **noninterchangeable** owner-consent channels:
    approval is still mandatory. This can only stage the **existing** protected
    production bootstrap `OWNER_PINNED_OPERATIONS_V1`; it grants no Worker
    identity, tool permission, account access, new Tunnel or primary cutover.
-   The candidate must remain unpublished. Dev packages without independent
+   The candidate must remain unpublished, not merely lacking an owner's
+   release approval. The trusted native OS adapter must separately observe
+   the authoritative GitHub Release publication state for the exact expected
+   repository/tag/source HEAD; a published-but-not-accepted prerelease does
+   **not** qualify as private/unpublished. Dev packages without independent
    provenance/rollback verification **remain blocked**.
 2. `stable` — after private operational acceptance and the separate verified
    publication gate, accept only a signed, independently approved Stable
    native package, never a dev candidate or a self-asserted release flag.
    Publishing a tag, having Authenticode metadata and passing source QA do
-   not retroactively certify the prior private candidate's operation.
+   not retroactively certify the prior private candidate's operation. The
+   trusted publication observation must identify `PUBLISHED_ACCEPTED`, not
+   merely a non-draft release or a local `publishApproved` boolean.
+
+The native adapter observation contract explicitly carries a verified
+publication classification: `UNPUBLISHED`, `PUBLISHED_UNACCEPTED`,
+`PUBLISHED_ACCEPTED` or `UNKNOWN`. It must produce an independently verified
+`publicationObservationVerified` result from GitHub's release API and exact
+pinned tag/source identity, **not from the package manifest or a release flag**.
+Unknown/unverified state, `PUBLISHED_UNACCEPTED`, or disagreement with
+`releasePublishedAndAccepted` is fail-closed before any service effect;
+recheck the same observation after native consent and after the effect.
+Rollback still remains available if release publication later changes.
+No source-only fixture authorizes an adapter to assert these facts in production.
+See GitHub REST Releases docs:
+https://docs.github.com/en/rest/releases/releases .
 
 A candidate acceptance proves only that the protected Core is ready for
 **separate real J01/Worker/renewal and mTLS tests**. Those tests must pass
