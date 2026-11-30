@@ -81,6 +81,23 @@ function transferPaths(peer,self,id){
 }
 
 const BLOCK_BYTES=1024*1024;
+// A filename is only a locator. Inspect the opened inode and the literal
+// pathname on both sides of any read, including a same-inode rewrite.
+const pinnedSame=(a,b)=>a.dev===b.dev&&a.ino===b.ino&&a.mode===b.mode
+  &&a.nlink===b.nlink&&a.size===b.size&&a.mtimeNs===b.mtimeNs
+  &&a.ctimeNs===b.ctimeNs;
+const pinnedRegular=st=>st.isFile()&&!st.isSymbolicLink()&&st.nlink===1n;
+const readonlyFlags=fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW||0)
+  |(fs.constants.O_NONBLOCK||0);
+function readExactDescriptor(fd,size,code){
+ const bytes=Buffer.alloc(size);
+ for(let offset=0;offset<size;){
+  const n=fs.readSync(fd,bytes,offset,size-offset,offset);
+  if(n<=0)fail(code);
+  offset+=n;
+ }
+ return bytes;
+}
 function receiveLock(lockFile,{peer,id,sha256}){
  const signature={schema:'ctmesh-receive-lock-v1',host:os.hostname(),peer,id,sha256,pid:process.pid};
  const open=()=>fs.openSync(lockFile,'wx',0o600);
@@ -88,16 +105,31 @@ function receiveLock(lockFile,{peer,id,sha256}){
  try{fd=open();}
  catch(error){
   if(error.code!=='EEXIST')throw error;
-  const before=fs.lstatSync(lockFile);
-  if(!before.isFile()||before.isSymbolicLink()||before.nlink!==1||before.size>2048)fail('Untrusted receive lock; inspect before retry');
-  let old;try{old=JSON.parse(fs.readFileSync(lockFile,'utf8'));}catch{fail('Untrusted receive lock; inspect before retry');}
+  let old,before,lockFd;
+  try{
+   lockFd=fs.openSync(lockFile,readonlyFlags);
+   const opened=fs.fstatSync(lockFd,{bigint:true});
+   before=fs.lstatSync(lockFile,{bigint:true});
+   if(!pinnedRegular(opened)||!pinnedRegular(before)
+     ||opened.size<1n||opened.size>2048n||!pinnedSame(opened,before))
+     fail('Untrusted receive lock; inspect before retry');
+   const data=readExactDescriptor(lockFd,Number(opened.size),
+     'Untrusted receive lock; inspect before retry');
+   const after=fs.fstatSync(lockFd,{bigint:true});
+   const current=fs.lstatSync(lockFile,{bigint:true});
+   if(!pinnedRegular(after)||!pinnedRegular(current)
+     ||!pinnedSame(opened,after)||!pinnedSame(after,current))
+     fail('Untrusted receive lock; inspect before retry');
+   old=JSON.parse(data.toString('utf8'));
+  }catch{fail('Untrusted receive lock; inspect before retry');}
+  finally{if(lockFd!==undefined)fs.closeSync(lockFd);}
   if(old?.schema!==signature.schema||old.host!==signature.host||old.peer!==peer||old.id!==id||
     old.sha256!==sha256||!Number.isSafeInteger(old.pid)||old.pid<=0)fail('Untrusted receive lock; inspect before retry');
   let alive=true;
   try{process.kill(old.pid,0);}catch(e){if(e.code==='ESRCH')alive=false;}
   if(alive)fail('Receive already owned by a live or unverified process');
-  const after=fs.lstatSync(lockFile);
-  if(after.dev!==before.dev||after.ino!==before.ino||after.size!==before.size||after.mtimeMs!==before.mtimeMs)
+  const after=fs.lstatSync(lockFile,{bigint:true});
+  if(!pinnedRegular(after)||!pinnedSame(after,before))
     fail('Receive lock changed during stale-owner verification');
   fs.unlinkSync(lockFile); // Only an exact owned lock with a confirmed dead PID.
   fd=open(); // Exclusive; another concurrent reclaimer wins cleanly.
@@ -120,16 +152,23 @@ function copyVerifiedPartial(source,part,bytes){
  const sourceFd=fs.openSync(source,flags);
  let partFd,oldBytes=0;
  try{
-  if(fs.existsSync(part)){
-   const st=fs.lstatSync(part);
-   if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1||st.size>bytes)
+  let fresh=false;
+  try{partFd=fs.openSync(part,fs.constants.O_RDWR
+    |(fs.constants.O_NOFOLLOW||0)|(fs.constants.O_NONBLOCK||0));}
+  catch(error){
+   if(error?.code!=='ENOENT')throw error;
+   // Exclusive creation rejects an unexpected new owner without touching it.
+   partFd=fs.openSync(part,'wx',0o600);
+   fresh=true;
+  }
+  if(!fresh){
+   const opened=fs.fstatSync(partFd,{bigint:true});
+   const linked=fs.lstatSync(part,{bigint:true});
+   if(!pinnedRegular(opened)||!pinnedRegular(linked)||opened.size>BigInt(bytes)
+     ||!pinnedSame(opened,linked))
      fail('Untrusted or oversized partial; overwrite forbidden');
-   oldBytes=st.size;
-   partFd=fs.openSync(part,'r+');
-   const now=fs.fstatSync(partFd);
-   if(now.dev!==st.dev||now.ino!==st.ino||now.size!==st.size)
-     fail('Partial changed before safe resume');
-  }else partFd=fs.openSync(part,'wx',0o600);
+   oldBytes=Number(opened.size);
+  }
   const from=Buffer.allocUnsafe(BLOCK_BYTES),existing=Buffer.allocUnsafe(BLOCK_BYTES);
   for(let offset=0;offset<oldBytes;){
    const length=Math.min(BLOCK_BYTES,oldBytes-offset);
@@ -170,34 +209,23 @@ function readPinnedManifest(file){
  const relative=path.relative(root,file);
  if(relative==='..'||relative.startsWith('..'+path.sep)||path.isAbsolute(relative))
   fail('TRANSFER_MANIFEST_OUTSIDE_ROOT');
- const baseline=fs.lstatSync(file);
- if(!baseline.isFile()||baseline.isSymbolicLink()||baseline.nlink!==1
-   ||baseline.size<2||baseline.size>16384
-   ||(process.platform!=='win32'&&baseline.uid!==process.getuid()))
-   fail('TRANSFER_MANIFEST_FILE_UNSAFE');
  let fd;
+ try{fd=fs.openSync(file,readonlyFlags);}
+ catch{fail('TRANSFER_MANIFEST_FILE_UNSAFE');}
  try{
-  fd=fs.openSync(file,fs.constants.O_RDONLY
-    |(fs.constants.O_NOFOLLOW||0)|(fs.constants.O_NONBLOCK||0));
- }catch{fail('TRANSFER_MANIFEST_FILE_UNSAFE');}
- try{
-  const actual=fs.fstatSync(fd);
-  if(!actual.isFile()||actual.nlink!==1||actual.dev!==baseline.dev
-    ||actual.ino!==baseline.ino||actual.size!==baseline.size
-    ||(process.platform!=='win32'&&actual.uid!==process.getuid()))
+  const actual=fs.fstatSync(fd,{bigint:true});
+  const baseline=fs.lstatSync(file,{bigint:true});
+  if(!pinnedRegular(actual)||!pinnedRegular(baseline)
+    ||actual.size<2n||actual.size>16384n||!pinnedSame(actual,baseline)
+    ||(process.platform!=='win32'&&actual.uid!==BigInt(process.getuid())))
     fail('TRANSFER_MANIFEST_FILE_UNSAFE');
-  const bytes=Buffer.alloc(actual.size+1);
-  let total=0;
-  while(total<bytes.length){
-   const count=fs.readSync(fd,bytes,total,bytes.length-total,null);
-   if(count===0)break;
-   total+=count;
-  }
-  const after=fs.fstatSync(fd);
-  if(total!==actual.size||after.size!==actual.size
-    ||after.mtimeMs!==actual.mtimeMs||after.ctimeMs!==actual.ctimeMs)
+  const data=readExactDescriptor(fd,Number(actual.size),'TRANSFER_MANIFEST_FILE_CHANGED');
+  const after=fs.fstatSync(fd,{bigint:true});
+  const current=fs.lstatSync(file,{bigint:true});
+  if(!pinnedRegular(after)||!pinnedRegular(current)
+    ||!pinnedSame(actual,after)||!pinnedSame(after,current))
     fail('TRANSFER_MANIFEST_FILE_CHANGED');
-  try{return JSON.parse(bytes.subarray(0,total).toString('utf8'));}
+  try{return JSON.parse(data.toString('utf8'));}
   catch{fail('TRANSFER_MANIFEST_JSON_INVALID');}
  }finally{fs.closeSync(fd);}
 }
