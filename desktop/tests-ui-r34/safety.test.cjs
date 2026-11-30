@@ -73,18 +73,13 @@ test('Dashboard machine process identities are fixed to supported trusted locati
 });
 
 
-test('Notion token importer path override exists only in non-release Debug builds',()=>{
- const notion=fs.readFileSync(path.join(ui,'NotionSetupForm.cs'),'utf8');
- const marker=notion.indexOf('Environment.GetEnvironmentVariable("REMOTE_COMMANDER_NOTION_CLI_ROOT")');
- assert.ok(marker>0);
- const open=notion.lastIndexOf('#if DEBUG',marker);
- const close=notion.indexOf('#endif',marker);
- assert.ok(open>0&&close>marker,'untrusted developer importer root is Debug-only');
- assert.ok(notion.includes('Path.Combine(\n            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)') ||
-   notion.includes('Path.Combine(\r\n            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)'));
+test('Notion credential importer is pinned to the installed owner-local app even in Debug builds',()=>{
+  const notion=fs.readFileSync(path.join(ui,'NotionSetupForm.cs'),'utf8');
+  assert.doesNotMatch(notion,/REMOTE_COMMANDER_NOTION_CLI_ROOT/);
+  assert.doesNotMatch(notion,/Environment\.GetEnvironmentVariable\(/);
+  assert.match(notion,/Environment\.GetFolderPath\(Environment\.SpecialFolder\.LocalApplicationData\)/);
+  assert.match(notion,/Path\.Combine\(basePath,\s*"tools",\s*"notion-pat-import\.mjs"\)/);
 });
-
-
 test('profile inventory rejects junctioned Core instance roots before reading records',()=>{
  const inventory=fs.readFileSync(path.join(ui,'IsolatedProfileInventory.cs'),'utf8');
  assert.match(inventory,/new DirectoryInfo\(stateRoot\)/);
