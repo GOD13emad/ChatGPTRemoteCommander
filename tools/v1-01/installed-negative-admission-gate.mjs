@@ -51,7 +51,10 @@ export function assessInstalledDenial(receipt,expectedInstallerSha256){
   const unsafeCases=[];
   for(const item of CASES){
     const row=found.get(item.key);
-    if(!Array.isArray(row.invocations)||row.invocations.length!==2){
+    // A receipt with partial/missing observation must not be upgraded into a
+    // negative admission PASS merely because its two invocation rows exist.
+    if(row.observationComplete!==true ||
+       !Array.isArray(row.invocations)||row.invocations.length!==2){
       malformed++;unsafeCases.push(item.key);continue;
     }
     const variants=new Map();
