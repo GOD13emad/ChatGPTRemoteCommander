@@ -155,6 +155,14 @@ function copyVerifiedPartial(source,part,bytes){
 // Bind authorization and bytes to the same inode instead of reopening an
 // attacker-swappable manifest pathname after checking its parent directory.
 function readPinnedManifest(file){
+ // The peer-selected path must be lexically confined to the owner-private
+ // Syncthing root *before* any filesystem access. Keep this check separate
+ // from inode verification: neither control alone prevents both escapes.
+ if(typeof file!=='string'||!path.isAbsolute(file))
+  fail('TRANSFER_MANIFEST_OUTSIDE_ROOT');
+ const relative=path.relative(root,file);
+ if(relative==='..'||relative.startsWith('..'+path.sep)||path.isAbsolute(relative))
+  fail('TRANSFER_MANIFEST_OUTSIDE_ROOT');
  const baseline=fs.lstatSync(file);
  if(!baseline.isFile()||baseline.isSymbolicLink()||baseline.nlink!==1
    ||baseline.size<2||baseline.size>16384
