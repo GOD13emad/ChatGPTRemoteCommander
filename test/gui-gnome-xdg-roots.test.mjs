@@ -155,7 +155,7 @@ test('GNOME owner-default STOP and token ignore an inherited foreign or empty HO
       }
     } finally { rmSync(home, {recursive:true, force:true}); }
   });
- 
+
 const screenshotProbeScript = String.raw`
 import os,sys,types,json,runpy
 gi=types.ModuleType('gi')
