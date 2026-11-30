@@ -17,6 +17,27 @@ test('descriptor-bound Power read returns verified regular bytes and bounds size
   await assert.rejects(readPinnedPowerFile(file,4),/POWER_FILE_CHANGED/);
 });
 
+test('Power reader opens descriptor before the first pathname stat',async t=>{
+ const root=fixture();
+ t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ const file=path.join(root,'safe.txt');
+ fs.writeFileSync(file,'owner-bytes');
+ let descriptorOpened=false;
+ const result=await readPinnedPowerFile(file,64,{
+  openFile:async(...args)=>{
+   const handle=await fsp.open(...args);
+   descriptorOpened=true;
+   return handle;
+  },
+  lstatFile:async(...args)=>{
+   assert.equal(descriptorOpened,true,
+    'metadata must validate an already opened descriptor, not a path to reopen');
+   return fsp.lstat(...args);
+  }
+ });
+ assert.equal(result.toString('utf8'),'owner-bytes');
+});
+
 test('same-owner inode replacement after file check never yields substituted bytes',
  async t=>{
   const root=fixture();

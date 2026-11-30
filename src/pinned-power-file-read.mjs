@@ -18,13 +18,15 @@ export async function readPinnedPowerFile(file,maximum,{lstatFile=lstat,openFile
     ||!Number.isSafeInteger(maximum)||maximum<0)throw changed();
   let handle,buffer;
   try{
-    const before=await lstatFile(file);
-    if(!before.isFile()||before.isSymbolicLink()||before.size>maximum
-      ||before.size<0)throw changed();
+    // Pin the bytes first. Metadata must validate this opened file, never
+    // authorize a later pathname re-open that could select another inode.
     handle=await openFile(file,constants.O_RDONLY|
       (constants.O_NOFOLLOW??0)|(constants.O_NONBLOCK??0));
     const opened=await handle.stat();
-    if(!opened.isFile()||!same(opened,before))throw changed();
+    if(!opened.isFile()||opened.size>maximum||opened.size<0)throw changed();
+    const before=await lstatFile(file);
+    if(!before.isFile()||before.isSymbolicLink()
+      ||!same(opened,before))throw changed();
     buffer=Buffer.alloc(opened.size);
     let offset=0;
     while(offset<buffer.length){
