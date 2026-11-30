@@ -17,19 +17,29 @@ from datetime import datetime, timezone
 
 from PIL import ImageGrab
 
-# The POSIX owner record, not ambient HOME, selects the default STOP root.
+# Match the GNOME native-owner contract: ambient HOME/XDG values may not
+# move observations to a second STOP authority.
 OWNER_HOME = pwd.getpwuid(os.getuid()).pw_dir
 if not os.path.isabs(OWNER_HOME) or os.path.normpath(OWNER_HOME) == "/":
     raise RuntimeError("GUI_OWNER_STATE_HOME_INVALID")
-# A relative XDG root is invalid. The GUI observer must fail closed instead of
-# trusting process CWD for a native owner emergency STOP marker.
-_XDG_STATE_ROOT = os.environ.get("XDG_STATE_HOME")
-XDG_STATE_INVALID = bool(_XDG_STATE_ROOT and not os.path.isabs(_XDG_STATE_ROOT))
-GLOBAL_STOP = os.path.join(_XDG_STATE_ROOT if _XDG_STATE_ROOT and not XDG_STATE_INVALID
-                           else os.path.join(OWNER_HOME, ".local", "state"),
-                           "chatgpt-remote-commander", "GUI_STOP")
-# Also respect an older owner STOP marker after switching to a custom XDG root.
-OWNER_DEFAULT_STOP = os.path.join(OWNER_HOME, ".local", "state", "chatgpt-remote-commander", "GUI_STOP")
+OWNER_CONFIG = os.path.join(OWNER_HOME, ".config")
+OWNER_STATE = os.path.join(OWNER_HOME, ".local", "state")
+GLOBAL_STOP = os.path.join(OWNER_STATE, "chatgpt-remote-commander", "GUI_STOP")
+PROJECT_STOP = os.path.normpath(os.path.join(os.path.realpath(os.path.dirname(__file__)),
+                                            "..", "var", "GUI_STOP"))
+
+
+def owner_environment_valid():
+    return (os.environ.get("HOME") in (None, OWNER_HOME)
+            and os.environ.get("XDG_CONFIG_HOME") in (None, OWNER_CONFIG)
+            and os.environ.get("XDG_STATE_HOME") in (None, OWNER_STATE))
+
+
+def _relative_state_invalid():
+    state = os.environ.get("XDG_STATE_HOME")
+    return bool(state and not os.path.isabs(state))
+
+
 _ALLOWED = {"status", "cursor", "listWindows", "screenshot"}
 _LIMIT = 32768
 
@@ -108,10 +118,11 @@ def _stop_marker_exists(marker):
 
 
 def _stop(req):
-    if XDG_STATE_INVALID or _stop_marker_exists(GLOBAL_STOP) or _stop_marker_exists(OWNER_DEFAULT_STOP):
+    if not owner_environment_valid() or _stop_marker_exists(GLOBAL_STOP):
         return True
-    value = req.get("stopFile")
-    return isinstance(value, str) and value.endswith("/var/GUI_STOP") and _stop_marker_exists(value)
+    value = req.get("stopFile") if isinstance(req, dict) else None
+    return (isinstance(value, str) and os.path.normpath(value) == PROJECT_STOP
+            and _stop_marker_exists(PROJECT_STOP))
 
 
 def _num(value, minimum, maximum, default):
@@ -254,7 +265,7 @@ def _screenshot(display, width, height, req):
 def handle(req):
     if type(req) is not dict or len(json.dumps(req)) > _LIMIT:
         return {"ok": False, "error": "GUI_REQUEST_INVALID"}
-    if XDG_STATE_INVALID:
+    if _relative_state_invalid():
         return {"ok": False, "error": "GUI_XDG_ROOT_INVALID"}
     if _stop(req):
         return {"ok": False, "error": "GUI_LOCAL_STOP"}

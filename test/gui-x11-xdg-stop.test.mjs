@@ -18,12 +18,14 @@ pil.ImageGrab=types.SimpleNamespace()
 sys.modules['PIL']=pil
 scope=runpy.run_path(sys.argv[1],run_name='rc012_x11_readonly_test')
 print(json.dumps({'stop':scope['GLOBAL_STOP'],'stopped':scope['_stop']({}),
-                  'invalid':scope['XDG_STATE_INVALID'],
+                  'invalid':not scope['owner_environment_valid'](),
                   'error':scope['handle']({'action':'status'}).get('error') if scope['_stop']({}) else None}))
 `;
 
-function probe(home, state, ambientHome = home) {
+function probe(home, state, ambientHome = home, config) {
   const env = {...process.env, HOME:ambientHome, RC012_TEST_OS_OWNER_HOME:home};
+  if (config === undefined) delete env.XDG_CONFIG_HOME;
+  else env.XDG_CONFIG_HOME = config;
   if (state === undefined) delete env.XDG_STATE_HOME;
   else env.XDG_STATE_HOME = state;
   const p = spawnSync('python3', ['-c', probeScript, helper], {
@@ -33,7 +35,7 @@ function probe(home, state, ambientHome = home) {
   return JSON.parse(p.stdout.trim());
 }
 
-test('KDE/X11 owner STOP honors absolute custom XDG state root without GUI access',
+test('KDE/X11 rejects a custom XDG state root even when it contains a STOP marker',
   {skip: process.platform !== 'linux'}, () => {
     const home = mkdtempSync(path.join(os.tmpdir(), 'rc012-x11-xdg-custom-'));
     try {
@@ -42,7 +44,7 @@ test('KDE/X11 owner STOP honors absolute custom XDG state root without GUI acces
       mkdirSync(path.dirname(marker), {recursive:true, mode:0o700});
       writeFileSync(marker, '', {mode:0o600});
       const result = probe(home, state);
-      assert.equal(result.stop, marker);
+      assert.equal(result.stop, path.join(home, '.local/state/chatgpt-remote-commander/GUI_STOP'));
       assert.equal(result.stopped, true, 'read-only observer must honor owner stop');
     } finally { rmSync(home, {recursive:true, force:true}); }
   });
@@ -94,19 +96,41 @@ test('KDE/X11 retains legacy owner emergency STOP after moving to custom XDG roo
       writeFileSync(legacy, '', {mode:0o600});
       const custom = path.join(home, 'private-state');
       const result = probe(home, custom);
-      assert.equal(result.stop, path.join(custom, 'chatgpt-remote-commander/GUI_STOP'));
+      assert.equal(result.stop, legacy);
       assert.equal(result.stopped, true);
       assert.equal(result.error, 'GUI_LOCAL_STOP');
     } finally { rmSync(home, {recursive:true, force:true}); }
   });
 
-test('KDE/X11 custom XDG root with no STOP retains read-only availability decision',
+test('KDE/X11 canonical owner root with no STOP retains read-only availability decision',
   {skip: process.platform !== 'linux'}, () => {
     const home = mkdtempSync(path.join(os.tmpdir(), 'rc012-x11-no-stop-'));
     try {
-      const result = probe(home, path.join(home, 'private-state'));
-      assert.equal(result.stopped, false);
-      assert.equal(result.invalid, false);
+      for (const state of [undefined, path.join(home, '.local/state')]) {
+        const result = probe(home, state, home, path.join(home, '.config'));
+        assert.equal(result.stopped, false);
+        assert.equal(result.invalid, false);
+      }
+    } finally { rmSync(home, {recursive:true, force:true}); }
+  });
+
+test('KDE/X11 rejects unauthorized alternate owner state even without a STOP marker',
+  {skip: process.platform !== 'linux'}, () => {
+    const home = mkdtempSync(path.join(os.tmpdir(), 'rc012-x11-owner-parity-'));
+    try {
+      for (const [state, ambient, config] of [
+        [path.join(home, 'unapproved-state'), home, undefined],
+        [undefined, path.join(home, 'foreign-home'), undefined],
+        [undefined, '', undefined],
+        [undefined, home, path.join(home, 'unapproved-config')],
+        [undefined, home, ''],
+        ['', home, undefined],
+      ]) {
+        const result = probe(home, state, ambient, config);
+        assert.equal(result.stopped, true, 'alternate owner state must not admit observations');
+        assert.equal(result.invalid, true);
+        assert.equal(result.error, 'GUI_LOCAL_STOP');
+      }
     } finally { rmSync(home, {recursive:true, force:true}); }
   });
 
@@ -118,7 +142,7 @@ test('KDE/X11 treats dangling owner STOP symlink as latched after XDG relocation
       const legacy = path.join(home, '.local/state/chatgpt-remote-commander/GUI_STOP');
       mkdirSync(path.dirname(legacy), {recursive:true, mode:0o700});
       symlinkSync(path.join(home, 'missing-target'), legacy);
-      let result = probe(home, current);
+      let result = probe(home, path.join(home, '.local/state'));
       assert.equal(result.stopped, true);
       assert.equal(result.error, 'GUI_LOCAL_STOP');
       rmSync(legacy);
@@ -156,7 +180,8 @@ root=pathlib.Path(sys.argv[2])
 pwd=types.ModuleType('pwd');pwd.getpwuid=lambda _:types.SimpleNamespace(pw_dir=str(root));sys.modules['pwd']=pwd
 pil=types.ModuleType('PIL');pil.ImageGrab=types.SimpleNamespace();sys.modules['PIL']=pil
 os.environ['HOME']=str(root)
-os.environ['XDG_STATE_HOME']=str(root/'state')
+os.environ['XDG_STATE_HOME']=str(root/'.local/state')
+os.environ.pop('XDG_CONFIG_HOME',None)
 ns=runpy.run_path(sys.argv[1],run_name='no_desktop_stop_observation')
 g=ns['handle'].__globals__
 marker=pathlib.Path(ns['GLOBAL_STOP']);marker.parent.mkdir(parents=True)
@@ -178,6 +203,22 @@ g['_session']=session_and_stop
 def not_dispatched(*_):raise AssertionError('observation dispatched after STOP')
 g['_windows']=not_dispatched
 assert ns['handle']({'action':'listWindows'})=={'ok':False,'error':'GUI_LOCAL_STOP'}
+# The native helper must recheck the owner environment on every request.
+marker.unlink()
+os.environ['XDG_CONFIG_HOME']=str(root/'foreign-config')
+assert ns['handle']({'action':'status'})=={'ok':False,'error':'GUI_LOCAL_STOP'}
+os.environ.pop('XDG_CONFIG_HOME')
+# Only the fixed project marker is consulted, never a request-selected file.
+calls=[]
+def marker_exists(p):
+    calls.append(p)
+    return p==ns['PROJECT_STOP']
+g['_stop_marker_exists']=marker_exists
+assert ns['_stop']({'stopFile':ns['PROJECT_STOP']}) is True
+assert calls==[ns['GLOBAL_STOP'],ns['PROJECT_STOP']],calls
+calls.clear()
+assert ns['_stop']({'stopFile':str(root/'other/var/GUI_STOP')}) is False
+assert calls==[ns['GLOBAL_STOP']],calls
 print('PASS: observation STOP boundary')
 `;
     const p=spawnSync('python3',['-c',script,helper,home],{encoding:'utf8',timeout:5000,maxBuffer:65536});
