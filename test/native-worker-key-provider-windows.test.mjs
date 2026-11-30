@@ -270,6 +270,22 @@ test('ambient SystemRoot and PSModulePath cannot redirect native worker SID Powe
   }
 });
 
+test('injected Windows native executor still gets only the trusted pinned binary',async()=>{
+ let observed;
+ const resolver=createWindowsNativeOwnerSidHashResolver({
+  platform:'win32',powershellPath:POWERSHELL.toUpperCase(),
+  verifyExecutable:()=>{},
+  execFileImpl:(file,_args,_options,callback)=>{
+   observed=file;callback(null,OWNER,'');
+  }
+ });
+ assert.equal(await resolver(),OWNER);
+ assert.equal(observed,POWERSHELL);
+ assert.throws(()=>createWindowsNativeOwnerSidHashResolver({
+  platform:'win32',powershellPath:POWERSHELL.replace('System32','Temp'),
+  verifyExecutable:()=>{},execFileImpl:()=>{}
+ }),{code:'NATIVE_WORKER_KEY_POWERSHELL_UNTRUSTED'});
+});
 test('actual Windows DPAPI and owner resolver may launch only pinned Windows system PowerShell',()=>{
   const alternatives=[
     'C:\\Users\\owner\\Downloads\\powershell.exe',
