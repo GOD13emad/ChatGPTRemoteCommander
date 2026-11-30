@@ -92,6 +92,7 @@ function profileKey(config) {
 // recursive mkdir can otherwise cross a user-controlled ancestor alias.
 export async function assertUnaliasedNativeAsyncAncestors(directory) {
   if (typeof directory !== 'string' || !path.isAbsolute(directory)
+    || directory.split(path.sep).some(part => part === '.' || part === '..')
     || directory.includes('\0')) throw Error('ASYNC_NATIVE_ROOT_STORAGE_UNTRUSTED');
   let cursor=path.parse(directory).root;
   for(const segment of directory.slice(cursor.length).split(path.sep).filter(Boolean)){

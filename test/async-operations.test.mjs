@@ -88,6 +88,16 @@ test('native protected operation paths reject symlinked ancestors before any dir
       /ASYNC_NATIVE_ROOT_STORAGE_UNTRUSTED/
     );
     assert.deepEqual(await readdir(outside),[]);
+    // Linux resolves symlink/.. before the lexical-normalizing path.join.
+    // Reject the raw component so the validator cannot inspect the wrong tree.
+    for (const escaped of [
+      path.join(base, 'alias') + '/../inside/operations',
+      path.join(base, 'missing') + '/./operations'
+    ]) {
+      await assert.rejects(assertUnaliasedNativeAsyncAncestors(escaped),
+        /ASYNC_NATIVE_ROOT_STORAGE_UNTRUSTED/);
+    }
+    assert.deepEqual(await readdir(outside),[]);
     await assert.doesNotReject(
       assertUnaliasedNativeAsyncAncestors(path.join(base,'new-owned-root','operations'))
     );
