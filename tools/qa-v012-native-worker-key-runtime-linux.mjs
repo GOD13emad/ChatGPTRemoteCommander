@@ -1,6 +1,7 @@
 // Read-only, native systemd LoadCredentialEncrypted proof for an EXISTING
 // owner-pinned Ed25519 Worker key; never generates, exports, enrolls or grants.
 // Invoked explicitly by an owner-controlled systemd --user transient service.
+import { readPinnedFileSync } from '../src/pinned-file-read-sync.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -19,12 +20,12 @@ const fail=code=>{throw Object.assign(new Error(code),{code});};
 const sha=b=>createHash('sha256').update(b).digest('hex');
 
 function privateFile(file,uid){
-  const stat=fs.lstatSync(file);
-  if(!stat.isFile()||stat.isSymbolicLink()||stat.nlink!==1
-    ||stat.uid!==uid||(stat.mode&0o077)!==0
-    ||stat.size<1||stat.size>4096)
+  const stat=fs.lstatSync(file,{bigint:true});
+  if(!stat.isFile()||stat.isSymbolicLink()||stat.nlink!==1n
+    ||stat.uid!==BigInt(uid)||(stat.mode&0o077n)!==0n
+    ||stat.size<1n||stat.size>4096n)
     fail('RC012_NATIVE_WORKER_QA_OWNER_FILE_UNTRUSTED');
-  return fs.readFileSync(file);
+  return readPinnedFileSync(file,4096,stat,'RC012_NATIVE_WORKER_QA_OWNER_FILE_UNTRUSTED');
 }
 async function main(){
   if(process.platform!=='linux'||process.geteuid()===0

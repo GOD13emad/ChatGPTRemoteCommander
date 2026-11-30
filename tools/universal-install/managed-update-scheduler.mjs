@@ -2,6 +2,7 @@
 // Per-user scheduled signed-release staging. Never grants admin privileges,
 // approves a package, or promotes a QA artifact automatically.
 import fs from 'node:fs';
+import {readPinnedFileSync} from '../../src/pinned-file-read-sync.mjs';
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
@@ -142,10 +143,17 @@ function linuxEnable(runner){
     ['chatgpt-commander-native-autoupdate.service',units.service],
     ['chatgpt-commander-native-autoupdate.timer',units.timer]]){
     const file=path.join(root,name);
-    if(fs.existsSync(file)){
-      if(fs.readFileSync(file,'utf8')!==content)
-        fail('RC012_AUTO_UPDATE_TIMER_EXISTING_UNIT_DIFFERENT');
-    }else fs.writeFileSync(file,content,{flag:'wx',mode:0o600});
+    try{
+      fs.writeFileSync(file,content,{flag:'wx',mode:0o600});
+    }catch(error){
+      if(error?.code!=='EEXIST')throw error;
+      const before=fs.lstatSync(file,{bigint:true});
+      const reason='RC012_AUTO_UPDATE_TIMER_EXISTING_UNIT_DIFFERENT';
+      if(!before.isFile()||before.nlink!==1n||before.uid!==BigInt(process.getuid())
+        ||(before.mode&0o022n)!==0n)fail(reason);
+      const pinned=readPinnedFileSync(file,256*1024,before,reason);
+      if(!pinned.equals(Buffer.from(content)))fail(reason);
+    }
   }
   cp('systemctl',['--user','daemon-reload']);
   cp('systemctl',['--user','enable','--now','chatgpt-commander-native-autoupdate.timer']);

@@ -368,7 +368,15 @@ export class DeliveryStore {
       this.readArchivedArtifact(targets.archive, { bytes: bytes.length, sha256 });
       return { id: sha256, sha256, bytes: bytes.length };
     }
-    const fd = fs.openSync(targets.plain, 'wx', 0o600);
+    let fd;
+    try {
+      fd = fs.openSync(targets.plain, 'wx', 0o600);
+    } catch (error) {
+      if (error?.code !== 'EEXIST') throw error;
+      const existing = readPinnedArtifactFile(targets.plain, MAX_ARTIFACT_BYTES);
+      if (existing.length !== bytes.length || digest(existing) !== sha256) fail('DELIVERY_ARTIFACT_CHANGED');
+      return { id: sha256, sha256, bytes: bytes.length };
+    }
     try { fs.writeFileSync(fd, bytes); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
     if (process.platform !== 'win32') {
       const parent = fs.openSync(path.dirname(targets.plain), 'r');
@@ -384,8 +392,14 @@ export class DeliveryStore {
     const item = this.get(deliveryId, correlationId), ref = item.artifact;
     if (!ref) fail('DELIVERY_NO_ARTIFACT');
     const targets = this.artifactPaths(ref.id);
-    if (fs.existsSync(targets.plain)) {
-      const fd = fs.openSync(targets.plain, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW??0) | (fs.constants.O_NONBLOCK??0));
+    let fd;
+    try {
+      fd = fs.openSync(targets.plain, fs.constants.O_RDONLY
+        | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0));
+    } catch (error) {
+      if (error?.code !== 'ENOENT') throw error;
+    }
+    if (fd !== undefined) {
       try {
         const opened = fs.fstatSync(fd), before = regular(targets.plain);
         const same=(a,b)=>a.isFile()&&a.nlink===1&&a.dev===b.dev&&a.ino===b.ino

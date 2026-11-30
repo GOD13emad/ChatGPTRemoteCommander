@@ -243,6 +243,8 @@ TUNNELLAUNCH
 chmod 755 "$DEB$PACKAGE_DIR/tunnel/native-tunnel-launch.sh"
 install -m 0644 "$APP/src/native-tunnel-supervisor-linux.mjs" \
   "$DEB$PACKAGE_DIR/tunnel/native-tunnel-supervisor-linux.mjs"
+install -m 0644 "$APP/src/pinned-file-read-sync.mjs" \
+  "$DEB$PACKAGE_DIR/tunnel/pinned-file-read-sync.mjs"
 cat > "$DEB$PACKAGE_DIR/native-config-preflight.mjs" <<'PREFLIGHT'
 import fs from 'node:fs';
 import os from 'node:os';

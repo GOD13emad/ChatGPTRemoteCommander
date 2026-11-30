@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 // V1-02 read-only package gate. This proves payload identity, not owner consent,
 // caller authentication, installation, activation, or signed delivery receipts.
+import {readPinnedPowerFile} from '../src/pinned-power-file-read.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { lstat, readFile, realpath } from 'node:fs/promises';
+import { lstat, realpath } from 'node:fs/promises';
 
 export const V102_RUNTIME_FILES = Object.freeze([
   'src/execution-access-guard.mjs',
@@ -41,7 +42,7 @@ async function candidateEntry(root, relative) {
     }
     if (index === parts.length - 1) {
       if (!stat.isFile()) return { status: 'NOT_A_REGULAR_FILE' };
-      return { status: 'FILE', bytes: await readFile(target) };
+      return { status: 'FILE', bytes: await readPinnedPowerFile(target, stat.size, { expectedStat: stat }) };
     }
   }
   return { status: 'MISSING' };

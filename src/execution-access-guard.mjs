@@ -4,7 +4,8 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { readFile, realpath } from 'node:fs/promises';
+import { realpath } from 'node:fs/promises';
+import { readPinnedPowerFile } from './pinned-power-file-read.mjs';
 
 const ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const HASH = /^[a-f0-9]{64}$/;
@@ -367,7 +368,9 @@ export async function loadV102WorkerExecutionAccess({ config, spec, projectDir, 
   }
   const stat = fs.lstatSync(providerPath);
   if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1) fail('V102_WORKER_PROVIDER_FILE_DENIED');
-  const source = await readFile(providerPath);
+  let source;
+  try { source = await readPinnedPowerFile(providerPath, stat.size, { expectedStat: stat }); }
+  catch { fail('V102_WORKER_PROVIDER_FILE_DENIED'); }
   if (createHash('sha256').update(source).digest('hex') !== policy.providerSha256) {
     fail('V102_WORKER_PROVIDER_HASH_MISMATCH');
   }

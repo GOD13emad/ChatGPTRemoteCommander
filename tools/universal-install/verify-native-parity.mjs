@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Compare two separately prepared native installer Core inventories.
 // This is source-byte parity, not a claim about tool execution or GUI behavior.
+import { readPinnedFileSync } from '../../src/pinned-file-read-sync.mjs';
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 import path from 'node:path';
@@ -24,10 +25,10 @@ try {
   function load(platform){
     const name=params.get('--'+platform);
     check(typeof name==='string'&&path.isAbsolute(name),'PARITY_MANIFEST_ABSOLUTE_REQUIRED');
-    const file=path.resolve(name),info=fs.lstatSync(file);
-    check(info.isFile()&&!info.isSymbolicLink()&&info.size>0&&info.size<=1024*1024,
+    const file=path.resolve(name),info=fs.lstatSync(file,{bigint:true});
+    check(info.isFile()&&!info.isSymbolicLink()&&info.size>0n&&info.size<=1048576n,
       'PARITY_MANIFEST_FILE_UNTRUSTED');
-    const source=fs.readFileSync(file,'utf8');
+    const source=readPinnedFileSync(file,1048576,info,'PARITY_MANIFEST_FILE_UNTRUSTED').toString('utf8');
     const keys=[];
     // JSON.parse's last-value-wins can hide ambiguous duplicate properties.
     const data=JSON.parse(source);

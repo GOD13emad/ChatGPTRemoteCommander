@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // CI-only, bounded, verified diagnostic. Never echo raw logs or arbitrary paths.
+import {readPinnedFileSync} from '../src/pinned-file-read-sync.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -13,9 +14,9 @@ function run(filename, digest) {
   if(typeof filename!=='string'||!path.isAbsolute(filename)
     || !/^qualification-output-qualification-test-[A-Za-z0-9-]+\.stdout\.log$/i.test(path.basename(filename))
     || !/^[A-Fa-f0-9]{64}$/.test(digest||''))throw Error('INVALID_INPUT');
-  const meta=fs.lstatSync(filename);
-  if(!meta.isFile()||meta.isSymbolicLink()||meta.size<1||meta.size>2097152)throw Error('INVALID_FILE');
-  const bytes=fs.readFileSync(filename);
+  const meta=fs.lstatSync(filename,{bigint:true});
+  if(!meta.isFile()||meta.isSymbolicLink()||meta.size<1n||meta.size>2097152n)throw Error('INVALID_FILE');
+  const bytes=readPinnedFileSync(filename,2097152,meta,'INVALID_FILE');
   if(crypto.createHash('sha256').update(bytes).digest('hex').toLowerCase()!==digest.toLowerCase())
     throw Error('HASH_MISMATCH');
   const lines=bytes.toString('utf8').replace(/\x1b\[[0-9;]*m/g,'').split(/\r?\n/);

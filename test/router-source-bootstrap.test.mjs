@@ -36,6 +36,12 @@ async function fixture(candidateBody){
   const source=await fsp.readFile(new URL('../src/stable-router.mjs',import.meta.url),'utf8');
   const oldSource=path.join(oldProject,'src','stable-router.mjs'), candidateSource=path.join(candidateProject,'src','stable-router.mjs');
   await fsp.writeFile(oldSource,source);await fsp.writeFile(candidateSource,candidateBody(source));
+  // Router now imports the descriptor-bound read helper. Standalone candidate
+  // and rollback fixtures must carry the same transitive source dependency.
+  for(const project of [oldProject,candidateProject]){
+    await fsp.copyFile(new URL('../src/pinned-file-read-sync.mjs',import.meta.url),
+      path.join(project,'src','pinned-file-read-sync.mjs'));
+  }
   const port=await freePort(), backendPort=await freePort();
   const stateFile=path.join(root,'route.json'),runtimeFile=path.join(root,'router.runtime.json'),logFile=path.join(root,'router.log');
   const route={schema:1,profile:'default',generation:7,active:{port:backendPort,version:'1',commit:'a'.repeat(40),configSha256:'1'.repeat(64),projectDir:oldProject,configPath:path.join(root,'config.json')},updatedAt:new Date().toISOString()};

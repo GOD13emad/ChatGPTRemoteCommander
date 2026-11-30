@@ -1,5 +1,6 @@
 // One-shot isolated v0.12 Core-side verification of read-only OS process proof.
 // The nonce and Ed25519 signature do not grant J01/Worker or tools.
+import { readPinnedFileSync } from '../src/pinned-file-read-sync.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
@@ -14,12 +15,12 @@ import {verifyLinuxNativeTunnelProof}
 const fail=code=>{throw Object.assign(new Error(code),{code});};
 const sha=b=>createHash('sha256').update(b).digest('hex');
 function privateFile(file,uid,max=8192){
-  const stat=fs.lstatSync(file);
-  if(!stat.isFile()||stat.isSymbolicLink()||stat.uid!==uid
-    ||stat.nlink!==1||(stat.mode&0o077)!==0
-    ||stat.size<1||stat.size>max)
+  const stat=fs.lstatSync(file,{bigint:true});
+  if(!stat.isFile()||stat.isSymbolicLink()||stat.uid!==BigInt(uid)
+    ||stat.nlink!==1n||(stat.mode&0o077n)!==0n
+    ||stat.size<1n||stat.size>BigInt(max))
     fail('RC012_NATIVE_WITNESS_FILE_UNSAFE');
-  return fs.readFileSync(file);
+  return readPinnedFileSync(file,max,stat,'RC012_NATIVE_WITNESS_FILE_UNSAFE');
 }
 async function request(socketPath,nonce,profile){
   return new Promise((resolve,reject)=>{

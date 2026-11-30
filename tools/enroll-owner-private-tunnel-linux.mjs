@@ -1,6 +1,7 @@
 // One-time Linux owner enrollment for the existing account+host Tunnel.
 // No new Tunnel/Plugin, credentials, installation or Full Access. Requires a
 // live pinned process AND a visible native logind/Zenity owner decision.
+import { readPinnedFileSync } from '../src/pinned-file-read-sync.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -29,11 +30,11 @@ function ownerDirectory(dir,uid){
     fail('RC012_OWNER_PAIR_DIRECTORY_NOT_PRIVATE');
 }
 function ownerFile(file,uid,size=65536){
-  const s=fs.lstatSync(file);
-  if(!s.isFile()||s.isSymbolicLink()||s.uid!==uid||s.nlink!==1
-    ||(s.mode&0o077)!==0||s.size<1||s.size>size)
+  const s=fs.lstatSync(file,{bigint:true});
+  if(!s.isFile()||s.isSymbolicLink()||s.uid!==BigInt(uid)||s.nlink!==1n
+    ||(s.mode&0o077n)!==0n||s.size<1n||s.size>BigInt(size))
     fail('RC012_OWNER_PAIR_FILE_NOT_PRIVATE');
-  return fs.readFileSync(file);
+  return readPinnedFileSync(file,size,s,'RC012_OWNER_PAIR_FILE_NOT_PRIVATE');
 }
 
 /**
@@ -100,11 +101,12 @@ function currentTunnelExecutable(profile,uid){
     }catch{}
   }
   if(matches.length!==1)fail('RC012_OWNER_TUNNEL_PROCESS_AMBIGUOUS');
-  const exe=matches[0],s=fs.lstatSync(exe);
-  if(!s.isFile()||s.isSymbolicLink()||(s.mode&0o022)!==0
-    ||(s.uid!==0&&s.uid!==uid)||s.size<10000||s.size>128*1024*1024)
+  const exe=matches[0],s=fs.lstatSync(exe,{bigint:true});
+  if(!s.isFile()||s.isSymbolicLink()||(s.mode&0o022n)!==0n
+    ||(s.uid!==0n&&s.uid!==BigInt(uid))||s.size<10000n||s.size>128n*1024n*1024n)
     fail('RC012_OWNER_TUNNEL_EXECUTABLE_UNTRUSTED');
-  return Object.freeze({exe,sha256:hash(fs.readFileSync(exe))});
+  return Object.freeze({exe,sha256:hash(readPinnedFileSync(exe,128*1024*1024,s,
+    'RC012_OWNER_TUNNEL_EXECUTABLE_UNTRUSTED'))});
 }
 function verifyPackagedRelocationFiles(old,observed,uid){
   // The target must be an immutable package path, never a caller-selected
@@ -112,11 +114,13 @@ function verifyPackagedRelocationFiles(old,observed,uid){
   for(const [file,expectedUid] of [
     [old.expectedExecutablePath,null],[LINUX_PACKAGED_TUNNEL_EXECUTABLE,0]
   ]){
-    const st=fs.lstatSync(file);
-    if(!st.isFile()||st.isSymbolicLink()||(st.mode&0o022)!==0
-      ||(expectedUid===null?![uid,0].includes(st.uid):st.uid!==expectedUid)
-      ||fs.realpathSync.native(file)!==file||st.size<10000
-      ||st.size>128*1024*1024||hash(fs.readFileSync(file))!==old.expectedExecutableSha256)
+    const st=fs.lstatSync(file,{bigint:true});
+    if(!st.isFile()||st.isSymbolicLink()||(st.mode&0o022n)!==0n
+      ||(expectedUid===null?![BigInt(uid),0n].includes(st.uid):st.uid!==BigInt(expectedUid))
+      ||fs.realpathSync.native(file)!==file||st.size<10000n
+      ||st.size>128n*1024n*1024n
+      ||hash(readPinnedFileSync(file,128*1024*1024,st,
+        'RC012_LINUX_PACKAGED_TUNNEL_EXECUTABLE_UNTRUSTED'))!==old.expectedExecutableSha256)
       fail('RC012_LINUX_PACKAGED_TUNNEL_EXECUTABLE_UNTRUSTED');
   }
   for(let parent=path.dirname(LINUX_PACKAGED_TUNNEL_EXECUTABLE);;parent=path.dirname(parent)){

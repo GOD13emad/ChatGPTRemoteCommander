@@ -4,6 +4,7 @@
 // enroll signed Workers, issue exact action grants or execute Core effects.
 // A pair scope does NOT independently authenticate any individual ChatGPT chat.
 // Do not use this staging bootstrap as the final Full Access promotion.
+import { readPinnedFileSync } from './pinned-file-read-sync.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -27,11 +28,11 @@ function privateDirectory(dir,uid){
     fail('RC012_OWNER_BOOTSTRAP_DIRECTORY_NOT_PRIVATE');
 }
 function privateFile(p,uid,maxBytes=65536){
-  const s=fs.lstatSync(p);
-  if(!s.isFile()||s.isSymbolicLink()||s.nlink!==1
-    ||s.uid!==uid||(s.mode&0o077)!==0||s.size<1||s.size>maxBytes)
+  const s=fs.lstatSync(p,{bigint:true});
+  if(!s.isFile()||s.isSymbolicLink()||s.nlink!==1n
+    ||s.uid!==BigInt(uid)||(s.mode&0o077n)!==0n||s.size<1n||s.size>BigInt(maxBytes))
     fail('RC012_OWNER_BOOTSTRAP_FILE_NOT_PRIVATE');
-  return fs.readFileSync(p,'utf8');
+  return readPinnedFileSync(p,maxBytes,s,'RC012_OWNER_BOOTSTRAP_FILE_NOT_PRIVATE').toString('utf8');
 }
 const denied=async()=>fail('RC012_OWNER_BOOTSTRAP_NO_GRANT');
 

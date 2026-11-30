@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { readPinnedPowerFile } from './pinned-power-file-read.mjs';
 import {boundedCommandTimeout} from './command-timeout-limits.mjs';
 import { appendFile, copyFile, mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
@@ -54,7 +55,7 @@ export async function readText(ctx, input) {
   if (info.size > ctx.config.maxReadBytes) {
     throw new Error(`file exceeds maxReadBytes (${ctx.config.maxReadBytes})`);
   }
-  const buffer = await readFile(target);
+  const buffer = await readPinnedPowerFile(target, Math.floor(ctx.config.maxReadBytes), { expectedStat: info });
   if (buffer.includes(0)) throw new Error('binary files are not supported by read_text');
   const text = buffer.toString('utf8');
   const result = {

@@ -162,10 +162,59 @@ function launch(p){
  child.unref();
  return child.pid;
 }
-function hash(file){
- const sha=crypto.createHash('sha256'),fd=fs.openSync(file,'r'),buf=Buffer.allocUnsafe(4*1024*1024);
- try{for(let n;(n=fs.readSync(fd,buf,0,buf.length,null))>0;)sha.update(buf.subarray(0,n));}finally{fs.closeSync(fd);}
- return sha.digest('hex');
+const transferFileFlags=(fs.constants.O_NOFOLLOW??0)|(fs.constants.O_NONBLOCK??0);
+function transferSnapshot(fd,file){
+ const opened=fs.fstatSync(fd,{bigint:true}),current=fs.lstatSync(file,{bigint:true});
+ assertion(opened.isFile()&&current.isFile()&&sameTransferSnapshot(opened,current),
+  'TRANSFER_FILE_CHANGED');
+ return opened;
+}
+function sameTransferSnapshot(a,b){
+ return a.dev===b.dev&&a.ino===b.ino&&a.nlink===b.nlink
+  &&a.size===b.size&&a.mtimeNs===b.mtimeNs&&a.ctimeNs===b.ctimeNs;
+}
+function checkedSource(fd,file,job){
+ const st=fs.fstatSync(fd);
+ assertion(st.isFile()&&st.size===job.bytes&&st.mtimeMs===job.mtimeMs
+  &&st.ino===job.ino&&st.dev===job.dev,'SOURCE_CHANGED');
+ return transferSnapshot(fd,file);
+}
+function hash(file,job){
+ const sha=crypto.createHash('sha256'),buf=Buffer.alloc(4*1024*1024);
+ const fd=fs.openSync(file,fs.constants.O_RDONLY|transferFileFlags);
+ try{
+  const before=job?checkedSource(fd,file,job):transferSnapshot(fd,file);
+  let remaining=before.size;
+  while(remaining>0n){
+   const wanted=remaining>BigInt(buf.length)?buf.length:Number(remaining);
+   const n=fs.readSync(fd,buf,0,wanted,null);
+   assertion(n>0,'TRANSFER_FILE_CHANGED');
+   sha.update(buf.subarray(0,n));remaining-=BigInt(n);
+  }
+  assertion(sameTransferSnapshot(before,transferSnapshot(fd,file)),'TRANSFER_FILE_CHANGED');
+  return sha.digest('hex');
+ }finally{buf.fill(0);fs.closeSync(fd);}
+}
+function readTransferManifest(file){
+ const fd=fs.openSync(file,fs.constants.O_RDONLY|transferFileFlags);
+ try{
+  const before=transferSnapshot(fd,file);
+  assertion(before.nlink===1n&&before.size>0n&&before.size<=65536n,'PUBLISHED_MANIFEST_DIFFERENT');
+  const bytes=Buffer.alloc(Number(before.size));
+  for(let offset=0;offset<bytes.length;){
+   const count=fs.readSync(fd,bytes,offset,bytes.length-offset,offset);
+   assertion(count>0,'PUBLISHED_MANIFEST_DIFFERENT');
+   offset+=count;
+  }
+  assertion(sameTransferSnapshot(before,transferSnapshot(fd,file)),'PUBLISHED_MANIFEST_DIFFERENT');
+  return JSON.parse(bytes.toString('utf8'));
+ }finally{fs.closeSync(fd);}
+}
+function openPartial(file){
+ try{return fs.openSync(file,fs.constants.O_RDWR|transferFileFlags);}
+ catch(e){if(e?.code!=='ENOENT')throw e;}
+ return fs.openSync(file,fs.constants.O_RDWR|fs.constants.O_CREAT|fs.constants.O_EXCL
+  |transferFileFlags,0o600);
 }
 function noExistingArtifact(p){assertion(!fs.existsSync(p.destination),'TRANSFER_ALREADY_PUBLISHED');}
 function copyJob(p,j){
@@ -176,22 +225,28 @@ function copyJob(p,j){
  const existingManifest=path.join(p.destination,'manifest.json');
  if(fs.existsSync(existingPayload)){
   assertion(fs.lstatSync(existingPayload).isFile(),'PUBLISHED_PAYLOAD_INVALID');
-  const verified=hash(source);
+  const verified=hash(source,j);
   assertion(hash(existingPayload)===verified,'PUBLISHED_PAYLOAD_HASH_MISMATCH');
   const expected={schema:'ctmesh-v1',id:j.id,from:j.from,to:j.peer,name:j.name,bytes:j.bytes,sha256:verified,createdAt:j.createdAt};
-  if(fs.existsSync(existingManifest)){
-    const m=JSON.parse(fs.readFileSync(existingManifest,'utf8'));
-    assertion(JSON.stringify(m)===JSON.stringify(expected),'PUBLISHED_MANIFEST_DIFFERENT');
-  }else{fs.writeFileSync(existingManifest,JSON.stringify(expected)+'\n',{flag:'wx',mode:0o600});}
+  try{
+    fs.writeFileSync(existingManifest,JSON.stringify(expected)+'\n',{flag:'wx',mode:0o600});
+  }catch(error){
+    if(error?.code!=='EEXIST')throw error;
+    const manifest=readTransferManifest(existingManifest);
+    assertion(JSON.stringify(manifest)===JSON.stringify(expected),'PUBLISHED_MANIFEST_DIFFERENT');
+  }
   j.sha256=verified;j.copiedBytes=j.bytes;j.status='PUBLISHED';save(p,j);return;
  }
  assertInternalFile(p.part);
- const input=fs.openSync(source,'r');
- const out=fs.openSync(p.part,fs.existsSync(p.part)?'r+':'wx+',0o600);
- let offset=fs.fstatSync(out).size;
- assertion(offset<=j.bytes,'PARTIAL_TOO_LARGE');
- const buf=Buffer.allocUnsafe(4*1024*1024);
+ const input=fs.openSync(source,fs.constants.O_RDONLY|transferFileFlags);
+ let out;
+ const buf=Buffer.alloc(4*1024*1024);
  try{
+  const sourceBefore=checkedSource(input,source,j);
+  out=openPartial(p.part);
+  const partial=transferSnapshot(out,p.part);
+  assertion(partial.nlink===1n&&partial.size<=BigInt(j.bytes),'PARTIAL_TOO_LARGE');
+  let offset=Number(partial.size);
   j.status='COPYING';j.pid=process.pid;j.copiedBytes=offset;save(p,j);
   while(offset<j.bytes){
    // A cancellation is durable, not an OS-level termination of a shared process.
@@ -204,10 +259,14 @@ function copyJob(p,j){
    if(offset-j.copiedBytes>=16*1024*1024 || offset===j.bytes){fs.fsyncSync(out);j.copiedBytes=offset;save(p,j);}
   }
   fs.fsyncSync(out);
- }finally{fs.closeSync(input);fs.closeSync(out);}
+  assertion(sameTransferSnapshot(sourceBefore,checkedSource(input,source,j)),'SOURCE_CHANGED');
+  const partialAfter=transferSnapshot(out,p.part);
+  assertion(partialAfter.nlink===1n&&partialAfter.size===BigInt(j.bytes),
+   'TRANSFER_FILE_CHANGED');
+ }finally{buf.fill(0);fs.closeSync(input);if(out!==undefined)fs.closeSync(out);}
  checkInput(j);
  j.status='VERIFYING';j.copiedBytes=j.bytes;save(p,j);
- const sourceSha=hash(source),partSha=hash(p.part);
+ const sourceSha=hash(source,j),partSha=hash(p.part);
  assertion(sourceSha===partSha,'STAGING_HASH_MISMATCH');
  checkInput(j);
  const recent=recordRead(p);
