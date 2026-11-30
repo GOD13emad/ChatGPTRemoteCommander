@@ -8,6 +8,32 @@ import path from 'node:path';
 import {pathToFileURL,fileURLToPath} from 'node:url';
 
 const expectedPackage='chatgpt-remote-commander';
+// Follow the native-owner authority established by the updater: environment
+// values may confirm the OS account's home, never select another directory.
+// Keep this small check self-contained because this module is also bundled
+// in the native Electron installer without the updater module.
+function nativeMigrationOwnerHome(){
+  try{
+    const home=os.userInfo().homedir;
+    return typeof home==='string'&&path.isAbsolute(home)
+      &&path.relative(home,os.homedir())===''
+      ?path.resolve(home):null;
+  }catch{return null;}
+}
+function nativeMigrationWindowsRoaming(){
+  if(process.platform!=='win32')return null;
+  const home=nativeMigrationOwnerHome();
+  if(home===null)return null;
+  const roaming=path.join(home,'AppData','Roaming');
+  const observed=process.env.APPDATA;
+  return typeof observed==='string'&&path.isAbsolute(observed)
+    &&path.relative(roaming,observed)===''?roaming:null;
+}
+function unavailableOwnerInventory(platform){
+  return {platform,connectionMode:'private-tunnel',inventoryReliable:false,
+    tunnelProfilePresent:false,tunnelProfileValid:false,
+    profileBackupReceiptVerified:false,units:[]};
+}
 // Release identity must be derived from the same canonical source used by the
 // unified GUI/native package. Reject an inconsistent or unrecognized train.
 export function candidateNativeDebianVersion(sourceVersion,guiVersion){
@@ -152,7 +178,7 @@ function readObservedProfile(file,directory,initial,parent){
   finally{if(fd!==undefined)fs.closeSync(fd);}
 }
 export function readWindowsOwnerTunnelBinding({
-  appData=process.env.APPDATA,profileName='chatgpt-remote-commander'
+  appData=nativeMigrationWindowsRoaming(),profileName='chatgpt-remote-commander'
 }={}){
   if(typeof profileName!=='string'
     ||!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(profileName)
@@ -183,7 +209,7 @@ export function readWindowsOwnerTunnelBinding({
  * process. Ambiguous/misowned/linked profiles are not authorized evidence.
  */
 export function readLinuxOwnerTunnelBinding({
-  home=process.env.HOME,ownerUid=process.getuid?.(),profileName=null
+  home=nativeMigrationOwnerHome(),ownerUid=process.getuid?.(),profileName=null
 }={}){
   // A profile selector is observation only, never evidence of owner identity
   // or authorization for the active Tunnel, J01 or release promotion.
@@ -318,17 +344,25 @@ function verifyLinuxSixFileOwnerCapsule({home,ownerUid,profileName}){
 }
 
 export function verifyLinuxPrivateProfileBackup({
-  home=process.env.HOME,ownerUid=process.getuid?.(),profileName=null,
-  recoveryDir=process.env.REMOTE_COMMANDER_OWNER_PROFILE_RECOVERY
+  home=nativeMigrationOwnerHome(),ownerUid=process.getuid?.(),profileName=null,
+  recoveryDir
 }={}){
   const validName=typeof profileName==='string'
     &&/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(profileName)
     &&profileName!=='.'&&profileName!=='..';
   if(!validName||typeof home!=='string'||!path.isAbsolute(home))return false;
-  if(recoveryDir===undefined)
+  if(recoveryDir===undefined){
+    // Production accepts the canonical six-file capsule. The old optional
+    // environment-selected YAML-only recovery location is not owner authority.
+    // The explicit scoped recoveryDir remains for legacy proof fixtures.
+    if(process.env.REMOTE_COMMANDER_OWNER_PROFILE_RECOVERY!==undefined)return false;
     return verifyLinuxSixFileOwnerCapsule({home,ownerUid,profileName});
-  if(typeof recoveryDir!=='string'||!path.isAbsolute(recoveryDir))return false;
-  if(!recoveryDir.startsWith(path.resolve(home)+path.sep))return false;
+  }
+  if(typeof recoveryDir!=='string'||!path.isAbsolute(recoveryDir)
+    ||path.resolve(recoveryDir)!==recoveryDir)return false;
+  const relative=path.relative(path.resolve(home),recoveryDir);
+  if(!relative||relative==='..'||relative.startsWith('..'+path.sep)
+    ||path.isAbsolute(relative))return false;
   const fixedReceipt='rc012-owner-private-profile-backups-verified.json';
   const encryptedName='tunnel-profile-'+profileName+'-owner-restorable.cred';
   const expectedCredentialName=profileName+'-profile-v012';
@@ -639,6 +673,8 @@ export function inspectLinuxNativeCorePayload(
  }catch{return false;}
 }
 function linuxFacts({profileName=null}={}){
+  const home=nativeMigrationOwnerHome();
+  if(home===null)return unavailableOwnerInventory('linux');
   const packageQuery=exec('dpkg-query',['-W','-f=${Package}|${Version}|${Status}',expectedPackage]);
   const [name,version,status]=packageQuery.stdout.trim().split('|');
   const exists=packageQuery.ok&&name===expectedPackage&&status==='install ok installed';
@@ -685,14 +721,14 @@ function linuxFacts({profileName=null}={}){
       const fragmentPath=result.stdout.match(/^FragmentPath=(.*)$/m)?.[1]||'';
       const oldUnit=isLinuxMigrationUnit(name,profileName);
       const legacyTunnel=!oldUnit&&isLinuxOwnerCommanderLegacyTunnelUnit({
-        unit:name,execStart,fragmentPath,home:process.env.HOME
+        unit:name,execStart,fragmentPath,home
       });
       if(!oldUnit&&!legacyTunnel)continue;
       const active=result.stdout.includes('ActiveState=active');
       const nativeKind=classifyLinuxNativeExecStart({unit:name,execStart,fragmentPath});
       const nativeTunnel=nativeKind==='tunnel';
       const nativeCore=nativeKind==='core';
-      const auxiliary=isLinuxOwnerGraphicalRebindUnit({unit:name,execStart,fragmentPath,home:process.env.HOME});
+      const auxiliary=isLinuxOwnerGraphicalRebindUnit({unit:name,execStart,fragmentPath,home});
       units.push({id:sha(name),kind:auxiliary?'auxiliary':legacyTunnel||name.includes('-tunnel')?'tunnel':'core',
         active,enabled:enabled.has(name),
         knownExecutable:(nativeTunnel||nativeCore)&&!legacyTunnel,
@@ -708,7 +744,7 @@ function linuxFacts({profileName=null}={}){
   const integrity=exists?exec('dpkg',['-V',expectedPackage]):{ok:false,stdout:''};
   const nativePackageIntegrityVerified=exists&&integrity.ok
     &&integrity.stdout.trim()==='';
-  const tunnel=readLinuxOwnerTunnelBinding({profileName});
+  const tunnel=readLinuxOwnerTunnelBinding({home,profileName});
   const targetVersion=tunnel.valid&&!tunnel.tls
     ?probeLoopbackCoreVersion(tunnel.port):null;
   return {platform:'linux',connectionMode:'private-tunnel',
@@ -723,7 +759,7 @@ function linuxFacts({profileName=null}={}){
     tunnelProfilePresent:tunnel.profilePresent,tunnelProfileValid:tunnel.valid,
     tunnelTargetPort:tunnel.port??null,tunnelTargetTls:tunnel.tls===true,
     tunnelTargetVersion:targetVersion,
-    profileBackupReceiptVerified:verifyLinuxPrivateProfileBackup({profileName}),
+    profileBackupReceiptVerified:verifyLinuxPrivateProfileBackup({home,profileName}),
     units};
 }
 /** Router mapping is an observation, not authorization to change routing. */
@@ -848,8 +884,8 @@ function verifyWindowsOwnerDpapiBackup(profileName='chatgpt-remote-commander'){
   if(process.platform!=='win32'||typeof profileName!=='string'
     ||!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(profileName)
     ||profileName==='.'||profileName==='..')return false;
-  const appData=process.env.APPDATA;
-  if(typeof appData!=='string'||!path.win32.isAbsolute(appData))return false;
+  const appData=nativeMigrationWindowsRoaming();
+  if(appData===null)return false;
   const exe=windowsOwnerDpapiPowerShellExecutable();
   const script=path.join(path.dirname(fileURLToPath(import.meta.url)),
     'owner-dpapi-profile-recovery.ps1');
@@ -860,6 +896,8 @@ function verifyWindowsOwnerDpapiBackup(profileName='chatgpt-remote-commander'){
     const result=spawnSync(exe,['-NoLogo','-NoProfile','-NonInteractive',
       '-File',script,'-Mode','Verify','-ProfileName',profileName],{
       encoding:'utf8',windowsHide:true,timeout:20000,maxBuffer:1024,
+      env:{...Object.fromEntries(Object.entries(process.env)
+        .filter(([key])=>key.toUpperCase()!=='APPDATA')),APPDATA:appData},
       stdio:['ignore','pipe','ignore']
     });
     return !result.error&&!result.signal
@@ -872,6 +910,8 @@ function windowsFacts({profileName=null}={}){
     ||!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(selectedProfile)
     ||selectedProfile==='.'||selectedProfile==='..')
     throw Error('RC012_MIGRATION_PREFLIGHT_PROFILE_INVALID');
+  const appData=nativeMigrationWindowsRoaming();
+  if(appData===null)return unavailableOwnerInventory('win32');
   const paths=[
     'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\RemoteCommander',
     'HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\RemoteCommander',
@@ -898,7 +938,7 @@ function windowsFacts({profileName=null}={}){
       :nativePresent.length>1?'multiple-or-unverified'
       :present.length===1?classifyWindowsUninstallRegistryResponse(present[0].stdout)
       :present.length===0?'none':'multiple-or-unverified';
-  const tunnel=readWindowsOwnerTunnelBinding({profileName:selectedProfile});
+  const tunnel=readWindowsOwnerTunnelBinding({appData,profileName:selectedProfile});
   const targetVersion=tunnel.valid?probeLoopbackCoreVersion(tunnel.port):null;
   const routerReport=tunnel.valid?probeLoopbackRouterStatus(tunnel.port):null;
   const backendVersion=routerReport?.activePort
