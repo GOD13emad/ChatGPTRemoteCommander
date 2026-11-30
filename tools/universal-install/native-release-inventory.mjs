@@ -34,8 +34,11 @@ export async function inspectNativeReleaseInventory({version,directory,channel='
  const assets=[];
  for(const name of names){
   recheckRoot();
-  const filename=path.join(canonical,name);
-  if(fs.realpathSync.native(filename)!==filename)deny();
+  // Operate on the resolved file identity, not the untrusted candidate path.
+  // Canonical root and exact asset basename must remain unchanged.
+  const candidate=path.join(canonical,name);
+  const filename=fs.realpathSync.native(candidate);
+  if(filename!==candidate||path.dirname(filename)!==canonical)deny();
   const original=fs.lstatSync(filename);
   if(!original.isFile()||original.isSymbolicLink()||original.nlink!==1
      ||original.size<1024||original.size>1536*1024*1024)deny();
