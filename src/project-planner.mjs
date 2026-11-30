@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { constants } from 'node:fs';
 import { mkdtemp, writeFile, open, lstat, rm, realpath } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -124,26 +125,31 @@ function inspectCodexEvents(text) {
 }
 
 async function readFinalFile(finalPath, remainingBytes) {
-  let stat;
-  try { stat = await lstat(finalPath); } catch { throw fail('PLANNER_INCOMPLETE_RESULT'); }
-  if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1) throw fail('PLANNER_INVALID_RESULT_FILE');
-  if (stat.size > remainingBytes) throw fail('PLANNER_OUTPUT_LIMIT');
-  const file = await open(finalPath, 'r');
+  let file;
   try {
-    const actual = await file.stat();
-    if (!actual.isFile() || actual.nlink !== 1 || actual.dev !== stat.dev || actual.ino !== stat.ino) {
+    file=await open(finalPath,constants.O_RDONLY|(constants.O_NOFOLLOW??0)|(constants.O_NONBLOCK??0));
+  } catch(e) {
+    throw fail(e.code==='ENOENT'?'PLANNER_INCOMPLETE_RESULT':'PLANNER_INVALID_RESULT_FILE');
+  }
+  try {
+    const actual=await file.stat({bigint:true}),before=await lstat(finalPath,{bigint:true});
+    const regular=s=>s.isFile()&&!s.isSymbolicLink()&&s.nlink===1n;
+    const same=(a,b)=>a.dev===b.dev&&a.ino===b.ino&&a.size===b.size
+      &&a.mode===b.mode&&a.nlink===b.nlink&&a.mtimeNs===b.mtimeNs&&a.ctimeNs===b.ctimeNs;
+    if(!regular(actual)||!regular(before)||!same(actual,before))throw fail('PLANNER_INVALID_RESULT_FILE');
+    if(actual.size>BigInt(remainingBytes))throw fail('PLANNER_OUTPUT_LIMIT');
+    const buffer=Buffer.alloc(Number(actual.size));
+    let offset=0;
+    while(offset<buffer.length){
+      const {bytesRead}=await file.read(buffer,offset,buffer.length-offset,offset);
+      if(bytesRead<=0)throw fail('PLANNER_INVALID_RESULT_FILE');
+      offset+=bytesRead;
+    }
+    const after=await file.stat({bigint:true}),current=await lstat(finalPath,{bigint:true});
+    if(after.size>BigInt(remainingBytes))throw fail('PLANNER_OUTPUT_LIMIT');
+    if(!regular(after)||!regular(current)||!same(actual,after)||!same(after,current))
       throw fail('PLANNER_INVALID_RESULT_FILE');
-    }
-    // Cap the read itself, including a concurrently growing result file.
-    const buffer = Buffer.alloc(remainingBytes + 1);
-    let offset = 0;
-    while (offset < buffer.length) {
-      const { bytesRead } = await file.read(buffer, offset, buffer.length - offset, offset);
-      if (bytesRead === 0) break;
-      offset += bytesRead;
-    }
-    if (offset > remainingBytes) throw fail('PLANNER_OUTPUT_LIMIT');
-    return buffer.subarray(0, offset).toString('utf8');
+    return buffer.toString('utf8');
   } finally { await file.close(); }
 }
 
