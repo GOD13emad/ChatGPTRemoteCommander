@@ -98,3 +98,53 @@ test('preflight rejects a staged executable with unexpected bytes without runnin
   assert.equal(JSON.parse(r.stdout).checks.compatibleDurableBackend,false);
  }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
+
+
+test('preflight rejects aliased journal directories and linked identity records',()=>{
+ const scratch=fs.mkdtempSync(path.join(os.tmpdir(),'ctmesh-preflight-alias-'));
+ try{
+  const root=path.join(scratch,'root'),outside=path.join(scratch,'outside');
+  fs.mkdirSync(root,{mode:0o700});fs.mkdirSync(outside,{mode:0o700});
+  fs.writeFileSync(path.join(root,'node.json'),JSON.stringify({alias:'PC'}));
+  fs.copyFileSync(fileURLToPath(new URL('./durable-send.mjs',import.meta.url)),path.join(root,'durable-send.mjs'));
+  const run=target=>spawnSync(process.execPath,[file,'--root',target,'--peer','Linux','--bytes','1024'],{encoding:'utf8',timeout:10000});
+  const alias=(target,name)=>fs.symlinkSync(target,name,process.platform==='win32'?'junction':'dir');
+  const deny=(target,code)=>{
+   const r=run(target);
+   assert.equal(r.status,1,r.stderr||r.stdout);
+   assert.match(r.stderr,code);
+   assert.equal(r.stdout,'');
+  };
+  alias(outside,path.join(root,'jobs'));
+  deny(root,/PREFLIGHT_DIRECTORY_UNSAFE/);
+  fs.unlinkSync(path.join(root,'jobs'));
+  fs.mkdirSync(path.join(root,'jobs'));
+  alias(outside,path.join(root,'jobs','Linux'));
+  deny(root,/PREFLIGHT_DIRECTORY_UNSAFE/);
+  fs.unlinkSync(path.join(root,'jobs','Linux'));
+  alias(root,path.join(scratch,'root-alias'));
+  deny(path.join(scratch,'root-alias'),/PREFLIGHT_DIRECTORY_UNSAFE/);
+  fs.unlinkSync(path.join(root,'node.json'));
+  fs.writeFileSync(path.join(outside,'node.json'),JSON.stringify({alias:'PC'}));
+  fs.linkSync(path.join(outside,'node.json'),path.join(root,'node.json'));
+  deny(root,/PREFLIGHT_RECORD_UNSAFE/);
+ }finally{fs.rmSync(scratch,{recursive:true,force:true});}
+});
+
+test('preflight bounds job records and rejects hardlinks without omitting reservations',()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'ctmesh-preflight-record-'));
+ try{
+  fs.writeFileSync(path.join(root,'node.json'),JSON.stringify({alias:'PC'}));
+  fs.copyFileSync(fileURLToPath(new URL('./durable-send.mjs',import.meta.url)),path.join(root,'durable-send.mjs'));
+  const jobs=path.join(root,'jobs','Linux');fs.mkdirSync(jobs,{recursive:true});
+  const record=path.join(jobs,'reserved.json');
+  fs.writeFileSync(record,JSON.stringify({bytes:1024,status:'QUEUED'}));
+  const run=()=>spawnSync(process.execPath,[file,'--root',root,'--peer','Linux','--bytes','1024'],{encoding:'utf8',timeout:10000});
+  const valid=run();assert.equal(JSON.parse(valid.stdout).pendingBytes,'1024');
+  const alias=path.join(root,'duplicate.json');fs.linkSync(record,alias);
+  let r=run();assert.equal(r.status,1,r.stderr||r.stdout);assert.match(r.stderr,/PREFLIGHT_RECORD_UNSAFE/);
+  fs.unlinkSync(alias);
+  fs.writeFileSync(record,JSON.stringify({bytes:1024,status:'QUEUED',padding:'x'.repeat(1024*1024)}));
+  r=run();assert.equal(r.status,1,r.stderr||r.stdout);assert.match(r.stderr,/PREFLIGHT_RECORD_UNSAFE/);
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
