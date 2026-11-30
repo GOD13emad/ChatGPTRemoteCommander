@@ -3,6 +3,7 @@
 import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs/promises';
+import {constants as fsConstants} from 'node:fs';
 import {createHash,randomUUID} from 'node:crypto';
 const SCHEMA='rc-workspace-target-effect-v1';
 const EFFECTS=new Set(['workspace_window_click','workspace_browser_click','workspace_native_ui_set_value','workspace_native_ui_invoke']);
@@ -54,9 +55,30 @@ export function createWorkspaceTargetJournal({dir,id=randomUUID,now=()=>new Date
   catch(e){if(e?.code==='ENOENT')return null;throw err('WORKSPACE_JOURNAL_UNAVAILABLE');}
   if(!info.isFile()||info.isSymbolicLink()||info.nlink!==1||info.size<1||info.size>1600)
     throw err('WORKSPACE_JOURNAL_UNAVAILABLE');
-  let value;
-  try{value=JSON.parse(await fs.readFile(f,'utf8'));}
-  catch{throw err('WORKSPACE_JOURNAL_UNAVAILABLE');}
+  // The pending intent is authoritative: do not reopen by pathname after
+  // verifying lstat. Pin one file identity for the entire bounded read.
+  const same=(a,b)=>a.isFile()&&!a.isSymbolicLink()&&a.nlink===1
+    &&a.dev===b.dev&&a.ino===b.ino&&a.size===b.size
+    &&a.mtimeMs===b.mtimeMs&&a.ctimeMs===b.ctimeMs;
+  let value,handle;
+  try{
+   handle=await fs.open(f,fsConstants.O_RDONLY|
+     (fsConstants.O_NOFOLLOW??0)|(fsConstants.O_NONBLOCK??0));
+   const opened=await handle.stat();
+   if(!same(opened,info))throw err('WORKSPACE_JOURNAL_UNAVAILABLE');
+   const buffer=Buffer.alloc(opened.size+1);
+   let received=0;
+   while(received<buffer.length){
+    const {bytesRead}=await handle.read(buffer,received,buffer.length-received,received);
+    if(!bytesRead)break;
+    received+=bytesRead;
+   }
+   const after=await handle.stat(),current=await fs.lstat(f);
+   if(received!==opened.size||!same(after,opened)||!same(current,opened))
+    throw err('WORKSPACE_JOURNAL_UNAVAILABLE');
+   value=JSON.parse(buffer.toString('utf8',0,received));
+  }catch{throw err('WORKSPACE_JOURNAL_UNAVAILABLE');}
+  finally{await handle?.close().catch(()=>{});}
   if(!value||value.schema!==SCHEMA||value.status!=='PENDING_TARGET_EFFECT'||
       value.targetHash!==key(target)||!EFFECTS.has(value.action)||
       typeof value.id!=='string'||!/^[0-9a-f-]{36}$/.test(value.id)||

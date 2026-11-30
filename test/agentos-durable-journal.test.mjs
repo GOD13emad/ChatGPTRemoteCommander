@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import fsPromises from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
@@ -40,6 +41,35 @@ function scenario(t,{focus='PRESERVED',throwAfterInvoke=false}={}){
   }});
  return {journal,calls,controller};
 }
+test('durable workspace pending read rejects same-content post-lstat inode replacement', async t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rc-workspace-pending-inode-'));
+ t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const journal=createWorkspaceTargetJournal({dir});
+ const id='native:3401:80302';
+ const record=await journal.begin(id,'workspace_native_ui_invoke','req-pinned-inode');
+ const targetName=createHash('sha256').update(id).digest('hex')+'.json';
+ const selected=path.join(dir,targetName),alternate=path.join(dir,'alternate.json');
+ const original=path.join(dir,'prior.json');
+ fs.copyFileSync(selected,alternate);
+ const realLstat=fsPromises.lstat;
+ let swapped=false;
+ try {
+  fsPromises.lstat=async function(candidate,...args){
+   const first=await realLstat(candidate,...args);
+   if(candidate===selected&&!swapped){
+    swapped=true;
+    fs.renameSync(selected,original);
+    fs.renameSync(alternate,selected);
+   }
+   return first;
+  };
+  await assert.rejects(journal.pending(id),/WORKSPACE_JOURNAL_UNAVAILABLE/,
+   'replaced inode must fail closed even when JSON content remains valid');
+  assert.equal(swapped,true);
+ }finally{fsPromises.lstat=realLstat;}
+ assert.equal((await journal.pending(id)).id,record.id,
+   'normal pending state still admits the same record');
+});
 test('workspace pending-effect journal fails closed for redirected ambient native state', {
  skip:!['win32','linux'].includes(process.platform)
 },()=>{
