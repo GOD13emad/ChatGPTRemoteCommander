@@ -14,6 +14,7 @@ const variants=['anonymous','invalid-bearer-and-chat'];
 function valid(){
   return {matrixVersion:2,observationsOnly:true,installerSha256:SHA,productionChanged:false,realOAuthProved:false,
     cases:caseSpec.map(([mode,flag])=>({mode,flag,passed:false,
+      observationComplete:true,
       healthQuarantine:true,invocations:variants.map(variant=>({
         variant,status:403,match:false,denied:true
       }))}))};
@@ -27,6 +28,18 @@ test('all ten private installed denial cases are necessary but never G1 authoriz
   for(const f of ['authenticatedCallerProved','nativeOwnerGrantProved',
     'signedChatIdentityProved','rollbackProved','productionReleaseAuthorized'])
     assert.equal(out[f],false);
+});
+test('incomplete or nonboolean installed observation cannot satisfy negative admission',()=>{
+  for(const incomplete of [undefined,false,null,0,'true']){
+    const candidate=valid();
+    if(incomplete===undefined)delete candidate.cases[0].observationComplete;
+    else candidate.cases[0].observationComplete=incomplete;
+    const result=gate(candidate);
+    assert.equal(result.status,'BLOCKED',String(incomplete));
+    assert.equal(result.code,'MALFORMED_OBSERVATIONS');
+    assert.equal(result.denialCasesProved,9);
+    assert.deepEqual(result.unsafeCases,['standard:absent']);
+  }
 });
 test('old behavior-matrix PASS is NOT security PASS when Full accepts anonymous calls',()=>{
   const sample=valid();
