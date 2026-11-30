@@ -48,3 +48,12 @@ test('first 0.12 npm archive is one unified installable runtime without legacy a
     assert.notEqual(name,'src/server-v0.2.1.mjs');
   }
 });
+test('Git source export pins Linux CI YAML to LF on Windows and Linux',()=>{
+  const attrs=fs.readFileSync(path.join(root,'.gitattributes'),'utf8');
+  assert.match(attrs,/^\*\.yml text eol=lf$/m);
+  assert.match(attrs,/^\*\.yaml text eol=lf$/m);
+  const git=spawnSync('git',['check-attr','eol','--','.github/workflows/server-install-canary.yml'],
+    {cwd:root,encoding:'utf8',shell:false,timeout:4000,windowsHide:true});
+  assert.equal(git.status,0,git.stderr||git.error?.message);
+  assert.match(git.stdout,/server-install-canary\.yml: eol: lf/);
+});
