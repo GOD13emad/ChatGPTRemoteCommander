@@ -358,16 +358,16 @@ function dashboardSummary(data,workspace) {
   };
 }
 async function readPrivateSnapshot(file){
-  const first=await lstat(file);
   const safe=st=>st.isFile()&&!st.isSymbolicLink()&&st.nlink===1&&st.size>0&&st.size<=MAX_BYTES&&
     (process.platform==='win32'||((st.mode&0o077)===0&&
       (typeof process.getuid!=='function'||st.uid===process.getuid())));
-  if(!safe(first))throw Error('BROWSER_COMPANION_SNAPSHOT_UNSAFE');
-  const fd=await open(file,constants.O_RDONLY|(process.platform==='win32'?0:(constants.O_NOFOLLOW??0)));
+  const fd=await open(file,constants.O_RDONLY|(constants.O_NOFOLLOW??0)|(constants.O_NONBLOCK??0));
   let data;
   try {
-    const before=await fd.stat();
-    const same=(a,b)=>a.dev===b.dev&&a.ino===b.ino&&a.size===b.size&&a.mtimeMs===b.mtimeMs;
+    const before=await fd.stat(),first=await lstat(file);
+    const same=(a,b)=>a.dev===b.dev&&a.ino===b.ino&&a.size===b.size
+      &&a.mode===b.mode&&a.nlink===b.nlink&&a.mtimeMs===b.mtimeMs&&a.ctimeMs===b.ctimeMs;
+    if(!safe(first))throw Error('BROWSER_COMPANION_SNAPSHOT_UNSAFE');
     if(!safe(before)||!same(first,before))throw Error('BROWSER_COMPANION_SNAPSHOT_CHANGED');
     const buf=Buffer.alloc(MAX_BYTES+1);let total=0;
     while(total<buf.length){const r=await fd.read(buf,total,buf.length-total,null);if(!r.bytesRead)break;total+=r.bytesRead;}

@@ -527,3 +527,27 @@ test('workflow root-lease scope requires signed origin and is idempotently persi
     assert.equal(store.get(first.deliveryId,'chat-a').state,'COMPLETED_UNDELIVERED');
   }finally{store.close();f.dispose();}
 });
+
+test('plain delivery rejects same-inode mutation during chunk read',()=>{
+ const f=fixture(),store=f.open(),nativeRead=fs.readSync;
+ try{
+  const artifact=store.writeArtifact({text:'a'.repeat(500)});
+  const item=store.publish({eventKey:'tool:mutation:final',correlationId:'chat-a',source:'tool',sourceId:'mutation',kind:'COMPLETED',artifact});
+  const file=store.artifactPaths(artifact.id).plain;
+  const inode=fs.statSync(file).ino;
+  let changed=false;
+  fs.readSync=function(fd,...args){
+   const n=nativeRead.call(fs,fd,...args);
+   if(!changed&&fs.fstatSync(fd).ino===inode){
+    changed=true;
+    const out=fs.openSync(file,'r+');
+    try{fs.writeSync(out,Buffer.from('b'),0,1,10);}finally{fs.closeSync(out);}
+    const old=new Date(Date.now()-60000);
+    fs.utimesSync(file,old,old);
+   }
+   return n;
+  };
+  assert.throws(()=>store.readArtifact({deliveryId:item.deliveryId,correlationId:'chat-a'}),/DELIVERY_ARTIFACT_CHANGED/);
+  assert.equal(changed,true);
+ }finally{fs.readSync=nativeRead;store.close();f.dispose();}
+});

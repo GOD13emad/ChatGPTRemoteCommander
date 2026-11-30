@@ -106,16 +106,15 @@ function regular(target) {
 // Validate the open descriptor and the current pathname before returning bytes.
 // A separate lstat + readFile(path) can follow a substituted file or FIFO.
 function readPinnedArtifactFile(target, maxBytes) {
-  const first=regular(target);
-  if(!Number.isSafeInteger(first.size)||first.size<1||first.size>maxBytes)
-    fail('DELIVERY_ARTIFACT_CHANGED');
   let fd;
   try {
     const flags=fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW??0)|(fs.constants.O_NONBLOCK??0);
     fd=fs.openSync(target,flags);
-    const opened=fs.fstatSync(fd);
-    const same=(a,b)=>a.isFile()&&a.nlink===1&&a.dev===b.dev&&a.ino===b.ino&&a.size===b.size;
-    if(!same(opened,first))fail('DELIVERY_ARTIFACT_CHANGED');
+    const opened=fs.fstatSync(fd),first=regular(target);
+    const same=(a,b)=>a.isFile()&&a.nlink===1&&a.dev===b.dev&&a.ino===b.ino
+      &&a.size===b.size&&a.mode===b.mode&&a.mtimeMs===b.mtimeMs&&a.ctimeMs===b.ctimeMs;
+    if(!Number.isSafeInteger(opened.size)||opened.size<1||opened.size>maxBytes
+      ||!same(opened,first))fail('DELIVERY_ARTIFACT_CHANGED');
     const bytes=Buffer.alloc(opened.size);
     let offset=0;
     while(offset<bytes.length){
@@ -386,17 +385,17 @@ export class DeliveryStore {
     if (!ref) fail('DELIVERY_NO_ARTIFACT');
     const targets = this.artifactPaths(ref.id);
     if (fs.existsSync(targets.plain)) {
-      const before = regular(targets.plain);
-      if (before.size !== ref.bytes) fail('DELIVERY_ARTIFACT_CHANGED');
       const fd = fs.openSync(targets.plain, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW??0) | (fs.constants.O_NONBLOCK??0));
       try {
-        const opened = fs.fstatSync(fd);
-        if (!opened.isFile() || opened.nlink !== 1 || opened.ino !== before.ino || opened.dev !== before.dev) fail('DELIVERY_STATE_ALIAS');
+        const opened = fs.fstatSync(fd), before = regular(targets.plain);
+        const same=(a,b)=>a.isFile()&&a.nlink===1&&a.dev===b.dev&&a.ino===b.ino
+          &&a.size===b.size&&a.mode===b.mode&&a.mtimeMs===b.mtimeMs&&a.ctimeMs===b.ctimeMs;
+        if(!same(opened,before))fail('DELIVERY_STATE_ALIAS');
+        if(opened.size!==ref.bytes)fail('DELIVERY_ARTIFACT_CHANGED');
         const length = Math.min(maxBytes, Math.max(0, ref.bytes - offset)), chunk = Buffer.alloc(length);
         const count = length ? fs.readSync(fd, chunk, 0, length, offset) : 0;
         const after = fs.fstatSync(fd), current = regular(targets.plain);
-        if (count !== length || after.size !== ref.bytes || after.ino !== opened.ino || after.dev !== opened.dev
-          || current.ino !== opened.ino || current.dev !== opened.dev || current.size !== opened.size)
+        if (count !== length || after.size !== ref.bytes || !same(after,opened)||!same(current,after))
           fail('DELIVERY_ARTIFACT_CHANGED');
         return {
           deliveryId, artifactId: ref.id, sha256: ref.sha256, bytes: ref.bytes, offset,
