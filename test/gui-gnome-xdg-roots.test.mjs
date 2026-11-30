@@ -1,0 +1,71 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+
+const helper = fileURLToPath(new URL('../tools/gui-control-linux.py', import.meta.url));
+// Test only import-time path selection. Stub PyGObject so no DBus, GUI,
+// clipboard, keyboard or physical desktop operation can be dispatched.
+const probeScript = String.raw`
+import json,runpy,sys,types
+gi=types.ModuleType('gi')
+gi.require_version=lambda *_:None
+repository=types.ModuleType('gi.repository')
+for name in ('Gio','GLib','GdkPixbuf'):
+    setattr(repository,name,types.SimpleNamespace())
+gi.repository=repository
+sys.modules['gi']=gi
+sys.modules['gi.repository']=repository
+scope=runpy.run_path(sys.argv[1],run_name='rc012_gnome_readonly_test')
+print(json.dumps({'stop':scope['GLOBAL_STOP'],
+                  'token':scope['TOKEN_PATH'],
+                  'stopped':scope['stopped']()}))
+`;
+
+function probe(home, vars = {}) {
+  const env = {...process.env, HOME:home};
+  delete env.XDG_STATE_HOME;
+  delete env.XDG_CONFIG_HOME;
+  Object.assign(env, vars);
+  const p = spawnSync('python3', ['-c', probeScript, helper], {
+    env, encoding:'utf8', timeout:5000, maxBuffer:65536
+  });
+  assert.equal(p.status, 0, p.error?.message || p.stderr);
+  return JSON.parse(p.stdout.trim());
+}
+
+test('GNOME GUI stop and extension token paths agree when XDG variables are unset or empty',
+  {skip: process.platform !== 'linux'}, () => {
+    const home = mkdtempSync(path.join(os.tmpdir(), 'rc012-gnome-xdg-empty-'));
+    try {
+      const expectedStop = path.join(home, '.local/state/chatgpt-remote-commander/GUI_STOP');
+      const expectedToken = path.join(home, '.config/chatgpt-remote-commander/gui-extension-token');
+      mkdirSync(path.dirname(expectedStop), {recursive:true, mode:0o700});
+      writeFileSync(expectedStop, '', {mode:0o600});
+      for (const vars of [{}, {XDG_STATE_HOME:'', XDG_CONFIG_HOME:''}]) {
+        const result = probe(home, vars);
+        assert.equal(result.stop, expectedStop);
+        assert.equal(result.token, expectedToken);
+        assert.equal(result.stopped, true, 'the owner emergency stop marker must be recognized');
+      }
+    } finally { rmSync(home, {recursive:true, force:true}); }
+  });
+
+test('GNOME GUI preserves intentional absolute XDG state and config paths',
+  {skip: process.platform !== 'linux'}, () => {
+    const home = mkdtempSync(path.join(os.tmpdir(), 'rc012-gnome-xdg-custom-'));
+    try {
+      const state = path.join(home, 'owner-state');
+      const config = path.join(home, 'owner-config');
+      const expectedStop = path.join(state, 'chatgpt-remote-commander/GUI_STOP');
+      mkdirSync(path.dirname(expectedStop), {recursive:true, mode:0o700});
+      writeFileSync(expectedStop, '', {mode:0o600});
+      const result = probe(home, {XDG_STATE_HOME:state, XDG_CONFIG_HOME:config});
+      assert.equal(result.stop, expectedStop);
+      assert.equal(result.token, path.join(config, 'chatgpt-remote-commander/gui-extension-token'));
+      assert.equal(result.stopped, true);
+    } finally { rmSync(home, {recursive:true, force:true}); }
+  });
