@@ -23,6 +23,8 @@ XDG_STATE_INVALID = bool(_XDG_STATE_ROOT and not os.path.isabs(_XDG_STATE_ROOT))
 GLOBAL_STOP = os.path.join(_XDG_STATE_ROOT if _XDG_STATE_ROOT and not XDG_STATE_INVALID
                            else os.path.expanduser("~/.local/state"),
                            "chatgpt-remote-commander", "GUI_STOP")
+# Also respect an older owner STOP marker after switching to a custom XDG root.
+OWNER_DEFAULT_STOP = os.path.join(os.path.expanduser("~/.local/state"), "chatgpt-remote-commander", "GUI_STOP")
 _ALLOWED = {"status", "cursor", "listWindows", "screenshot"}
 _LIMIT = 32768
 
@@ -90,7 +92,7 @@ def _session():
 
 
 def _stop(req):
-    if XDG_STATE_INVALID or os.path.exists(GLOBAL_STOP):
+    if XDG_STATE_INVALID or os.path.exists(GLOBAL_STOP) or os.path.exists(OWNER_DEFAULT_STOP):
         return True
     value = req.get("stopFile")
     return isinstance(value, str) and value.endswith("/var/GUI_STOP") and os.path.exists(value)
