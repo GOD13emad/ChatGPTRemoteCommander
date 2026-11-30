@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import {gzipSync} from 'node:zlib';
 import { DeliveryStore, digest, stableJson } from '../src/delivery-store.mjs';
 
 function fixture() {
@@ -123,6 +124,29 @@ test('artifact storage is content-addressed bounded and chunk-readable through c
   } finally { store.close(); f.dispose(); }
 });
 
+test('archived delivery rejects same-content regular-file swap after lstat',()=>{
+ const f=fixture(),store=f.open();
+ const nativeLstat=fs.lstatSync;
+ try {
+  const result={type:'completed',privateData:'artifact-in-private-storage'};
+  const ref=store.writeArtifact(result);
+  const archive=store.artifactPaths(ref.id).archive;
+  fs.writeFileSync(archive,gzipSync(Buffer.from(JSON.stringify(result))),{mode:0o600});
+  let hits=0;
+  try {
+   fs.lstatSync=function(target,...options){
+    const st=nativeLstat.call(fs,target,...options);
+    if(target===archive&&++hits===2){
+     fs.renameSync(archive,archive+'.original');
+     fs.copyFileSync(archive+'.original',archive);
+    }
+    return st;
+   };
+   assert.throws(()=>store.readArchivedArtifact(archive,ref),/DELIVERY_(?:STATE_ALIAS|ARTIFACT_CHANGED)/);
+   assert.equal(hits>=2,true);
+  }finally{fs.lstatSync=nativeLstat;}
+ }finally{store.close();f.dispose();}
+});
 test('request reservation deduplicates exact lost acknowledgement and conflicts changed input',()=>{
   const f=fixture(); const store=f.open();
   try{
