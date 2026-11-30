@@ -22,7 +22,9 @@ sys.modules['gi.repository']=repository
 scope=runpy.run_path(sys.argv[1],run_name='rc012_gnome_readonly_test')
 print(json.dumps({'stop':scope['GLOBAL_STOP'],
                   'token':scope['TOKEN_PATH'],
-                  'stopped':scope['stopped']()}))
+                  'stopped':scope['stopped'](),
+                  'invalid':scope['XDG_ROOT_INVALID'],
+                  'error':scope['handle']({'action':'status'}).get('error') if scope['XDG_ROOT_INVALID'] else None}))
 `;
 
 function probe(home, vars = {}) {
@@ -67,5 +69,22 @@ test('GNOME GUI preserves intentional absolute XDG state and config paths',
       assert.equal(result.stop, expectedStop);
       assert.equal(result.token, path.join(config, 'chatgpt-remote-commander/gui-extension-token'));
       assert.equal(result.stopped, true);
+    } finally { rmSync(home, {recursive:true, force:true}); }
+  });
+
+test('GNOME rejects relative XDG state or config roots before GUI/DBus dispatch',
+  {skip: process.platform !== 'linux'}, () => {
+    const home = mkdtempSync(path.join(os.tmpdir(), 'rc012-gnome-xdg-relative-'));
+    try {
+      for (const vars of [{XDG_STATE_HOME:'relative-state'},
+                          {XDG_CONFIG_HOME:'relative-config'},
+                          {XDG_STATE_HOME:'relative-state', XDG_CONFIG_HOME:'relative-config'}]) {
+        const result = probe(home, vars);
+        assert.equal(result.invalid, true);
+        assert.equal(result.stopped, true);
+        assert.equal(result.error, 'GUI_XDG_ROOT_INVALID');
+        assert.equal(result.stop, path.join(home, '.local/state/chatgpt-remote-commander/GUI_STOP'));
+        assert.equal(result.token, path.join(home, '.config/chatgpt-remote-commander/gui-extension-token'));
+      }
     } finally { rmSync(home, {recursive:true, force:true}); }
   });
