@@ -281,3 +281,26 @@ test('incident file mode is private on POSIX hosts',()=>ownFile(async file=>{
  if(process.platform!=='win32')assert.equal(mode&0o077,0);
  await s.resolve(receipt);
 }));
+
+test('same-inode incident mutation during read fails closed',()=>ownFile(async file=>{
+ const store=createGuiInputIncidentStore({file});
+ await store.begin('gui_key_press');
+ const originalOpen=fs.open;
+ let modified=false;
+ try{
+  fs.open=async function(candidate,...args){
+   const fd=await originalOpen(candidate,...args);
+   if(candidate===file){
+    const originalRead=fd.read.bind(fd);
+    fd.read=async (...opts)=>{
+     const out=await originalRead(...opts);
+     if(!modified){modified=true;await fs.appendFile(file,' ');}
+     return out;
+    };
+   }
+   return fd;
+  };
+  await assert.rejects(store.pending(),/GUI_INCIDENT_STORAGE_UNAVAILABLE/);
+  assert.equal(modified,true);
+ }finally{fs.open=originalOpen;}
+}));

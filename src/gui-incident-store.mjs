@@ -45,38 +45,39 @@ export function createGuiInputIncidentStore({file,now=()=>new Date().toISOString
   if(typeof file!=='string'||!path.isAbsolute(file))throw fail('GUI_INCIDENT_PATH_INVALID');
   const folder=path.dirname(file);
   async function pending(){
-    let st;
-    try{st=await fs.lstat(file);}
-    catch(e){if(e.code==='ENOENT')return null;throw fail('GUI_INCIDENT_STORAGE_UNAVAILABLE');}
-    if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1||st.size<1||st.size>2048)
-      throw fail('GUI_INCIDENT_STORAGE_UNAVAILABLE');
-    let raw,record;
+    let fd,record;
+    const flags=constants.O_RDONLY|(constants.O_NOFOLLOW??0)|(constants.O_NONBLOCK??0);
+    const regular=st=>st.isFile()&&!st.isSymbolicLink()&&st.nlink===1n
+      &&st.size>=1n&&st.size<=2048n;
+    const same=(a,b)=>a.dev===b.dev&&a.ino===b.ino&&a.size===b.size
+      &&a.mode===b.mode&&a.nlink===b.nlink&&a.mtimeNs===b.mtimeNs&&a.ctimeNs===b.ctimeNs;
     try{
-      // Bind validation and reads to one opened inode. A path-based read
-      // after lstat could follow a substituted symlink or block on a FIFO.
-      const flags=constants.O_RDONLY|(constants.O_NOFOLLOW??0)|(constants.O_NONBLOCK??0);
-      const fd=await fs.open(file,flags);
-      try{
-        const opened=await fd.stat();
-        if(!opened.isFile()||opened.nlink!==1||opened.size<1||opened.size>2048||
-          opened.dev!==st.dev||opened.ino!==st.ino||opened.size!==st.size)
-          throw fail('GUI_INCIDENT_STORAGE_UNAVAILABLE');
-        const bytes=Buffer.alloc(2049);
-        let count=0;
-        while(count<bytes.length){
-          const {bytesRead}=await fd.read(bytes,count,bytes.length-count,count);
-          if(bytesRead===0)break;
-          count+=bytesRead;
+      // Open first and validate the descriptor against the literal path.
+      // Absence is allowed only before admission, never after an open succeeds.
+      try{fd=await fs.open(file,flags);}
+      catch(e){
+        if(e.code==='ENOENT'){
+          try{await fs.lstat(file);}
+          catch(probe){if(probe.code==='ENOENT')return null;}
         }
-        if(count<1||count>2048)throw fail('GUI_INCIDENT_STORAGE_UNAVAILABLE');
-        const current=await fs.lstat(file);
-        if(!current.isFile()||current.isSymbolicLink()||current.nlink!==1||
-          current.dev!==opened.dev||current.ino!==opened.ino)
-          throw fail('GUI_INCIDENT_STORAGE_UNAVAILABLE');
-        raw=bytes.toString('utf8',0,count);
-        record=JSON.parse(raw);
-      }finally{await fd.close();}
+        throw fail('GUI_INCIDENT_STORAGE_UNAVAILABLE');
+      }
+      const opened=await fd.stat({bigint:true}),before=await fs.lstat(file,{bigint:true});
+      if(!regular(opened)||!regular(before)||!same(opened,before))
+        throw fail('GUI_INCIDENT_STORAGE_UNAVAILABLE');
+      const bytes=Buffer.alloc(Number(opened.size));
+      let count=0;
+      while(count<bytes.length){
+        const {bytesRead}=await fd.read(bytes,count,bytes.length-count,count);
+        if(bytesRead<=0)throw fail('GUI_INCIDENT_STORAGE_UNAVAILABLE');
+        count+=bytesRead;
+      }
+      const after=await fd.stat({bigint:true}),current=await fs.lstat(file,{bigint:true});
+      if(!regular(after)||!regular(current)||!same(opened,after)||!same(after,current))
+        throw fail('GUI_INCIDENT_STORAGE_UNAVAILABLE');
+      record=JSON.parse(bytes.toString('utf8'));
     }catch{throw fail('GUI_INCIDENT_STORAGE_UNAVAILABLE');}
+    finally{if(fd)await fd.close();}
     if(record?.schema!==SCHEMA||record.status!=='PENDING_NATIVE_EFFECT'||
       !INPUT_TOOLS.has(record.tool)||typeof record.id!=='string'||
       !/^[a-zA-Z0-9-]{8,128}$/.test(record.id)||
