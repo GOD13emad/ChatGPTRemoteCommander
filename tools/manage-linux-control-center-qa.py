@@ -67,19 +67,51 @@ def ensure_parents(prefix: Path):
 
 
 def read_payload(folder: Path):
-    ordinary(folder, directory=True)
-    names = set()
+    # Bind the source directory and each member to a live file descriptor.
+    # Path.lstat followed by Path.read_bytes is vulnerable to leaf replacement
+    # between authorization and read; no pathname is reopened after validation.
+    baseline = ordinary(folder, directory=True)
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+    folder_fd = os.open(folder, flags)
     raw = {}
-    for child in folder.iterdir():
-        if child.name not in FILES:
+    try:
+        current = os.fstat(folder_fd)
+        if (current.st_dev, current.st_ino) != (baseline.st_dev, baseline.st_ino):
+            refuse("SOURCE_CHANGED")
+        names = set(os.listdir(folder_fd))
+        if names - FILES:
             refuse("UNKNOWN_MEMBER")
-        ordinary(child)
-        if child.stat().st_size > 1_048_576:
-            refuse("OVERSIZED_MEMBER")
-        names.add(child.name)
-        raw[child.name] = child.read_bytes()
-    if names != FILES:
-        refuse("MEMBERS_INCOMPLETE")
+        if names != FILES:
+            refuse("MEMBERS_INCOMPLETE")
+        for name in sorted(names):
+            member_fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC,
+                                dir_fd=folder_fd)
+            try:
+                member = os.fstat(member_fd)
+                if (member.st_uid != os.getuid() or not stat.S_ISREG(member.st_mode)
+                        or member.st_nlink != 1):
+                    refuse("OWNER_OR_FILE_KIND")
+                if member.st_mode & 0o022:
+                    refuse("WRITABLE_BY_OTHERS")
+                if member.st_size > 1_048_576:
+                    refuse("OVERSIZED_MEMBER")
+                data = bytearray()
+                while len(data) <= 1_048_576:
+                    piece = os.read(member_fd, min(65536, 1_048_577 - len(data)))
+                    if not piece:
+                        break
+                    data.extend(piece)
+                if len(data) > 1_048_576:
+                    refuse("OVERSIZED_MEMBER")
+                after = os.fstat(member_fd)
+                if ((after.st_dev, after.st_ino) != (member.st_dev, member.st_ino)
+                        or after.st_size != len(data)):
+                    refuse("MEMBER_CHANGED")
+                raw[name] = bytes(data)
+            finally:
+                os.close(member_fd)
+    finally:
+        os.close(folder_fd)
     doc = json.loads(raw["MANIFEST.json"])
     if doc.get("schema") != 1 or doc.get("product") != "remote-commander-linux-control-center-qa-preview":
         refuse("MANIFEST_IDENTITY")
