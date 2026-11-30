@@ -9,6 +9,22 @@ const same=(a,b)=>a.dev===b.dev&&a.ino===b.ino
   &&a.size===b.size&&a.mtimeMs===b.mtimeMs
   &&a.ctimeMs===b.ctimeMs&&a.birthtimeMs===b.birthtimeMs;
 
+// Windows can present a real NTFS 8.3 parent alias (e.g. ADMINI~1) while
+// realpath expands it to the long spelling. Only permit that spelling
+// difference after verifying every literal parent is a real directory.
+// Never treat a symlink/junction as a harmless Windows alias.
+async function literalParentsAreDirectories(file,lstatFile){
+  let current=path.dirname(path.resolve(file));
+  for(let depth=0;depth<128;depth++){
+    const info=await lstatFile(current);
+    if(!info.isDirectory()||info.isSymbolicLink())return false;
+    const next=path.dirname(current);
+    if(next===current)return true;
+    current=next;
+  }
+  return false;
+}
+
 /** Read a bounded regular file from one checked descriptor, not a second pathname open.
  * Filesystem dependencies are injectable only in isolated unit tests; tool dispatch
  * calls this routine without custom dependencies. */
@@ -38,9 +54,14 @@ export async function readPinnedPowerFile(file,maximum,{lstatFile=lstat,openFile
     const current=await lstatFile(file);
     const canonical=await realpathFile(file);
     const requested=path.resolve(file);
-    const canonicalMatch=process.platform==='win32'
+    const literalMatch=process.platform==='win32'
       ?path.resolve(canonical).toLowerCase()===requested.toLowerCase()
       :path.resolve(canonical)===requested;
+    const hasShortName=process.platform==='win32' &&
+      requested.split(path.sep).some(segment=>/~[1-9]\d*(?:\.|$)/i.test(segment));
+    const canonicalMatch=literalMatch || (hasShortName &&
+      await literalParentsAreDirectories(requested,lstatFile) &&
+      same(await lstatFile(canonical),after));
     if(!after.isFile()||!current.isFile()||current.isSymbolicLink()
       ||!same(before,opened)||!same(opened,after)
       ||!same(after,current)||!canonicalMatch)throw changed();

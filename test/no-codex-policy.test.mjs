@@ -104,6 +104,61 @@ test('run-project preflight rejects scripts that launch Codex', async t => {
   await assert.doesNotReject(assertNoCodexDelegatingScript(process.platform==='win32'?'python.exe':'python',[good],dir));
 });
 
+test('interpreter scripts that cannot be safely inspected are denied before dispatch',async t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rc-unverified-script-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const tooBig=path.join(dir,'large.py');
+  fs.writeFileSync(tooBig,'# benign synthetic fixture\n'+' '.repeat(2*1024*1024));
+  for(const candidate of [tooBig,path.join(dir,'not-readable.py')]){
+    await assert.rejects(assertNoCodexDelegatingScript('python',[candidate],dir),
+      error=>error?.code===POLICY_CODE,candidate);
+  }
+});
+
+test('ordinary interpreter inline programs remain allowed without file probes',async()=>{
+  const dir=process.cwd();
+  for(const [command,args] of [
+    ['python',['-c','print(1)']],
+    ['node',['-e','console.log(1)']],
+    ['bash',['-lc','printf ok']],
+    ['python',['-m','json.tool']]
+  ])await assert.doesNotReject(assertNoCodexDelegatingScript(command,args,dir));
+});
+
+test('attached inline evaluator values are screened and shell -e does not hide file scripts',async t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rc-inline-options-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const bad=path.join(dir,'bad.sh');
+  fs.writeFileSync(bad,'#!/bin/sh\nnpx @openai/codex exec -\n');
+  const deny=[
+    ['node',['--eval=require("child_process").execSync("codex")']],
+    ['node',['--print=require("child_process").execSync("codex")']],
+    ['node',['-erequire("child_process").execSync("codex")']],
+    ['node',['-prequire("child_process").execSync("codex")']],
+    ['python',['-cimport subprocess;subprocess.run(["codex"])']],
+    ['bash',['-lccodex exec -']],
+    ['sh',['-ccodex exec -']],
+    ['bash',['-e',bad]],
+    ['bash',['-p',bad]]
+  ];
+  for(const [command,args] of deny){
+    await assert.rejects(assertNoCodexDelegatingScript(command,args,dir),
+      error=>error?.code===POLICY_CODE,command+' '+args.join(' '));
+  }
+  for(const [command,args] of [
+    ['node',['--eval=console.log(1)']],
+    ['node',['--print=2']],
+    ['node',['-econsole.log(1)']],
+    ['node',['-p2+2']],
+    ['python',['-cprint(1)']],
+    ['bash',['-lcprintf ok']],
+    ['sh',['-cprintf ok']]
+  ])await assert.doesNotReject(assertNoCodexDelegatingScript(command,args,dir));
+  await assert.rejects(assertNoCodexShellDelegation(
+    'node --eval=require("child_process").execSync("codex")',dir),
+    error=>error?.code===POLICY_CODE);
+});
+
 test('shell preflight rejects script-mediated and package-manager Codex launches', async t => {
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rc-no-codex-shell-'));
   t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
