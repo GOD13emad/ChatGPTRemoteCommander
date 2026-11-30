@@ -16,7 +16,13 @@ from datetime import datetime, timezone
 
 from PIL import ImageGrab
 
-GLOBAL_STOP = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "chatgpt-remote-commander", "GUI_STOP")
+# A relative XDG root is invalid. The GUI observer must fail closed instead of
+# trusting process CWD for a native owner emergency STOP marker.
+_XDG_STATE_ROOT = os.environ.get("XDG_STATE_HOME")
+XDG_STATE_INVALID = bool(_XDG_STATE_ROOT and not os.path.isabs(_XDG_STATE_ROOT))
+GLOBAL_STOP = os.path.join(_XDG_STATE_ROOT if _XDG_STATE_ROOT and not XDG_STATE_INVALID
+                           else os.path.expanduser("~/.local/state"),
+                           "chatgpt-remote-commander", "GUI_STOP")
 _ALLOWED = {"status", "cursor", "listWindows", "screenshot"}
 _LIMIT = 32768
 
@@ -84,7 +90,7 @@ def _session():
 
 
 def _stop(req):
-    if os.path.exists(GLOBAL_STOP):
+    if XDG_STATE_INVALID or os.path.exists(GLOBAL_STOP):
         return True
     value = req.get("stopFile")
     return isinstance(value, str) and value.endswith("/var/GUI_STOP") and os.path.exists(value)
@@ -230,6 +236,8 @@ def _screenshot(display, width, height, req):
 def handle(req):
     if type(req) is not dict or len(json.dumps(req)) > _LIMIT:
         return {"ok": False, "error": "GUI_REQUEST_INVALID"}
+    if XDG_STATE_INVALID:
+        return {"ok": False, "error": "GUI_XDG_ROOT_INVALID"}
     if _stop(req):
         return {"ok": False, "error": "GUI_LOCAL_STOP"}
     action = req.get("action")
@@ -258,7 +266,7 @@ def handle(req):
 def main():
     if "--self-test" in sys.argv:
         print(json.dumps({"ok": True, "protocol": 1, "input": False,
-                          "supported": sorted(_ALLOWED), "stopped": os.path.exists(GLOBAL_STOP)}))
+                          "supported": sorted(_ALLOWED), "stopped": _stop({})))
         return 0
     if "--server" in sys.argv:
         print('{"ok":true,"ready":true,"protocol":1}', flush=True)
