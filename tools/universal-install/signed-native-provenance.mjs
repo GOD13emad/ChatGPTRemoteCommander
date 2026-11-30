@@ -318,6 +318,18 @@ export function publicAttestationHttpsAgent({
     rejectUnauthorized:true});
 }
 
+async function boundedAttestationStream(stream){
+  const chunks=[];
+  let bytes=0;
+  for await(const chunk of stream){
+    bytes+=Buffer.byteLength(chunk);
+    if(bytes>MAX_PUBLIC_ATTESTATION_BYTES)
+      fail('UNIVERSAL_NATIVE_PUBLIC_ATTESTATION_UNTRUSTED');
+    chunks.push(Buffer.from(chunk));
+  }
+  return Buffer.concat(chunks,bytes).toString('utf8');
+}
+
 async function fetchPublicAttestation(url,{headers,signal}){
   const agent=publicAttestationHttpsAgent();
   if(!agent)return fetch(url,{headers,signal,redirect:'error'});
@@ -330,15 +342,8 @@ async function fetchPublicAttestation(url,{headers,signal}){
       response.destroy();
       return {status};
     }
-    const chunks=[];
-    let bytes=0;
-    for await(const chunk of response){
-      bytes+=chunk.length;
-      if(bytes>MAX_PUBLIC_ATTESTATION_BYTES)
-        fail('UNIVERSAL_NATIVE_PUBLIC_ATTESTATION_UNTRUSTED');
-      chunks.push(chunk);
-    }
-    return {status,text:async()=>Buffer.concat(chunks,bytes).toString('utf8')};
+    const text=await boundedAttestationStream(response);
+    return {status,text:async()=>text};
   }finally{agent.destroy();}
 }
 
@@ -361,8 +366,13 @@ export async function publicNativeAttestationBundles(sha256,{fetcher=fetch}={}){
   if(response?.status!==200)
     fail('UNIVERSAL_NATIVE_PUBLIC_ATTESTATION_UNAVAILABLE');
   let text;
-  try{text=await response.text();}
-  catch{fail('UNIVERSAL_NATIVE_PUBLIC_ATTESTATION_UNAVAILABLE');}
+  try{text=response.body
+    ?await boundedAttestationStream(response.body)
+    :await response.text();}
+  catch(error){
+    if(error?.code==='UNIVERSAL_NATIVE_PUBLIC_ATTESTATION_UNTRUSTED')throw error;
+    fail('UNIVERSAL_NATIVE_PUBLIC_ATTESTATION_UNAVAILABLE');
+  }
   if(typeof text!=='string'||text.length<50
     ||Buffer.byteLength(text,'utf8')>MAX_PUBLIC_ATTESTATION_BYTES)
     fail('UNIVERSAL_NATIVE_PUBLIC_ATTESTATION_UNTRUSTED');

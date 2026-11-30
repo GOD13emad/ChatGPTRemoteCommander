@@ -375,3 +375,36 @@ test('owner rebind refuses to unlink another transaction lock after pathname rep
     assert.equal(fs.readFileSync(oldLock,'utf8'),'RC012_OWNER_KEY_REBIND\n');
   }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
+
+test('audit postverify history swap must reject rebind commit', {skip:process.platform!=='linux'}, async()=>{
+  const root=make(),f=capsule(root);
+  const history=path.join(root,'worker-identity-receipt-history');
+  const moved=path.join(root,'swapped-history-original');
+  const foreign=path.join(root,'swapped-history-foreign');
+  fs.mkdirSync(foreign,{mode:0o700});
+  const receiptPath=path.join(f.folder,'worker-key-id.json');
+  const original=fs.readFileSync(receiptPath);
+  let verifies=0;
+  try {
+    const outcome=await rebindOwnerWorkerKeyCapsule({
+      directory:f.folder,profile:id.profileId,identity:nextIdentity,
+      ownerUid:process.getuid(),unseal:()=>Buffer.from(f.seed),
+      authorizeOwner:async()=>true,
+      verifyCurrent:async()=>{
+        verifies+=1;
+        if(verifies===2){
+          fs.renameSync(history,moved);
+          fs.symlinkSync(foreign,history,'dir');
+        }
+        return true;
+      }
+    }).then(value=>({accepted:true,value}),error=>({accepted:false,code:error?.code||error?.message}));
+    assert.equal(verifies,2,'synthetic swap must occur during second verifyCurrent');
+    assert.equal(outcome.accepted,false,
+      'new receipt must be denied when rollback history path swaps during verifyCurrent');
+    assert.deepEqual(fs.readFileSync(receiptPath),original,
+      'failed rebind must preserve previous owner receipt');
+  } finally {
+    fs.rmSync(root,{recursive:true,force:true});
+  }
+});

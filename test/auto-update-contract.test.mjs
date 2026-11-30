@@ -401,7 +401,16 @@ test('Linux updater writes an atomic durable completion receipt',t=>{
   const commit='a'.repeat(40);
   const run=spawnSync('bash',[harness,resultFile,'pass','0.10.14',commit,'fix/linux-control-promotion-v01014'],{encoding:'utf8'});
   assert.equal(run.status,0,run.stderr||run.stdout);
-  const receipt=JSON.parse(fs.readFileSync(resultFile,'utf8'));
+  const readReceipt=()=>{
+    const fd=fs.openSync(resultFile,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
+    try{
+      const stat=fs.fstatSync(fd);
+      assert.equal(stat.mode & 0o777,0o600);
+      assert.ok(stat.isFile());
+      return JSON.parse(fs.readFileSync(fd,'utf8'));
+    }finally{fs.closeSync(fd);}
+  };
+  const receipt=readReceipt();
   assert.deepEqual({
     schema:receipt.schema,
     platform:receipt.platform,
@@ -418,12 +427,11 @@ test('Linux updater writes an atomic durable completion receipt',t=>{
     sourceRef:'fix/linux-control-promotion-v01014'
   });
   assert.match(receipt.completedAt,/^\d{4}-\d{2}-\d{2}T/);
-  assert.equal(fs.statSync(resultFile).mode & 0o777,0o600);
   assert.equal(fs.readdirSync(path.dirname(resultFile)).filter(x=>x.includes('.tmp-')).length,0,'atomic temp file must not remain');
 
   const bad=spawnSync('bash',[harness,resultFile,'pass','0.10.14','not-a-commit','fix/linux-control-promotion-v01014'],{encoding:'utf8'});
   assert.notEqual(bad.status,0,'invalid completion identity must fail closed');
-  assert.equal(JSON.parse(fs.readFileSync(resultFile,'utf8')).commit,commit,'failed rewrite must preserve prior durable receipt');
+  assert.deepEqual(readReceipt(),receipt,'failed rewrite must preserve prior durable receipt');
 });
 
 test('Linux updater atomically syncs an installed Work plugin while preserving its app binding',
@@ -961,7 +969,11 @@ for(const scenario of ['success','failure','runner-failure']){
       fs.copyFileSync(path.join(root,'tools','run-owned-process-tree-windows.ps1'),runner);
       fs.copyFileSync(path.join(root,'tools','owned-command-child.ps1'),path.join(dir,'tools','owned-command-child.ps1'));
     }
-    fs.writeFileSync(path.join(dir,'package.json'),JSON.stringify({name:'rc-qualification-output-fixture',version:'1.0.0',private:true,scripts:{probe:'node probe.cjs'}}));
+    const probeCommand='call "'+process.execPath+'" probe.cjs';
+    fs.writeFileSync(path.join(dir,'package.json'),JSON.stringify({
+      name:'rc-qualification-output-fixture',version:'1.0.0',private:true,
+      scripts:{probe:probeCommand}
+    }));
     fs.writeFileSync(path.join(dir,'probe.cjs'),`process.stdout.write('RC_QUAL_STDOUT\\n'+'x'.repeat(16384),()=>process.stderr.write('RC_QUAL_STDERR\\n',()=>{process.exitCode=${expectedCode};}));\n`);
     const source=read('auto-update-windows.ps1');
     const begin=source.indexOf('function Run-Gate('),end=source.indexOf('function Run-GuiNativeSelfTest(');

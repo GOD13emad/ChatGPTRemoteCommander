@@ -6,6 +6,7 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {spawnSync} from 'node:child_process';
 import {windowsNativePowerShell} from './signed-native-provenance.mjs';
+import {readPinnedFileSync} from '../../src/pinned-file-read-sync.mjs';
 import {githubApiRateLimitMs} from './managed-updates.mjs';
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../..');
 const schema='rc-native-dependency-plan-v1';
@@ -1057,11 +1058,11 @@ export function verifyStagedDependencyArtifact({artifact,filePath}={}){
  try{
   const canonicalFile=fs.realpathSync.native(filePath);
   if(canonicalFile!==filePath)fail('DEPENDENCY_ARTIFACT_FILE_UNSAFE');
+  fd=fs.openSync(canonicalFile,fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW??0)|(fs.constants.O_NONBLOCK??0));
   const before=fs.lstatSync(canonicalFile,{bigint:true});
   if(!before.isFile()||before.isSymbolicLink()||before.nlink!==1n||before.size<=0n||before.size>limit)
    fail('DEPENDENCY_ARTIFACT_FILE_UNSAFE');
   if(Object.hasOwn(artifact,'size')&&before.size!==BigInt(artifact.size))fail('DEPENDENCY_ARTIFACT_SIZE_MISMATCH');
-  fd=fs.openSync(canonicalFile,fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW??0)|(fs.constants.O_NONBLOCK??0));
   if(!same(before,fs.fstatSync(fd,{bigint:true})))fail('DEPENDENCY_ARTIFACT_CHANGED');
   const hash=createHash(algorithm);buffer=Buffer.alloc(64*1024);
   let remaining=Number(before.size);
@@ -1166,20 +1167,13 @@ export function readBoundedNativeEvidence(file,limit,{minimum=1}={}){
   Number.isSafeInteger(minimum)&&minimum>=1&&minimum<=limit,'DEPENDENCY_NODE_EVIDENCE_UNSAFE');
  check(typeof file==='string'&&path.isAbsolute(file)&&path.normalize(file)===file,
   'DEPENDENCY_NODE_EVIDENCE_PATH_INVALID');
- let fd;
- try{
-  const canonicalFile=fs.realpathSync.native(file);
-  check(canonicalFile===file,'DEPENDENCY_NODE_EVIDENCE_UNSAFE');
-  const first=fs.lstatSync(canonicalFile,{bigint:true});
-  check(first.isFile()&&!first.isSymbolicLink()&&first.nlink===1n&&first.size>=BigInt(minimum)&&first.size<=BigInt(limit),'DEPENDENCY_NODE_EVIDENCE_UNSAFE');
-  const same=(a,b)=>a.dev===b.dev&&a.ino===b.ino&&a.mode===b.mode&&a.nlink===b.nlink&&a.size===b.size&&a.mtimeNs===b.mtimeNs&&a.ctimeNs===b.ctimeNs;
-  fd=fs.openSync(canonicalFile,fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW??0)|(fs.constants.O_NONBLOCK??0));
-  check(same(first,fs.fstatSync(fd,{bigint:true})),'DEPENDENCY_NODE_EVIDENCE_CHANGED');
-  const data=Buffer.alloc(Number(first.size));let offset=0;
-  while(offset<data.length){const n=fs.readSync(fd,data,offset,data.length-offset,null);check(n>0,'DEPENDENCY_NODE_EVIDENCE_CHANGED');offset+=n;}
-  check(fs.readSync(fd,Buffer.alloc(1),0,1,null)===0&&same(first,fs.fstatSync(fd,{bigint:true}))&&same(first,fs.lstatSync(canonicalFile,{bigint:true}))&&fs.realpathSync.native(file)===canonicalFile,'DEPENDENCY_NODE_EVIDENCE_CHANGED');
-  return data;
- }finally{if(fd!==undefined)fs.closeSync(fd);}
+ const canonicalFile=fs.realpathSync.native(file);
+ check(canonicalFile===file,'DEPENDENCY_NODE_EVIDENCE_UNSAFE');
+ const first=fs.lstatSync(canonicalFile,{bigint:true});
+ check(first.isFile()&&!first.isSymbolicLink()&&first.nlink===1n&&first.size>=BigInt(minimum)&&first.size<=BigInt(limit),'DEPENDENCY_NODE_EVIDENCE_UNSAFE');
+ const data=readPinnedFileSync(canonicalFile,limit,first,'DEPENDENCY_NODE_EVIDENCE_CHANGED');
+ check(fs.realpathSync.native(file)===canonicalFile,'DEPENDENCY_NODE_EVIDENCE_CHANGED');
+ return data;
 }
 // Linux verification host can verify signed checksums for any of the four
 // target platforms. This is evidence only, not a native install or a release grant.

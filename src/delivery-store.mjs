@@ -105,11 +105,15 @@ function regular(target) {
 }
 // Validate the open descriptor and the current pathname before returning bytes.
 // A separate lstat + readFile(path) can follow a substituted file or FIFO.
-function readPinnedArtifactFile(target, maxBytes) {
+function readPinnedArtifactFile(target, maxBytes, {allowMissing = false} = {}) {
   let fd;
   try {
     const flags=fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW??0)|(fs.constants.O_NONBLOCK??0);
-    fd=fs.openSync(target,flags);
+    try { fd=fs.openSync(target,flags); }
+    catch(error) {
+      if(allowMissing&&error?.code==='ENOENT')return null;
+      throw error;
+    }
     const opened=fs.fstatSync(fd),first=regular(target);
     const same=(a,b)=>a.isFile()&&a.nlink===1&&a.dev===b.dev&&a.ino===b.ino
       &&a.size===b.size&&a.mode===b.mode&&a.mtimeMs===b.mtimeMs&&a.ctimeMs===b.ctimeMs;
@@ -359,9 +363,9 @@ export class DeliveryStore {
     const bytes = Buffer.from(JSON.stringify(result) ?? 'null');
     if (bytes.length > MAX_ARTIFACT_BYTES) fail('DELIVERY_ARTIFACT_TOO_LARGE');
     const sha256 = digest(bytes), targets = this.artifactPaths(sha256);
-    if (fs.existsSync(targets.plain)) {
-      const stat = regular(targets.plain);
-      if (stat.size !== bytes.length || digest(readPinnedArtifactFile(targets.plain, MAX_ARTIFACT_BYTES)) !== sha256) fail('DELIVERY_ARTIFACT_CHANGED');
+    const existing = readPinnedArtifactFile(targets.plain, MAX_ARTIFACT_BYTES, {allowMissing: true});
+    if (existing !== null) {
+      if (existing.length !== bytes.length || digest(existing) !== sha256) fail('DELIVERY_ARTIFACT_CHANGED');
       return { id: sha256, sha256, bytes: bytes.length };
     }
     if (fs.existsSync(targets.archive)) {

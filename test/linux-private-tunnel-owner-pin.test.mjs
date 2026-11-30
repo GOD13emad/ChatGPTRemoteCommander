@@ -87,10 +87,14 @@ test('Linux one-Tunnel owner enrollment requires explicit approval, stable proce
     assert.equal(approved,3);
     assert.equal(checked,2);
     const filename=path.join(root,'owner-tunnel-trust.json');
-    assert.equal(fs.lstatSync(filename).mode&0o777,0o600);
-    assert.equal(fs.lstatSync(filename).uid,uid);
     assert.deepEqual({...readLinuxOwnerTunnelPin({directory:root})},record);
-    assert.doesNotMatch(fs.readFileSync(filename,'utf8'),/apiKey|tunnel_id|private_key/);
+    const fd=fs.openSync(filename,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
+    try{
+      const stat=fs.fstatSync(fd);
+      assert.equal(stat.mode&0o777,0o600);
+      assert.equal(stat.uid,uid);
+      assert.doesNotMatch(fs.readFileSync(fd,'utf8'),/apiKey|tunnel_id|private_key/);
+    }finally{fs.closeSync(fd);}
     const repeated=await enrollLinuxOwnerTunnelPin({
       directory:root,record,authorizeOwner:async()=>{throw Error('SPURIOUS_CONSENT');},
       verifyCurrent:async()=>{throw Error('SPURIOUS_RECHECK');}

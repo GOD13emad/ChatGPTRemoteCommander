@@ -333,8 +333,14 @@ export async function downloadPublicReleaseAsset({
   const temp=destination+'.partial-'+randomUUID();
   let fd=fs.openSync(temp,'wx',0o600);
   const hash=createHash('sha256');
-  let bytes=0,complete=false;
+  let bytes=0,complete=false,created;
+  const currentStage=()=>{
+    const node=fs.lstatSync(temp,{bigint:true,throwIfNoEntry:false});
+    return created&&node?.isFile()&&node.dev===created.dev&&node.ino===created.ino
+      ?node:null;
+  };
   try{
+    created=fs.fstatSync(fd,{bigint:true});
     for await(const data of response.body){
       const chunk=Buffer.from(data);
       bytes+=chunk.length;
@@ -363,6 +369,10 @@ export async function downloadPublicReleaseAsset({
     if(currentParent.dev!==parentStat.dev||currentParent.ino!==parentStat.ino
       ||currentParent.uid!==parentStat.uid||currentParent.mode!==parentStat.mode)
       fail('RC012_AUTO_UPDATE_STAGE_CHANGED');
+    const stage=currentStage();
+    if(!stage||stage.nlink!==1n||stage.size!==opened.size
+      ||stage.mtimeNs!==opened.mtimeNs||stage.ctimeNs!==opened.ctimeNs)
+      fail('RC012_AUTO_UPDATE_STAGE_CHANGED');
     // A rename after existsSync can overwrite a concurrent destination.
     // Atomic same-directory hard-link publication is EXCL (never clobbers).
     try{fs.linkSync(temp,destination);}
@@ -375,11 +385,12 @@ export async function downloadPublicReleaseAsset({
       ||published.dev!==opened.dev||published.ino!==opened.ino
       ||published.size!==opened.size)
       fail('RC012_AUTO_UPDATE_ASSET_PUBLICATION_CHANGED');
+    if(!currentStage())fail('RC012_AUTO_UPDATE_STAGE_CHANGED');
     fs.unlinkSync(temp);
     complete=true;
   }finally{
     if(fd!==undefined)try{fs.closeSync(fd);}catch{}
-    if(!complete&&fs.existsSync(temp))fs.rmSync(temp);
+    if(!complete&&currentStage())fs.unlinkSync(temp);
   }
   return destination;
 }

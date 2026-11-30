@@ -218,7 +218,7 @@ test('verified dead-owner lock is reclaimed, foreign lock is never deleted',()=>
   let result=run(dst,'receive','--peer','PC','--id',id,'--dest',folder);
   assert.notEqual(result.status,0);
   assert.match(result.stderr,/Untrusted receive lock/);
-  assert.equal(fs.existsSync(lock),true);
+  assert.deepEqual(JSON.parse(fs.readFileSync(lock,'utf8')),foreign);
   fs.writeFileSync(lock,JSON.stringify({...foreign,host:os.hostname()})+'\n');
   result=run(dst,'receive','--peer','PC','--id',id,'--dest',folder);
   assert.equal(result.status,0,result.stderr);
