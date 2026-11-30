@@ -8,6 +8,7 @@ import base64
 import io
 import json
 import os
+import pwd
 import re
 import subprocess
 import sys
@@ -16,15 +17,19 @@ from datetime import datetime, timezone
 
 from PIL import ImageGrab
 
+# The POSIX owner record, not ambient HOME, selects the default STOP root.
+OWNER_HOME = pwd.getpwuid(os.getuid()).pw_dir
+if not os.path.isabs(OWNER_HOME) or os.path.normpath(OWNER_HOME) == "/":
+    raise RuntimeError("GUI_OWNER_STATE_HOME_INVALID")
 # A relative XDG root is invalid. The GUI observer must fail closed instead of
 # trusting process CWD for a native owner emergency STOP marker.
 _XDG_STATE_ROOT = os.environ.get("XDG_STATE_HOME")
 XDG_STATE_INVALID = bool(_XDG_STATE_ROOT and not os.path.isabs(_XDG_STATE_ROOT))
 GLOBAL_STOP = os.path.join(_XDG_STATE_ROOT if _XDG_STATE_ROOT and not XDG_STATE_INVALID
-                           else os.path.expanduser("~/.local/state"),
+                           else os.path.join(OWNER_HOME, ".local", "state"),
                            "chatgpt-remote-commander", "GUI_STOP")
 # Also respect an older owner STOP marker after switching to a custom XDG root.
-OWNER_DEFAULT_STOP = os.path.join(os.path.expanduser("~/.local/state"), "chatgpt-remote-commander", "GUI_STOP")
+OWNER_DEFAULT_STOP = os.path.join(OWNER_HOME, ".local", "state", "chatgpt-remote-commander", "GUI_STOP")
 _ALLOWED = {"status", "cursor", "listWindows", "screenshot"}
 _LIMIT = 32768
 
