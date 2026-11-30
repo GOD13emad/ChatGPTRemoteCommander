@@ -29,7 +29,7 @@ async function port(){
  }
  throw Error('WORKFLOW_HTTP_NO_SAFE_LOOPBACK_PORT');
 }
-async function fixture(enabled,{forceNoCessation=false}={}){
+async function fixture(enabled,{forceNoCessation=false,forcedFirstBindError=null}={}){
  const root=fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(),'rc-wf-http-'))),app=path.join(root,'app'),project=path.join(root,'project');
  fs.mkdirSync(project);fs.mkdirSync(app);fs.cpSync(path.join(repo,'src'),path.join(app,'src'),{recursive:true});
  if(process.platform==='win32'){
@@ -45,19 +45,60 @@ async function fixture(enabled,{forceNoCessation=false}={}){
   assert.ok(fs.existsSync(containmentScript),'Windows workflow fixture requires the owned-process-tree PowerShell helper');
   fs.copyFileSync(containmentScript,path.join(app,'tools','run-owned-process-tree-windows.ps1'));
  }
- const p=await port();const config={host:'127.0.0.1',port:p,deviceName:'WorkflowFixture',allowedRoots:[root],allowedPrograms:['node','git'],maxCommandMs:10000,maxReadBytes:524288,maxWriteBytes:524288,auditLog:'var/audit.jsonl',capabilityProfile:{tier:'STANDARD'},powerMode:{enabled:false,fullFilesystem:false,allowShell:false,allowProcessControl:false,backupRoot:path.join(root,'backups'),guiControl:{enabled:false}}};
+ let p=await port();const config={host:'127.0.0.1',port:p,deviceName:'WorkflowFixture',allowedRoots:[root],allowedPrograms:['node','git'],maxCommandMs:10000,maxReadBytes:524288,maxWriteBytes:524288,auditLog:'var/audit.jsonl',capabilityProfile:{tier:'STANDARD'},powerMode:{enabled:false,fullFilesystem:false,allowShell:false,allowProcessControl:false,backupRoot:path.join(root,'backups'),guiControl:{enabled:false}}};
  if(enabled)config.durableWorkflows={enabled:true,directory:path.join(root,'memory'),executionTools:['system_status','list_directory','read_text','write_text','run_project_command']};
- const cfg=path.join(root,'config.json'),raw=JSON.stringify(config);fs.writeFileSync(cfg,raw);
- const expectedHash=createHash('sha256').update(raw).digest('hex');let child,output='';
+ const cfg=path.join(root,'config.json');
+ const writeConfig=()=>{
+  const raw=JSON.stringify(config);
+  fs.writeFileSync(cfg,raw);
+  return createHash('sha256').update(raw).digest('hex');
+ };
+ // Fixed diagnostic subprocess for platform-independent bind-error tests.
+ if(forcedFirstBindError!==null&&!['EADDRINUSE','EACCES'].includes(forcedFirstBindError))
+  throw Error('WORKFLOW_HTTP_TEST_BIND_ERROR_INVALID');
+ const simulatedFailure=path.join(root,'simulated-bind-error.mjs');
+ if(forcedFirstBindError!==null){
+  const message=forcedFirstBindError==='EADDRINUSE'
+    ?'Error: listen EADDRINUSE: address already in use 127.0.0.1:'
+    :'Error: listen EACCES: permission denied 127.0.0.1:';
+  fs.writeFileSync(simulatedFailure,
+    'process.stderr.write('+JSON.stringify(message)+'+process.argv[2]+String.fromCharCode(10));process.exit(1);');
+ }
+ let expectedHash=writeConfig(),child,output='';
  const start=async()=>{
-  output='';child=spawn(process.execPath,[path.join(app,'src','server-v0.3.mjs')],{cwd:app,env:{...process.env,...(forceNoCessation?{XDG_RUNTIME_DIR:''}:{}),REMOTE_COMMANDER_CONFIG:cfg},stdio:['ignore','pipe','pipe']});
-  child.stdout.on('data',d=>output=(output+d).slice(-20000));child.stderr.on('data',d=>output=(output+d).slice(-20000));
-  const deadline=Date.now()+30000;while(Date.now()<deadline){if(child.exitCode!==null)throw Error(output);try{const r=await fetch(`http://127.0.0.1:${p}/health`,{signal:AbortSignal.timeout(500)});const b=await r.json();assert.equal(b.configSha256,expectedHash);return;}catch(e){if(e.code==='ERR_ASSERTION')throw e;}await pause(50);}throw Error('health timeout '+output);
+  // Port availability can change between preflight and the child bind.
+  // Retry ONLY a proven native EADDRINUSE, within the original 30s budget.
+  const deadline=Date.now()+30000;
+  for(let attempt=0;attempt<3;attempt++){
+   if(attempt){p=await port();config.port=p;expectedHash=writeConfig();}
+   output='';
+   const simulated=forcedFirstBindError!==null&&attempt===0;
+   child=spawn(process.execPath,simulated
+     ?[simulatedFailure,String(p)]
+     :[path.join(app,'src','server-v0.3.mjs')],{cwd:app,env:{...process.env,...(forceNoCessation?{XDG_RUNTIME_DIR:''}:{}),REMOTE_COMMANDER_CONFIG:cfg},stdio:['ignore','pipe','pipe']});
+   child.stdout.on('data',d=>output=(output+d).slice(-20000));
+   child.stderr.on('data',d=>output=(output+d).slice(-20000));
+   let collision=false;
+   while(Date.now()<deadline){
+    if(child.exitCode!==null){
+     collision=/listen EADDRINUSE: address already in use 127\.0\.0\.1:\d+/.test(output);
+     break;
+    }
+    try{
+     const response=await fetch(`http://127.0.0.1:${p}/health`,{signal:AbortSignal.timeout(500)});
+     const health=await response.json();
+     assert.equal(health.configSha256,expectedHash);
+     return;
+    }catch(error){if(error.code==='ERR_ASSERTION')throw error;}
+    await pause(50);
+   }
+   if(!collision||attempt===2)throw Error((child.exitCode!==null?'start failed ':'health timeout ')+output);
+  }
  };
  const stop=async()=>{if(child&&child.exitCode===null){const closed=once(child,'close');child.kill();await closed;}};
  const rpc=async(name,args={})=>{const r=await fetch(`http://127.0.0.1:${p}/mcp`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}}),signal:AbortSignal.timeout(30000)});return r.json();};
  const invoke=async(name,args)=>{const r=await rpc(name,args);assert.ok(!r.error,JSON.stringify(r));assert.equal(r.result.isError,false,JSON.stringify(r));return r.result.structuredContent;};
- return {root,project,p,config,invoke,rpc,start,stop,async dispose(){
+ return {root,project,get p(){return p;},config,invoke,rpc,start,stop,async dispose(){
   await stop();
   // On Windows, native process close and ephemeral filesystem handles can
   // settle at different instants. Keep bounded cleanup and fail on EBUSY
@@ -65,6 +106,57 @@ async function fixture(enabled,{forceNoCessation=false}={}){
   await fs.promises.rm(root,{recursive:true,force:true,maxRetries:60,retryDelay:100});
  }};
 }
+test('fixture retries native-shaped EADDRINUSE on both OS and re-pins health hash',async()=>{
+ const f=await fixture(false,{forcedFirstBindError:'EADDRINUSE'}),initial=f.p;
+ try{
+  await f.start();
+  assert.notEqual(f.p,initial);
+  assert.equal(f.p,f.config.port);
+  const response=await fetch('http://127.0.0.1:'+f.p+'/health');
+  assert.equal(response.status,200);
+  const health=await response.json();
+  assert.equal(health.configSha256,
+    createHash('sha256').update(JSON.stringify(f.config)).digest('hex'));
+ }finally{await f.dispose();}
+});
+test('non-EADDRINUSE child failure refuses retry and retains original port',async()=>{
+ const f=await fixture(false,{forcedFirstBindError:'EACCES'}),initial=f.p;
+ try{
+  await assert.rejects(f.start(),/EACCES/);
+  assert.equal(f.p,initial);
+ }finally{await f.dispose();}
+});
+test('Linux actual occupied loopback port exercises the native retry path',{
+ skip:process.platform!=='linux'
+},async()=>{
+ const f=await fixture(false),originalPort=f.p;
+ const sockets=new Set();
+ const blocker=net.createServer(socket=>{
+  sockets.add(socket);
+  socket.on('close',()=>sockets.delete(socket));
+ });
+ let listening=false;
+ try{
+  await new Promise((resolve,reject)=>{
+   blocker.once('error',reject);
+   blocker.listen({host:'127.0.0.1',port:originalPort,exclusive:true},resolve);
+  });
+  listening=true;
+  await f.start();
+  assert.notEqual(f.p,originalPort,'test server must not reuse an occupied address');
+  assert.equal(f.p,f.config.port);
+  const response=await fetch('http://127.0.0.1:'+f.p+'/health');
+  assert.equal(response.status,200);
+  const health=await response.json();
+  assert.equal(health.configSha256,
+    createHash('sha256').update(JSON.stringify(f.config)).digest('hex'));
+ }finally{
+  await f.dispose();
+  for(const socket of sockets)socket.destroy();
+  if(listening)await new Promise(resolve=>blocker.close(resolve));
+ }
+});
+
 // Hosted elevated Windows cannot access legacy unauthenticated MCP.
 // Never disable quarantine just to permit a positive test.
 async function nonElevatedPositiveOrSafeDenial(t,f){

@@ -1,7 +1,7 @@
-# Release Train 0.12 — 0.12.0-dev.87 source candidate (NoPromote)
+# Release Train 0.12 — 0.12.0-dev.88 source candidate (NoPromote)
 
 This is the planned first public Remote Commander release, not an admitted
-or published Stable package. The current source is 0.12.0-dev.87.
+or published Stable package. The current source is 0.12.0-dev.88.
 
 ## Authoritative release state
 
@@ -16,10 +16,10 @@ or start unattended fleet updates until operational admission is complete.
 
 ## Single integration queue
 
-The organization staging PR #4 is the single source-integration queue for
-Remote Commander Core 0.12. Earlier MMZ track 1/2/3 branches and Emad
+The organization `main` branch is the single source-integration authority for
+Remote Commander Core 0.12, after merging organization PR #4. Earlier MMZ track 1/2/3 branches and Emad
 feature branches are source/evidence history, not separate release trains.
-All future changes require one coordinated staging writer, exact expected
+All future changes require one coordinated `main` writer, exact expected
 parent SHA, and source/CI/CodeQL and independent owner-native acceptance.
 This governance consolidation grants no deployment or publication approval.
 
