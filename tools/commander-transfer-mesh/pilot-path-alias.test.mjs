@@ -18,7 +18,7 @@ for(const components of cases){
    const base=fs.mkdtempSync(path.join(os.tmpdir(),'ctmesh-pilot-alias-'));
    const home=path.join(base,'home'),outside=path.join(base,'outside');
    try{
-    fs.mkdirSync(home);fs.mkdirSync(outside);
+    fs.mkdirSync(home,{mode:0o700});fs.mkdirSync(outside);
     fs.writeFileSync(path.join(home,'node.json'),JSON.stringify({alias:'PC'}));
     const source=path.join(base,'safe.bin');
     fs.writeFileSync(source,'owner-owned test bytes');
@@ -37,12 +37,29 @@ for(const components of cases){
  });
 }
 
+test('Linux transfer root requires owner-private directory permissions before reading a device record',{
+ skip:process.platform!=='linux'
+},()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'ctmesh-root-mode-'));
+ try{
+  const record=path.join(root,'node.json');
+  fs.writeFileSync(record,JSON.stringify({alias:'PC'}));
+  fs.chmodSync(root,0o777);
+  const result=spawnSync(process.execPath,[cli,'info'],{
+   encoding:'utf8',timeout:7000,
+   env:{...process.env,COMMANDER_TRANSFER_HOME:root}
+  });
+  assert.notEqual(result.status,0);
+  assert.match(result.stderr,/TRANSFER_ROOT_NOT_OWNER_PRIVATE/);
+  assert.deepEqual(fs.readdirSync(root),['node.json']);
+ }finally{fs.chmodSync(root,0o700);fs.rmSync(root,{recursive:true,force:true});}
+});
 test('pilot send rejects an aliased transfer root before writing outside the configured pathname',
  ()=>{
   const base=fs.mkdtempSync(path.join(os.tmpdir(),'ctmesh-root-alias-'));
   try{
    const actual=path.join(base,'actual'),alias=path.join(base,'alias');
-   fs.mkdirSync(actual);
+   fs.mkdirSync(actual,{mode:0o700});
    fs.writeFileSync(path.join(actual,'node.json'),JSON.stringify({alias:'PC'}));
    fs.symlinkSync(actual,alias,process.platform==='win32'?'junction':'dir');
    const source=path.join(base,'sample.bin');

@@ -25,6 +25,14 @@ function checkTransferRoot(){
   const entry=fs.lstatSync(cursor);
   if(!entry.isDirectory()||entry.isSymbolicLink())fail('TRANSFER_ROOT_ALIAS_DENIED');
  }
+ // Syncthing runs under the same owner identity; a group/world-writable
+ // transfer root permits other local users to substitute inbound manifests,
+ // receipts and payloads even when every symlink check passes.
+ if(process.platform!=='win32'&&typeof process.getuid==='function'){
+  const state=fs.lstatSync(root);
+  if(state.uid!==process.getuid()||(state.mode&0o077)!==0)
+    fail('TRANSFER_ROOT_NOT_OWNER_PRIVATE');
+ }
 }
 // Explicit owner destinations may be outside the transfer root, but must
 // not use a symlink/junction to redirect writes to a different location.
