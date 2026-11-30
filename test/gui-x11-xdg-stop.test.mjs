@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync, symlinkSync } from 'node:fs';
 
 const helper = fileURLToPath(new URL('../tools/gui-control-x11.py', import.meta.url));
 // Import only the read-only stop check, without PIL, X11, desktop or loginctl.
@@ -104,5 +104,26 @@ test('KDE/X11 custom XDG root with no STOP retains read-only availability decisi
       const result = probe(home, path.join(home, 'private-state'));
       assert.equal(result.stopped, false);
       assert.equal(result.invalid, false);
+    } finally { rmSync(home, {recursive:true, force:true}); }
+  });
+
+test('KDE/X11 treats dangling owner STOP symlink as latched after XDG relocation',
+  {skip: process.platform !== 'linux'}, () => {
+    const home = mkdtempSync(path.join(os.tmpdir(), 'rc012-x11-dangling-stop-'));
+    try {
+      const current = path.join(home, 'new-state');
+      const legacy = path.join(home, '.local/state/chatgpt-remote-commander/GUI_STOP');
+      mkdirSync(path.dirname(legacy), {recursive:true, mode:0o700});
+      symlinkSync(path.join(home, 'missing-target'), legacy);
+      let result = probe(home, current);
+      assert.equal(result.stopped, true);
+      assert.equal(result.error, 'GUI_LOCAL_STOP');
+      rmSync(legacy);
+      const configured = path.join(current, 'chatgpt-remote-commander/GUI_STOP');
+      mkdirSync(path.dirname(configured), {recursive:true, mode:0o700});
+      symlinkSync(path.join(home, 'missing-target'), configured);
+      result = probe(home, current);
+      assert.equal(result.stopped, true);
+      assert.equal(result.error, 'GUI_LOCAL_STOP');
     } finally { rmSync(home, {recursive:true, force:true}); }
   });
