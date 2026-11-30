@@ -14,7 +14,9 @@ pil=types.ModuleType('PIL')
 pil.ImageGrab=types.SimpleNamespace()
 sys.modules['PIL']=pil
 scope=runpy.run_path(sys.argv[1],run_name='rc012_x11_readonly_test')
-print(json.dumps({'stop':scope['GLOBAL_STOP'],'stopped':scope['_stop']({})}))
+print(json.dumps({'stop':scope['GLOBAL_STOP'],'stopped':scope['_stop']({}),
+                  'invalid':scope['XDG_STATE_INVALID'],
+                  'error':scope['handle']({'action':'status'}).get('error') if scope['XDG_STATE_INVALID'] else None}))
 `;
 
 function probe(home, state) {
@@ -54,5 +56,17 @@ test('KDE/X11 owner STOP preserves default for unset or empty XDG state',
         assert.equal(result.stop, marker);
         assert.equal(result.stopped, true);
       }
+    } finally { rmSync(home, {recursive:true, force:true}); }
+  });
+
+test('KDE/X11 refuses relative XDG state before any owner-session observation',
+  {skip: process.platform !== 'linux'}, () => {
+    const home = mkdtempSync(path.join(os.tmpdir(), 'rc012-x11-xdg-relative-'));
+    try {
+      const result = probe(home, 'attacker-relative-state');
+      assert.equal(result.invalid, true);
+      assert.equal(result.stopped, true);
+      assert.equal(result.error, 'GUI_XDG_ROOT_INVALID');
+      assert.equal(result.stop, path.join(home, '.local/state/chatgpt-remote-commander/GUI_STOP'));
     } finally { rmSync(home, {recursive:true, force:true}); }
   });
