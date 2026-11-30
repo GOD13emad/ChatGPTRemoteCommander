@@ -45,8 +45,13 @@ function parse(argv) {
   if (!path.isAbsolute(executable) ||
       (process.platform === 'win32' && path.parse(executable).root.length < 2)) invalidExecutable();
   try {
-    if (!fs.statSync(executable).isFile()) invalidExecutable();
-    if (process.platform !== 'win32') fs.accessSync(executable, fs.constants.X_OK);
+    // Never pass a symlink/relative alias to the process launcher. Resolve
+    // the actual executable before changing a log or inheriting credentials.
+    const canonical = fs.realpathSync.native(executable);
+    const info = fs.lstatSync(canonical);
+    if (!path.isAbsolute(canonical) || !info.isFile() || info.isSymbolicLink()) invalidExecutable();
+    if (process.platform !== 'win32') fs.accessSync(canonical, fs.constants.X_OK);
+    out.child[0] = canonical;
   } catch { invalidExecutable(); }
   return out;
 }
@@ -61,13 +66,60 @@ let lastRotationAt = null;
 let closing = false;
 let fatal = null;
 
+// The logger is invoked with owner-supplied absolute paths, but neither a
+// symlinked ancestor nor a leaf alias may redirect its output to another
+// owner's data. Inspect the *raw* components before path.dirname normalizes
+// them. Re-check after creation and before opening a file.
+function assertSafeLoggerPath(file) {
+  if (typeof file !== 'string' || !path.isAbsolute(file) || file.includes('\0'))
+    fail('LOG_OUTPUT_ALIAS_DENIED');
+  const root = path.parse(file).root;
+  const segments = file.slice(root.length)
+    .split(process.platform === 'win32' ? /[\\/]/ : /\//).filter(Boolean);
+  if (!segments.length || segments.some(s => s === '.' || s === '..'))
+    fail('LOG_OUTPUT_ALIAS_DENIED');
+  let cursor = root;
+  for (const segment of segments.slice(0, -1)) {
+    cursor = path.join(cursor, segment);
+    let info;
+    try { info = fs.lstatSync(cursor); }
+    catch (error) { if (error?.code === 'ENOENT') continue; throw error; }
+    if (!info.isDirectory() || info.isSymbolicLink())
+      fail('LOG_OUTPUT_ALIAS_DENIED');
+  }
+  let leaf;
+  try { leaf = fs.lstatSync(file); }
+  catch (error) { if (error?.code === 'ENOENT') return; throw error; }
+  if (!leaf.isFile() || leaf.isSymbolicLink() || leaf.nlink !== 1
+      || (process.platform !== 'win32' && leaf.uid !== process.getuid()))
+    fail('LOG_OUTPUT_FILE_UNSAFE');
+}
 function mkdirPrivate(dir) {
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  try { fs.chmodSync(dir, 0o700); } catch {}
+  const info = fs.lstatSync(dir);
+  if (!info.isDirectory() || info.isSymbolicLink()
+      || (process.platform !== 'win32' && info.uid !== process.getuid()))
+    fail('LOG_OUTPUT_ALIAS_DENIED');
+  if (process.platform !== 'win32') {
+    const dfd = fs.openSync(dir, fs.constants.O_RDONLY |
+      (fs.constants.O_DIRECTORY ?? 0) | (fs.constants.O_NOFOLLOW ?? 0));
+    try {
+      const live = fs.fstatSync(dfd);
+      if (!live.isDirectory() || live.dev !== info.dev || live.ino !== info.ino ||
+          live.uid !== process.getuid()) fail('LOG_OUTPUT_ALIAS_DENIED');
+      fs.fchmodSync(dfd, 0o700);
+    } finally { fs.closeSync(dfd); }
+  } else {
+    try { fs.chmodSync(dir, 0o700); } catch {}
+  }
 }
 
+assertSafeLoggerPath(cfg.logFile);
+assertSafeLoggerPath(cfg.statusFile);
 mkdirPrivate(path.dirname(cfg.logFile));
 mkdirPrivate(path.dirname(cfg.statusFile));
+assertSafeLoggerPath(cfg.logFile);
+assertSafeLoggerPath(cfg.statusFile);
 
 function archivePath(index) {
   return cfg.logFile + '.' + index + '.gz';
@@ -80,6 +132,7 @@ function countArchives() {
 }
 
 function writeStatus(active, extra = {}) {
+  assertSafeLoggerPath(cfg.statusFile);
   const body = {
     schema: 1,
     active,
@@ -96,20 +149,28 @@ function writeStatus(active, extra = {}) {
     ...extra
   };
   const tmp = cfg.statusFile + '.tmp-' + process.pid;
-  fs.writeFileSync(tmp, JSON.stringify(body, null, 2) + '\n', { mode: 0o600 });
+  fs.writeFileSync(tmp, JSON.stringify(body, null, 2) + '\n', { mode: 0o600, flag:'wx' });
   try {
     const f = fs.openSync(tmp, 'r');
     try { fs.fsyncSync(f); } finally { fs.closeSync(f); }
   } catch {}
   fs.renameSync(tmp, cfg.statusFile);
-  try { fs.chmodSync(cfg.statusFile, 0o600); } catch {}
+  // The atomic rename preserves the owner-private temporary inode's mode.
+  // Avoid chmod by pathname after rename: that could follow a swapped link.
 }
 
 function openCurrent() {
   if (fd !== null) return;
-  fd = fs.openSync(cfg.logFile, 'a', 0o600);
-  try { fs.chmodSync(cfg.logFile, 0o600); } catch {}
-  currentBytes = fs.fstatSync(fd).size;
+  assertSafeLoggerPath(cfg.logFile);
+  fd = fs.openSync(cfg.logFile, fs.constants.O_WRONLY | fs.constants.O_APPEND |
+    fs.constants.O_CREAT | (fs.constants.O_NOFOLLOW ?? 0), 0o600);
+  const info = fs.fstatSync(fd);
+  if (!info.isFile() || info.nlink !== 1 ||
+      (process.platform !== 'win32' && info.uid !== process.getuid())) {
+    fs.closeSync(fd); fd = null; fail('LOG_OUTPUT_FILE_UNSAFE');
+  }
+  if (process.platform !== 'win32') fs.fchmodSync(fd, 0o600);
+  currentBytes = info.size;
 }
 
 function closeCurrent() {
@@ -179,6 +240,7 @@ function rotateCurrent(reason) {
 }
 
 function ensureStartupBound() {
+  assertSafeLoggerPath(cfg.logFile);
   if (!fs.existsSync(cfg.logFile)) return;
   const size = fs.statSync(cfg.logFile).size;
   if (size > cfg.maxBytes) rotateCurrent('startup-legacy-oversize');

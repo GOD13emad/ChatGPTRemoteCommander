@@ -89,6 +89,38 @@ test('tunnel child fixture rejects oversized allocation inputs before creating P
     assert.equal(fs.existsSync(pidFile),false);
   }
 });
+test('logger refuses a symlinked output ancestor before any log or child effect',async t=>{
+ const base=await mkdtemp(path.join(os.tmpdir(),'rc-tunnel-log-ancestor-'));
+ t.after(()=>rm(base,{recursive:true,force:true}));
+ const outside=path.join(base,'outside'),alias=path.join(base,'alias');
+ fs.mkdirSync(outside,{mode:0o700});
+ try{fs.symlinkSync(outside,alias,process.platform==='win32'?'junction':'dir');}
+ catch(error){if(error?.code==='EPERM'){t.skip('Windows junction creation requires privilege');return;}throw error;}
+ const result=await run([runner,'--log-file',path.join(alias,'tunnel.log'),
+  '--status-file',path.join(alias,'status.json'),'--',
+  process.execPath,fixture,path.join(base,'child.pid'),'1','1024']);
+ assert.equal(result.code,2,result.stderr);
+ assert.match(result.stderr,/LOG_OUTPUT_ALIAS_DENIED/);
+ assert.deepEqual(await readdir(outside),[]);
+ assert.equal(fs.existsSync(path.join(base,'child.pid')),false);
+});
+test('logger refuses a symlinked existing log file without modifying its external target',async t=>{
+ const base=await mkdtemp(path.join(os.tmpdir(),'rc-tunnel-log-leaf-'));
+ t.after(()=>rm(base,{recursive:true,force:true}));
+ const outside=path.join(base,'outside-valuable.txt');
+ const log=path.join(base,'tunnel.log'),status=path.join(base,'status.json');
+ fs.writeFileSync(outside,'external-unchanged',{mode:0o600});
+ try{fs.symlinkSync(outside,log);}
+ catch(error){if(error?.code==='EPERM'){t.skip('Windows symlink creation requires privilege');return;}throw error;}
+ const result=await run([runner,'--log-file',log,
+  '--status-file',status,'--',process.execPath,fixture,
+  path.join(base,'child.pid'),'1','1024']);
+ assert.equal(result.code,2,result.stderr);
+ assert.match(result.stderr,/LOG_OUTPUT_FILE_UNSAFE/);
+ assert.equal(fs.readFileSync(outside,'utf8'),'external-unchanged');
+ assert.equal(fs.existsSync(status),false);
+ assert.equal(fs.existsSync(path.join(base,'child.pid')),false);
+});
 test('tunnel log runner rejects nonabsolute or nonfile executable before log mutation', async t => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'rc-tunnel-launch-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
