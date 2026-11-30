@@ -23,6 +23,8 @@ XDG_ROOT_INVALID = any(value and not os.path.isabs(value)
                        for value in (os.environ.get('XDG_CONFIG_HOME'), os.environ.get('XDG_STATE_HOME')))
 TOKEN_PATH=os.path.join(xdg_root('XDG_CONFIG_HOME','~/.config'),'chatgpt-remote-commander','gui-extension-token')
 GLOBAL_STOP=os.path.join(xdg_root('XDG_STATE_HOME','~/.local/state'),'chatgpt-remote-commander','GUI_STOP')
+# Preserve a pre-migration owner STOP latch when XDG_STATE_HOME changes.
+OWNER_DEFAULT_STOP=os.path.join(os.path.expanduser('~/.local/state'),'chatgpt-remote-commander','GUI_STOP')
 OPERATION_TIMEOUT_S=6.0
 
 class GuiFailure(Exception):
@@ -35,7 +37,7 @@ def remaining_ms(deadline, cap=2500):
     if left <= 0: fail('GUI_OPERATION_TIMEOUT')
     return max(1,min(cap,left))
 def stopped(req=None):
-    if XDG_ROOT_INVALID or os.path.exists(GLOBAL_STOP): return True
+    if XDG_ROOT_INVALID or os.path.exists(GLOBAL_STOP) or os.path.exists(OWNER_DEFAULT_STOP): return True
     p=req.get('stopFile') if isinstance(req,dict) else None
     return isinstance(p,str) and p.endswith('/var/GUI_STOP') and os.path.exists(p)
 def check(req, deadline):
