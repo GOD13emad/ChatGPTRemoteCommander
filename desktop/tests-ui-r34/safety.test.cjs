@@ -104,3 +104,14 @@ test('browser executable gate validates deployed current version junction withou
  assert.match(guard,/binary\.Attributes\.HasFlag\(FileAttributes\.ReparsePoint\)/);
  assert.ok(guard.indexOf('activePath.StartsWith(rootPrefix') < guard.indexOf('return binary.FullName'));
 });
+
+
+test('routing metadata is confined to verified Core directories and small ordinary JSON files',()=>{
+ const helper=fs.readFileSync(path.join(ui,'DashboardRoutingFiles.cs'),'utf8');
+ assert.match(core,/DashboardRoutingFiles\.VerifiedRoutingDirectory\(stateRoot\)/);
+ assert.match(core,/DashboardRoutingFiles\.ReadJson\(routing, statePath\)/);
+ assert.match(core,/DashboardRoutingFiles\.ReadJson\(routing, runtimePath\)/);
+ assert.match(helper,/info\.Attributes\.HasFlag\(FileAttributes\.ReparsePoint\)/);
+ assert.match(helper,/Path\.GetDirectoryName\(Path\.GetFullPath\(file\)\)/);
+ assert.match(helper,/MaxMetadataBytes = 256 \* 1024/);
+});

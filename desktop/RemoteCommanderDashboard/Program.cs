@@ -265,10 +265,8 @@ internal sealed class DashboardForm : Form
         var file = Path.Combine(stateRoot, "profile-display-names.json");
         try
         {
-            if (!File.Exists(file) ||
-                (File.GetAttributes(file) & FileAttributes.ReparsePoint) != 0 ||
-                new FileInfo(file).Length > 32768) return labels;
-            using var doc = JsonDocument.Parse(File.ReadAllText(file));
+            using var doc = DashboardRoutingFiles.ReadJson(stateRoot, file);
+            if (doc is null) return labels;
             var root = doc.RootElement;
             if (!root.TryGetProperty("schema", out var schema) || schema.GetInt32() != 1 ||
                 !root.TryGetProperty("profiles", out var profiles) ||
@@ -291,9 +289,9 @@ internal sealed class DashboardForm : Form
 
     private List<ProfileRow> LoadProfiles()
     {
-        var routing = Path.Combine(stateRoot, "routing");
+        var routing = DashboardRoutingFiles.VerifiedRoutingDirectory(stateRoot);
         var result = new List<ProfileRow>();
-        if (Directory.Exists(routing))
+        if (routing is not null)
         foreach (var runtimePath in Directory.EnumerateFiles(routing, "*.runtime.json")
                      .OrderBy(x => x, StringComparer.OrdinalIgnoreCase))
         {
@@ -306,16 +304,15 @@ internal sealed class DashboardForm : Form
                     continue;
 
                 var statePath = Path.Combine(routing, name + ".json");
-                if (!File.Exists(statePath))
-                    continue;
-
-                using var doc = JsonDocument.Parse(File.ReadAllText(statePath));
+                using var doc = DashboardRoutingFiles.ReadJson(routing, statePath);
+                if (doc is null) continue;
                 var root = doc.RootElement;
                 if (!root.TryGetProperty("profile", out var profile) ||
                     !string.Equals(profile.GetString(), name, StringComparison.Ordinal))
                     continue;
 
-                using var runtime = JsonDocument.Parse(File.ReadAllText(runtimePath));
+                using var runtime = DashboardRoutingFiles.ReadJson(routing, runtimePath);
+                if (runtime is null) continue;
                 var rr = runtime.RootElement;
                 if (!rr.TryGetProperty("stateFile", out var stateFile) ||
                     !string.Equals(Path.GetFullPath(stateFile.GetString() ?? ""),

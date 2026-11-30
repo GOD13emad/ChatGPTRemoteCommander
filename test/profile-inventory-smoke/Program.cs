@@ -58,6 +58,50 @@ try
     {
         Console.WriteLine("SKIP junction test: OS symbolic-link privilege unavailable");
     }
+    // Control Center routing metadata never comes from a redirected subtree.
+    var routing = Path.Combine(temp, "routing");
+    Directory.CreateDirectory(routing);
+    var route = Path.Combine(routing, "MMZ.runtime.json");
+    File.WriteAllText(route, """{"profile":"MMZ","port":47836}""");
+    Require(DashboardRoutingFiles.VerifiedRoutingDirectory(temp) == routing,
+        "normal Core routing directory admitted");
+    using (var json = DashboardRoutingFiles.ReadJson(routing, route))
+        Require(json?.RootElement.GetProperty("profile").GetString() == "MMZ",
+            "ordinary bounded routing JSON admitted");
+    File.WriteAllText(route, new string('x', 262145));
+    Require(DashboardRoutingFiles.ReadJson(routing, route) is null,
+        "oversized routing JSON rejected before parsing");
+    try
+    {
+        var externalFile = Path.Combine(temp, "routing-external.json");
+        File.WriteAllText(externalFile, """{"profile":"FORGED"}""");
+        var aliasFile = Path.Combine(routing, "aliased.runtime.json");
+        File.CreateSymbolicLink(aliasFile, externalFile);
+        Require(DashboardRoutingFiles.ReadJson(routing, aliasFile) is null,
+            "routing leaf symlink to external owner data denied");
+        File.Delete(aliasFile); // Remove only this disposable fixture link.
+    }
+    catch (UnauthorizedAccessException) when (OperatingSystem.IsWindows())
+    {
+        Console.WriteLine("SKIP routing leaf symlink: OS privilege unavailable");
+    }
+    try
+    {
+        var external = Path.Combine(temp, "routing-elsewhere");
+        Directory.CreateDirectory(external);
+        File.WriteAllText(Path.Combine(external, "MMZ.runtime.json"), "{}");
+        File.Delete(route);
+        Directory.Delete(routing);
+        Directory.CreateSymbolicLink(routing, external);
+        Require(File.Exists(Path.Combine(routing, "MMZ.runtime.json")),
+            "synthetic routing Junction points outside Core state");
+        Require(DashboardRoutingFiles.VerifiedRoutingDirectory(temp) is null,
+            "external routing Junction rejected before enumeration");
+    }
+    catch (UnauthorizedAccessException) when (OperatingSystem.IsWindows())
+    {
+        Console.WriteLine("SKIP routing Junction test: OS symbolic-link privilege unavailable");
+    }
     var live = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ChatGPTRemoteCommander");
     var liveRecord = Path.Combine(live,"instances","MMZ","instance.json");
     if (File.Exists(liveRecord))
