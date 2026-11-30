@@ -34,8 +34,7 @@ function defaultPowerShellPath(){
 function assertTrustedPowerShell(file,verifyExecutable,execFileImpl){
   // Test callers may inject a synthetic executor; production never selects
   // an arbitrary on-disk executable even when it happens to be a regular file.
-  if(execFileImpl===execFileDefault
-    &&file.toLowerCase()!==WINDOWS_SYSTEM_POWERSHELL_EXE.toLowerCase())
+  if(file.toLowerCase()!==WINDOWS_SYSTEM_POWERSHELL_EXE.toLowerCase())
     fail('NATIVE_WORKER_KEY_POWERSHELL_UNTRUSTED');
   try{verifyExecutable(file);}
   catch{fail('NATIVE_WORKER_KEY_POWERSHELL_UNTRUSTED');}
@@ -62,10 +61,10 @@ function powerShellEnvironment(){
   }
   return env;
 }
-function executePowerShell({execFileImpl,powershellPath,script,encoding,maxBuffer,timeoutMs}){
+function executePowerShell({execFileImpl,script,encoding,maxBuffer,timeoutMs}){
   return new Promise((resolve,reject)=>{
     try{
-      execFileImpl(powershellPath,[
+      execFileImpl(WINDOWS_SYSTEM_POWERSHELL_EXE,[
         '-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',encodedPowerShell(script)
       ],{
         encoding,windowsHide:true,timeout:timeoutMs,maxBuffer,env:powerShellEnvironment()
@@ -107,7 +106,7 @@ export function createWindowsNativeOwnerSidHashResolver({
     let output;
     try{
       output=await executePowerShell({
-        execFileImpl,powershellPath:executable,script,encoding:null,
+        execFileImpl,script,encoding:null,
         maxBuffer:4096,timeoutMs:5000
       });
     }catch{fail('NATIVE_WORKER_KEY_OWNER_UNAVAILABLE');}
@@ -188,7 +187,7 @@ export function createWindowsDpapiSeedLoader({
     let output;
     try{
       output=await executePowerShell({
-        execFileImpl,powershellPath:executable,script,encoding:null,
+        execFileImpl,script,encoding:null,
         maxBuffer:4096,timeoutMs:8000
       });
     }catch{fail('NATIVE_WORKER_KEY_CREDENTIAL_UNAVAILABLE');}
