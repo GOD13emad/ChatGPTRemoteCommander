@@ -1,6 +1,7 @@
 // v0.12 stable Linux owner identity for systemd --user sandboxes.
 // Identity is an identifier, never a bearer credential or an access grant.
 // Preserve native logind/J01 approval and per-pair Tunnel/Worker checks.
+import { readPinnedFileSync } from './pinned-file-read-sync.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
@@ -80,12 +81,12 @@ export function readLinuxHostOwnerSidHash(){
     fail('RC012_STABLE_OWNER_LINUX_REQUIRED');
   const uid=process.getuid(),uidMap=fs.readFileSync(UID_MAP,'utf8');
   const expectedRootUid=readLinuxMappedRootStatUid();
-  const stat=fs.lstatSync(MACHINE_ID);
-  if(!stat.isFile()||stat.isSymbolicLink()||stat.uid!==expectedRootUid
-    ||(stat.mode&0o022)!==0||stat.size<32||stat.size>34)
+  const stat=fs.lstatSync(MACHINE_ID,{bigint:true});
+  if(!stat.isFile()||stat.isSymbolicLink()||stat.uid!==BigInt(expectedRootUid)
+    ||(stat.mode&0o022n)!==0n||stat.size<32n||stat.size>34n)
     fail('RC012_STABLE_OWNER_MACHINE_ID_UNTRUSTED');
   return deriveLinuxHostOwnerSidHash({
-    uid,uidMap,machineId:fs.readFileSync(MACHINE_ID,'utf8')
+    uid,uidMap,machineId:readPinnedFileSync(MACHINE_ID,34,stat,'RC012_STABLE_OWNER_MACHINE_ID_UNTRUSTED').toString('utf8')
   });
 }
 

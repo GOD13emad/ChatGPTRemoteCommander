@@ -6,6 +6,7 @@ import {lstat,open,realpath} from 'node:fs/promises';
 
 const changed=()=>Object.assign(new Error('POWER_FILE_CHANGED'),{code:'POWER_FILE_CHANGED'});
 const same=(a,b)=>a.dev===b.dev&&a.ino===b.ino
+  &&a.mode===b.mode&&a.uid===b.uid&&a.gid===b.gid&&a.nlink===b.nlink
   &&a.size===b.size&&a.mtimeMs===b.mtimeMs
   &&a.ctimeMs===b.ctimeMs&&a.birthtimeMs===b.birthtimeMs;
 
@@ -29,7 +30,7 @@ async function literalParentsAreDirectories(file,lstatFile){
  * Filesystem dependencies are injectable only in isolated unit tests; tool dispatch
  * calls this routine without custom dependencies. */
 export async function readPinnedPowerFile(file,maximum,{lstatFile=lstat,openFile=open,
-  realpathFile=realpath}={}){
+  realpathFile=realpath,expectedStat}={}){
   if(typeof file!=='string'||!path.isAbsolute(file)
     ||!Number.isSafeInteger(maximum)||maximum<0)throw changed();
   let handle,buffer;
@@ -39,7 +40,8 @@ export async function readPinnedPowerFile(file,maximum,{lstatFile=lstat,openFile
     handle=await openFile(file,constants.O_RDONLY|
       (constants.O_NOFOLLOW??0)|(constants.O_NONBLOCK??0));
     const opened=await handle.stat();
-    if(!opened.isFile()||opened.size>maximum||opened.size<0)throw changed();
+    if(!opened.isFile()||opened.size>maximum||opened.size<0
+      ||(expectedStat&&!same(opened,expectedStat)))throw changed();
     const before=await lstatFile(file);
     if(!before.isFile()||before.isSymbolicLink()
       ||!same(opened,before))throw changed();

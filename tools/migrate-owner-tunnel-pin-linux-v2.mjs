@@ -1,5 +1,6 @@
 // Native owner-approved v1 -> v2 stable-host-UID trust pin migration.
 // One existing profile only. Fail-closed; no Tunnel/client/API key or grant change.
+import { readPinnedFileSync } from '../src/pinned-file-read-sync.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -25,12 +26,12 @@ function privateDirectory(dir,uid){
     fail('RC012_V2_PIN_OWNER_DIRECTORY_INVALID');
 }
 function readPrivate(file,uid,max=65536){
-  const stat=fs.lstatSync(file);
-  if(!stat.isFile()||stat.isSymbolicLink()||stat.nlink!==1
-    ||stat.uid!==uid||(stat.mode&0o077)!==0
-    ||stat.size<1||stat.size>max)
+  const stat=fs.lstatSync(file,{bigint:true});
+  if(!stat.isFile()||stat.isSymbolicLink()||stat.nlink!==1n
+    ||stat.uid!==BigInt(uid)||(stat.mode&0o077n)!==0n
+    ||stat.size<1n||stat.size>BigInt(max))
     fail('RC012_V2_PIN_OWNER_FILE_INVALID');
-  return fs.readFileSync(file);
+  return readPinnedFileSync(file,max,stat,'RC012_V2_PIN_OWNER_FILE_INVALID');
 }
 function atomicOwnerWrite(dest,blob,uid){
   const dir=path.dirname(dest);

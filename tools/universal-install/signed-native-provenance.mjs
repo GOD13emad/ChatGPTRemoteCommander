@@ -34,6 +34,24 @@ const MAX_NATIVE_CANDIDATE_BYTES=1536n*1024n*1024n;
 const sameCandidateSnapshot=(a,b)=>a.dev===b.dev&&a.ino===b.ino
   &&a.mode===b.mode&&a.nlink===b.nlink&&a.size===b.size
   &&a.mtimeNs===b.mtimeNs&&a.ctimeNs===b.ctimeNs;
+function readPinnedReleaseManifest(file,expected){
+  const code='UNIVERSAL_NATIVE_SIGSTORE_MANIFEST_CHANGED';
+  const fd=fs.openSync(file,fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW??0)
+    |(fs.constants.O_NONBLOCK??0));
+  try{
+    const opened=fs.fstatSync(fd,{bigint:true});
+    if(!opened.isFile()||!sameCandidateSnapshot(opened,expected))fail(code);
+    const bytes=Buffer.alloc(Number(opened.size));
+    for(let offset=0;offset<bytes.length;){
+      const count=fs.readSync(fd,bytes,offset,bytes.length-offset,offset);
+      if(count===0)fail(code);
+      offset+=count;
+    }
+    if(!sameCandidateSnapshot(opened,fs.fstatSync(fd,{bigint:true}))
+      ||!sameCandidateSnapshot(opened,fs.lstatSync(file,{bigint:true})))fail(code);
+    return bytes;
+  }finally{fs.closeSync(fd);}
+}
 function candidateSnapshot(file,expected){
   const st=fs.lstatSync(file,{bigint:true});
   if(expected&&!sameCandidateSnapshot(st,expected))
@@ -228,14 +246,12 @@ function verifyNativeRelease({
     ||!['linux','windows'].includes(platform)
     ||[manifestPath,candidatePath].some(s=>typeof s!=='string'||!path.isAbsolute(s)))
     fail('UNIVERSAL_NATIVE_SIGSTORE_ARGUMENT_INVALID');
-  const manifestStat=fs.lstatSync(manifestPath);
+  const manifestStat=fs.lstatSync(manifestPath,{bigint:true});
   if(!manifestStat.isFile()||manifestStat.isSymbolicLink()
-    ||manifestStat.nlink!==1||manifestStat.size<90||manifestStat.size>4096)
+    ||manifestStat.nlink!==1n||manifestStat.size<90n||manifestStat.size>4096n)
     fail('UNIVERSAL_NATIVE_SIGSTORE_ARTIFACT_UNTRUSTED');
   const candidateStat=candidateSnapshot(candidatePath,previousCandidate?.snapshot);
-  const buf=fs.readFileSync(manifestPath);
-  if(buf.length!==manifestStat.size)
-    fail('UNIVERSAL_NATIVE_SIGSTORE_MANIFEST_CHANGED');
+  const buf=readPinnedReleaseManifest(manifestPath,manifestStat);
   let manifest;
   try{manifest=JSON.parse(buf.toString('utf8'));}
   catch{fail('UNIVERSAL_NATIVE_SIGSTORE_MANIFEST_INVALID');}
@@ -273,10 +289,8 @@ function verifyNativeRelease({
   if(verified.sha256!==before.sha256)
     fail('UNIVERSAL_NATIVE_SIGSTORE_CANDIDATE_CHANGED');
   // Double-check release manifest did not change during online verification.
-  const after=fs.lstatSync(manifestPath);
-  if(after.ino!==manifestStat.ino||after.dev!==manifestStat.dev
-    ||after.size!==manifestStat.size||after.mtimeMs!==manifestStat.mtimeMs
-    ||after.ctimeMs!==manifestStat.ctimeMs)
+  const verifiedManifest=readPinnedReleaseManifest(manifestPath,manifestStat);
+  if(!verifiedManifest.equals(buf))
     fail('UNIVERSAL_NATIVE_SIGSTORE_MANIFEST_CHANGED');
   return Object.freeze({
     manifestSha256:createHash('sha256').update(buf).digest('hex'),

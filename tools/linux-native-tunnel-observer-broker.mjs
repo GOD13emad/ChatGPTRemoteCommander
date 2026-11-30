@@ -1,5 +1,6 @@
 // Read-only owner-native Unix-socket Tunnel witness for hardened v0.12 Core.
 // NOT a Core executor, owner J01 binding, Full Access grant, or Tunnel launcher.
+import { readPinnedFileSync } from '../src/pinned-file-read-sync.mjs';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -25,11 +26,11 @@ const fail=code=>{throw Object.assign(new Error(code),{code});};
 const ID=/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const sha=b=>createHash('sha256').update(b).digest('hex');
 function privateFile(file,uid,max=8192){
-  const st=fs.lstatSync(file);
-  if(!st.isFile()||st.isSymbolicLink()||st.uid!==uid||st.nlink!==1
-    ||(st.mode&0o077)!==0||st.size<1||st.size>max)
+  const st=fs.lstatSync(file,{bigint:true});
+  if(!st.isFile()||st.isSymbolicLink()||st.uid!==BigInt(uid)||st.nlink!==1n
+    ||(st.mode&0o077n)!==0n||st.size<1n||st.size>BigInt(max))
     fail('RC012_NATIVE_BROKER_OWNER_FILE_INVALID');
-  return fs.readFileSync(file);
+  return readPinnedFileSync(file,max,st,'RC012_NATIVE_BROKER_OWNER_FILE_INVALID');
 }
 function privateDir(dir,uid){
   const st=fs.lstatSync(dir);

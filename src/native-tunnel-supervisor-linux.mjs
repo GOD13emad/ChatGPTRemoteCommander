@@ -1,5 +1,6 @@
 // Native v0.12 per-owner Tunnel liveness supervisor.
 // No privileged MCP grants. Each unit owns only its own child and credentials.
+import { readPinnedFileSync } from './pinned-file-read-sync.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -118,10 +119,10 @@ function nativeStateDir(){
 }
 function readState(dir){
   try{
-    const file=path.join(dir,'state.json'),st=fs.lstatSync(file);
-    if(!st.isFile()||st.isSymbolicLink()||st.uid!==process.getuid()
-      ||(st.mode&0o077)!==0)throw Error('NATIVE_TUNNEL_WATCHDOG_STATE_UNTRUSTED');
-    const data=JSON.parse(fs.readFileSync(file,'utf8'));
+    const file=path.join(dir,'state.json'),st=fs.lstatSync(file,{bigint:true});
+    if(!st.isFile()||st.isSymbolicLink()||st.uid!==BigInt(process.getuid())
+      ||(st.mode&0o077n)!==0n)throw Error('NATIVE_TUNNEL_WATCHDOG_STATE_UNTRUSTED');
+    const data=JSON.parse(readPinnedFileSync(file,1024*1024,st,'NATIVE_TUNNEL_WATCHDOG_STATE_UNTRUSTED').toString('utf8'));
     if(data?.schema!==1||typeof data.restarts!=='object'
       ||Array.isArray(data.restarts))throw Error('NATIVE_TUNNEL_WATCHDOG_STATE_CORRUPT');
     return data;
@@ -187,9 +188,9 @@ function verifiedNetwork(origin){
   });
 }
 function portFromFile(file){
-  const st=fs.lstatSync(file);
-  if(!st.isFile()||st.isSymbolicLink()||st.uid!==process.getuid())return null;
-  return parseNativeHealthPort(fs.readFileSync(file,'utf8'));
+  const st=fs.lstatSync(file,{bigint:true});
+  if(!st.isFile()||st.isSymbolicLink()||st.uid!==BigInt(process.getuid()))return null;
+  return parseNativeHealthPort(readPinnedFileSync(file,1024*1024,st,'NATIVE_TUNNEL_CONFIG_CHANGED').toString('utf8'));
 }
 function acquireLock(dir){
   const lock=path.join(dir,'guard.lock');
@@ -265,9 +266,9 @@ export async function runNativeSupervisor(profile,configDir,credentialDir){
   const port=portFromFile(file);
   if(!port)throw Error('NATIVE_TUNNEL_HEALTH_PORT_MISSING');
   const secret=path.join(credentialDir,'api-key');
-  const st=fs.lstatSync(secret);
+  const st=fs.lstatSync(secret,{bigint:true});
   if(!st.isFile()||st.isSymbolicLink())throw Error('NATIVE_TUNNEL_CREDENTIAL_INVALID');
-  const apiKey=fs.readFileSync(secret,'utf8').trim();
+  const apiKey=readPinnedFileSync(secret,65536,st,'NATIVE_TUNNEL_CREDENTIAL_INVALID').toString('utf8').trim();
   if(!apiKey)throw Error('NATIVE_TUNNEL_CREDENTIAL_EMPTY');
   const env={...process.env,CONTROL_PLANE_API_KEY:apiKey};
   delete env.OPENAI_API_KEY;

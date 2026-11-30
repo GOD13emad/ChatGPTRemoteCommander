@@ -3,6 +3,7 @@
 // This is an input to the existing native-tunnel-attestor, not authorization
 // by itself. The caller must supply real OS owner consent and a live recheck.
 import fs from 'node:fs';
+import {readPinnedFileSync} from './pinned-file-read-sync.mjs';
 import path from 'node:path';
 import {isProxy} from 'node:util/types';
 import {randomBytes} from 'node:crypto';
@@ -100,25 +101,12 @@ function readPinSnapshot({
     fail('RC012_LINUX_OWNER_TRUST_OWNER_INVALID');
   const directoryIdentity=safeDirectory(directory,ownerUid,expectedDirectory);
   const filename=path.join(directory,FILE);
-  const before=fs.lstatSync(filename);
-  if(!before.isFile()||before.isSymbolicLink()||before.uid!==ownerUid
-    ||before.nlink!==1||(before.mode&0o077)!==0
-    ||before.size<10||before.size>4096)
+  const before=fs.lstatSync(filename,{bigint:true});
+  if(!before.isFile()||before.isSymbolicLink()||before.uid!==BigInt(ownerUid)
+    ||before.nlink!==1n||(before.mode&0o077n)!==0n
+    ||before.size<10n||before.size>4096n)
     fail('RC012_LINUX_OWNER_TRUST_FILE_UNSAFE');
-  let fd,contents;
-  try{
-    fd=fs.openSync(filename,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
-    const snap=fs.fstatSync(fd);
-    if(!snap.isFile()||snap.uid!==ownerUid||snap.nlink!==1
-      ||(snap.mode&0o077)!==0||snap.dev!==before.dev||snap.ino!==before.ino
-      ||snap.size!==before.size)
-      fail('RC012_LINUX_OWNER_TRUST_FILE_CHANGED');
-    contents=fs.readFileSync(fd);
-    const after=fs.fstatSync(fd);
-    if(snap.dev!==after.dev||snap.ino!==after.ino||snap.size!==after.size
-      ||snap.mtimeMs!==after.mtimeMs)
-      fail('RC012_LINUX_OWNER_TRUST_FILE_CHANGED');
-  }finally{if(fd!==undefined)fs.closeSync(fd);}
+  const contents=readPinnedFileSync(filename,4096,before,'RC012_LINUX_OWNER_TRUST_FILE_CHANGED');
   let parsed;try{parsed=JSON.parse(contents.toString('utf8'));}
   catch{fail('RC012_LINUX_OWNER_TRUST_JSON_INVALID');}
   safeDirectory(directory,ownerUid,directoryIdentity);
@@ -195,16 +183,14 @@ export async function migrateLinuxPackagedTunnelPin({
     fs.writeFileSync(fd,original.bytes);fs.fsyncSync(fd);
   }catch(error){
     if(error.code!=='EEXIST')throw error;
-    const st=fs.lstatSync(backup);
-    if(!st.isFile()||st.isSymbolicLink()||st.uid!==ownerUid||st.nlink!==1
-      ||(st.mode&0o077)!==0||st.size!==original.bytes.length)
+    const st=fs.lstatSync(backup,{bigint:true});
+    if(!st.isFile()||st.isSymbolicLink()||st.uid!==BigInt(ownerUid)||st.nlink!==1n
+      ||(st.mode&0o077n)!==0n||st.size!==BigInt(original.bytes.length))
       fail('RC012_LINUX_PACKAGED_TUNNEL_PIN_BACKUP_CONFLICT');
-    const read=fs.openSync(backup,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
-    try{
-      const snap=fs.fstatSync(read);
-      if(snap.dev!==st.dev||snap.ino!==st.ino||!fs.readFileSync(read).equals(original.bytes))
-        fail('RC012_LINUX_PACKAGED_TUNNEL_PIN_BACKUP_CONFLICT');
-    }finally{fs.closeSync(read);}
+    const previous=readPinnedFileSync(backup,original.bytes.length,st,
+      'RC012_LINUX_PACKAGED_TUNNEL_PIN_BACKUP_CONFLICT');
+    if(!previous.equals(original.bytes))
+      fail('RC012_LINUX_PACKAGED_TUNNEL_PIN_BACKUP_CONFLICT');
   }finally{if(fd!==undefined)fs.closeSync(fd);}
   safeDirectory(directory,ownerUid,expectedDirectory);
   const parent=fs.openSync(directory,fs.constants.O_RDONLY|fs.constants.O_DIRECTORY|fs.constants.O_NOFOLLOW);

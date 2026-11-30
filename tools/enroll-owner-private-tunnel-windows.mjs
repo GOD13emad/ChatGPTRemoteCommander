@@ -1,6 +1,7 @@
 // Native Windows owner enrollment for ONE existing private Tunnel per account.
 // Only owner-approved, non-secret identity pins; no Tunnel/API-key change,
 // listener, ChatGPT binding, Worker grant, install, elevation or Full Access.
+import { readPinnedFileSync } from '../src/pinned-file-read-sync.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -21,11 +22,11 @@ const SCRIPT=path.join(path.dirname(fileURLToPath(import.meta.url)),
   'inspect-owner-tunnel-process-windows.ps1');
 const digest=b=>createHash('sha256').update(b).digest('hex');
 function regular(p,max=65536){
-  const st=fs.lstatSync(p);
-  if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1
-    ||st.size<1||st.size>max)
+  const st=fs.lstatSync(p,{bigint:true});
+  if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1n
+    ||st.size<1n||st.size>BigInt(max))
     fail('RC012_WINDOWS_OWNER_FILE_UNTRUSTED');
-  return fs.readFileSync(p);
+  return readPinnedFileSync(p,max,st,'RC012_WINDOWS_OWNER_FILE_UNTRUSTED');
 }
 function directory(p){
   const st=fs.lstatSync(p);

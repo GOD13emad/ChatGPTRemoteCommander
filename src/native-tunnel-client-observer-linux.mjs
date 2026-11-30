@@ -3,6 +3,7 @@
 // grants, profile rewrites or control-plane API calls. Only fixed root-owned
 // getconf CLK_TCK, owner-pinned /proc facts and that PID's loopback health
 // socket are used to authorize a transport observation.
+import { readPinnedFileSync } from './pinned-file-read-sync.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
@@ -135,12 +136,13 @@ export function createLinuxTunnelClientObserver({
     ||typeof now!=='function'||typeof fetchImpl!=='function')
     fail('NATIVE_TUNNEL_OBSERVER_CONFIG_INVALID');
   const uid=process.getuid();
-  const trustedBinary=fs.lstatSync(expectedExecutablePath);
+  const trustedBinary=fs.lstatSync(expectedExecutablePath,{bigint:true});
   if(!trustedBinary.isFile()||trustedBinary.isSymbolicLink()
-    ||(trustedBinary.uid!==0&&trustedBinary.uid!==uid)
-    ||(trustedBinary.mode&0o022)!==0
-    ||trustedBinary.size<10000||trustedBinary.size>128*1024*1024
-    ||digest(fs.readFileSync(expectedExecutablePath))!==expectedExecutableSha256)
+    ||(trustedBinary.uid!==0n&&trustedBinary.uid!==BigInt(uid))
+    ||(trustedBinary.mode&0o022n)!==0n
+    ||trustedBinary.size<10000n||trustedBinary.size>128n*1024n*1024n
+    ||digest(readPinnedFileSync(expectedExecutablePath,128*1024*1024,trustedBinary,
+      'NATIVE_TUNNEL_OBSERVER_BINARY_UNTRUSTED'))!==expectedExecutableSha256)
     fail('NATIVE_TUNNEL_OBSERVER_BINARY_UNTRUSTED');
   const getconf='/usr/bin/getconf';
   // In rootless hardened userns, root-owned system files are presented as
@@ -165,7 +167,7 @@ export function createLinuxTunnelClientObserver({
         if(fs.readlinkSync('/proc/'+pid+'/exe')!==expectedExecutablePath
           ||!ownerPid(pid,uid)||!profileArgs(pid,profileId))continue;
         const exe=fs.statSync('/proc/'+pid+'/exe');
-        if(!exe.isFile()||exe.size!==trustedBinary.size
+        if(!exe.isFile()||BigInt(exe.size)!==trustedBinary.size
           ||digest(fs.readFileSync('/proc/'+pid+'/exe'))!==expectedExecutableSha256)
           fail('NATIVE_TUNNEL_OBSERVER_BINARY_CHANGED');
         candidates.push({pid,startedAtMs:startMilliseconds(pid,clockTicks)});

@@ -1,15 +1,16 @@
 #!/usr/bin/env node
 // A bounded, read-only upgrade check for an owner's explicitly configured runner.
 // Never report the provider command, credentials, paths, or raw config contents.
+import { readPinnedFileSync } from '../src/pinned-file-read-sync.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 
 function readConfig(filename) {
   if (typeof filename !== 'string' || !path.isAbsolute(filename)) throw Error('INVALID_PATH');
-  const st = fs.lstatSync(filename);
-  if (!st.isFile() || st.isSymbolicLink() || st.nlink !== 1 || st.size < 2 || st.size > 2 * 1024 * 1024) throw Error('INVALID_FILE');
-  const doc = JSON.parse(fs.readFileSync(filename, 'utf8'));
+  const st = fs.lstatSync(filename,{bigint:true});
+  if (!st.isFile() || st.isSymbolicLink() || st.nlink !== 1n || st.size < 2n || st.size > 2097152n) throw Error('INVALID_FILE');
+  const doc = JSON.parse(readPinnedFileSync(filename,2097152,st,'INVALID_FILE').toString('utf8'));
   if (!doc || typeof doc !== 'object' || Array.isArray(doc)) throw Error('INVALID_CONFIG');
   return doc;
 }

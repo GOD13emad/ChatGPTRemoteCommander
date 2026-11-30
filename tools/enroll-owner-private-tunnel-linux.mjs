@@ -1,6 +1,7 @@
 // One-time Linux owner enrollment for the existing account+host Tunnel.
 // No new Tunnel/Plugin, credentials, installation or Full Access. Requires a
 // live pinned process AND a visible native logind/Zenity owner decision.
+import { readPinnedFileSync } from '../src/pinned-file-read-sync.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -29,11 +30,11 @@ function ownerDirectory(dir,uid){
     fail('RC012_OWNER_PAIR_DIRECTORY_NOT_PRIVATE');
 }
 function ownerFile(file,uid,size=65536){
-  const s=fs.lstatSync(file);
-  if(!s.isFile()||s.isSymbolicLink()||s.uid!==uid||s.nlink!==1
-    ||(s.mode&0o077)!==0||s.size<1||s.size>size)
+  const s=fs.lstatSync(file,{bigint:true});
+  if(!s.isFile()||s.isSymbolicLink()||s.uid!==BigInt(uid)||s.nlink!==1n
+    ||(s.mode&0o077n)!==0n||s.size<1n||s.size>BigInt(size))
     fail('RC012_OWNER_PAIR_FILE_NOT_PRIVATE');
-  return fs.readFileSync(file);
+  return readPinnedFileSync(file,size,s,'RC012_OWNER_PAIR_FILE_NOT_PRIVATE');
 }
 
 /**

@@ -534,14 +534,11 @@ async function walkSearch(root, current, input, results, depth) {
     if (nameHit) results.push({ path: full, relativePath: rel, type: entry.isDirectory() ? 'directory' : 'file', match: 'name' });
     if (entry.isFile() && input.searchContent && results.length < input.maxResults) {
       try {
-        const info = await stat(full);
-        if (info.size <= input.maxContentBytes) {
-          const buffer = await readFile(full);
-          if (!buffer.includes(0)) {
-            const text = buffer.toString('utf8');
-            input.matcher.lastIndex = 0;
-            if (input.matcher.test(text)) results.push({ path: full, relativePath: rel, type: 'file', match: 'content' });
-          }
+        const buffer = await readPinnedPowerFile(full, Math.floor(input.maxContentBytes));
+        if (!buffer.includes(0)) {
+          const text = buffer.toString('utf8');
+          input.matcher.lastIndex = 0;
+          if (input.matcher.test(text)) results.push({ path: full, relativePath: rel, type: 'file', match: 'content' });
         }
       } catch { /* unreadable files are skipped */ }
     }

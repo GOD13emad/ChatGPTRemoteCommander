@@ -1,6 +1,7 @@
 // V1-01 offline private-installed denial assessor. Does NOT grant release authority.
 // A behavior-matrix harness may exit 0 when unsafe behavior matches old expectations;
 // only the strict DENY result below qualifies the *negative* admission check.
+import { readPinnedFileSync } from '../../src/pinned-file-read-sync.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -87,9 +88,9 @@ export function main(args=process.argv.slice(2)){
     ||!args[1].startsWith('--sha256='))throw Error('USAGE_RECEIPT_AND_SHA256_REQUIRED');
   const file=args[0].slice('--receipt='.length),expected=args[1].slice('--sha256='.length);
   if(!sha.test(expected))throw Error('INSTALLER_SHA256_INVALID');
-  const stat=fs.statSync(file);
-  if(!stat.isFile()||stat.size<32||stat.size>65536)throw Error('RECEIPT_SIZE_INVALID');
-  const input=JSON.parse(fs.readFileSync(file,'utf8'));
+  const stat=fs.lstatSync(file,{bigint:true});
+  if(!stat.isFile()||stat.size<32n||stat.size>65536n)throw Error('RECEIPT_SIZE_INVALID');
+  const input=JSON.parse(readPinnedFileSync(file,65536,stat,'RECEIPT_SIZE_INVALID').toString('utf8'));
   const result=assessInstalledDenial(input,expected);
   process.stdout.write(JSON.stringify(result)+'\n');
   if(result.status!=='NEGATIVE_PREFLIGHT_PASS')process.exitCode=3;
