@@ -51,7 +51,10 @@ function parse(argv) {
     const info = fs.lstatSync(canonical);
     if (!path.isAbsolute(canonical) || !info.isFile() || info.isSymbolicLink()) invalidExecutable();
     if (process.platform !== 'win32') fs.accessSync(canonical, fs.constants.X_OK);
-    out.child[0] = canonical;
+    // Preserve the canonical executable in its own typed field. Never
+    // re-read the untrusted argv array to select the executable at launch.
+    out.executable = canonical;
+    out.child = out.child.slice(1);
   } catch { invalidExecutable(); }
   return out;
 }
@@ -287,7 +290,8 @@ ensureStartupBound();
 openCurrent();
 writeStatus(true, { lastRotationReason: rotations ? 'startup-legacy-oversize' : null });
 
-const [exe, ...args] = cfg.child;
+const exe = cfg.executable;
+const args = cfg.child;
 const childEnv = { ...process.env };
 // The tunnel needs its control-plane credential, not a provider API key.
 // Filter before spawning; deleting from this object afterwards cannot
