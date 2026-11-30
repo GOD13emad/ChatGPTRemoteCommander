@@ -40,6 +40,26 @@ test('opt-in durable native tools queue asynchronously, verify staging and prese
   await assert.rejects(tools.execute('transfer_mesh_enqueue',{peer:'Linux',path:file,id:'native-durable-001'}),/CTMESH_DURABLE_ERROR|EEXIST/);
  }finally{await sleep(350);fs.rmSync(root,{recursive:true,force:true,maxRetries:20,retryDelay:150});}
 });
+test('resume preflight rejects oversized job metadata before any durable effect',async t=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc-durable-unsafe-job-'));
+ t.after(()=>fs.rmSync(root,{recursive:true,force:true,maxRetries:10,retryDelay:100}));
+ fs.copyFileSync(path.join(from,'pilot-cli.mjs'),path.join(root,'transfer.mjs'));
+ fs.copyFileSync(path.join(from,'durable-send.mjs'),path.join(root,'durable-send.mjs'));
+ fs.writeFileSync(path.join(root,'node.json'),JSON.stringify({alias:'PC'}));
+ const allowed=path.join(root,'allowed');fs.mkdirSync(allowed);
+ const source=path.join(allowed,'source.dat');fs.writeFileSync(source,'synthetic');
+ const id='oversized-resume-job-001';
+ const folder=path.join(root,'jobs','Linux');fs.mkdirSync(folder,{recursive:true});
+ fs.writeFileSync(path.join(folder,id+'.json'),JSON.stringify({
+  id,peer:'Linux',path:source,padding:'x'.repeat(65537)
+ }));
+ const tools=createTransferMeshTools({config:{powerMode:{enabled:true},transferMesh:{
+  enabled:true,durableEnabled:true,root,sourceRoots:[allowed],destinationRoots:[allowed]
+ }}});
+ await assert.rejects(tools.execute('transfer_mesh_job_resume',{peer:'Linux',id}),
+  /TRANSFER_RECEIPT_RECORD_UNTRUSTED/);
+});
+
 test('durable tools remain hidden if configuration does not enable them',()=>{
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc-durable-disabled-'));
  try{

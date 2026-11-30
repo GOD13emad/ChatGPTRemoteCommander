@@ -233,9 +233,9 @@ export function createTransferMeshTools({ config = {}, receiptAuthority = null }
     if (name === 'transfer_mesh_job_resume') {
       if (!PEERS.includes(args.peer) || !ID_PATTERN.test(args.id)) throw new Error('TRANSFER_ARGS_INVALID');
       const jobPath=path.join(root,'jobs',args.peer,args.id+'.json');
-      const jobStat=fs.lstatSync(jobPath);
-      if(!jobStat.isFile() || jobStat.isSymbolicLink())throw new Error('TRANSFER_JOB_NOT_REGULAR');
-      const job=JSON.parse(fs.readFileSync(jobPath,'utf8'));
+      // Reuse the existing descriptor-bound, size-limited receipt reader for
+      // the same durable job identity before authorizing a resume command.
+      const job=readBoundedJson(jobPath,65536);
       if(job.id!==args.id || job.peer!==args.peer)throw new Error('TRANSFER_JOB_IDENTITY_INVALID');
       allowedPath(job.path,policy.sourceRoots,'file');
       cmd=['resume','--peer',args.peer,'--id',args.id];
