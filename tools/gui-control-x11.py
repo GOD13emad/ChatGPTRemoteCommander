@@ -91,11 +91,22 @@ def _session():
     return None
 
 
+def _stop_marker_exists(marker):
+    # Never follow a STOP symlink. An unreadable marker fails closed.
+    try:
+        os.lstat(marker)
+        return True
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+
+
 def _stop(req):
-    if XDG_STATE_INVALID or os.path.exists(GLOBAL_STOP) or os.path.exists(OWNER_DEFAULT_STOP):
+    if XDG_STATE_INVALID or _stop_marker_exists(GLOBAL_STOP) or _stop_marker_exists(OWNER_DEFAULT_STOP):
         return True
     value = req.get("stopFile")
-    return isinstance(value, str) and value.endswith("/var/GUI_STOP") and os.path.exists(value)
+    return isinstance(value, str) and value.endswith("/var/GUI_STOP") and _stop_marker_exists(value)
 
 
 def _num(value, minimum, maximum, default):
