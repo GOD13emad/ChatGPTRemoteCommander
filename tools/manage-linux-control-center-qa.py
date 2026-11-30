@@ -84,8 +84,9 @@ def read_payload(folder: Path):
         if names != FILES:
             refuse("MEMBERS_INCOMPLETE")
         for name in sorted(names):
-            member_fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC,
-                                dir_fd=folder_fd)
+            # Opening an unexpected FIFO for reading must not block before fstat.
+            member_fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC
+                                | os.O_NONBLOCK, dir_fd=folder_fd)
             try:
                 member = os.fstat(member_fd)
                 if (member.st_uid != os.getuid() or not stat.S_ISREG(member.st_mode)
@@ -105,7 +106,9 @@ def read_payload(folder: Path):
                     refuse("OVERSIZED_MEMBER")
                 after = os.fstat(member_fd)
                 if ((after.st_dev, after.st_ino) != (member.st_dev, member.st_ino)
-                        or after.st_size != len(data)):
+                        or after.st_size != len(data)
+                        or (after.st_mtime_ns, after.st_ctime_ns)
+                        != (member.st_mtime_ns, member.st_ctime_ns)):
                     refuse("MEMBER_CHANGED")
                 raw[name] = bytes(data)
             finally:
