@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { createHash } from 'node:crypto';
+import { hashBoundNativeCandidate } from './universal-install/signed-native-provenance.mjs';
 import { pathToFileURL } from 'node:url';
 
 function fail(code){throw Object.assign(new Error(code),{code});}
@@ -29,7 +29,8 @@ export function resolveNativePackageOutput(root,requested,{mustBeAbsent=true}={}
   }
   try{
     const stat=fs.lstatSync(output);
-    if(stat.isSymbolicLink()||!stat.isFile())fail('NATIVE_PACKAGE_OUTPUT_TARGET_UNSAFE');
+    if(stat.isSymbolicLink()||!stat.isFile()||stat.nlink!==1)
+      fail('NATIVE_PACKAGE_OUTPUT_TARGET_UNSAFE');
     if(mustBeAbsent)fail('NATIVE_PACKAGE_OUTPUT_ALREADY_EXISTS');
   }catch(error){
     if(error?.code==='ENOENT')return output;
@@ -43,13 +44,18 @@ export function verifyNativePackageOutput(root,requested,expectedSha256){
   const output=resolveNativePackageOutput(root,requested,{mustBeAbsent:false});
   if(typeof expectedSha256!=='string'||!/^[a-f0-9]{64}$/.test(expectedSha256))
     fail('NATIVE_PACKAGE_EXPECTED_SHA256_INVALID');
-  let stat;
-  try{stat=fs.lstatSync(output);}catch{fail('NATIVE_PACKAGE_OUTPUT_MISSING');}
-  if(stat.isSymbolicLink()||!stat.isFile()||stat.size===0)
+  // Reuse the repository's already-qualified, bounded native package hash.
+  // Its nonblocking/no-follow FD and pre/post inode snapshots prevent a
+  // checked regular artifact being swapped to a blocking FIFO or symlink.
+  // The SHA validates bytes, not independent publisher provenance.
+  let candidate;
+  try{candidate=hashBoundNativeCandidate(output);}
+  catch{fail('NATIVE_PACKAGE_OUTPUT_TARGET_UNSAFE');}
+  // Recheck the canonical package parent and output after reading bytes.
+  if(resolveNativePackageOutput(root,requested,{mustBeAbsent:false})!==output)
     fail('NATIVE_PACKAGE_OUTPUT_TARGET_UNSAFE');
-  const actual=createHash('sha256').update(fs.readFileSync(output)).digest('hex');
-  if(actual!==expectedSha256)fail('NATIVE_PACKAGE_OUTPUT_SHA256_MISMATCH');
-  return actual;
+  if(candidate.sha256!==expectedSha256)fail('NATIVE_PACKAGE_OUTPUT_SHA256_MISMATCH');
+  return candidate.sha256;
 }
 
 if(import.meta.url===pathToFileURL(path.resolve(process.argv[1]??'')).href){
