@@ -78,7 +78,15 @@ test('Notion credential importer is pinned to the installed owner-local app even
   assert.doesNotMatch(notion,/REMOTE_COMMANDER_NOTION_CLI_ROOT/);
   assert.doesNotMatch(notion,/Environment\.GetEnvironmentVariable\(/);
   assert.match(notion,/Environment\.GetFolderPath\(Environment\.SpecialFolder\.LocalApplicationData\)/);
-  assert.match(notion,/Path\.Combine\(basePath,\s*"tools",\s*"notion-pat-import\.mjs"\)/);
+  const guard=fs.readFileSync(path.join(ui,'NotionImporterGate.cs'),'utf8');
+  assert.match(notion,/NotionImporterGate\.Select\(\s*Environment\.GetFolderPath\(Environment\.SpecialFolder\.LocalApplicationData\)\)/);
+  assert.doesNotMatch(guard,/Environment\.GetEnvironmentVariable\(|REMOTE_COMMANDER_NOTION_CLI_ROOT/);
+  assert.match(guard,/Path\.IsPathFullyQualified\(localAppData\)/);
+  assert.match(guard,/\{\s*"ChatGPTRemoteCommander",\s*"app",\s*"tools"\s*\}/);
+  assert.match(guard,/Path\.Combine\(directory\.FullName,\s*"notion-pat-import\.mjs"\)/);
+  assert.match(guard,/if \(!IsOrdinary\(directory\)\) return null;/);
+  assert.match(guard,/directory\.Exists && !directory\.Attributes\.HasFlag\(FileAttributes\.ReparsePoint\)/);
+  assert.match(guard,/importer\.Exists && importer\.Length > 0 &&\s*!importer\.Attributes\.HasFlag\(FileAttributes\.ReparsePoint\)/);
 });
 test('profile inventory rejects junctioned Core instance roots before reading records',()=>{
  const inventory=fs.readFileSync(path.join(ui,'IsolatedProfileInventory.cs'),'utf8');
