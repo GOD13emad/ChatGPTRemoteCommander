@@ -61,6 +61,8 @@
     "supervisor-routing-linux.sh",
     "supervisor-routing.ps1",
     "windows-supervisor-runtime.ps1",
+    "!**/__pycache__/**",
+    "!**/*.pyc",
     "!**/*.test.mjs",
     "!**/*.test.cjs",
     "!**/*.test.js",
