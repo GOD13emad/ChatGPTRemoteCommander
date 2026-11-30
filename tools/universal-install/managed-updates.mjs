@@ -321,7 +321,16 @@ export async function downloadPublicReleaseAsset({
     fail('RC012_AUTO_UPDATE_ASSET_REDIRECT_DENIED');
   if(response?.status!==200||!response.body)
     fail('RC012_AUTO_UPDATE_ASSET_DOWNLOAD_UNAVAILABLE');
-  const temp=destination+'.partial-'+process.pid;
+  // The downloaded bytes are quarantined until the exact signed-release
+  // digest is checked. Never replace an already existing installed candidate.
+  const parent=path.dirname(destination);
+  assertUnaliasedDirectoryChain(parent);
+  const parentStat=fs.lstatSync(parent,{bigint:true});
+  if(!parentStat.isDirectory()||parentStat.isSymbolicLink()
+    ||(process.platform!=='win32'&&(parentStat.uid!==BigInt(process.getuid())
+      ||(parentStat.mode&0o077n)!==0n)))
+    fail('RC012_AUTO_UPDATE_STAGE_UNTRUSTED');
+  const temp=destination+'.partial-'+randomUUID();
   let fd=fs.openSync(temp,'wx',0o600);
   const hash=createHash('sha256');
   let bytes=0,complete=false;
@@ -345,10 +354,28 @@ export async function downloadPublicReleaseAsset({
     if(fs.fstatSync(fd).size!==expectedBytes)
       fail('RC012_AUTO_UPDATE_ASSET_SIZE_MISMATCH');
     fs.fsyncSync(fd);
+    const opened=fs.fstatSync(fd,{bigint:true});
     fs.closeSync(fd);fd=undefined;
-    if(fs.existsSync(destination))
-      fail('RC012_AUTO_UPDATE_ASSET_DESTINATION_EXISTS');
-    fs.renameSync(temp,destination);
+    assertUnaliasedDirectoryChain(parent);
+    const currentParent=fs.lstatSync(parent,{bigint:true});
+    // Creating our own unique temporary file legitimately changes directory
+    // timestamps. Pin directory identity, owner and mode, not its mtime/ctime.
+    if(currentParent.dev!==parentStat.dev||currentParent.ino!==parentStat.ino
+      ||currentParent.uid!==parentStat.uid||currentParent.mode!==parentStat.mode)
+      fail('RC012_AUTO_UPDATE_STAGE_CHANGED');
+    // A rename after existsSync can overwrite a concurrent destination.
+    // Atomic same-directory hard-link publication is EXCL (never clobbers).
+    try{fs.linkSync(temp,destination);}
+    catch(error){
+      if(error?.code==='EEXIST')fail('RC012_AUTO_UPDATE_ASSET_DESTINATION_EXISTS');
+      throw error;
+    }
+    const published=fs.lstatSync(destination,{bigint:true});
+    if(!published.isFile()||published.isSymbolicLink()
+      ||published.dev!==opened.dev||published.ino!==opened.ino
+      ||published.size!==opened.size)
+      fail('RC012_AUTO_UPDATE_ASSET_PUBLICATION_CHANGED');
+    fs.unlinkSync(temp);
     complete=true;
   }finally{
     if(fd!==undefined)try{fs.closeSync(fd);}catch{}

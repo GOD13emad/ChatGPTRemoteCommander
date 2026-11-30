@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import {fileURLToPath} from 'node:url';
+import {readPinnedPowerFile} from '../../src/pinned-power-file-read.mjs';
 const IDS={
  PC:'EFE6R4U-O3B6JVV-N4OKZFL-7X4U24W-A5GFD4G-TM4OPRK-AXBDALA-OCJUBQ6',
  Linux:'6YUIRAM-GDPWPT4-XXX2DD7-K2M7G23-F246XXK-ENQQ3G2-RHIQI2Y-TDRJGAB',
@@ -103,6 +104,25 @@ export function findDuplicateMeshFolderIds(folders){
  return [...duplicates].sort();
 }
 
+// Only reviewed, read-only Syncthing endpoints may receive this diagnostic
+// credential, and never through an automatic redirect to another origin.
+const DOCTOR_READ_ROUTES=new Set([
+ '/rest/noauth/health','/rest/system/status','/rest/system/version',
+ '/rest/config/folders','/rest/system/connections'
+]);
+export async function fetchSyncthingLocal({base,url,key,authenticated=true,fetcher=globalThis.fetch}={}){
+ if(!['http://127.0.0.1:8384','http://127.0.0.1:18384'].includes(base)
+   ||!DOCTOR_READ_ROUTES.has(url)
+   ||(url==='/rest/noauth/health')===authenticated
+   ||(authenticated&&(typeof key!=='string'||key.length<1||key.length>256
+     ||/[<>\r\n]/.test(key))))
+   throw Error('DOCTOR_REST_TARGET_DENIED');
+ const headers=authenticated?{'X-API-Key':key}:{};
+ const response=await fetcher(base+url,{headers,redirect:'error',cache:'no-store',
+   signal:AbortSignal.timeout(2600)});
+ if(!response?.ok)throw Error('Local API HTTP '+response?.status);
+ return await response.json();
+}
 async function main(){
 try {
  const selectedRoot=path.resolve(requestedRoot);
@@ -113,15 +133,12 @@ try {
  output.alias=node.alias;
  if(!Object.hasOwn(IDS,node.alias)||node.deviceID!==IDS[node.alias])throw new Error('Node identity mismatch');
  const configPath=checkedCanonicalPath(path.join(root,'state','config.xml'),'DOCTOR_CONFIG_FILE_ALIAS_DENIED');
- const xml=fs.readFileSync(configPath,'utf8');
+ // An owner-selected config must not become an unbounded or aliased input
+ // to outbound authentication, even on an otherwise loopback-only doctor.
+ const xml=(await readPinnedPowerFile(configPath,2*1024*1024)).toString('utf8');
  const key=xml.match(/<apikey>([^<]+)<\/apikey>/)?.[1];
  if(!key)throw new Error('Local REST key missing');
- const fetchLocal=async(base,url,authenticated=true)=>{
-  const h=authenticated?{'X-API-Key':key}:{};
-  const r=await fetch(base+url,{headers:h,signal:AbortSignal.timeout(2600)});
-  if(!r.ok)throw new Error('Local API HTTP '+r.status);
-  return await r.json();
- };
+ const fetchLocal=(base,url,authenticated=true)=>fetchSyncthingLocal({base,url,key,authenticated});
  const candidates=process.platform==='win32'?[8384,18384]:[8384];
  let base;
  for(const port of candidates) {

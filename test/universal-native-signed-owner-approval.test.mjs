@@ -152,6 +152,15 @@ test('public attestation retrieval fails closed on missing or invalid bundles',a
     /PUBLIC_ATTESTATION_UNTRUSTED/);
   await assert.rejects(publicNativeAttestationBundles('wrong',{fetcher:async()=>({
     status:200,text:async()=>''})}),/PUBLIC_ATTESTATION_DIGEST_INVALID/);
+  await assert.rejects(publicNativeAttestationBundles(d,{fetcher:async()=>({
+    status:200,text:async()=>JSON.stringify({attestations:[
+      {bundle:{mediaType:'text/html',verificationMaterial:{},dsseEnvelope:{}}}
+    ]})})}),/PUBLIC_ATTESTATION_UNTRUSTED/);
+  await assert.rejects(publicNativeAttestationBundles(d,{fetcher:async()=>({
+    status:200,text:async()=>JSON.stringify({attestations:[
+      {bundle:{mediaType:'application/vnd.dev.sigstore.bundle.v0.3+json',
+        verificationMaterial:{},dsseEnvelope:null}}
+    ]})})}),/PUBLIC_ATTESTATION_UNTRUSTED/);
 });
 test('public offline bundle verifier demands official gh success and pinned subject',async()=>{
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-public-sigstore-test-'));

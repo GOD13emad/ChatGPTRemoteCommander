@@ -2,6 +2,7 @@
 // certificates, binds an ephemeral loopback TLS port, and exits. Never runs a
 // tunnel-client daemon, modifies plugins or logs certificate/private key bytes.
 import https from 'node:https';
+import tls from 'node:tls';
 import fs from 'node:fs';
 import {execFile as execFileCallback} from 'node:child_process';
 import os from 'node:os';
@@ -60,8 +61,9 @@ async function main(){
       return new Promise(resolve=>{
         const req=https.request({
           host:'127.0.0.1',port,path:'/mcp',method:'GET',
-          ca:certs['ca.crt'],minVersion:'TLSv1.3',
-          ...(authenticated?{cert:certs['client.crt'],key:certs['client.key']}:{})
+          secureContext:tls.createSecureContext({ca:certs['ca.crt'],
+            ...(authenticated?{cert:certs['client.crt'],key:certs['client.key']}:{})}),
+          minVersion:'TLSv1.3'
         },res=>{
           const chunks=[];
           // Node may clear IncomingMessage.socket before 'end'.

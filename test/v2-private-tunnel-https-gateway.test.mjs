@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import https from 'node:https';
+import tls from 'node:tls';
 import net from 'node:net';
 import {createHash,randomUUID} from 'node:crypto';
 import {spawn,spawnSync} from 'node:child_process';
@@ -125,8 +126,7 @@ async function request(port,cert,key,ca){
     }));
     const req=https.request({
       host:'127.0.0.1',port,path:'/mcp-v2',method:'POST',
-      ca,
-      ...(cert?{cert,key}:{})
+      secureContext:tls.createSecureContext({ca,...(cert?{cert,key}:{})})
     },res=>{
       let data='';res.on('data',c=>data+=c);
       res.on('end',()=>resolve({status:res.statusCode,body:data}));
@@ -254,8 +254,8 @@ async function privatePairRequest(port,cert,key,message,extraHeaders={},serverCa
     const req=https.request({
       host:'127.0.0.1',port,path:'/mcp',method:'POST',
       rejectUnauthorized:serverCa!==null,
-      ...(serverCa?{ca:serverCa}:{}),
-      ...(cert?{cert,key}:{})
+      secureContext:tls.createSecureContext({... (serverCa?{ca:serverCa}:{}),
+        ...(cert?{cert,key}:{})})
     },res=>{
       let data='';res.on('data',c=>data+=c);
       res.on('end',()=>resolve({status:res.statusCode,
