@@ -16,7 +16,14 @@ internal static class NotionImporterGate
         try
         {
             var directory = new DirectoryInfo(Path.GetFullPath(localAppData));
-            if (!IsOrdinary(directory)) return null;
+            // Even a regular LocalApplicationData leaf may be reached through
+            // an ancestor junction. Inspect the entire path, including the
+            // volume root, before selecting a credential-receiving script.
+            for (DirectoryInfo? ancestor = directory; ancestor is not null;
+                 ancestor = ancestor.Parent)
+            {
+                if (!IsOrdinary(ancestor)) return null;
+            }
 
             foreach (var component in new[] { "ChatGPTRemoteCommander", "app", "tools" })
             {

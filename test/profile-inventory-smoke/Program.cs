@@ -126,6 +126,61 @@ try
     File.WriteAllText(notionImporter, "// disposable fixture");
     Require(NotionImporterGate.Select(notionLocal) == notionImporter,
         "ordinary installed Notion importer admitted");
+    // The LocalApplicationData directory itself may appear ordinary while
+    // an ancestor above it is a directory symlink or Windows junction.
+    var notionAncestorReal = Path.Combine(temp, "notion-ancestor-real");
+    var notionAncestorLink = Path.Combine(temp, "notion-ancestor-link");
+    var notionAncestorLocal = Path.Combine(notionAncestorReal, "Local");
+    var notionAncestorTools = Path.Combine(notionAncestorLocal,
+        "ChatGPTRemoteCommander", "app", "tools");
+    Directory.CreateDirectory(notionAncestorTools);
+    var notionAncestorImporter = Path.Combine(notionAncestorTools, "notion-pat-import.mjs");
+    File.WriteAllText(notionAncestorImporter, "// disposable fixture");
+    Require(NotionImporterGate.Select(notionAncestorLocal) == notionAncestorImporter,
+        "ordinary importer under ordinary ancestors admitted");
+    if (OperatingSystem.IsWindows())
+    {
+        // Microsoft's built-in Junction is available without Developer Mode.
+        // Pass synthetic paths as environment data, never command fragments.
+        var trustedShell = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.System),
+            "WindowsPowerShell", "v1.0", "powershell.exe");
+        var link = new System.Diagnostics.ProcessStartInfo(trustedShell)
+        {
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            CreateNoWindow = true
+        };
+        link.ArgumentList.Add("-NoLogo");
+        link.ArgumentList.Add("-NoProfile");
+        link.ArgumentList.Add("-NonInteractive");
+        link.ArgumentList.Add("-Command");
+        link.ArgumentList.Add(
+            "New-Item -ItemType Junction -Path $env:RC_NOTION_QA_LINK -Target $env:RC_NOTION_QA_TARGET -ErrorAction Stop | Out-Null");
+        link.Environment["RC_NOTION_QA_LINK"] = notionAncestorLink;
+        link.Environment["RC_NOTION_QA_TARGET"] = notionAncestorReal;
+        using var nativeJunction = System.Diagnostics.Process.Start(link)
+            ?? throw new Exception("FAIL: Windows junction fixture failed to launch");
+        if (!nativeJunction.WaitForExit(15000))
+        {
+            nativeJunction.Kill(entireProcessTree: true);
+            throw new Exception("FAIL: Windows junction fixture timed out");
+        }
+        Require(nativeJunction.ExitCode == 0, "Windows native junction fixture created");
+    }
+    else
+    {
+        Directory.CreateSymbolicLink(notionAncestorLink, notionAncestorReal);
+    }
+    var notionLinkedLocal = Path.Combine(notionAncestorLink, "Local");
+    Require(File.Exists(Path.Combine(notionLinkedLocal,
+        "ChatGPTRemoteCommander", "app", "tools", "notion-pat-import.mjs")),
+        "ordinary importer reachable through aliased parent");
+    Require(NotionImporterGate.Select(notionLinkedLocal) is null,
+        "ancestor alias above LocalApplicationData denied");
+    Directory.Delete(notionAncestorLink);
+
     var externalImporter = Path.Combine(temp, "external-importer.mjs");
     File.WriteAllText(externalImporter, "// disposable external fixture");
     File.Delete(notionImporter);
