@@ -506,18 +506,34 @@ reconciliation is required when an effect is uncertain. Only a trusted native
 OS adapter may provide observations, current-owner consent and service effects.
 The source module alone is **not** a wired, installed or promoted OS adapter.
 
-The shared activation stage refuses a `dev.N` package, absent independently
-verified publisher provenance or baseline rollback, unpublished/unaccepted
-stable release, unsafe/unsupported native adapter, missing actual native owner
-seat, pinned Tunnel, signed Worker key, witness or protected endpoint, or
-an unavailable original service. The native owner must approve the exact
-transaction before the candidate service changes. On success, only the
-protected candidate Core's bootstrap scope advances to the existing
-`OWNER_PINNED_OPERATIONS_V1` module. Original 0.11 Tunnel bytes, key, profile,
-legacy Core and main ChatGPT connector **remain unchanged**. This is not a
-Signed Worker grant, signed registration, auto-renewal or MCP cutover. A
-separate real owner authorization and test is required for each of those
-subsequent operational gates.
+To avoid a circular first-release gate, the same transaction has two exact
+and **noninterchangeable** owner-consent channels:
+
+1. `candidate` — privately evaluate an exact `-dev.N` source-pinned native
+   candidate **before public Stable publication**, using the independently
+   verified publisher/provenance bytes **and old rollback artifact**, genuine
+   native owner seat, pinned Tunnel and signed Worker key, witness, existing
+   protected route, old live Core and native service adapter. A genuine owner
+   approval is still mandatory. This can only stage the **existing** protected
+   production bootstrap `OWNER_PINNED_OPERATIONS_V1`; it grants no Worker
+   identity, tool permission, account access, new Tunnel or primary cutover.
+   The candidate must remain unpublished. Dev packages without independent
+   provenance/rollback verification **remain blocked**.
+2. `stable` — after private operational acceptance and the separate verified
+   publication gate, accept only a signed, independently approved Stable
+   native package, never a dev candidate or a self-asserted release flag.
+   Publishing a tag, having Authenticode metadata and passing source QA do
+   not retroactively certify the prior private candidate's operation.
+
+A candidate acceptance proves only that the protected Core is ready for
+**separate real J01/Worker/renewal and mTLS tests**. Those tests must pass
+before the public `0.12.0` release is approved. After approved Stable
+publication, the final public installed Core, primary MCP cutover and tested
+rollback are distinct subsequent gates. The original Tunnel bytes, key,
+profile, 0.11 service and ChatGPT main connector remain untouched by **either**
+bootstrap transaction. Windows Authenticode/public publisher acceptance is
+separate from Sigstore source-artifact provenance; the first-publication
+unsigned waiver never changes the provenance requirement.
 
 An exact post-effect readback and native journal commit are mandatory. If
 activation fails, the adapter must restore the candidate bootstrap and prove
@@ -528,11 +544,14 @@ Core health is lost, provided the current native owner, old live Core/Tunnel
 and trusted native rollback adapter still validate. This prevents a broken
 production service from trapping the owner without a rollback route.
 
-Source QA: shared in-memory Windows/Linux adapter regression and a real durable
-native-journal fixture. Real owner-visible Windows/Linux activation, release
-provenance, service-control adapters, Signed Worker registration/renewal,
-primary ChatGPT connector migration and multi-host rollback are still **NOT_RUN**.
-No code path is entitled to claim the `0.12.0` stable release from this QA.
+Source QA: shared in-memory Windows/Linux adapter regressions and a real
+native-journal fixture on each OS. The candidate and Stable channels have
+distinct approval transaction IDs and explicitly fail their opposite release
+conditions. Real owner-visible Windows/Linux candidate/Stable activation,
+release provenance for the finally installed bytes, service-control adapters,
+Signed Worker registration/renewal, primary ChatGPT connector migration and
+multi-host rollback are still **NOT_RUN**. This source-only test never grants
+a Stable release or changes the running Core/Tunnel.
 Upstream building blocks: `systemctl --user` (systemd user services), official
 OpenAI Tunnel Client `mcp.oauth_discovery: disabled` for static mTLS, and GitHub
 Actions/Sigstore provenance. Authenticode publisher trust is a separate gate;

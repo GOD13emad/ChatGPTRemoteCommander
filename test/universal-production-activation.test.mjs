@@ -157,3 +157,70 @@ test('one shared native activation supports later stable 0.13 and 1.0, never his
   assert.throws(()=>planProductionActivation({...fixture,packageVersion:version}),
     {code:'RC012_ACTIVATION_INSPECTION_UNTRUSTED'});
 });
+
+for(const platform of ['linux','windows']){
+ test(`${platform}: privately signed dev candidate may stage protected bootstrap without Stable tag`,async()=>{
+  const f=fixture(platform);
+  f.set({packageVersion:'0.12.0-dev.86',releasePublishedAndAccepted:false});
+  const privatePlan=await executeProductionActivation({adapter:f.adapter,channel:'candidate'});
+  assert.equal(privatePlan.status,'READY');
+  assert.equal(privatePlan.channel,'candidate');
+  assert.equal((await executeProductionActivation({adapter:f.adapter,channel:'stable'})).status,'BLOCKED');
+  const result=await executeProductionActivation({action:'activate',channel:'candidate',...f});
+  assert.equal(result.status,'PRIVATE_CANDIDATE_BOOTSTRAP_ACTIVE');
+  assert.equal(result.signedWorkerRegistered,false);
+  assert.equal(result.mainMcpCutover,false);
+  assert.equal(result.originalTunnelSha256,tunnel);
+  assert.equal(f.read().bootstrapScope,'OWNER_PINNED_OPERATIONS_V1');
+  const restored=await executeProductionActivation({action:'rollback',channel:'candidate',...f});
+  assert.equal(restored.status,'ROLLBACK_VERIFIED');
+  assert.equal(f.read().bootstrapScope,'OWNER_PINNED_READ_ONLY_CANARY');
+ });
+ test(`${platform}: private candidate still requires independent signed source, old rollback and owner`,async()=>{
+  for(const missing of ['publisherProvenanceVerified','rollbackArtifactVerified',
+     'ownerInstalledProductionEligible','nativeOwnerSeatReady','oneTunnelPinned',
+     'nativeWitnessReady','signedWorkerKeyVerified','productionModuleIntegrityVerified',
+     'productionServiceAdapterReady','protectedEndpointReady',
+     'originalLegacyServiceActive','originalTunnelPreserved']){
+    const f=fixture(platform);
+    f.set({packageVersion:'0.12.0-dev.86',releasePublishedAndAccepted:false,[missing]:false});
+    const result=await executeProductionActivation({action:'activate',channel:'candidate',...f});
+    assert.equal(result.status,'BLOCKED');
+    assert.ok(result.blockers.includes(missing));
+    assert.equal(f.calls.length,0);
+  }
+ });
+}
+test('stable and candidate consent transaction IDs differ, no public promotion by private proof',()=>{
+ const a=state('linux');
+ const c=planProductionActivation({...a,packageVersion:'0.12.0-dev.86',
+   releasePublishedAndAccepted:false},{action:'activate',channel:'candidate'});
+ const s=planProductionActivation(a,{action:'activate',channel:'stable'});
+ assert.equal(c.status,'READY');assert.equal(s.status,'READY');
+ assert.notEqual(c.transactionId,s.transactionId);
+ for(const published of [true,false]){
+  const illegal=planProductionActivation({...a,packageVersion:'0.12.0-dev.86',
+    releasePublishedAndAccepted:published},{action:'activate',channel:'stable'});
+  assert.equal(illegal.status,'BLOCKED');
+ }
+ const publishedDev=planProductionActivation({...a,packageVersion:'0.12.0-dev.86',
+   releasePublishedAndAccepted:true},{channel:'candidate'});
+ assert.ok(publishedDev.blockers.includes('candidateMustRemainUnpublished'));
+ assert.throws(()=>planProductionActivation(a,{channel:'unknown'}),
+   {code:'RC012_ACTIVATION_CHANNEL_INVALID'});
+});
+
+test('actual current dev release-train can enter only private evaluation after external source/rollback proof',()=>{
+ const c=JSON.parse(fs.readFileSync(new URL('../docs/release-train-0.12.json',import.meta.url)));
+ const evidence={...state('linux'),packageVersion:c.sourceVersion,
+    releasePublishedAndAccepted:c.publishApproved===true};
+ const candidate=planProductionActivation(evidence,{action:'activate',channel:'candidate'});
+ const publicStable=planProductionActivation(evidence,{action:'activate',channel:'stable'});
+ assert.equal(candidate.status,'READY','synthetic trusted evidence proves contract feasibility only');
+ assert.equal(publicStable.status,'BLOCKED');
+ assert.equal(publicStable.blockers.includes('stableCoreVersionRequired'),true);
+ assert.equal(publicStable.blockers.includes('releasePublishedAndAccepted'),true);
+ const noSig=planProductionActivation({...evidence,publisherProvenanceVerified:false},
+   {action:'activate',channel:'candidate'});
+ assert.equal(noSig.status,'BLOCKED');
+});

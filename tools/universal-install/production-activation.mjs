@@ -24,6 +24,11 @@ function stableReleaseEligible(value){
   return !!numbers&&!value.includes('-')
     &&(numbers[0]>0||numbers[1]>=12);
 }
+function privateCandidateEligible(value){
+  const numbers=boundedVersion(value);
+  return !!numbers&&/-dev\.[1-9]\d*$/.test(value)
+    &&(numbers[0]>0||numbers[1]>=12);
+}
 const FAIL=c=>{throw Object.assign(new Error(c),{code:c});};
 const hash=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
 const REQUIRED=Object.freeze(['inspect','activate','verify','restore','verifyRestored']);
@@ -38,6 +43,7 @@ const CHECKS=Object.freeze([
   'productionServiceAdapterReady','protectedEndpointReady',
   'originalLegacyServiceActive','originalTunnelPreserved'
 ]);
+const PRIVATE_CHECKS=Object.freeze(CHECKS.filter(k=>k!=='releasePublishedAndAccepted'));
 function snapshot(v){
   const required=['schema','platform','architecture','sourceCommit',
     'nativePackageSha256','originalTunnelSha256',
@@ -61,13 +67,23 @@ function snapshot(v){
     FAIL('RC012_ACTIVATION_INSPECTION_UNTRUSTED');
   return Object.freeze({...v});
 }
-export function planProductionActivation(raw,{action='plan'}={}){
+export function planProductionActivation(raw,{action='plan',channel='stable'}={}){
+  if(!['stable','candidate'].includes(channel))
+    FAIL('RC012_ACTIVATION_CHANNEL_INVALID');
   if(!['plan','activate','rollback'].includes(action))
     FAIL('RC012_ACTIVATION_ACTION_INVALID');
   const s=snapshot(raw);
-  const missing=(action==='rollback'?ROLLBACK_CHECKS:CHECKS).filter(k=>s[k]!==true);
-  if(action!=='rollback'&&!stableReleaseEligible(s.packageVersion))
-    missing.push('stableCoreVersionRequired');
+  const gates=action==='rollback'?ROLLBACK_CHECKS:
+    channel==='candidate'?PRIVATE_CHECKS:CHECKS;
+  const missing=gates.filter(k=>s[k]!==true);
+  if(action!=='rollback'){
+    if(channel==='stable'&&!stableReleaseEligible(s.packageVersion))
+      missing.push('stableCoreVersionRequired');
+    if(channel==='candidate'&&!privateCandidateEligible(s.packageVersion))
+      missing.push('privateCandidateDevVersionRequired');
+    if(channel==='candidate'&&s.releasePublishedAndAccepted)
+      missing.push('candidateMustRemainUnpublished');
+  }
   if(s.bootstrapScope==='OWNER_PINNED_OPERATIONS_V1'&&action!=='rollback')
     missing.push('alreadyProduction');
   if(s.bootstrapScope==='OWNER_PINNED_READ_ONLY_CANARY'&&action==='rollback')
@@ -77,8 +93,8 @@ export function planProductionActivation(raw,{action='plan'}={}){
   const transactionId=hash([ACTIVATION_SCHEMA,s.platform,s.architecture,
     s.sourceCommit,s.packageVersion,s.nativePackageSha256,
     s.originalTunnelSha256,s.originalLegacyRuntimeSha256,
-    s.bootstrapScope,desired,action]);
-  return Object.freeze({schema:ACTIVATION_SCHEMA,action,transactionId,
+    s.bootstrapScope,desired,action,channel]);
+  return Object.freeze({schema:ACTIVATION_SCHEMA,action,channel,transactionId,
     platform:s.platform,architecture:s.architecture,
     sourceCommit:s.sourceCommit,packageVersion:s.packageVersion,
     originalTunnelSha256:s.originalTunnelSha256,
@@ -99,12 +115,12 @@ function unchangedCore(previous,current){
     &&current.architecture===previous.architecture;
 }
 export async function executeProductionActivation({
-  action='plan',adapter,journal=null,authorize=null
+  action='plan',channel='stable',adapter,journal=null,authorize=null
 }={}){
   if(!adapter||REQUIRED.some(name=>typeof adapter[name]!=='function'))
     FAIL('RC012_ACTIVATION_NATIVE_ADAPTER_REQUIRED');
   const baseline=snapshot(await adapter.inspect());
-  const plan=planProductionActivation(baseline,{action});
+  const plan=planProductionActivation(baseline,{action,channel});
   if(action==='plan'||plan.status!=='READY')return plan;
   // The owner UI must be the existing native owner approval authority; a
   // caller-supplied `approved: true` from a manifest is never sufficient.
@@ -121,7 +137,7 @@ export async function executeProductionActivation({
     const current=snapshot(await adapter.inspect());
     if(!unchangedCore(baseline,current)
       ||current.bootstrapScope!==baseline.bootstrapScope
-      ||planProductionActivation(current,{action}).status!=='READY'){
+      ||planProductionActivation(current,{action,channel}).status!=='READY'){
       await journal.write('PRE_EFFECT_ABORTED',{
         action,version:baseline.packageVersion,reason:'PRE_EFFECT_SNAPSHOT_REJECTED'});
       FAIL('RC012_ACTIVATION_PRE_EFFECT_STATE_CHANGED');
@@ -136,13 +152,15 @@ export async function executeProductionActivation({
       ||after.bootstrapScope!==plan.desiredBootstrapScope
       ||(action==='activate'&&planProductionActivation(
         {...after,bootstrapScope:'OWNER_PINNED_READ_ONLY_CANARY'},
-        {action:'activate'}).status!=='READY')
+        {action:'activate',channel}).status!=='READY')
       ||action==='activate'&&await adapter.verify(plan)!==true
       ||action==='rollback'&&await adapter.verifyRestored(plan)!==true)
       FAIL('RC012_ACTIVATION_POST_EFFECT_VERIFICATION_FAILED');
     await journal.write(action==='rollback'?'ROLLBACK_VERIFIED':'VERIFIED',{
       action,version:baseline.packageVersion});
-    return Object.freeze({...plan,status:action==='rollback'?'ROLLBACK_VERIFIED':'PRODUCTION_CORE_ACTIVATED',
+    return Object.freeze({...plan,status:action==='rollback'?'ROLLBACK_VERIFIED':
+      channel==='candidate'?'PRIVATE_CANDIDATE_BOOTSTRAP_ACTIVE':
+      'PRODUCTION_CORE_ACTIVATED',
       // The signed Worker and ChatGPT main channel need separate real proof.
       signedWorkerRegistered:false,mainMcpCutover:false});
   }catch(error){
