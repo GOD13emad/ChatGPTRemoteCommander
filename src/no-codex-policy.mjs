@@ -117,19 +117,33 @@ function interpreterScript(program, args, cwd) {
     }
     return null;
   }
-  // Inline interpreter programs are not file paths. Inspect the inline
-  // source directly instead of probing a fabricated filesystem name.
-  const inlineIndex=list.findIndex(x=>
-    /^(?:-c|-e|--eval|-p|--print)$/i.test(x)
-    || (/^-(?:l|i|e)*c$/i.test(x) && ['bash','bash.exe','sh','sh.exe'].includes(base)));
-  if(inlineIndex>=0){
-    const source=list[inlineIndex+1]??'';
+  // Only actual evaluator options represent inline code. In particular,
+  // bash -e/-p are file-execution flags, not Node's -e/-p evaluators.
+  // Inspect attached options (--eval=CODE, -eCODE, python -cCODE and
+  // bash -lcCODE) as well as their separate-argument forms.
+  const isNode=['node','node.exe'].includes(base);
+  const isPython=['python','python.exe','pythonw','pythonw.exe'].includes(base);
+  const isShell=['bash','bash.exe','sh','sh.exe'].includes(base);
+  for(let i=0;i<list.length;i++){
+    const flag=list[i];
+    let source=null;
+    if(isNode){
+      if(['-e','-p','--eval','--print'].includes(flag)) source=list[i+1]??'';
+      else if(/^(?:--eval=|--print=)/i.test(flag)) source=flag.slice(flag.indexOf('=')+1);
+      else if(/^-[ep].+/i.test(flag)) source=flag.slice(2);
+    }else if(isPython){
+      if(flag==='-c') source=list[i+1]??'';
+      else if(flag.startsWith('-c')&&flag.length>2) source=flag.slice(2);
+    }else if(isShell){
+      const combined=/^-(?:l|i|e)*c(.*)$/i.exec(flag);
+      if(combined) source=combined[1]||list[i+1]||'';
+    }
+    if(source===null)continue;
     assertNoCodexCommand(source);
     if(scriptLaunchesCodex(source))throw violation();
     return null;
   }
-  if(['python','python.exe','pythonw','pythonw.exe'].includes(base)
-     &&list.includes('-m'))return null;
+  if(isPython && list.some(x=>x==='-m'||(x.startsWith('-m')&&x.length>2)))return null;
   const candidate = list.find(x => x && !x.startsWith('-'));
   if (!candidate) return null;
   const resolved = unquote(candidate);
