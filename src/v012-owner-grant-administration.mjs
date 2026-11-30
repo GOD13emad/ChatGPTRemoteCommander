@@ -27,6 +27,9 @@ export function safeSignedWorkerRenewalFailureCode(error){
 }
 const RENEW_STAGES=new Set(['OWNER_EVIDENCE','PARENT_POLICY',
   'SIGNED_REGISTRY_READ','SIGNED_REGISTER']);
+const REGISTER_STAGES=new Set(['OWNER_EVIDENCE','PARENT_GRANT',
+  'SIGNED_REGISTRY_READ','NATIVE_SIGNER','POST_SIGN_EVIDENCE',
+  'SIGNED_REGISTRY_WRITE']);
 // Only fixed, nonsecret stage names. Never log arbitrary error messages,
 // error objects, request inputs, native witnesses, identities or keys.
 export function safeSignedWorkerRenewalFailureStage(stage,error){
@@ -219,6 +222,7 @@ export function createV012OwnerGrantAdministration({
   let autoRenewTimer=null;
   let autoRenewFlight=null;
   let renewDiagnosticsRemaining=12;
+  let registerDiagnosticsRemaining=8;
   function reportRenewal(code){
     if(renewDiagnosticsRemaining<=0)return;
     renewDiagnosticsRemaining--;
@@ -497,6 +501,14 @@ export function createV012OwnerGrantAdministration({
       return Object.freeze({registered:true,
         expiresAtMs:stored.claims.expiresAtMs});
       }catch(error){
+        // Emit only a bounded fixed stage for a REAL production signing
+        // refusal. Never expose exception text, identity, grant or keys.
+        if(signedAutoRenew&&registerDiagnosticsRemaining>0){
+          registerDiagnosticsRemaining--;
+          const stage=REGISTER_STAGES.has(phase)?phase:'OTHER';
+          try{process.stderr.write('RC012_OWNER_SIGNED_REGISTER_STAGE '+stage+'\n');}
+          catch{}
+        }
         // Existing safe refusal codes are authoritative; only unknown causes
         // receive a fixed stage identifier. No exception contents leave Core.
         if(signedAutoRenew
