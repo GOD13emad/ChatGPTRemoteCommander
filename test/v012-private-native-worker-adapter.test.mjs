@@ -540,3 +540,38 @@ test('native Worker denial stage remains observable after a previous pre-J01 ref
     f.close();
   }
 });
+
+
+test('owner binding read failure classifies only known safe errors without changing denial',async()=>{
+  const f=fixture();
+  const prior=process.stderr.write;
+  const priorRead=f.stack.nativeSessionBindings.resolveNativeOwnerContext;
+  const observed=[];
+  try{
+    process.stderr.write=function(chunk){observed.push(String(chunk));return true;};
+    f.stack.nativeSessionBindings.resolveNativeOwnerContext=async()=>{
+      throw Object.assign(new Error('do-not-log-native-owner-sensitive-details'),
+        {code:'V2_SESSION_TRUST_OBSERVATION_UNAVAILABLE'});
+    };
+    await assert.rejects(f.adapter.resolveOwnerContext(),
+      {code:'V012_NATIVE_WORKER_OWNER_CONTEXT_REQUIRED'});
+    assert.deepEqual(observed,[
+      'RC012_NATIVE_WORKER_OWNER_DENIAL BINDING_READ\n',
+      'RC012_NATIVE_WORKER_BINDING_CAUSE V2_SESSION_TRUST_OBSERVATION_UNAVAILABLE\n'
+    ]);
+    f.stack.nativeSessionBindings.resolveNativeOwnerContext=async()=>{
+      throw Object.assign(new Error(OWNER+' other sensitive values'),
+        {code:'SENSITIVE_INVALID_ERROR_CODE'});
+    };
+    await assert.rejects(f.adapter.resolveOwnerContext(),
+      {code:'V012_NATIVE_WORKER_OWNER_CONTEXT_REQUIRED'});
+    assert.equal(observed.length,3);
+    assert.ok(observed.every(line=>!line.includes(OWNER)&&!line.includes('sensitive')));
+    f.stack.nativeSessionBindings.resolveNativeOwnerContext=priorRead;
+    assert.equal((await f.adapter.resolveOwnerContext()).bindingId,f.state.bindingId);
+  }finally{
+    process.stderr.write=prior;
+    f.stack.nativeSessionBindings.resolveNativeOwnerContext=priorRead;
+    f.close();
+  }
+});
