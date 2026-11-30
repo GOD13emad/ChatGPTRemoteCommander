@@ -9,10 +9,27 @@ const EFFECTS=new Set(['workspace_window_click','workspace_browser_click','works
 const safeTarget=(v)=>typeof v==='string'&&/^(?:(?:browser:)?(?:[ab]:)?|native:)[0-9]{1,12}:[0-9]{1,12}$/.test(v);
 const err=(name)=>Object.assign(new Error(name),{code:name});
 const key=(str)=>createHash('sha256').update(str,'utf8').digest('hex');
-const defaultDir=()=>path.join(process.platform==='win32'
- ?(process.env.LOCALAPPDATA??path.join(os.homedir(),'AppData','Local'))
- :(process.env.XDG_STATE_HOME??path.join(os.homedir(),'.local','state')),
- 'chatgpt-remote-commander','workspace-pending-v1');
+// The native OS account owns the one durable target-effect journal. Never
+// create a second journal from ambient HOME, XDG_STATE_HOME or LOCALAPPDATA;
+// an inconsistent environment denies new native effects until reconciled.
+const defaultDir=()=>{
+ const home=os.userInfo().homedir;
+ if(typeof home!=='string'||!path.isAbsolute(home)||home==='/'
+   ||path.relative(home,os.homedir())!=='')
+   throw err('WORKSPACE_JOURNAL_OWNER_ROOT_MISMATCH');
+ if(process.platform==='win32'){
+  const local=path.win32.join(home,'AppData','Local');
+  if(typeof process.env.LOCALAPPDATA!=='string'
+    ||path.win32.relative(local,process.env.LOCALAPPDATA)!=='')
+    throw err('WORKSPACE_JOURNAL_OWNER_ROOT_MISMATCH');
+  return path.win32.join(local,'ChatGPTRemoteCommander','workspace-pending-v1');
+ }
+ const state=path.posix.join(home,'.local','state');
+ if(process.env.XDG_STATE_HOME!==undefined
+   &&path.posix.relative(state,process.env.XDG_STATE_HOME)!=='')
+   throw err('WORKSPACE_JOURNAL_OWNER_ROOT_MISMATCH');
+ return path.posix.join(state,'chatgpt-remote-commander','workspace-pending-v1');
+};
 export function createWorkspaceTargetJournal({dir=defaultDir(),id=randomUUID,now=()=>new Date().toISOString()}={}){
  if(!path.isAbsolute(dir))throw err('WORKSPACE_JOURNAL_DIR_INVALID');
  const file=target=>{
