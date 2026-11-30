@@ -10,7 +10,17 @@ import {officialNativeVerifierBinary,assertTrustedGhVerifierExecutable,
 export const PUBLICATION_REPO='GOD13emad/ChatGPTRemoteCommander';
 const ID=1374266155,OWNER=94546844;
 const COMMIT=/^[a-f0-9]{40}$/;
-const VERSION=/^v0\.12\.(?:0|[1-9]\d*)(?:-dev\.[1-9]\d*)?$/;
+// Same release-family floor as the universal Production activation contract;
+// no per-version host-specific allowlist or external semver dependency.
+const VERSION=/^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-dev\.([1-9]\d*))?$/;
+function qualifiedReleaseTag(tag){
+ if(typeof tag!=='string'||tag.length>64)return false;
+ const match=VERSION.exec(tag);
+ if(!match)return false;
+ const numeric=match.slice(1).filter(x=>x!==undefined).map(Number);
+ if(!numeric.every(Number.isSafeInteger))return false;
+ return numeric[0]>0||numeric[1]>=12;
+}
 const fail=x=>{throw Object.assign(new Error(x),{code:x});};
 const unknown=reason=>Object.freeze({publicationState:'UNKNOWN',
   publicationObservationVerified:false,releasePublishedAndAccepted:false,
@@ -65,7 +75,7 @@ export async function observeNativeGitHubPublication({tag,sourceCommit,platform=
   home=os.userInfo().homedir,runner=spawnSync,
   getBinary=officialNativeVerifierBinary,trustBinary=assertTrustedGhVerifierExecutable,
   verifyVersion=assertSafeGhAttestationVersion}={}){
-  if(typeof tag!=='string'||!VERSION.test(tag)
+  if(!qualifiedReleaseTag(tag)
     ||typeof sourceCommit!=='string'||!COMMIT.test(sourceCommit))
     fail('RC012_PUBLICATION_PIN_INVALID');
   if(typeof runner!=='function')fail('RC012_PUBLICATION_RUNNER_INVALID');
@@ -74,7 +84,8 @@ export async function observeNativeGitHubPublication({tag,sourceCommit,platform=
   verifyVersion(binary);
   const env=nativeGhEnvironment({platform,home});
   const api=(suffix)=>{
-    if(!/^(?:$|releases\/tags\/v0\.12\.(?:0|[1-9]\d*)(?:-dev\.[1-9]\d*)?|git\/ref\/tags\/v0\.12\.(?:0|[1-9]\d*)(?:-dev\.[1-9]\d*)?|git\/tags\/[a-f0-9]{40})$/.test(suffix))
+    const approved=new Set(['','releases/tags/'+tag,'git/ref/tags/'+tag]);
+    if(!approved.has(suffix)&&!/^git\/tags\/[a-f0-9]{40}$/.test(suffix))
       fail('RC012_PUBLICATION_API_ROUTE_DENIED');
     const endpoint='repos/'+PUBLICATION_REPO+(suffix?'/'+suffix:'');
     const result=runner(binary,['api','--method','GET','--hostname','github.com',

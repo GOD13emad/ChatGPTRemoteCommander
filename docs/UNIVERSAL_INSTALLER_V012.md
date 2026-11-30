@@ -607,3 +607,9 @@ native journal before promoting a candidate. A passing CLI observation is
 **not** proof of that adapter or a real operational cutover. Uses the official
 GitHub REST `GET /repos/{owner}/{repo}/releases/tags/{tag}` and immutable repo
 ID/ref reads, not a new authentication service.
+
+The same observer accepts later stable/development release families from
+`0.12.0` onward (including `0.13.0` and `1.0.0`) through a bounded SemVer
+validator. Only this **read-only** observation is future-compatible; the
+separate Stable product manifest/admission rules must still explicitly qualify
+each actual future release train and independent package provenance.

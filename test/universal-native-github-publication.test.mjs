@@ -6,9 +6,9 @@ const commit='a'.repeat(40),tag='v0.12.0-dev.86';
 const repo={id:1374266155,full_name:PUBLICATION_REPO,owner:{id:94546844},permissions:{push:true}};
 const release={id:52,tag_name:tag,draft:false,prerelease:true,published_at:'2026-11-30T00:00:00Z'};
 function http(code,body){return {status:code===200?0:1,stdout:`HTTP/2.0 ${code} ${code===200?'OK':'Not Found'}\r\ncontent-type: application/json\r\n\r\n${JSON.stringify(body)}`,stderr:''};}
-function fixture(platform='linux'){
- const replies=new Map([['',http(200,repo)],['releases/tags/'+tag,http(404,{message:'Not Found'})],
-   ['git/ref/tags/'+tag,http(200,{ref:'refs/tags/'+tag,object:{type:'commit',sha:commit}})]]);
+function fixture(platform='linux',currentTag=tag){
+ const replies=new Map([['',http(200,repo)],['releases/tags/'+currentTag,http(404,{message:'Not Found'})],
+   ['git/ref/tags/'+currentTag,http(200,{ref:'refs/tags/'+currentTag,object:{type:'commit',sha:commit}})]]);
  const requests=[];
  const run=(bin,args,opts)=>{
   assert.equal(bin,'/trusted/gh');
@@ -27,7 +27,7 @@ function fixture(platform='linux'){
   if(!replies.has(suffix))throw Error('unexpected fixture route '+suffix);
   return replies.get(suffix);
  };
- const invoke=(options={})=>observeNativeGitHubPublication({tag,sourceCommit:commit,
+ const invoke=(options={})=>observeNativeGitHubPublication({tag:currentTag,sourceCommit:commit,
   platform,home:platform==='linux'?'/home/owner':'C:\\Users\\Owner',
   getBinary:()=>'/trusted/gh',trustBinary:()=>true,verifyVersion:()=>true,
   runner:run,...options});
@@ -111,4 +111,19 @@ test('untrusted native GH arguments cannot claim publication via owner environme
  const linux=nativeGhEnvironment({platform:'linux',home:'/home/owner'});
  assert.equal(linux.GH_CONFIG_DIR,'/home/owner/.config/gh');
  assert.equal(Object.hasOwn(linux,'GH_TOKEN'),false);
+});
+
+test('one source adapter accepts future compatible release families without host patches',async()=>{
+ for(const version of ['v0.12.1','v0.13.0-dev.7','v0.13.0','v1.0.0','v2.42.6']){
+  const f=fixture('linux',version),out=await f.invoke();
+  assert.equal(out.publicationState,'UNPUBLISHED');
+  assert.equal(out.tag,version);
+  assert.deepEqual(f.requests,['','releases/tags/'+version]);
+ }
+ for(const version of ['v0.11.99','v0.12.0-dev.0','v0.12.0-rc.1',
+   'v0.12.00','v01.0.0','v1.0.0+evil','v999999999999999999999.0.0']){
+  const f=fixture();
+  await assert.rejects(f.invoke({tag:version}),{code:'RC012_PUBLICATION_PIN_INVALID'},version);
+  assert.deepEqual(f.requests,[]);
+ }
 });
