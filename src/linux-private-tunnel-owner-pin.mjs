@@ -273,31 +273,42 @@ export async function enrollLinuxOwnerTunnelPin({
   safeDirectory(directory,ownerUid,expectedDirectory);
   const blob=JSON.stringify(normalized)+'\n';
   if(Buffer.byteLength(blob)>4096)fail('RC012_LINUX_OWNER_TRUST_FILE_BOUNDS');
-  let fd,created=false,createdIdentity;
+  // Hold the consent-checked directory inode through creation, readback
+  // and any failure cleanup. A replaced pathname cannot redirect this write.
+  let parent,fd,createdIdentity,pinnedDest;
   try{
-    fd=fs.openSync(dest,fs.constants.O_WRONLY|fs.constants.O_CREAT
+    parent=fs.openSync(directory,fs.constants.O_RDONLY|fs.constants.O_DIRECTORY
+      |fs.constants.O_NOFOLLOW|(fs.constants.O_NONBLOCK??0));
+    const pinned=fs.fstatSync(parent);
+    if(!pinned.isDirectory()||pinned.uid!==ownerUid||(pinned.mode&0o077)!==0
+      ||pinned.dev!==expectedDirectory.dev||pinned.ino!==expectedDirectory.ino)
+      fail('RC012_LINUX_OWNER_TRUST_DIRECTORY_CHANGED');
+    safeDirectory(directory,ownerUid,expectedDirectory);
+    pinnedDest=path.join('/proc/self/fd',String(parent),FILE);
+    fd=fs.openSync(pinnedDest,fs.constants.O_WRONLY|fs.constants.O_CREAT
       |fs.constants.O_EXCL|fs.constants.O_NOFOLLOW,0o600);
-    created=true;
     createdIdentity=fs.fstatSync(fd);
     fs.writeFileSync(fd,blob,{encoding:'utf8'});
     fs.fsyncSync(fd);
     fs.closeSync(fd);fd=undefined;
+    fs.fsyncSync(parent);
     const reread=readLinuxOwnerTunnelPin({directory,ownerUid,nowMs,expectedDirectory});
     if(JSON.stringify(reread)!==JSON.stringify(normalized))
       fail('RC012_LINUX_OWNER_TRUST_READBACK_MISMATCH');
     return Object.freeze({record:reread,reused:false,ownerConsentRequested:true});
   }catch(error){
-    if(created){
-      try{if(fd!==undefined)fs.closeSync(fd);}catch{}
+    if(fd!==undefined){try{fs.closeSync(fd);}catch{}fd=undefined;}
+    if(createdIdentity&&pinnedDest){
       try{
-        safeDirectory(directory,ownerUid,expectedDirectory);
-        const current=fs.lstatSync(dest);
-        if(createdIdentity&&current.dev===createdIdentity.dev&&current.ino===createdIdentity.ino)
-          fs.unlinkSync(dest);
+        const current=fs.lstatSync(pinnedDest);
+        if(current.dev===createdIdentity.dev&&current.ino===createdIdentity.ino){
+          fs.unlinkSync(pinnedDest);
+          fs.fsyncSync(parent);
+        }
       }catch{}
     }
     throw error;
-  }
+  }finally{if(parent!==undefined)fs.closeSync(parent);}
 }
 
 /**

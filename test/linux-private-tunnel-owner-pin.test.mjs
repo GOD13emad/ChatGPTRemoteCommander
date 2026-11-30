@@ -119,6 +119,43 @@ test('Linux one-Tunnel owner enrollment requires explicit approval, stable proce
 });
 
 
+test('Linux owner enrollment cannot publish into a substituted directory after consent checks',{
+  skip:process.platform!=='linux'
+},async()=>{
+  const fixture=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-owner-pin-write-race-'));
+  const root=path.join(fixture,'owner'),original=path.join(fixture,'original');
+  const foreign=path.join(fixture,'foreign');
+  const leaf='owner-tunnel-trust.json';
+  const realOpen=fs.openSync;
+  let swapped=false;
+  try{
+    fs.mkdirSync(root,{mode:0o700});
+    fs.mkdirSync(foreign,{mode:0o700});
+    fs.openSync=function(file,flags,...rest){
+      if(!swapped&&typeof file==='string'&&path.basename(file)===leaf
+        &&typeof flags==='number'&&(flags&fs.constants.O_CREAT)!==0){
+        swapped=true;
+        fs.renameSync(root,original);
+        fs.symlinkSync(foreign,root,'dir');
+      }
+      return realOpen.call(this,file,flags,...rest);
+    };
+    await assert.rejects(enrollLinuxOwnerTunnelPin({
+      directory:root,record:base(),authorizeOwner:async()=>true,
+      verifyCurrent:async()=>true
+    }),error=>['RC012_LINUX_OWNER_TRUST_DIRECTORY_UNSAFE',
+      'RC012_LINUX_OWNER_TRUST_DIRECTORY_CHANGED'].includes(error.code));
+    assert.equal(swapped,true,'synthetic post-validation directory swap executed');
+    assert.equal(fs.existsSync(path.join(foreign,leaf)),false,
+      'enrollment must never create a pin in a substituted directory');
+    assert.equal(fs.existsSync(path.join(original,leaf)),false,
+      'failed enrollment must remove only its own newly created pin');
+  }finally{
+    fs.openSync=realOpen;
+    fs.rmSync(fixture,{recursive:true,force:true});
+  }
+});
+
 test('approved Linux pin cannot bootstrap another native OS owner',{
   skip:process.platform!=='linux'
 },async()=>{
