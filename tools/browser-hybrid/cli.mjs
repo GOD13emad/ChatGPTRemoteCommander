@@ -50,7 +50,7 @@ function installed(){
   path.join(process.env['ProgramFiles(x86)']||'C:\\Program Files (x86)','Mozilla Firefox','firefox.exe')
  ]:[];
  const chrome=[process.env.RC_BROWSER_EXECUTABLE,which('google-chrome'),which('chromium'),which('brave-browser'),which('msedge'),
-  ...winPaths.filter(x=>/chrome.exe|msedge.exe$/i.test(x))].filter(Boolean).map(statFile).find(Boolean)||null;
+  ...winPaths.filter(x=>/^(?:chrome|msedge)\.exe$/i.test(path.basename(x)))].filter(Boolean).map(statFile).find(Boolean)||null;
  const firefox=[which(win?'firefox.exe':'firefox'),...winPaths.filter(x=>/firefox.exe$/i.test(x)),
   '/usr/bin/firefox','/snap/bin/firefox'].filter(Boolean).map(statFile).find(Boolean)||null;
  const gecko=[which(win?'geckodriver.exe':'geckodriver'),
