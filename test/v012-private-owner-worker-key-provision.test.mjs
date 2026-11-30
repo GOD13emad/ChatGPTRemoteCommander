@@ -127,6 +127,35 @@ test('sealed Worker capsule refuses unexpected files, aliases and an unrelated k
   }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
 
+test('owner capsule denies leaf symlink swap between stat and read without disclosing material',{
+  skip:process.platform!=='linux'
+},()=>{
+  const root=make();
+  try{
+    const f=capsule(root);
+    const manifest=path.join(f.folder,'worker-key-id.json');
+    const external=path.join(root,'outside-owner-data.json');
+    const externalData=Buffer.from('SYNTHETIC_OWNER_PRIVATE_DATA');
+    fs.writeFileSync(external,externalData,{mode:0o600});
+    const original=fs.openSync;
+    let swapped=false;
+    try{
+      fs.openSync=function(file,flags,...extra){
+        if(!swapped&&file===manifest){
+          swapped=true;
+          fs.unlinkSync(manifest);
+          fs.symlinkSync(external,manifest);
+        }
+        return original.call(fs,file,flags,...extra);
+      };
+      assert.throws(()=>f.inspect(),{code:'RC012_WORKER_KEY_FILE_NOT_PRIVATE'});
+    }finally{fs.openSync=original;}
+    assert.equal(swapped,true);
+    assert.deepEqual(fs.readFileSync(external),externalData);
+    assert.equal(fs.lstatSync(manifest).isSymbolicLink(),true);
+  }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
 test('owner-native worker key CLI cannot be used to stage with invalid modes or profile traversal',()=>{
   for(const args of [
     [],['--enroll'],['--stage','synthetic-profile'],
