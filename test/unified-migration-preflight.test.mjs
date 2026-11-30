@@ -743,7 +743,10 @@ test('owner-private exact one-tunnel plan preserves existing account ID/key and 
 });
 
 test('offline one-Tunnel owner inspection never emits profile contents or writes source',()=>{
-  const isolated=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-owner-tunnel-plan-'));
+  // The owner-private inspector intentionally rejects ambient APPDATA aliases.
+  // Canonicalize only the synthetic fixture root; keep production checks strict.
+  const isolated=fs.mkdtempSync(path.join(
+    fs.realpathSync.native(os.tmpdir()),'rc012-owner-tunnel-plan-'));
   const windows=process.platform==='win32';
   const profileName=windows?'chatgpt-remote-commander':'Emad';
   try{
