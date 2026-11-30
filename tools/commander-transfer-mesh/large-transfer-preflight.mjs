@@ -67,33 +67,35 @@ function checkedRoot(root){
 const MAX_RECORD_BYTES=1024*1024;
 function readRecord(file){
   const deny=()=>{throw Error('PREFLIGHT_RECORD_UNSAFE');};
-  const canonical=fs.realpathSync.native(file);
-  if(!sameCanonicalPath(canonical,file))deny();
-  const before=fs.lstatSync(canonical);
-  if(!before.isFile()||before.isSymbolicLink()||before.nlink!==1||
-    before.size<1||before.size>MAX_RECORD_BYTES)deny();
-  // A regular file can be replaced by a FIFO after lstat. Nonblocking open
-  // ensures fstat may reject a raced special file without hanging the Core.
-  const fd=fs.openSync(canonical,fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW||0)|(fs.constants.O_NONBLOCK||0));
+  // Open the untrusted leaf before its name can be used as evidence. A race
+  // to a FIFO cannot block because the descriptor is nonblocking.
+  const fd=fs.openSync(file,fs.constants.O_RDONLY
+    |(fs.constants.O_NOFOLLOW??0)|(fs.constants.O_NONBLOCK??0));
+  const same=(a,b)=>a.dev===b.dev&&a.ino===b.ino&&a.nlink===b.nlink
+    &&a.mode===b.mode&&a.size===b.size&&a.mtimeNs===b.mtimeNs
+    &&a.ctimeNs===b.ctimeNs;
   try{
-    const live=fs.fstatSync(fd);
-    if(!live.isFile()||live.nlink!==1||live.dev!==before.dev||live.ino!==before.ino||
-      live.size!==before.size)deny();
-    // Fixed-size buffer plus EOF check: a growing record cannot trigger an
-    // unbounded read, and an uncertain concurrent edit fails closed.
-    const data=Buffer.alloc(before.size+1);let total=0;
-    while(total<data.length){
-      const n=fs.readSync(fd,data,total,data.length-total,null);
-      if(!n)break;
-      total+=n;
+    const opened=fs.fstatSync(fd,{bigint:true});
+    const leaf=fs.lstatSync(file,{bigint:true});
+    const canonical=fs.realpathSync.native(file);
+    if(!sameCanonicalPath(canonical,file)
+      ||!opened.isFile()||opened.nlink!==1n
+      ||opened.size<1n||opened.size>BigInt(MAX_RECORD_BYTES)
+      ||!leaf.isFile()||leaf.isSymbolicLink()||!same(opened,leaf))deny();
+    // Read exactly the pinned inode length; the extra EOF byte rejects growth.
+    const data=Buffer.alloc(Number(opened.size)),probe=Buffer.alloc(1);
+    let offset=0;
+    while(offset<data.length){
+      const n=fs.readSync(fd,data,offset,data.length-offset,offset);
+      if(n<=0)deny();
+      offset+=n;
     }
-    const after=fs.fstatSync(fd),linked=fs.lstatSync(canonical);
-    if(!sameCanonicalPath(fs.realpathSync.native(file),canonical))deny();
-    if(total!==before.size||after.size!==before.size||after.nlink!==1||
-      after.mtimeMs!==live.mtimeMs||after.ctimeMs!==live.ctimeMs||
-      !linked.isFile()||linked.isSymbolicLink()||linked.nlink!==1||
-      linked.dev!==live.dev||linked.ino!==live.ino)deny();
-    return JSON.parse(data.subarray(0,total).toString('utf8'));
+    if(fs.readSync(fd,probe,0,1,data.length)!==0)deny();
+    const after=fs.fstatSync(fd,{bigint:true});
+    const linked=fs.lstatSync(file,{bigint:true});
+    if(!same(opened,after)||!same(opened,linked)
+      ||!sameCanonicalPath(fs.realpathSync.native(file),canonical))deny();
+    return JSON.parse(data.toString('utf8'));
   }finally{fs.closeSync(fd);}
 }
 function readJournal(root){
@@ -123,26 +125,34 @@ function readJournal(root){
 const MAX_TRUSTED_BACKEND_BYTES=1024*1024;
 function checkedScriptDigest(file){
  let fd;
+ const same=(a,b)=>a.dev===b.dev&&a.ino===b.ino&&a.nlink===b.nlink
+   &&a.mode===b.mode&&a.size===b.size&&a.mtimeNs===b.mtimeNs
+   &&a.ctimeNs===b.ctimeNs;
  try{
-  const canonical=fs.realpathSync.native(file);
-  if(!sameCanonicalPath(canonical,file))return null;
-  const before=fs.lstatSync(canonical);
-  if(!before.isFile()||before.isSymbolicLink()||before.nlink!==1
-    ||before.size<1||before.size>MAX_TRUSTED_BACKEND_BYTES)return null;
-  fd=fs.openSync(canonical,fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW||0)|(fs.constants.O_NONBLOCK||0));
-  const live=fs.fstatSync(fd);
-  if(!live.isFile()||live.nlink!==1||live.dev!==before.dev||live.ino!==before.ino
-    ||live.size!==before.size)return null;
-  const h=createHash('sha256'),buffer=Buffer.allocUnsafe(65536);
-  let total=0;
-  for(;;){
-   const n=fs.readSync(fd,buffer,0,buffer.length,null);
-   if(!n)break;
-   total+=n;
-   if(total>MAX_TRUSTED_BACKEND_BYTES)return null;
-   h.update(buffer.subarray(0,n));
-  }
-  return total===before.size?h.digest('hex'):null;
+  // Fail closed on renamed, hardlinked and non-regular backend source; digest
+  // only data from the same descriptor that passed the independent lstat.
+  fd=fs.openSync(file,fs.constants.O_RDONLY
+    |(fs.constants.O_NOFOLLOW??0)|(fs.constants.O_NONBLOCK??0));
+  const opened=fs.fstatSync(fd,{bigint:true}),leaf=fs.lstatSync(file,{bigint:true});
+  if(!opened.isFile()||opened.nlink!==1n||opened.size<1n
+    ||opened.size>BigInt(MAX_TRUSTED_BACKEND_BYTES)
+    ||!leaf.isFile()||leaf.isSymbolicLink()||!same(opened,leaf)
+    ||!sameCanonicalPath(fs.realpathSync.native(file),file))return null;
+  const h=createHash('sha256'),buffer=Buffer.alloc(65536);
+  let remaining=Number(opened.size);
+  try{
+    while(remaining>0){
+      const n=fs.readSync(fd,buffer,0,Math.min(remaining,buffer.length),null);
+      if(n<=0)return null;
+      h.update(buffer.subarray(0,n));remaining-=n;
+    }
+    // A longer file, including an appended payload, is never accepted.
+    if(fs.readSync(fd,buffer,0,1,null)!==0)return null;
+    if(!same(opened,fs.fstatSync(fd,{bigint:true}))
+      ||!same(opened,fs.lstatSync(file,{bigint:true}))
+      ||!sameCanonicalPath(fs.realpathSync.native(file),file))return null;
+    return h.digest('hex');
+  }finally{buffer.fill(0);}
  }catch{return null;}
  finally{if(fd!==undefined)fs.closeSync(fd);}
 }
