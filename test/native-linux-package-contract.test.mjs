@@ -59,6 +59,8 @@ const linuxOnlyTest = process.platform === 'linux' ? test : test.skip;
 linuxOnlyTest('one native Linux package installs one dpkg-owned code root shared by all owner profiles',()=>{
   assert.equal(spawnSync('bash',['-n',builderPath]).status,0);
   assert.match(source,/dpkg-deb --root-owner-group --build/);
+  assert.match(source,/mktemp -d -- "\$\{TMPDIR:-\/tmp\}\/commander-v012-dpkg-build-XXXXXX"/,
+    'native QA staging must honor the owner-selected filesystem instead of hardcoding quota-limited /tmp');
   assert.doesNotMatch(source,/git -C "\$ROOT" archive --format=tar "\$HEAD"/,
     'native Core must not embed whole tracked repository');
   assert.match(source,/node "\$ROOT\/packaging\/unified\/prepare\.mjs"/,

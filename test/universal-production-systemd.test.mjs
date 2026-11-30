@@ -21,6 +21,7 @@ function fixture(){
   '# Owner-only fixed private canary, never primary MCP',
   '[Unit]','After=rc012-native-witness-default.service',
   'Wants=rc012-native-witness-default.service',
+  'PartOf=rc012-native-witness-default.service',
   '[Service]',
   'Environment=REMOTE_COMMANDER_PRIVATE_BOOTSTRAP_MODULE='+canary,
   'Environment=RC012_OWNER_BOOTSTRAP_SCOPE='+CAN,
@@ -32,11 +33,18 @@ function fixture(){
  ].join('\n');
  fs.writeFileSync(file,baseline,{mode:0o600});
  let pid=501,old=42,restartFails=false,changedOnRead=false,candidateState='active';
+ let wrongWitnessRuntime=false;
  const calls=[];
  const run=(binary,args)=>{
   assert.equal(binary,'systemctl');
   calls.push(args.join(' '));
   if(args[1]==='show'){
+   if(args[2]===unit&&args.includes('BindsTo')){
+    const pinned='rc012-native-witness-default.service';
+    const active=fs.readFileSync(file,'utf8').includes('BindsTo='+pinned+'\n');
+    return 'BindsTo='+(active&&!wrongWitnessRuntime?pinned:'')+'\n'
+      +'After='+pinned+'\nPartOf='+pinned+'\n';
+   }
    if(args[2]===unit){
     if(changedOnRead){changedOnRead=false;fs.appendFileSync(file,'# race from another writer\n');}
     return `ActiveState=${candidateState}\nDropInPaths=${file}\nMainPID=${candidateState==='active'?pid:0}\n`;
@@ -54,7 +62,9 @@ function fixture(){
  };
  const adapter=createNativeLinuxProductionService({home,run,uid:process.getuid()});
  return {adapter,run,home,dir,file,baseline,calls,
-  setRestartFail:v=>{restartFails=v;},setLegacyPid:v=>{old=v;},
+  setRestartFail:v=>{restartFails=v;},
+  setWitnessRuntimeMismatch:v=>{wrongWitnessRuntime=v;},
+  setLegacyPid:v=>{old=v;},
   changeOnRead:()=>{changedOnRead=true;},
   cleanup:()=>fs.rmSync(home,{recursive:true,force:true})};
 }
@@ -71,8 +81,10 @@ for(const label of ['isolated','same-factory']){
    assert.equal(f.adapter.verify(),true);
    const text=fs.readFileSync(f.file,'utf8');
    assert.ok(text.includes('Environment=RC012_OWNER_BOOTSTRAP_SCOPE='+PROD));
+   assert.match(text,/^BindsTo=rc012-native-witness-default\.service$/m);
    assert.ok(text.includes('Environment=REMOTE_COMMANDER_PRIVATE_BOOTSTRAP_MODULE='+production));
-   assert.equal(text.replace('Environment=RC012_OWNER_BOOTSTRAP_SCOPE='+PROD,
+   assert.equal(text.replace('BindsTo=rc012-native-witness-default.service\n','')
+     .replace('Environment=RC012_OWNER_BOOTSTRAP_SCOPE='+PROD,
      'Environment=RC012_OWNER_BOOTSTRAP_SCOPE='+CAN).replace(production,canary),f.baseline);
    const backup=f.file+'.rc012-baseline';
    assert.equal(fs.readFileSync(backup,'utf8'),f.baseline);
@@ -131,6 +143,53 @@ testLinux('service restart error is retained for shared transaction rollback (no
   f.setRestartFail(false);
   assert.equal(f.adapter.restore(activePlan).scope,CAN);
   assert.equal(fs.readFileSync(f.file,'utf8'),f.baseline);
+ }finally{f.cleanup();}
+});
+testLinux('production refuses missing or foreign owner-pinned Witness dependency before any service mutation',()=>{
+ const f=fixture();try{
+  for(const broken of [
+   f.baseline.replace('Wants=rc012-native-witness-default.service',
+     'Wants=other-witness.service'),
+   f.baseline.replace('PartOf=rc012-native-witness-default.service',
+     'PartOf=other-witness.service'),
+   f.baseline.replace('[Service]',
+     'BindsTo=unexpected.service\n[Service]'),
+   f.baseline.replace('[Service]',
+     'BindsTo=rc012-native-witness-default.service\nBindsTo=rc012-native-witness-default.service\n[Service]')
+  ]){
+   fs.writeFileSync(f.file,broken,{mode:0o600});
+   const adapter=createNativeLinuxProductionService({home:f.home,
+     uid:process.getuid(),run:f.run});
+   assert.throws(()=>adapter.activate(activePlan),
+     {code:'RC012_SYSTEMD_WITNESS_DEPENDENCY_UNTRUSTED'});
+   assert.equal(fs.readFileSync(f.file,'utf8'),broken);
+   assert.equal(fs.existsSync(f.file+'.rc012-baseline'),false);
+  }
+  assert.equal(f.calls.filter(x=>x.includes('restart')).length,0);
+ }finally{f.cleanup();}
+});
+testLinux('owner-baseline with already pinned Witness remains single-bound and restores exactly',()=>{
+ const f=fixture();try{
+  const original=f.baseline.replace('[Service]',
+    'BindsTo=rc012-native-witness-default.service\n[Service]');
+  fs.writeFileSync(f.file,original,{mode:0o600});
+  assert.equal(f.adapter.activate(activePlan).scope,PROD);
+  const text=fs.readFileSync(f.file,'utf8');
+  assert.equal(text.split('BindsTo=rc012-native-witness-default.service').length,2);
+  assert.equal(f.adapter.restore(activePlan).scope,CAN);
+  assert.equal(fs.readFileSync(f.file,'utf8'),original);
+ }finally{f.cleanup();}
+});
+testLinux('production rejects systemd runtime missing BindsTo and allows exact rollback',()=>{
+ const f=fixture();try{
+  f.setWitnessRuntimeMismatch(true);
+  assert.throws(()=>f.adapter.activate(activePlan),
+   {code:'RC012_SYSTEMD_WITNESS_NOT_BOUND'});
+  assert.equal(f.adapter.read().scope,PROD);
+  f.setWitnessRuntimeMismatch(false);
+  assert.equal(f.adapter.restore(activePlan).scope,CAN);
+  assert.equal(fs.readFileSync(f.file,'utf8'),f.baseline);
+  assert.equal(f.adapter.verifyRestored(),true);
  }finally{f.cleanup();}
 });
 testLinux('backup disagreement blocks mutation',()=>{
