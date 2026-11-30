@@ -64,9 +64,20 @@ test('inventory rejects a regular candidate raced to FIFO without blocking', {sk
  t.after(()=>fs.rmSync(scratch,{recursive:true,force:true}));
  const file=path.join(directory,names[0]),fifo=path.join(scratch,'fifo'),hook=path.join(scratch,'hook.mjs');
  execFileSync('/usr/bin/mkfifo',[fifo]);
- fs.writeFileSync(hook,`import fs from 'node:fs';const original=fs.lstatSync;let swapped=false;fs.lstatSync=function(p,...a){const st=original.call(fs,p,...a);if(p===${JSON.stringify(file)}&&!swapped){swapped=true;fs.renameSync(p,p+'.original');fs.renameSync(${JSON.stringify(fifo)},p);}return st;};`);
+ // Keep subprocess source constant: fixture paths are data, never code.
+ fs.writeFileSync(hook,`import fs from 'node:fs';
+ const target=process.env.RC012_QA_RELEASE_FIFO_TARGET;
+ const fifo=process.env.RC012_QA_RELEASE_FIFO_SOURCE;
+ if(!target||!fifo)throw Error('QA_RELEASE_FIFO_ENV_REQUIRED');
+ const original=fs.lstatSync;let swapped=false;
+ fs.lstatSync=function(p,...a){const st=original.call(fs,p,...a);
+  if(p===target&&!swapped){swapped=true;fs.renameSync(p,p+'.original');fs.renameSync(fifo,p);}
+  return st;};`);
  const cli=fileURLToPath(new URL('../tools/universal-install/native-release-inventory.mjs',import.meta.url));
- const result=spawnSync(process.execPath,['--import',hook,cli,version,directory],{encoding:'utf8',timeout:3000});
+ const result=spawnSync(process.execPath,['--import',hook,cli,version,directory],{
+  encoding:'utf8',timeout:3000,
+  env:{...process.env,RC012_QA_RELEASE_FIFO_TARGET:file,RC012_QA_RELEASE_FIFO_SOURCE:fifo}
+ });
  assert.equal(result.error,undefined,result.error?.message);
  assert.equal(result.status,2,result.stderr);assert.equal(result.stdout,'');
  assert.match(result.stderr,/RC012_NATIVE_RELEASE_INVENTORY_DENIED/);
