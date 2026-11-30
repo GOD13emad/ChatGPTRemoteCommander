@@ -7,6 +7,7 @@ GNOME/KDE backend. All Portal sessions are ephemeral and fail closed.
 """
 import json
 import os
+import pwd
 import re
 import secrets
 import signal
@@ -25,11 +26,24 @@ PORTAL = "org.freedesktop.portal.Desktop"
 OBJECT = "/org/freedesktop/portal/desktop"
 IFACE = "org.freedesktop.portal.InputCapture"
 SESSION_IFACE = "org.freedesktop.portal.Session"
-STATE = Path(os.environ.get("XDG_STATE_HOME", str(Path.home()/".local/state"))) / "chatgpt-remote-commander"
+# Keep InputCapture on the same immutable native-owner journal as the JS
+# controller and KDE portal runtime; inherited HOME/XDG_STATE_HOME are never
+# directory selectors for pending input or the libei executable.
+UID = os.getuid()
+OWNER_HOME = Path(pwd.getpwuid(UID).pw_dir)
+OWNER_STATE = OWNER_HOME / ".local" / "state"
+STATE = OWNER_STATE / "chatgpt-remote-commander"
 INCIDENT = STATE / "gui-pending-native-input-v1.json"
 STOP = STATE / "GUI_STOP"
-UID = os.getuid()
-RECEIVER = Path.home()/".local/libexec/chatgpt-remote-commander/gui-libei-receiver"
+RECEIVER = OWNER_HOME / ".local" / "libexec" / "chatgpt-remote-commander" / "gui-libei-receiver"
+
+def owner_state_environment_valid():
+    if not OWNER_HOME.is_absolute() or OWNER_HOME == Path("/"):
+        return False
+    observed_home = os.environ.get("HOME")
+    observed_state = os.environ.get("XDG_STATE_HOME")
+    return ((observed_home is None or observed_home == str(OWNER_HOME))
+            and (observed_state is None or observed_state == str(OWNER_STATE)))
 EIS_DEVICE_TYPE_VIRTUAL = 1
 EIS_DEVICE_TYPE_PHYSICAL = 2
 MAX_LEASE_MS = 120_000
@@ -75,6 +89,10 @@ def requested_physical_activity_seen(requested, activity_capabilities):
     return bool(pointer_activity or keyboard_activity)
 
 def incident_pending():
+    # A redirected ambient owner root blocks GUI input, but never changes
+    # where a pending native input receipt is read from.
+    if not owner_state_environment_valid():
+        return True
     try:
         if not INCIDENT.exists():
             return False
