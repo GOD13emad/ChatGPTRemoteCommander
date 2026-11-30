@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 
 from PIL import ImageGrab
 
-GLOBAL_STOP = os.path.join(os.path.expanduser("~"), ".local", "state", "chatgpt-remote-commander", "GUI_STOP")
+GLOBAL_STOP = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "chatgpt-remote-commander", "GUI_STOP")
 _ALLOWED = {"status", "cursor", "listWindows", "screenshot"}
 _LIMIT = 32768
 
