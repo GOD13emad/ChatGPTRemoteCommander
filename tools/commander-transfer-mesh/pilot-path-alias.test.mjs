@@ -7,6 +7,7 @@ import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 
 const cli=fileURLToPath(new URL('./pilot-cli.mjs',import.meta.url));
+const installed=root=>{const file=path.join(root,'transfer.mjs');fs.copyFileSync(cli,file);return file;};
 const cases=[
   ['pairs'],['pairs','Linux'],['pairs','Linux','transfers'],
   ['staging'],['staging','Linux']
@@ -25,7 +26,7 @@ for(const components of cases){
     const alias=path.join(home,...components);
     fs.mkdirSync(path.dirname(alias),{recursive:true});
     fs.symlinkSync(outside,alias,'dir');
-    const r=spawnSync(process.execPath,[cli,'send','--peer','Linux','--path',source,'--id','alias-escape-001'],{
+    const r=spawnSync(process.execPath,[installed(home),'send','--peer','Linux','--path',source,'--id','alias-escape-001'],{
       encoding:'utf8',timeout:7000,env:{...process.env,COMMANDER_TRANSFER_HOME:home}
     });
     assert.notEqual(r.status,0,'CLI accepted an internal symlink alias');
@@ -45,13 +46,13 @@ test('Linux transfer root requires owner-private directory permissions before re
   const record=path.join(root,'node.json');
   fs.writeFileSync(record,JSON.stringify({alias:'PC'}));
   fs.chmodSync(root,0o777);
-  const result=spawnSync(process.execPath,[cli,'info'],{
+  const result=spawnSync(process.execPath,[installed(root),'info'],{
    encoding:'utf8',timeout:7000,
    env:{...process.env,COMMANDER_TRANSFER_HOME:root}
   });
   assert.notEqual(result.status,0);
   assert.match(result.stderr,/TRANSFER_ROOT_NOT_OWNER_PRIVATE/);
-  assert.deepEqual(fs.readdirSync(root),['node.json']);
+  assert.deepEqual(fs.readdirSync(root).sort(),['node.json','transfer.mjs']);
  }finally{fs.chmodSync(root,0o700);fs.rmSync(root,{recursive:true,force:true});}
 });
 test('pilot send rejects an aliased transfer root before writing outside the configured pathname',
@@ -64,11 +65,11 @@ test('pilot send rejects an aliased transfer root before writing outside the con
    fs.symlinkSync(actual,alias,process.platform==='win32'?'junction':'dir');
    const source=path.join(base,'sample.bin');
    fs.writeFileSync(source,'owner-owned test bytes');
-   const result=spawnSync(process.execPath,[cli,'send','--peer','Linux','--path',source,'--id','root-alias-001'],{
+   const result=spawnSync(process.execPath,[installed(actual),'send','--peer','Linux','--path',source,'--id','root-alias-001'],{
     encoding:'utf8',timeout:7000,env:{...process.env,COMMANDER_TRANSFER_HOME:alias}
    });
    assert.notEqual(result.status,0,'root alias bypassed internal path checks');
-   assert.match(result.stderr,/TRANSFER_ROOT_ALIAS_DENIED/);
-   assert.deepEqual(fs.readdirSync(actual),['node.json'],'alias target must remain unchanged');
+   assert.match(result.stderr,/TRANSFER_ROOT_MISMATCH|TRANSFER_ROOT_ALIAS_DENIED/);
+   assert.deepEqual(fs.readdirSync(actual).sort(),['node.json','transfer.mjs'],'alias target must remain unchanged');
   }finally{fs.rmSync(base,{recursive:true,force:true,maxRetries:10,retryDelay:100});}
 });

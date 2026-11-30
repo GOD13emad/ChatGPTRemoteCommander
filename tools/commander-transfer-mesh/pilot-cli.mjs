@@ -4,9 +4,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
-const root=path.resolve(process.env.COMMANDER_TRANSFER_HOME || (process.platform==='win32'
- ?path.join(process.env.LOCALAPPDATA||path.join(os.homedir(),'AppData','Local'),'CommanderTransferPilot')
- :path.join(os.homedir(),'.local','share','commander-transfer-pilot')));
+import {fileURLToPath} from 'node:url';
+// The installed portable CLI resides inside its enrolled transfer root,
+// as does durable-send.mjs. Inherited environment data cannot select a
+// different tree; the legacy setting is only a consistency assertion.
+const root=path.dirname(fileURLToPath(import.meta.url));
+const configuredRoot=process.env.COMMANDER_TRANSFER_HOME;
 const args=process.argv.slice(2),cmd=args.shift();
 const arg=(k,fallback)=>{const i=args.indexOf('--'+k);if(i<0)return fallback;if(i===args.length-1)throw Error('Missing value '+k);return args[i+1];};
 const validAlias=/^(PC|Linux|MMZ|EmadServer|Amirreza)$/;
@@ -19,6 +22,10 @@ function hash(file){let h=crypto.createHash('sha256'),b=Buffer.allocUnsafe(10485
 // Validate preexisting directories beneath the app-managed transfer root.
 // Peer and transfer ID validation alone cannot prevent symlinked ancestors.
 function checkTransferRoot(){
+ if(configuredRoot!==undefined){
+  if(!path.isAbsolute(configuredRoot))fail('TRANSFER_ROOT_ABSOLUTE_REQUIRED');
+  if(path.relative(root,configuredRoot)!=='')fail('TRANSFER_ROOT_MISMATCH');
+ }
  let cursor=path.parse(root).root;
  for(const component of root.slice(cursor.length).split(path.sep).filter(Boolean)){
   cursor=path.join(cursor,component);
@@ -208,7 +215,7 @@ function checkIncoming(peer,self,id){
 }
 try{
  checkTransferRoot();
- const self=JSON.parse(fs.readFileSync(path.join(root,'node.json'),'utf8')).alias;
+ const self=readPinnedManifest(path.join(root,'node.json')).alias;
  if(!validAlias.test(self))fail('Unrecognized local device');
  if(cmd==='info'){json({schema:'ctmesh-v1',device:self,transport:'Syncthing 2.1.6',root});}
  else{

@@ -9,10 +9,11 @@ const cli=path.resolve(import.meta.dirname,'pilot-cli.mjs');
 function create(alias){
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'ctmesh-fixture-'));
  fs.writeFileSync(path.join(root,'node.json'),JSON.stringify({alias,schema:'ctmesh-node-v1'}));
+ fs.copyFileSync(cli,path.join(root,'transfer.mjs'));
  return root;
 }
 function run(root,...args){
- return spawnSync(process.execPath,[cli,...args],{
+ return spawnSync(process.execPath,[path.join(root,'transfer.mjs'),...args],{
   encoding:'utf8',env:{...process.env,COMMANDER_TRANSFER_HOME:root},timeout:15000
  });
 }
@@ -242,7 +243,7 @@ test('real child-process kill during final receive safely resumes a verified pre
    " return count;",
    "};"
   ].join('\n'));
-  const killed=spawnSync(process.execPath,['--require',preload,cli,'receive','--peer','PC','--id',id,'--dest',dest],{
+  const killed=spawnSync(process.execPath,['--require',preload,path.join(dst,'transfer.mjs'),'receive','--peer','PC','--id',id,'--dest',dest],{
    cwd:src,encoding:'utf8',env:{...process.env,COMMANDER_TRANSFER_HOME:dst},timeout:15000
   });
   const part=path.join(dest,'.ctmesh-'+id+'.part'),lock=path.join(dest,'.ctmesh-'+id+'.lock');
@@ -293,4 +294,31 @@ test('fifth MMZ peer uses the existing authenticated transfer contract without o
  }finally{
   fs.rmSync(src,{recursive:true,force:true});fs.rmSync(dst,{recursive:true,force:true});
  }
+});
+
+
+test('installed pilot uses its own root and rejects unrelated or relative inherited roots',()=>{
+ withFixtures((src,dst)=>{
+  const script=path.join(src,'transfer.mjs');
+  const env={...process.env};delete env.COMMANDER_TRANSFER_HOME;
+  const ok=spawnSync(process.execPath,[script,'info'],{encoding:'utf8',env,timeout:5000});
+  assert.equal(ok.status,0,ok.stderr);
+  assert.equal(JSON.parse(ok.stdout).device,'PC');
+  for(const [value,pattern] of [[dst,/TRANSFER_ROOT_MISMATCH/],['.',/TRANSFER_ROOT_ABSOLUTE_REQUIRED/]]){
+   const bad=spawnSync(process.execPath,[script,'info'],{encoding:'utf8',env:{...env,COMMANDER_TRANSFER_HOME:value},timeout:5000});
+   assert.notEqual(bad.status,0);
+   assert.match(bad.stderr,pattern);
+  }
+ });
+});
+
+test('pilot rejects hard-linked identity records before using their contents',()=>{
+ withFixtures((src,dst)=>{
+  const record=path.join(src,'node.json');
+  fs.unlinkSync(record);fs.linkSync(path.join(dst,'node.json'),record);
+  const bad=run(src,'info');
+  assert.notEqual(bad.status,0);
+  assert.match(bad.stderr,/TRANSFER_MANIFEST_FILE_UNSAFE/);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(dst,'node.json'),'utf8')).alias,'Linux');
+ });
 });
