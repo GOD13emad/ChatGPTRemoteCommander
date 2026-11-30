@@ -8,8 +8,33 @@ const id=/^[a-f0-9]{64}$/;
 const finiteString=s=>typeof s==='string'&&s.length<180
   &&!/[\u0000-\u001f\u007f]/.test(s);
 const fail=c=>{throw Object.assign(new Error(c),{code:c});};
+// Native account identity is the authority. Environment overrides must not
+// select a second lock or make an unrelated directory appear owner-local.
+function nativeHome(){
+  const home=os.userInfo().homedir;
+  if(typeof home!=='string'||!path.isAbsolute(home))
+    fail('UNIVERSAL_NATIVE_JOURNAL_OWNER_HOME_INVALID');
+  return path.resolve(home);
+}
+function defaultJournalDirectory(){
+  const home=nativeHome();
+  if(path.relative(home,os.homedir())!=='')
+    fail('UNIVERSAL_NATIVE_JOURNAL_OWNER_HOME_MISMATCH');
+  if(process.platform==='win32'){
+    const local=path.join(home,'AppData','Local');
+    // Refuse a relocated legacy lock instead of silently starting a second
+    // transaction journal. Nonstandard profiles require explicit migration.
+    if(!process.env.LOCALAPPDATA||path.relative(local,process.env.LOCALAPPDATA)!=='')
+      fail('UNIVERSAL_NATIVE_JOURNAL_LOCALAPPDATA_MISMATCH');
+    return path.join(local,'ChatGPTRemoteCommander','rc-universal-native-journal');
+  }
+  return path.join(home,'.local','state','chatgpt-remote-commander','rc-universal-native-journal');
+}
 function ownerRoot(dir){
-  if(!path.isAbsolute(dir)||!path.resolve(dir).startsWith(path.resolve(os.homedir())+path.sep))
+  if(typeof dir!=='string'||!path.isAbsolute(dir))
+    fail('UNIVERSAL_NATIVE_JOURNAL_OUTSIDE_OWNER');
+  const relative=path.relative(nativeHome(),path.resolve(dir));
+  if(!relative||relative==='..'||relative.startsWith('..'+path.sep)||path.isAbsolute(relative))
     fail('UNIVERSAL_NATIVE_JOURNAL_OUTSIDE_OWNER');
   let cur=path.parse(path.resolve(dir)).root;
   for(const part of path.resolve(dir).slice(cur.length).split(path.sep).filter(Boolean)){
@@ -20,11 +45,7 @@ function ownerRoot(dir){
   return path.resolve(dir);
 }
 export function createNativeFileJournal({
-  directory=process.platform==='win32'
-    ?path.join(process.env.LOCALAPPDATA||os.homedir(),
-      'ChatGPTRemoteCommander','rc-universal-native-journal')
-    :path.join(os.homedir(),'.local','state',
-      'chatgpt-remote-commander','rc-universal-native-journal')
+  directory=defaultJournalDirectory()
 }={}){
   const root=ownerRoot(directory);
   let lockHandle=null,lockPath=path.join(root,'install.lock'),txn=null,terminal=false,recordAttempted=false,lockRecord=null;
