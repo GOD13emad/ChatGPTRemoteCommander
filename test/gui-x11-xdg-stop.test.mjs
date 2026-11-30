@@ -9,7 +9,10 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync, symlinkSync } from 'node
 const helper = fileURLToPath(new URL('../tools/gui-control-x11.py', import.meta.url));
 // Import only the read-only stop check, without PIL, X11, desktop or loginctl.
 const probeScript = String.raw`
-import json,runpy,sys,types
+import json,runpy,sys,types,os
+pwd=types.ModuleType('pwd')
+pwd.getpwuid=lambda uid:types.SimpleNamespace(pw_dir=os.environ['RC012_TEST_OS_OWNER_HOME'])
+sys.modules['pwd']=pwd
 pil=types.ModuleType('PIL')
 pil.ImageGrab=types.SimpleNamespace()
 sys.modules['PIL']=pil
@@ -19,8 +22,8 @@ print(json.dumps({'stop':scope['GLOBAL_STOP'],'stopped':scope['_stop']({}),
                   'error':scope['handle']({'action':'status'}).get('error') if scope['_stop']({}) else None}))
 `;
 
-function probe(home, state) {
-  const env = {...process.env, HOME:home};
+function probe(home, state, ambientHome = home) {
+  const env = {...process.env, HOME:ambientHome, RC012_TEST_OS_OWNER_HOME:home};
   if (state === undefined) delete env.XDG_STATE_HOME;
   else env.XDG_STATE_HOME = state;
   const p = spawnSync('python3', ['-c', probeScript, helper], {
@@ -125,5 +128,20 @@ test('KDE/X11 treats dangling owner STOP symlink as latched after XDG relocation
       result = probe(home, current);
       assert.equal(result.stopped, true);
       assert.equal(result.error, 'GUI_LOCAL_STOP');
+    } finally { rmSync(home, {recursive:true, force:true}); }
+  });
+
+test('KDE/X11 owner-default STOP ignores an inherited foreign or empty HOME',
+  {skip: process.platform !== 'linux'}, () => {
+    const home = mkdtempSync(path.join(os.tmpdir(), 'rc012-x11-owner-home-'));
+    try {
+      const expectedStop = path.join(home, '.local/state/chatgpt-remote-commander/GUI_STOP');
+      mkdirSync(path.dirname(expectedStop), {recursive:true, mode:0o700});
+      writeFileSync(expectedStop, '', {mode:0o600});
+      for (const ambient of ['', 'relative-home', path.join(home, 'untrusted-home')]) {
+        const result = probe(home, '', ambient);
+        assert.equal(result.stop, expectedStop);
+        assert.equal(result.stopped, true);
+      }
     } finally { rmSync(home, {recursive:true, force:true}); }
   });
