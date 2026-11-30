@@ -2,6 +2,7 @@
 // account+host Tunnel and real J01/Worker grant registry as v0.12. This is
 // NOT a public enrollment endpoint or Full Access. NO_GRANT staging mode is
 // deliberately unchanged. No automatic consent, grants, install or cutover.
+import { readPinnedFileSync } from './pinned-file-read-sync.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -41,11 +42,11 @@ function privateDir(dir,uid){
     fail('RC012_CANARY_OWNER_DIRECTORY_UNTRUSTED');
 }
 function privateFile(p,uid,max=131072){
-  const s=fs.lstatSync(p);
-  if(!s.isFile()||s.isSymbolicLink()||s.nlink!==1
-    ||s.uid!==uid||(s.mode&0o077)!==0||s.size<12||s.size>max)
+  const s=fs.lstatSync(p,{bigint:true});
+  if(!s.isFile()||s.isSymbolicLink()||s.nlink!==1n
+    ||s.uid!==BigInt(uid)||(s.mode&0o077n)!==0n||s.size<12n||s.size>BigInt(max))
     fail('RC012_CANARY_OWNER_FILE_UNTRUSTED');
-  return fs.readFileSync(p,'utf8');
+  return readPinnedFileSync(p,max,s,'RC012_CANARY_OWNER_FILE_UNTRUSTED').toString('utf8');
 }
 const none=async()=>fail('RC012_CANARY_UNTRUSTED_ACTION_DENIED');
 const CANARY_OP='system-status-canary';

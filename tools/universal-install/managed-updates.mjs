@@ -7,7 +7,7 @@ import path from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {createHash,randomUUID} from 'node:crypto';
-import {verifyPublicSignedNativeRelease,windowsNativePowerShell} from './signed-native-provenance.mjs';
+import {hashBoundNativeCandidate,verifyPublicSignedNativeRelease,windowsNativePowerShell} from './signed-native-provenance.mjs';
 import {verifyV012Publication,nativeV012ReleaseAssetSet,isV012InstalledVersion} from './release-admission-0.12.mjs';
 
 const REPO='TandemVector-Labs/ChatGPTRemoteCommander-v012';
@@ -408,25 +408,21 @@ export async function stageApprovedUpdate({run=spawnSync,api=publicGitHubJson}={
     await downloadPublicReleaseAsset({tag:selected.tag,name:asset.name,
       destination:dst,expectedSha256:asset.digest.slice(7),
       expectedBytes:asset.size});
-  const st=fs.lstatSync(dst);
-  if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1||st.size!==asset.size)
+  const st=fs.lstatSync(dst,{bigint:true});
+  if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1n||st.size!==BigInt(asset.size))
     fail('RC012_AUTO_UPDATE_ASSET_UNTRUSTED');
   // Verify the entire candidate contents. A digest supplied with the same
   // release is NOT sufficient: verify Sigstore against the fixed signer too.
-  const hash=createHash('sha256');
-  const fd=fs.openSync(dst,'r');
-  const buf=Buffer.allocUnsafe(64*1024);
-  try{for(let n;(n=fs.readSync(fd,buf,0,buf.length,null))>0;){
-    hash.update(buf.subarray(0,n));
-  }}finally{buf.fill(0);fs.closeSync(fd);}
-  const digest=hash.digest('hex');
+  let digest;
+  try{({sha256:digest}=hashBoundNativeCandidate(dst,st));}
+  catch{fail('RC012_AUTO_UPDATE_ASSET_UNTRUSTED');}
   if(digest!==asset.digest.slice(7))fail('RC012_AUTO_UPDATE_ASSET_HASH_MISMATCH');
   // This is a candidate-only provenance receipt, not an authorized
   // upgrade manifest or rollback approval.
   const proof=path.join(dir,'.candidate-attestation-'+process.pid+'.json');
   try{
     fs.writeFileSync(proof,JSON.stringify({sourceHead:commit,platform,
-      candidate:{sha256:digest,bytes:st.size}}),{flag:'wx',mode:0o600});
+      candidate:{sha256:digest,bytes:Number(st.size)}}),{flag:'wx',mode:0o600});
     const checked=await verifyPublicSignedNativeRelease({
       manifestPath:proof,candidatePath:dst,
       expectedCommit:commit,

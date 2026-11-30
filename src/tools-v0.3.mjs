@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { readPinnedPowerFile } from './pinned-power-file-read.mjs';
 import { fileURLToPath } from 'node:url';
 import { synchronousCommandInput } from './retry-guard.mjs';
 import { assertNoCodexDelegatingScript, assertNoCodexExecutable, codexLaunchAuthorized, commanderChildEnv } from './no-codex-policy.mjs';
@@ -116,7 +117,7 @@ export async function readText(ctx, input) {
     ? (ctx.config.powerMode?.maxFileBytes ?? ctx.config.maxReadBytes ?? 524288)
     : (ctx.config.maxReadBytes ?? 524288));
   if (info.size > configuredMax) throw new Error(`file exceeds maxReadBytes (${configuredMax})`);
-  const buffer = await readFile(target);
+  const buffer = await readPinnedPowerFile(target, Math.floor(configuredMax), { expectedStat: info });
   if (buffer.includes(0)) throw new Error('binary files are not supported by read_text');
   const paging = input.offset !== undefined || input.maxBytes !== undefined;
   const inlineMax = 512 * 1024;

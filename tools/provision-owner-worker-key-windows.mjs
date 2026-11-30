@@ -1,6 +1,7 @@
 // Native Windows owner-constrained Worker key custody. NO_GRANT by construction.
 // Reuse existing private account Tunnel and J01 consent; DPAPI CurrentUser
 // protects a fresh signing seed, transmitted only by an anonymous stdin pipe.
+import { readPinnedFileSync } from '../src/pinned-file-read-sync.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -24,11 +25,11 @@ const PREFIX=Buffer.from('302e020100300506032b657004220420','hex');
 const sha=data=>createHash('sha256').update(data).digest('hex');
 const fail=code=>{throw Object.assign(new Error(code),{code});};
 const regular=(file,maxBytes=4096)=>{
-  const s=fs.lstatSync(file);
-  if(!s.isFile()||s.isSymbolicLink()||s.nlink!==1
-    ||s.size<1||s.size>maxBytes)
+  const s=fs.lstatSync(file,{bigint:true});
+  if(!s.isFile()||s.isSymbolicLink()||s.nlink!==1n
+    ||s.size<1n||s.size>BigInt(maxBytes))
     fail('RC012_WINDOWS_OWNER_WORKER_FILE_UNTRUSTED');
-  return fs.readFileSync(file);
+  return readPinnedFileSync(file,maxBytes,s,'RC012_WINDOWS_OWNER_WORKER_FILE_UNTRUSTED');
 };
 function trustRecord(directory,profile,seat){
   const pair=profile==='chatgpt-remote-commander'?'default':profile;

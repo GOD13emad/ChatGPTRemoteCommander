@@ -6,7 +6,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {createHash} from 'node:crypto';
+import {hashBoundNativeCandidate} from '../tools/universal-install/signed-native-provenance.mjs';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {admittedDisposableHost,inspectUnifiedNativeSource}
@@ -48,15 +48,10 @@ function nativeCommand(binary,args,opts={}){
     stderr:(r.stderr??'').trim()};
 }
 function hashFile(file){
-  const stat=fs.lstatSync(file);
-  check(stat.isFile()&&!stat.isSymbolicLink()&&stat.size>1024
-    &&stat.size<1024*1024*1024,'RC012_HOSTED_ARTIFACT_UNTRUSTED');
-  const h=createHash('sha256'),fd=fs.openSync(file,'r');
-  const b=Buffer.alloc(1024*1024);
-  try{for(let n;(n=fs.readSync(fd,b,0,b.length,null))>0;)
-    h.update(b.subarray(0,n));}
-  finally{b.fill(0);fs.closeSync(fd);}
-  return h.digest('hex');
+  const stat=fs.lstatSync(file,{bigint:true});
+  check(stat.isFile()&&!stat.isSymbolicLink()&&stat.nlink===1n&&stat.size>1024n
+    &&stat.size<1024n*1024n*1024n,'RC012_HOSTED_ARTIFACT_UNTRUSTED');
+  return hashBoundNativeCandidate(file,stat).sha256;
 }
 function gitHead(){
   return nativeCommand('git',['-C',root,'rev-parse','HEAD']).stdout;

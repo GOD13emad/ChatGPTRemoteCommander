@@ -2,6 +2,7 @@
 // V1-01: reproducible, isolated V1/V2 source-interop gate.
 // No remote download, persistent install, live router switch or credentials.
 import {spawnSync} from 'node:child_process';
+import {readPinnedFileSync} from '../../src/pinned-file-read-sync.mjs';
 import {createHash} from 'node:crypto';
 import {mkdtempSync,rmSync,lstatSync,realpathSync,readFileSync,mkdirSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -141,15 +142,12 @@ function candidateSource(root){
   for(const relative of FILES){
     const target=path.join(root,relative);
     const parent=path.dirname(target);
-    const pst=lstatSync(parent),st=lstatSync(target);
+    const pst=lstatSync(parent),st=lstatSync(target,{bigint:true});
     if(!pst.isDirectory()||pst.isSymbolicLink()||!st.isFile()||st.isSymbolicLink()||
-      st.size<1||st.size>1024*1024||
+      st.size<1n||st.size>1048576n||
       realpathSync.native(target).toLowerCase()!==path.resolve(target).toLowerCase())
       fail('V101_CANDIDATE_FILE_INVALID');
-    const bytes=readFileSync(target);
-    const after=lstatSync(target);
-    if(st.size!==bytes.length||st.size!==after.size||st.mtimeMs!==after.mtimeMs||
-      st.ino!==after.ino||st.dev!==after.dev)fail('V101_CANDIDATE_FILE_CHANGED');
+    const bytes=readPinnedFileSync(target,1048576,st,'V101_CANDIDATE_FILE_CHANGED');
     const digest=createHash('sha256').update(bytes).digest('hex');
     h.update(relative).update('\0').update(digest).update('\n');
     data.set(relative,bytes);

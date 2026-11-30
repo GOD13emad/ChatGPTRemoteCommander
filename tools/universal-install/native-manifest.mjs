@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import {createHash} from 'node:crypto';
+import {hashBoundNativeCandidate} from './signed-native-provenance.mjs';
 import {fileURLToPath} from 'node:url';
 import {verifyNativePlanInput}
   from './native-transaction.mjs';
@@ -37,9 +37,9 @@ function readArgs(args){
   return {values:v,fresh:fresh===1};
 }
 function inspect(file,platform,architecture){
-  const p=path.resolve(file),st=fs.lstatSync(p);
-  if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1
-    ||st.size<1024||st.size>1024*1024*1024)
+  const p=path.resolve(file),st=fs.lstatSync(p,{bigint:true});
+  if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1n
+    ||st.size<1024n||st.size>1024n*1024n*1024n)
     fail('UNIVERSAL_NATIVE_MANIFEST_ARTIFACT_UNTRUSTED');
   const m=NAME.exec(path.basename(p));
   const wantedPlatform=platform==='windows'?'Windows':'Linux';
@@ -48,23 +48,10 @@ function inspect(file,platform,architecture){
   if(!m||m[2]!==wantedPlatform||m[3]!==wantedArch
     ||m[4]!==wantedExtension)
     fail('UNIVERSAL_NATIVE_MANIFEST_PACKAGE_FAMILY_INVALID');
-  const h=createHash('sha256'),fd=fs.openSync(p,'r'),buf=Buffer.alloc(1024*1024);
-  try{
-    const before=fs.fstatSync(fd);
-    if(before.dev!==st.dev||before.ino!==st.ino||before.size!==st.size)
-      fail('UNIVERSAL_NATIVE_MANIFEST_ARTIFACT_CHANGED');
-    let bytes=0;
-    for(let n;(n=fs.readSync(fd,buf,0,buf.length,null))>0;){
-      bytes+=n;h.update(buf.subarray(0,n));
-    }
-    const after=fs.fstatSync(fd),leaf=fs.lstatSync(p);
-    if(bytes!==before.size||after.size!==before.size
-      ||after.mtimeMs!==before.mtimeMs||after.ctimeMs!==before.ctimeMs
-      ||leaf.ino!==before.ino||leaf.dev!==before.dev
-      ||leaf.mtimeMs!==before.mtimeMs||leaf.isSymbolicLink())
-      fail('UNIVERSAL_NATIVE_MANIFEST_ARTIFACT_CHANGED');
-  }finally{buf.fill(0);fs.closeSync(fd);}
-  return {path:p,sha256:h.digest('hex'),version:m[1]};
+  let sha256;
+  try{({sha256}=hashBoundNativeCandidate(p,st));}
+  catch{fail('UNIVERSAL_NATIVE_MANIFEST_ARTIFACT_CHANGED');}
+  return {path:p,sha256,version:m[1]};
 }
 export function prepareNativeManifest(args,{
   platform=process.platform==='win32'?'windows':process.platform,
@@ -75,7 +62,6 @@ export function prepareNativeManifest(args,{
     fail('UNIVERSAL_NATIVE_MANIFEST_PLATFORM_UNSUPPORTED');
   const {values:v,fresh}=readArgs(args);
   const output=path.resolve(v.get('--output'));
-  if(fs.existsSync(output))fail('UNIVERSAL_NATIVE_MANIFEST_OUTPUT_EXISTS');
   const input=verifyNativePlanInput({
     product:'ChatGPTRemoteCommander',platform,architecture,
     expectedCommit:v.get('--expected-head'),
@@ -88,9 +74,12 @@ export function prepareNativeManifest(args,{
     ||input.previous!==null&&path.resolve(input.previous.path)===output)
     fail('UNIVERSAL_NATIVE_MANIFEST_OUTPUT_COLLISION');
   const data={schema:'rc-universal-native-install-manifest-v1',...input};
-  fs.writeFileSync(output,JSON.stringify(data,null,2)+'\n',{
-    mode:0o600,flag:'wx'
-  });
+  try{
+    fs.writeFileSync(output,JSON.stringify(data,null,2)+'\n',{mode:0o600,flag:'wx'});
+  }catch(error){
+    if(error?.code==='EEXIST')fail('UNIVERSAL_NATIVE_MANIFEST_OUTPUT_EXISTS');
+    throw error;
+  }
   return {status:'UNIVERSAL_NATIVE_DECLARATIVE_MANIFEST_WRITTEN',
     platform,output,installationKind:fresh?'fresh':'upgrade',
     installedArtifactCount:input.previous===null?1:2,

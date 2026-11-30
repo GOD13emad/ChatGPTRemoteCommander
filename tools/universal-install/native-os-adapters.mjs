@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
-import {windowsNativePowerShell} from './signed-native-provenance.mjs';
+import {hashBoundNativeCandidate,windowsNativePowerShell} from './signed-native-provenance.mjs';
 export {windowsNativePowerShell};
 
 const fail=c=>{throw Object.assign(new Error(c),{code:c});};
@@ -27,33 +27,18 @@ function regularArtifact(input,platform,arch){
   check(input&&typeof input.path==='string'&&path.isAbsolute(input.path)
     &&HASH.test(input.sha256)&&VERSION.test(input.version),
     'UNIVERSAL_NATIVE_ARTIFACT_ARGUMENT_INVALID');
-  const p=path.resolve(input.path),st=fs.lstatSync(p);
-  check(st.isFile()&&!st.isSymbolicLink()&&st.size>1024
-    &&st.size<1024*1024*1024,'UNIVERSAL_NATIVE_ARTIFACT_UNTRUSTED');
+  const p=path.resolve(input.path),st=fs.lstatSync(p,{bigint:true});
+  check(st.isFile()&&!st.isSymbolicLink()&&st.nlink===1n&&st.size>1024n
+    &&st.size<1024n*1024n*1024n,'UNIVERSAL_NATIVE_ARTIFACT_UNTRUSTED');
   const artifactArch=platform==='linux'&&arch==='x64'?'amd64':arch;
   const exact='Remote-Commander-Unified-'+input.version+'-'
     +(platform==='linux'?'Linux-':'Windows-')+artifactArch
     +(platform==='linux'?'.deb':'.exe');
   check(path.basename(p)===exact,'UNIVERSAL_NATIVE_ARTIFACT_FAMILY_MISMATCH');
-  const fd=fs.openSync(p,'r'),h=createHash('sha256'),buf=Buffer.alloc(1024*1024);
-  try{
-    const before=fs.fstatSync(fd);
-    check(before.isFile()&&before.dev===st.dev&&before.ino===st.ino
-      &&before.size===st.size,'UNIVERSAL_NATIVE_ARTIFACT_CHANGED');
-    let bytes=0;
-    for(let n;(n=fs.readSync(fd,buf,0,buf.length,null))>0;){
-      bytes+=n;h.update(buf.subarray(0,n));
-    }
-    const after=fs.fstatSync(fd),last=fs.lstatSync(p);
-    check(bytes===before.size&&after.size===before.size
-      &&after.dev===before.dev&&after.ino===before.ino
-      &&after.mtimeMs===before.mtimeMs&&after.ctimeMs===before.ctimeMs
-      &&last.dev===before.dev&&last.ino===before.ino
-      &&last.mtimeMs===before.mtimeMs
-      &&!last.isSymbolicLink(),'UNIVERSAL_NATIVE_ARTIFACT_CHANGED');
-  }finally{buf.fill(0);fs.closeSync(fd);}
-  check(h.digest('hex')===input.sha256,
-    'UNIVERSAL_NATIVE_ARTIFACT_SHA256_MISMATCH');
+  let sha256;
+  try{({sha256}=hashBoundNativeCandidate(p,st));}
+  catch{fail('UNIVERSAL_NATIVE_ARTIFACT_CHANGED');}
+  check(sha256===input.sha256,'UNIVERSAL_NATIVE_ARTIFACT_SHA256_MISMATCH');
   return p;
 }
 function defaultRun(binary,argv,{timeoutMs=15000,checkExit=true}={}){

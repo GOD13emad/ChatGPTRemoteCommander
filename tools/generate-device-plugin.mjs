@@ -1,3 +1,4 @@
+import { readPinnedFileSync } from '../src/pinned-file-read-sync.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -240,9 +241,9 @@ let identity = null;
 if (useIdentityMap) {
   try {
     const identityFile = path.resolve(args['identity-map']);
-    const stat = fs.lstatSync(identityFile);
+    const stat = fs.lstatSync(identityFile,{bigint:true});
     if (!stat.isFile() || stat.isSymbolicLink()) fail('identity-map must be a regular local file');
-    identity = resolveProfileIdentity(JSON.parse(fs.readFileSync(identityFile,'utf8')), {
+    identity = resolveProfileIdentity(JSON.parse(readPinnedFileSync(identityFile,4*1024*1024,stat).toString('utf8')), {
       hostId: args['host-id'], accountId: args['account-id'], profileName: profile
     });
   } catch (error) {

@@ -2,6 +2,7 @@
 // No private key is materialized in this Core process. The signed result is
 // STILL NOT authority: a separate current-J01 WorkerIdentityAuthority must
 // register it after owner-approved exact worker.register grants.
+import { readPinnedFileSync } from './pinned-file-read-sync.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -74,11 +75,11 @@ export function packagedSignerRootMappedTrust(p,uid,sourceStat=undefined){
     }
     if(fs.realpathSync.native(p)!==p)return false;
     const manifestPath=path.join(root,'source-manifest.json');
-    const m=fs.lstatSync(manifestPath);
-    if(!m.isFile()||m.isSymbolicLink()||m.nlink!==1||m.uid!==65534
-      ||(m.mode&0o022)!==0||m.size<32||m.size>262144
+    const m=fs.lstatSync(manifestPath,{bigint:true});
+    if(!m.isFile()||m.isSymbolicLink()||m.nlink!==1n||m.uid!==65534n
+      ||(m.mode&0o022n)!==0n||m.size<32n||m.size>262144n
       ||fs.realpathSync.native(manifestPath)!==manifestPath)return false;
-    const manifest=JSON.parse(fs.readFileSync(manifestPath,'utf8'));
+    const manifest=JSON.parse(readPinnedFileSync(manifestPath,262144,m).toString('utf8'));
     const expected=manifest?.files?.[member];
     if(typeof expected!=='string'||!/^[a-f0-9]{64}$/.test(expected))
       return false;
