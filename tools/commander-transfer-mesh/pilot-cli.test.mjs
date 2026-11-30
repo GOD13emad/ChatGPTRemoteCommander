@@ -52,6 +52,22 @@ test('send -> mirror -> receive validates bytes and hash and no overwrite',()=>{
   assert.match(repeated.stderr,/Destination exists/);
  });
 });
+test('receive rejects aliased destination parents before creating files',()=>{
+ withFixtures((src,dst)=>{
+  const id='dest-alias-001';
+  const data=Buffer.from('private QA transfer must not escape alias');
+  send(src,id,data);mirror(src,dst,id);
+  const outside=path.join(dst,'outside'),alias=path.join(dst,'alias');
+  fs.mkdirSync(outside);
+  fs.symlinkSync(outside,alias,process.platform==='win32'?'junction':'dir');
+  for(const target of [path.join(alias,'inbox'),alias+'/../outside/inbox']){
+   const result=run(dst,'receive','--peer','PC','--id',id,'--dest',target);
+   assert.notEqual(result.status,0,'aliased destination accepted');
+   assert.match(result.stderr,/TRANSFER_DESTINATION_ALIAS_DENIED/);
+  }
+  assert.deepEqual(fs.readdirSync(outside),[],'outside bytes mutated');
+ });
+});
 test('same transfer ID cannot be silently reused',()=>{
  withFixtures((src)=>{
   send(src,'test-unique-001',Buffer.from('a'));

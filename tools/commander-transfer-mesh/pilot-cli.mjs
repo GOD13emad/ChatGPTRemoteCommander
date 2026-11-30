@@ -26,6 +26,22 @@ function checkTransferRoot(){
   if(!entry.isDirectory()||entry.isSymbolicLink())fail('TRANSFER_ROOT_ALIAS_DENIED');
  }
 }
+// Explicit owner destinations may be outside the transfer root, but must
+// not use a symlink/junction to redirect writes to a different location.
+function checkReceiverDestination(raw,destination){
+ if(typeof raw!=='string'||!raw||raw.includes('\0')||!path.isAbsolute(destination))
+   fail('TRANSFER_DESTINATION_ALIAS_DENIED');
+ const rawParts=raw.split(/[\\\\/]/);
+ if(rawParts.some(x=>x==='.'||x==='..'))fail('TRANSFER_DESTINATION_ALIAS_DENIED');
+ let cursor=path.parse(destination).root;
+ for(const component of destination.slice(cursor.length).split(path.sep).filter(Boolean)){
+  cursor=path.join(cursor,component);
+  let entry;
+  try{entry=fs.lstatSync(cursor);}
+  catch(error){if(error?.code==='ENOENT')continue;throw error;}
+  if(!entry.isDirectory()||entry.isSymbolicLink())fail('TRANSFER_DESTINATION_ALIAS_DENIED');
+ }
+}
 function checkInternalTransferPaths(peer,id){
  checkTransferRoot();
  const locations=[
@@ -174,8 +190,11 @@ try{
        const {m}=checkIncoming(peer,self,id);
        if(cmd==='status')json({status:'RECEIVED_HASH_VERIFIED',...m});
        else{
-         const dest=path.resolve(arg('dest',path.join(root,'received')));
+         const rawDest=arg('dest',path.join(root,'received'));
+         const dest=path.resolve(rawDest);
+         checkReceiverDestination(rawDest,dest);
          fs.mkdirSync(dest,{recursive:true});
+         checkReceiverDestination(rawDest,dest);
          const target=path.join(dest,m.name);
          if(fs.existsSync(target))fail('Destination exists; overwrite forbidden');
          const part=path.join(dest,'.ctmesh-'+id+'.part');
@@ -184,11 +203,13 @@ try{
          let resumedBytes=0;
          try{
            if(fs.existsSync(target))fail('Destination exists; overwrite forbidden');
+           checkReceiverDestination(rawDest,dest);
            resumedBytes=copyVerifiedPartial(p.payload,part,m.bytes);
            // Re-hash source after copy; Syncthing may have changed incoming bytes.
            if(fs.statSync(part).size!==m.bytes||hash(part)!==m.sha256||
              fs.statSync(p.payload).size!==m.bytes||hash(p.payload)!==m.sha256)
                fail('Temporary destination failed verification');
+           checkReceiverDestination(rawDest,dest);
            fs.linkSync(part,target); // atomic and target-exclusive on NTFS/ext4
            fs.unlinkSync(part);
            if(hash(target)!==m.sha256)fail('Final verification failed');
