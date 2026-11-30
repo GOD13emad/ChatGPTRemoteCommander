@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import {spawnSync} from 'node:child_process';
 import {resolveLinuxOwnerPairEnrollmentDirectory,selectOwnerEnrollmentProfile,activeHealthPort} from '../tools/enroll-owner-private-tunnel-linux.mjs';
 
 test('legacy Emad Tunnel profile resolves to default pair only before canonical profile exists',()=>{
@@ -66,4 +67,18 @@ test('Tunnel enrollment CLI resolves profile from existing private OS-owner YAML
   assert.throws(()=>selectOwnerEnrollmentProfile({home,requested:'Emad',ownerUid:uid}),
     {code:'RC012_OWNER_PAIR_DIRECTORY_NOT_PRIVATE'});
  }finally{fs.rmSync(home,{recursive:true,force:true});}
+});
+
+// V1->V2 migration must reuse native owner identity and refuse fake HOME
+// before loading even the historical owner PIN, cert or live Tunnel.
+test('v2 PIN migration denies redirected HOME before any native effects', {
+ skip:process.platform!=='linux'
+},()=>{
+ const script=new URL('../tools/migrate-owner-tunnel-pin-linux-v2.mjs',import.meta.url);
+ const result=spawnSync(process.execPath,[script.pathname,'--preflight','Emad'],{
+  env:{...process.env,HOME:'/tmp/rc012-forged-home-v2-migration'},
+  encoding:'utf8',timeout:10000,windowsHide:true
+ });
+ assert.equal(result.status,2,result.stderr);
+ assert.match(result.stderr,/RC012_V2_PIN_OWNER_HOME_UNTRUSTED/);
 });
