@@ -13,24 +13,21 @@ MUTTER_DEST='org.gnome.Mutter.RemoteDesktop'
 MUTTER_PATH='/org/gnome/Mutter/RemoteDesktop'
 MUTTER_IFACE='org.gnome.Mutter.RemoteDesktop'
 MUTTER_SESSION_IFACE='org.gnome.Mutter.RemoteDesktop.Session'
-# The OS account is authoritative for the owner-default STOP/token roots.
-# Inherited HOME may be empty, relative or refer to a different account.
-OWNER_HOME = pwd.getpwuid(os.getuid()).pw_dir
-if not os.path.isabs(OWNER_HOME) or os.path.normpath(OWNER_HOME) == '/':
-    raise RuntimeError('GUI_OWNER_STATE_HOME_INVALID')
+# The same OS account authority used by KDE/InputCapture owns these
+# native GUI credentials and stop receipts. Ambient XDG/HOME is not a path
+# selector; a mismatch denies input rather than moving to a second journal.
+OWNER_HOME=pwd.getpwuid(os.getuid()).pw_dir
+OWNER_CONFIG=os.path.join(OWNER_HOME,'.config')
+OWNER_STATE=os.path.join(OWNER_HOME,'.local','state')
+TOKEN_PATH=os.path.join(OWNER_CONFIG,'chatgpt-remote-commander','gui-extension-token')
+GLOBAL_STOP=os.path.join(OWNER_STATE,'chatgpt-remote-commander','GUI_STOP')
+PROJECT_STOP=os.path.join(os.path.realpath(os.path.dirname(__file__)),'..','var','GUI_STOP')
 
-# A relative XDG root must never move owner STOP/token lookup to process CWD.
-# Reject GUI operations on invalid roots until Core's shared locator is qualified.
-def xdg_root(name, folder):
-    value = os.environ.get(name)
-    return value if value and os.path.isabs(value) else os.path.join(OWNER_HOME, folder)
-
-XDG_ROOT_INVALID = any(value and not os.path.isabs(value)
-                       for value in (os.environ.get('XDG_CONFIG_HOME'), os.environ.get('XDG_STATE_HOME')))
-TOKEN_PATH=os.path.join(xdg_root('XDG_CONFIG_HOME','.config'),'chatgpt-remote-commander','gui-extension-token')
-GLOBAL_STOP=os.path.join(xdg_root('XDG_STATE_HOME','.local/state'),'chatgpt-remote-commander','GUI_STOP')
-# Preserve a pre-migration owner STOP latch when XDG_STATE_HOME changes.
-OWNER_DEFAULT_STOP=os.path.join(OWNER_HOME,'.local','state','chatgpt-remote-commander','GUI_STOP')
+def owner_environment_valid():
+    return (os.path.isabs(OWNER_HOME) and OWNER_HOME != '/'
+            and (os.environ.get('HOME') in (None,OWNER_HOME))
+            and (os.environ.get('XDG_CONFIG_HOME') in (None,OWNER_CONFIG))
+            and (os.environ.get('XDG_STATE_HOME') in (None,OWNER_STATE)))
 OPERATION_TIMEOUT_S=6.0
 
 class GuiFailure(Exception):
@@ -54,14 +51,16 @@ def stop_marker_exists(marker):
         return True
 
 def stopped(req=None):
-    if XDG_ROOT_INVALID or stop_marker_exists(GLOBAL_STOP) or stop_marker_exists(OWNER_DEFAULT_STOP): return True
+    if not owner_environment_valid(): return True
+    if stop_marker_exists(GLOBAL_STOP): return True
     p=req.get('stopFile') if isinstance(req,dict) else None
-    return isinstance(p,str) and p.endswith('/var/GUI_STOP') and stop_marker_exists(p)
+    return isinstance(p,str) and os.path.normpath(p)==os.path.normpath(PROJECT_STOP) and stop_marker_exists(PROJECT_STOP)
 def check(req, deadline):
     if stopped(req): fail('GUI_LOCAL_STOP')
     if time.monotonic() >= deadline: fail('GUI_OPERATION_TIMEOUT')
 
 def token():
+    if not owner_environment_valid(): return None
     try:
         with open(TOKEN_PATH,'r',encoding='utf-8') as f: value=f.read().strip()
         if len(value)<32: raise ValueError()
@@ -460,7 +459,6 @@ def convert_screenshot(req,result):
 
 def handle(req):
     if not isinstance(req,dict): return guierr('GUI_REQUEST_INVALID')
-    if XDG_ROOT_INVALID: return guierr('GUI_XDG_ROOT_INVALID')
     if stopped(req): return guierr('GUI_LOCAL_STOP')
     action=req.get('action')
     if action=='status':

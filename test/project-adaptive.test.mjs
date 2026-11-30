@@ -80,7 +80,11 @@ async function crashAfterExtension(root, mode = '--crash-extension', t) {
   signal?.throwIfAborted();
   return new Promise((resolve, reject) => {
     const started = performance.now();
-    const child = spawn(process.execPath, [fileURLToPath(import.meta.url), mode, root], { stdio: ['ignore', 'ignore', 'pipe', 'ipc'], windowsHide: true });
+    // The test-created private fixture is the child's working directory.
+    // Do not hand its filesystem root over as a mutable CLI argument.
+    const child = spawn(process.execPath, [fileURLToPath(import.meta.url), mode], {
+      cwd:root, stdio: ['ignore', 'ignore', 'pipe', 'ipc'], windowsHide: true
+    });
     let stderr = '', phase = 'starting', readyAfterMs = null, terminationReason = null;
     child.stderr.on('data', chunk => { stderr = (stderr + chunk.toString()).slice(-32768); });
     child.on('message', message => {
@@ -129,7 +133,18 @@ if (['--crash-extension', '--crash-before-extension', '--crash-extension-extra']
     }
     process.exit(73); // Exact durable-store commit / engine acknowledgement boundary.
   };
-  const f = crashFixture({ root: process.argv[3], planner: async () => extend() });
+  // A subprocess may operate only inside the exact real private fixture
+  // created by mkdtemp in the OS temp directory, never in an argv path.
+  const childRoot = fs.realpathSync.native(process.cwd());
+  const tempRoot = fs.realpathSync.native(os.tmpdir());
+  const childRootStat = fs.lstatSync(childRoot);
+  if (path.dirname(childRoot) !== tempRoot
+    || !/^rc-adaptive-[A-Za-z0-9]{6}$/.test(path.basename(childRoot))
+    || !childRootStat.isDirectory() || childRootStat.isSymbolicLink()
+    || (process.platform !== 'win32' && (childRootStat.uid !== process.getuid()
+       || (childRootStat.mode & 0o077) !== 0)))
+    throw new Error('PROJECT_ADAPTIVE_PRIVATE_FIXTURE_REQUIRED');
+  const f = crashFixture({ root: childRoot, planner: async () => extend() });
   // Acknowledged readiness distinguishes slow process/import/store startup from
   // a stalled crash boundary, without moving the actual exit-after-commit point.
   if (process.send) await new Promise((resolve, reject) => process.send({ phase: 'ready' }, error => error ? reject(error) : resolve()));

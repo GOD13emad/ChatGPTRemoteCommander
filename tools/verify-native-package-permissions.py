@@ -6,6 +6,8 @@ grant. A package that would install writable root-owned payloads is denied.
 """
 import json
 import pathlib
+import stat
+import os
 import subprocess
 import sys
 import tarfile
@@ -15,13 +17,26 @@ def main():
     if len(sys.argv) != 2:
         raise SystemExit("RC012_PACKAGE_PERMISSIONS_ARGS_INVALID")
     file = pathlib.Path(sys.argv[1])
-    if not file.is_file() or file.is_symlink() or file.stat().st_size < 4096:
+    if not file.is_absolute() or file.suffix != ".deb" or ".." in file.parts:
         raise SystemExit("RC012_PACKAGE_PERMISSIONS_ARCHIVE_INVALID")
-    proc = subprocess.Popen(
-        ["dpkg-deb", "--fsys-tarfile", str(file)],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-    )
+    # Inspect exactly the file we pass to dpkg-deb. Neither a swapped leaf
+    # symlink nor a hostile PATH may select a different payload or executable.
+    try:
+        fd = os.open(file, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    except OSError:
+        raise SystemExit("RC012_PACKAGE_PERMISSIONS_ARCHIVE_INVALID") from None
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size < 4096:
+            raise SystemExit("RC012_PACKAGE_PERMISSIONS_ARCHIVE_INVALID")
+        proc = subprocess.Popen(
+            ["/usr/bin/dpkg-deb", "--fsys-tarfile", f"/proc/self/fd/{fd}"],
+            pass_fds=(fd,),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+        )
+    finally:
+        os.close(fd)
     unsafe = []
     total = 0
     seen = set()

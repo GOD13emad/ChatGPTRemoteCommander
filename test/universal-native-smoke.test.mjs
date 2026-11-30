@@ -89,7 +89,8 @@ test('historical DEB digest guard rejects changed bytes before any install and D
     const bytes=Buffer.from('disposable checksum fixture, never installed');
     fs.writeFileSync(artifact,bytes);
     const hash=createHash('sha256').update(bytes).digest('hex');
-    const run=()=>spawnSync('bash',['-c','set -euo pipefail\n'+guard+'\nverify_old_digest'],{
+    const run=()=>spawnSync('bash',['-s','--'],{
+      input:'set -euo pipefail\n'+guard+'\nverify_old_digest\n',
       env:{...process.env,OLD:artifact,OLD_SHA256:hash},encoding:'utf8',timeout:5000
     });
     assert.equal(run().status,0);

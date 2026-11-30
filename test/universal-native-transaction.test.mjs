@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import {spawnSync} from 'node:child_process';
 import {executeNativeTransaction,verifyNativePlanInput}
   from '../tools/universal-install/native-transaction.mjs';
 import {createNativeFileJournal}
@@ -200,6 +201,39 @@ test('real file journal uses exclusive lock and does not remove unknown-effect l
     assert.equal(fs.readFileSync(path.join(dir,'events.jsonl'),'utf8')
       .includes('NATIVE_EFFECT_STARTED'),true);
   }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+test('native journal event append cannot follow a substituted symlink',async t=>{
+ const parent=fs.mkdtempSync(path.join(os.homedir(),'rc-universal-native-symlink-'));
+ t.after(()=>fs.rmSync(parent,{recursive:true,force:true}));
+ const dir=path.join(parent,'journal'),outside=path.join(parent,'important-owner-notes');
+ const j=createNativeFileJournal({directory:dir}),transaction='f'.repeat(64);
+ await j.claim(transaction);
+ fs.writeFileSync(outside,'owner-information-must-remain',{mode:0o600});
+ try{fs.symlinkSync(outside,path.join(dir,'events.jsonl'));}
+ catch(error){if(error.code==='EPERM'){t.skip('symlink privileges unavailable');return;}throw error;}
+ await assert.rejects(j.write('VERIFIED',{action:'apply'}),
+   {code:'UNIVERSAL_NATIVE_JOURNAL_EVENT_UNTRUSTED'});
+ assert.equal(fs.readFileSync(outside,'utf8'),'owner-information-must-remain');
+ await j.close();
+ assert.equal(fs.existsSync(path.join(dir,'install.lock')),true);
+});
+test('verified journal cannot release a replacement lock inode',async t=>{
+ const root=fs.mkdtempSync(path.join(os.homedir(),'rc-universal-native-lock-swap-'));
+ t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ const dir=path.join(root,'journal'),j=createNativeFileJournal({directory:dir});
+ const tx='a'.repeat(64);
+ await j.claim(tx);
+ await j.write('VERIFIED',{action:'apply'});
+ const lock=path.join(dir,'install.lock'),original=path.join(dir,'original-owner-lock');
+ try{fs.renameSync(lock,original);}
+ catch(error){if(process.platform==='win32'&&['EPERM','EACCES'].includes(error.code)){
+  t.skip('Windows open lock cannot be renamed by OS policy');return;
+ }throw error;}
+ fs.writeFileSync(lock,JSON.stringify({schema:'rc-universal-native-lock-v1',
+  transactionId:tx,pid:999999,openedAt:'synthetic'})+'\n',{mode:0o600,flag:'wx'});
+ await assert.rejects(j.close(),{code:'UNIVERSAL_NATIVE_LOCK_OWNER_DRIFT'});
+ assert.equal(fs.existsSync(lock),true,'replacement lock must not be unlinked');
+ assert.equal(fs.existsSync(original),true,'original owner record must be retained');
 });
 test('success journal releases only the owned lock, never records secrets',async()=>{
   const root=fs.mkdtempSync(path.join(os.homedir(),'rc-universal-native-qa-'));
@@ -414,4 +448,29 @@ test('fresh first install and native uninstall require distinct owner approval',
     assert.equal(rollback.transactionId,installed.transactionId);
     assert.equal(f.getVersion(),null);
   }
+});
+
+
+test('native journal rejects environment-selected alternate owner roots before creating a lock',()=>{
+  const scratch=fs.mkdtempSync(path.join(os.tmpdir(),'rc-native-journal-env-'));
+  try{
+    const module=new URL('../tools/universal-install/native-journal.mjs',import.meta.url).href;
+    const outside=path.parse(os.userInfo().homedir).root;
+    const script=`import {createNativeFileJournal} from ${JSON.stringify(module)};
+      const fail=(fn,code)=>{try{fn();throw Error('UNEXPECTED_ACCEPTANCE')}catch(e){if(e.code!==code)throw e;}};
+      fail(()=>createNativeFileJournal(), 'UNIVERSAL_NATIVE_JOURNAL_OWNER_HOME_MISMATCH');
+      fail(()=>createNativeFileJournal({directory:process.argv[1]}), 'UNIVERSAL_NATIVE_JOURNAL_OUTSIDE_OWNER');`;
+    const check=script;
+    const env={...process.env,HOME:scratch,USERPROFILE:scratch,LOCALAPPDATA:scratch};
+    const r=spawnSync(process.execPath,['--input-type=module','-e',check,outside],{env,encoding:'utf8',timeout:5000});
+    assert.equal(r.status,0,r.stderr);
+    if(process.platform==='win32'){
+      const onlyLocal={...process.env,LOCALAPPDATA:scratch};
+      const result=spawnSync(process.execPath,['--input-type=module','-e',
+        'import {createNativeFileJournal} from '+JSON.stringify(module)+';try{createNativeFileJournal();process.exit(1)}catch(e){if(e.code!=="UNIVERSAL_NATIVE_JOURNAL_LOCALAPPDATA_MISMATCH")throw e;}'],
+        {env:onlyLocal,encoding:'utf8',timeout:5000});
+      assert.equal(result.status,0,result.stderr);
+    }
+    assert.deepEqual(fs.readdirSync(scratch),[]);
+  }finally{fs.rmSync(scratch,{recursive:true,force:true});}
 });

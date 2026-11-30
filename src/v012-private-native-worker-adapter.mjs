@@ -92,29 +92,17 @@ export function createV012PrivateNativeWorkerGrantAdapter({
     expectedOwnerSidHash:i.expectedOwnerSidHash
   });
   const registry=ownerStack.grantRegistry;
-  // Fixed categorical reasons only, with a per-stage cap. An earlier
-  // pre-J01 failure must not hide a later post-J01 admission failure.
-  // Never log exception objects, native sessions, IDs or key material.
-  const ownerDenialCounts=new Map();
+  // Record only fixed boundary labels, once per distinct stage per process.
+  // Never log exception objects, native sessions, owner IDs or key material.
+  const ownerDenialsObserved=new Set();
   const stageLabels=new Set(['SID_PRE','OWNER_SID','BINDING_READ',
     'BINDING_SCHEMA','PAIR_CONTEXT_READ','ROUTE_READ','SID_POST',
     'SID_CHANGED','BINDING_FIELDS','BINDING_EXPIRED','PAIR_CONTEXT',
     'ROUTE_CONTEXT']);
-  // Native session-binding failures are already canonical fixed-denial codes.
-  // Whitelist only known states; never log arbitrary exception messages.
-  const safeBindingCodes=new Set(['V2_SESSION_NOT_BOUND',
-    'V2_SESSION_BINDING_EXPIRED','V2_SESSION_TRUST_LOST',
-    'V2_SESSION_TRUST_OBSERVATION_UNAVAILABLE','V2_SESSION_BINDING_REVOKED']);
-  function recordOwnerDenial(stage,error){
-    if(!stageLabels.has(stage))return;
-    const count=ownerDenialCounts.get(stage)??0;
-    if(count>=8)return;
-    ownerDenialCounts.set(stage,count+1);
-    try{
-      process.stderr.write('RC012_NATIVE_WORKER_OWNER_DENIAL '+stage+'\n');
-      if(stage==='BINDING_READ'&&safeBindingCodes.has(error?.code))
-        process.stderr.write('RC012_NATIVE_WORKER_BINDING_CAUSE '+error.code+'\n');
-    }catch{}
+  function recordOwnerDenial(stage){
+    if(!stageLabels.has(stage)||ownerDenialsObserved.has(stage))return;
+    ownerDenialsObserved.add(stage);
+    try{process.stderr.write('RC012_NATIVE_WORKER_OWNER_DENIAL '+stage+'\n');}catch{}
   }
   function clock(){
     const t=now();
@@ -163,7 +151,7 @@ export function createV012PrivateNativeWorkerGrantAdapter({
         fail('V012_NATIVE_WORKER_OWNER_CONTEXT_REQUIRED');
       return Object.freeze({context:o,nativeRoute});
     }catch(error){
-      recordOwnerDenial(stage,error);
+      recordOwnerDenial(stage);
       throw error;
     }
   }

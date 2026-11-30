@@ -13,14 +13,36 @@ const INPUT_TOOLS=new Set([
   'gui_mouse_drag','gui_type_text','gui_key_press','gui_focus_window'
 ]);
 const fail=(code)=>Object.assign(new Error(code),{guiCode:code});
-const defaultFile=()=>{
+// The updater's established native-owner model is the authority for private
+// state paths: ambient HOME/LOCALAPPDATA/XDG_STATE_HOME may confirm a default,
+// but cannot choose another file containing an unresolved native input.
+export function nativeGuiIncidentFile(){
+  const home=os.userInfo().homedir;
+  if(typeof home!=='string'||!path.isAbsolute(home)
+    ||path.relative(home,os.homedir())!=='')
+    throw fail('GUI_INCIDENT_OWNER_HOME_MISMATCH');
   const base=process.platform==='win32'
-    ?(process.env.LOCALAPPDATA||path.join(os.homedir(),'AppData','Local'))
-    :(process.env.XDG_STATE_HOME||path.join(os.homedir(),'.local','state'));
+    ?path.join(home,'AppData','Local')
+    :path.join(home,'.local','state');
+  const selected=process.platform==='win32'
+    ?process.env.LOCALAPPDATA:process.env.XDG_STATE_HOME;
+  if(selected!==undefined&&(typeof selected!=='string'
+    ||!path.isAbsolute(selected)||path.relative(base,selected)!==''))
+    throw fail('GUI_INCIDENT_OWNER_STATE_MISMATCH');
   return path.join(base,'chatgpt-remote-commander','gui-pending-native-input-v1.json');
-};
-export function createGuiInputIncidentStore({file=defaultFile(),now=()=>new Date().toISOString(),id=()=>randomUUID()}={}){
-  if(!path.isAbsolute(file))throw fail('GUI_INCIDENT_PATH_INVALID');
+}
+export function createGuiInputIncidentStore({file,now=()=>new Date().toISOString(),id=()=>randomUUID()}={}){
+  if(file===undefined){
+    try{file=nativeGuiIncidentFile();}
+    catch(error){
+      if(!String(error?.guiCode??'').startsWith('GUI_INCIDENT_OWNER_'))throw error;
+      // Reuse the controller's existing incidentStore.pending() fail-closed
+      // branch: deny all native GUI input, but do not prevent Core startup.
+      const unavailable=async()=>{throw fail('GUI_INCIDENT_STORAGE_UNAVAILABLE');};
+      return Object.freeze({pending:unavailable,begin:unavailable,resolve:unavailable});
+    }
+  }
+  if(typeof file!=='string'||!path.isAbsolute(file))throw fail('GUI_INCIDENT_PATH_INVALID');
   const folder=path.dirname(file);
   async function pending(){
     let st;

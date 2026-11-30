@@ -1,13 +1,32 @@
 // Isolated subprocess adapter for testing the REAL V1-06 filesystem claim.
 // Synthetic callbacks are deliberately not production ChatGPT authentication.
 import path from 'node:path';
+import fs from 'node:fs';
 import {appendFile,stat} from 'node:fs/promises';
 import {createAsyncOperationTools} from '../src/async-operations.mjs';
 import {DeliveryStore} from '../src/delivery-store.mjs';
 
-const [root,operationId,marker,gate]=process.argv.slice(2);
-if(!root||!/^[a-f0-9-]{36}$/.test(operationId)||!marker||!gate)
+// The parent already launches the real child process inside its private
+// synthetic workspace. Derive all filesystem paths from that native cwd and
+// a two-option fixture allowlist; argv is no longer a path selector.
+const [requestedId,variant]=process.argv.slice(2);
+const root=fs.realpathSync.native(process.cwd());
+const rootStat=fs.lstatSync(root);
+if(!path.isAbsolute(root)||!rootStat.isDirectory()||rootStat.isSymbolicLink()
+  ||(process.platform!=='win32'&&(rootStat.mode&0o077)!==0))
+  throw new Error('INVALID_CROSS_PROCESS_TEST_WORKSPACE');
+if(!['dispatch','crash'].includes(variant)
+  ||typeof requestedId!=='string'||!/^[a-f0-9-]{36}$/.test(requestedId))
   throw new Error('INVALID_CROSS_PROCESS_TEST_ARGUMENTS');
+const operationRoot=path.join(root,'operations','operations');
+const operationId=fs.readdirSync(operationRoot,{withFileTypes:true})
+  .filter(entry=>entry.isDirectory()&&/^[a-f0-9-]{36}$/.test(entry.name))
+  .map(entry=>entry.name).find(id=>id===requestedId);
+if(!operationId)throw new Error('UNKNOWN_CROSS_PROCESS_TEST_OPERATION');
+const marker=path.join(root,variant==='dispatch'
+  ?'native-process-dispatches.log':'crashed-process-dispatches.log');
+const gate=path.join(root,variant==='dispatch'
+  ?'allow-native-response.gate':'crashed-process-gate');
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const store=new DeliveryStore({
   directory:path.join(root,'cross-process-store-'+process.pid),scope:'scope1'

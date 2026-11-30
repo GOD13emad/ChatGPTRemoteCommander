@@ -131,6 +131,62 @@ test('preflight rejects aliased journal directories and linked identity records'
  }finally{fs.rmSync(scratch,{recursive:true,force:true});}
 });
 
+function fifoRaceHookSource(){
+ return [
+   "import fs from 'node:fs';",
+   'const original=fs.lstatSync;',
+   'let swapped=false;',
+   'fs.lstatSync=function(file,...options){',
+   ' const info=original.call(fs,file,...options);',
+   ' if(!swapped&&file===process.env.RC_PREFLIGHT_RACE_RECORD){',
+   '  swapped=true;',
+   "  fs.renameSync(file,file+'.verified');",
+   '  fs.renameSync(process.env.RC_PREFLIGHT_RACE_FIFO,file);',
+   ' }',
+   ' return info;',
+   '};'
+  ].join('\n');
+}
+test('preflight fails promptly when a validated record is raced to a FIFO', {skip:process.platform!=='linux'},()=>{
+ const scratch=fs.mkdtempSync(path.join(os.tmpdir(),'ctmesh-fifo-race-'));
+ try{
+  const root=path.join(scratch,'root'),record=path.join(root,'node.json');
+  const fifo=path.join(scratch,'staged.pipe'),hook=path.join(scratch,'race-hook.mjs');
+  fs.mkdirSync(root,{mode:0o700});
+  fs.writeFileSync(record,JSON.stringify({alias:'PC'}));
+  execFileSync('/usr/bin/mkfifo',[fifo]);
+  fs.writeFileSync(hook,fifoRaceHookSource());
+  const result=spawnSync(process.execPath,['--import',hook,file,'--root',root,
+   '--peer','Linux','--bytes','1024'],{encoding:'utf8',timeout:1600,
+   env:{...process.env,RC_PREFLIGHT_RACE_RECORD:record,RC_PREFLIGHT_RACE_FIFO:fifo}});
+  assert.equal(result.error,undefined,'record open must never block: '+result.error?.code);
+  assert.equal(result.status,1,result.stderr);
+  assert.match(result.stderr,/PREFLIGHT_RECORD_UNSAFE/);
+  assert.equal(fs.lstatSync(record).isFIFO(),true);
+  assert.equal(fs.readFileSync(record+'.verified','utf8'),JSON.stringify({alias:'PC'}));
+ }finally{fs.rmSync(scratch,{recursive:true,force:true});}
+});
+test('preflight fails promptly when deployed backend digest is raced to a FIFO', {skip:process.platform!=='linux'},()=>{
+ const scratch=fs.mkdtempSync(path.join(os.tmpdir(),'ctmesh-worker-fifo-race-'));
+ try{
+  const root=path.join(scratch,'root'),backend=path.join(root,'durable-send.mjs');
+  const fifo=path.join(scratch,'staged.pipe'),hook=path.join(scratch,'race-hook.mjs');
+  fs.mkdirSync(root,{mode:0o700});
+  fs.writeFileSync(path.join(root,'node.json'),JSON.stringify({alias:'PC'}));
+  fs.copyFileSync(fileURLToPath(new URL('./durable-send.mjs',import.meta.url)),backend);
+  execFileSync('/usr/bin/mkfifo',[fifo]);
+  fs.writeFileSync(hook,fifoRaceHookSource());
+  const result=spawnSync(process.execPath,['--import',hook,file,'--root',root,
+   '--peer','Linux','--bytes','1024'],{encoding:'utf8',timeout:1600,
+   env:{...process.env,RC_PREFLIGHT_RACE_RECORD:backend,RC_PREFLIGHT_RACE_FIFO:fifo}});
+  assert.equal(result.error,undefined,'backend digest open must never block: '+result.error?.code);
+  assert.equal(result.status,2,result.stderr);
+  const report=JSON.parse(result.stdout);
+  assert.equal(report.checks.compatibleDurableBackend,false);
+  assert.equal(report.safeToAttempt,false);
+  assert.equal(fs.lstatSync(backend).isFIFO(),true);
+ }finally{fs.rmSync(scratch,{recursive:true,force:true});}
+});
 test('preflight bounds job records and rejects hardlinks without omitting reservations',()=>{
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'ctmesh-preflight-record-'));
  try{

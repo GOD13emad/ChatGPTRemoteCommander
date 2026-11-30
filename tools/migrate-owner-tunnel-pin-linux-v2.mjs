@@ -10,6 +10,8 @@ import {readLinuxOwnerTunnelPin,createPinnedLinuxPrivateTunnelIdentity}
   from '../src/linux-private-tunnel-owner-pin.mjs';
 import {createLinuxTunnelClientObserver}
   from '../src/native-tunnel-client-observer-linux.mjs';
+import {selectOwnerEnrollmentProfile}
+  from './enroll-owner-private-tunnel-linux.mjs';
 
 const fail=code=>{throw Object.assign(new Error(code),{code});};
 const ID=/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
@@ -18,7 +20,8 @@ const digest=b=>createHash('sha256').update(b).digest('hex');
 function privateDirectory(dir,uid){
   const stat=fs.lstatSync(dir);
   if(!stat.isDirectory()||stat.isSymbolicLink()
-    ||stat.uid!==uid||(stat.mode&0o077)!==0)
+    ||stat.uid!==uid||(stat.mode&0o077)!==0
+    ||fs.realpathSync.native(dir)!==dir)
     fail('RC012_V2_PIN_OWNER_DIRECTORY_INVALID');
 }
 function readPrivate(file,uid,max=65536){
@@ -72,8 +75,18 @@ async function main(){
     ||process.argv.length!==4
     ||!ID.test(process.argv[3]))
     fail('RC012_V2_OWNER_PIN_MIGRATION_ARGS_INVALID');
-  const mode=process.argv[2],profile=process.argv[3],uid=process.getuid();
-  const home=os.homedir();
+  const mode=process.argv[2],uid=process.getuid();
+  // Reuse the native YAML inventory selector already qualified for initial
+  // enrollment. argv is an identity selector, never a private path component.
+  const home=os.userInfo().homedir;
+  if(typeof home!=='string'||!path.isAbsolute(home)||home==='/'
+    ||path.relative(home,os.homedir())!=='')
+    fail('RC012_V2_PIN_OWNER_HOME_UNTRUSTED');
+  const profile=selectOwnerEnrollmentProfile({
+    home,requested:process.argv[3],ownerUid:uid
+  });
+  // Preserve v1 migration's historical default-pair alias, but derive it
+  // exclusively from the existing owner-private YAML inventory selection.
   const dir=path.join(home,'.config','chatgpt-remote-commander',
     'private-pair',profile==='chatgpt-remote-commander'?'default':profile);
   privateDirectory(dir,uid);

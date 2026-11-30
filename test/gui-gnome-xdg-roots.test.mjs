@@ -26,7 +26,7 @@ scope=runpy.run_path(sys.argv[1],run_name='rc012_gnome_readonly_test')
 print(json.dumps({'stop':scope['GLOBAL_STOP'],
                   'token':scope['TOKEN_PATH'],
                   'stopped':scope['stopped'](),
-                  'invalid':scope['XDG_ROOT_INVALID'],
+                  'invalid':not scope['owner_environment_valid'](),
                   'error':scope['handle']({'action':'status'}).get('error') if scope['stopped']() else None}))
 `;
 
@@ -59,18 +59,19 @@ test('GNOME GUI stop and extension token paths agree when XDG variables are unse
     } finally { rmSync(home, {recursive:true, force:true}); }
   });
 
-test('GNOME GUI preserves intentional absolute XDG state and config paths',
+test('GNOME rejects alternate absolute XDG roots',
   {skip: process.platform !== 'linux'}, () => {
     const home = mkdtempSync(path.join(os.tmpdir(), 'rc012-gnome-xdg-custom-'));
     try {
       const state = path.join(home, 'owner-state');
       const config = path.join(home, 'owner-config');
-      const expectedStop = path.join(state, 'chatgpt-remote-commander/GUI_STOP');
+      const expectedStop = path.join(home, '.local/state/chatgpt-remote-commander/GUI_STOP');
       mkdirSync(path.dirname(expectedStop), {recursive:true, mode:0o700});
       writeFileSync(expectedStop, '', {mode:0o600});
       const result = probe(home, {XDG_STATE_HOME:state, XDG_CONFIG_HOME:config});
       assert.equal(result.stop, expectedStop);
-      assert.equal(result.token, path.join(config, 'chatgpt-remote-commander/gui-extension-token'));
+      assert.equal(result.token, path.join(home, '.config/chatgpt-remote-commander/gui-extension-token'));
+      assert.equal(result.invalid, true);
       assert.equal(result.stopped, true);
     } finally { rmSync(home, {recursive:true, force:true}); }
   });
@@ -85,7 +86,7 @@ test('GNOME rejects relative XDG state or config roots before GUI/DBus dispatch'
         const result = probe(home, vars);
         assert.equal(result.invalid, true);
         assert.equal(result.stopped, true);
-        assert.equal(result.error, 'GUI_XDG_ROOT_INVALID');
+        assert.equal(result.error, 'GUI_LOCAL_STOP');
         assert.equal(result.stop, path.join(home, '.local/state/chatgpt-remote-commander/GUI_STOP'));
         assert.equal(result.token, path.join(home, '.config/chatgpt-remote-commander/gui-extension-token'));
       }
@@ -101,19 +102,19 @@ test('GNOME retains legacy owner emergency STOP across custom XDG state relocati
       writeFileSync(legacy, '', {mode:0o600});
       const custom = path.join(home, 'new-owner-state');
       const result = probe(home, {XDG_STATE_HOME:custom});
-      assert.equal(result.stop, path.join(custom, 'chatgpt-remote-commander/GUI_STOP'));
+      assert.equal(result.stop, legacy);
       assert.equal(result.stopped, true);
       assert.equal(result.error, 'GUI_LOCAL_STOP');
     } finally { rmSync(home, {recursive:true, force:true}); }
   });
 
-test('GNOME custom XDG root remains usable when neither current nor previous STOP exists',
+test('GNOME rejects unapproved XDG relocation even without STOP',
   {skip: process.platform !== 'linux'}, () => {
     const home = mkdtempSync(path.join(os.tmpdir(), 'rc012-gnome-no-stop-'));
     try {
       const result = probe(home, {XDG_STATE_HOME:path.join(home, 'private-state')});
-      assert.equal(result.stopped, false);
-      assert.equal(result.invalid, false);
+      assert.equal(result.stopped, true);
+      assert.equal(result.invalid, true);
     } finally { rmSync(home, {recursive:true, force:true}); }
   });
 
@@ -237,7 +238,7 @@ for k in ('Gio','GLib','GdkPixbuf'):setattr(rep,k,types.SimpleNamespace())
 rep.GLib.get_user_runtime_dir=lambda:str(root/'runtime')
 gi.repository=rep;sys.modules['gi']=gi;sys.modules['gi.repository']=rep
 os.environ['HOME']=str(root)
-os.environ['XDG_STATE_HOME']=str(root/'state')
+os.environ['XDG_STATE_HOME']=str(root/'.local/state')
 os.environ.pop('XDG_CONFIG_HOME',None)
 ns=runpy.run_path(sys.argv[1],run_name='no_desktop_stop_observation')
 g=ns['handle'].__globals__

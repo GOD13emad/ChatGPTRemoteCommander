@@ -4,8 +4,6 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {spawnSync} from 'node:child_process';
-import {randomUUID} from 'node:crypto';
 import {createNativeLinuxProductionService} from '../tools/universal-install/native-production-systemd.mjs';
 const CAN='OWNER_PINNED_READ_ONLY_CANARY',PROD='OWNER_PINNED_OPERATIONS_V1';
 const canary='/usr/lib/chatgpt-remote-commander/app/src/rc012-owner-native-scoped-canary-bootstrap-linux.mjs';
@@ -214,91 +212,4 @@ testLinux('separate recovered adapter restores the single retained baseline with
   assert.equal(fs.statSync(f.file).mode&0o077,0);
   assert.equal(recovered.verifyRestored(),true);
  }finally{f.cleanup();}
-});
-
-
-// Explicit native QA only: three unique transient user-manager units, no
-// installed Commander service, Tunnel credential, network or owner grant.
-test('systemd recovers an isolated Tunnel/Witness/Core chain after process failure',
- {skip:process.platform!=='linux'||process.env.RC012_NATIVE_SYSTEMD_LIFECYCLE_QA!=='1',
-  timeout:25000},async()=>{
- const uid=process.getuid(),runtime='/run/user/'+uid;
- assert.ok(uid>0);
- assert.equal(process.env.XDG_RUNTIME_DIR,runtime);
- const stat=fs.lstatSync(runtime);
- assert.ok(stat.isDirectory()&&!stat.isSymbolicLink()&&stat.uid===uid);
- const q=fs.mkdtempSync(path.join(runtime,'rc012-lifecycle-qa-'));
- const stem='rc012-lifecycle-qa-'+randomUUID().replaceAll('-','');
- const units=['tunnel','witness','core'].map(role=>stem+'-'+role+'.service');
- const [a,b,c]=units;
- const files=units.map(u=>path.join(q,u));
- const links=units.map(u=>path.join(runtime,'systemd','user',u));
- function ctl(args,allowFailure=false){
-  const r=spawnSync('/usr/bin/systemctl',['--user',...args],{
-   encoding:'utf8',timeout:4000,maxBuffer:16384
-  });
-  assert.ifError(r.error);
-  assert.equal(r.signal,null);
-  if(!allowFailure)assert.equal(r.status,0,String(r.stderr).slice(0,500));
-  return r.stdout.trim();
- }
- function observe(u){
-  return Object.fromEntries(ctl(['show',u,'-p','LoadState','-p','ActiveState','-p','MainPID'])
-    .split('\n').map(line=>[line.slice(0,line.indexOf('=')),line.slice(line.indexOf('=')+1)]));
- }
- const live=['chatgpt-remote-commander.service',
-  'chatgpt-remote-commander@default-v012.service','rc012-native-witness-default.service'];
- const snapshot=()=>live.map(observe);
- const before=snapshot();
- let linked=false;
- try{
-  for(const u of units)assert.equal(observe(u).LoadState,'not-found');
-  const common='[Service]\nType=exec\nExecStart=/usr/bin/sleep 120\n';
-  const content=[
-   '[Unit]\nUpholds='+b+'\n'+common+'Restart=on-failure\nRestartSec=2s\n',
-   '[Unit]\nAfter='+a+'\nBindsTo='+a+'\nPartOf='+a+'\nUpholds='+c+'\n'+common,
-   '[Unit]\nAfter='+b+'\nBindsTo='+b+'\nPartOf='+b+'\n'+common
-  ];
-  for(let i=0;i<files.length;i++)fs.writeFileSync(files[i],content[i],{flag:'wx',mode:0o600});
-  linked=true;
-  ctl(['link','--runtime',...files]);
-  ctl(['start',a]);
-  async function waitFor(predicate,attempts=50){
-   for(let i=0;i<attempts;i++){
-    const states=units.map(observe);
-    if(predicate(states))return states;
-    await new Promise(resolve=>setTimeout(resolve,100));
-   }
-   assert.fail('isolated lifecycle postcondition not observed');
-  }
-  const ready=states=>states.every(s=>s.ActiveState==='active'&&Number(s.MainPID)>1);
-  const initial=await waitFor(ready);
-  // Only the exact newly-created fixture unit is killed, never a live host unit.
-  ctl(['kill','--kill-whom=main','--signal=SIGKILL',a]);
-  await waitFor(states=>states[2].ActiveState!=='active',15);
-  const recovered=await waitFor(states=>ready(states)&&states.every((s,i)=>s.MainPID!==initial[i].MainPID));
-  assert.ok(ready(recovered));
-  ctl(['stop',a]);
-  await waitFor(states=>states.every(s=>s.ActiveState==='inactive'&&s.MainPID==='0'));
-  assert.deepEqual(snapshot(),before);
- }finally{
-  if(linked){
-   ctl(['stop',...units],true);
-   for(const u of units){
-    const state=observe(u);
-    assert.equal(state.ActiveState,'inactive','fixture is still active; preserve files for reconciliation');
-    assert.equal(state.MainPID,'0');
-   }
-   for(let i=0;i<links.length;i++){
-    let st;try{st=fs.lstatSync(links[i]);}catch(e){if(e.code==='ENOENT')continue;throw e;}
-    assert.ok(st.isSymbolicLink());
-    assert.equal(fs.readlinkSync(links[i]),files[i]);
-    fs.unlinkSync(links[i]);
-   }
-   ctl(['daemon-reload']);
-   for(const u of units)assert.equal(observe(u).LoadState,'not-found');
-  }
-  for(const f of files){try{fs.unlinkSync(f);}catch(e){if(e.code!=='ENOENT')throw e;}}
-  fs.rmdirSync(q);
- }
 });

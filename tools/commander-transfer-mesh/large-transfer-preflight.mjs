@@ -54,7 +54,9 @@ function readRecord(file){
   const before=fs.lstatSync(file);
   if(!before.isFile()||before.isSymbolicLink()||before.nlink!==1||
     before.size<1||before.size>MAX_RECORD_BYTES)deny();
-  const fd=fs.openSync(file,fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW||0));
+  // A regular file can be replaced by a FIFO after lstat. Nonblocking open
+  // ensures fstat may reject a raced special file without hanging the Core.
+  const fd=fs.openSync(file,fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW||0)|(fs.constants.O_NONBLOCK||0));
   try{
     const live=fs.fstatSync(fd);
     if(!live.isFile()||live.nlink!==1||live.dev!==before.dev||live.ino!==before.ino||
@@ -106,7 +108,7 @@ function checkedScriptDigest(file){
   const before=fs.lstatSync(file);
   if(!before.isFile()||before.isSymbolicLink()||before.nlink!==1
     ||before.size<1||before.size>MAX_TRUSTED_BACKEND_BYTES)return null;
-  fd=fs.openSync(file,fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW||0));
+  fd=fs.openSync(file,fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW||0)|(fs.constants.O_NONBLOCK||0));
   const live=fs.fstatSync(fd);
   if(!live.isFile()||live.nlink!==1||live.dev!==before.dev||live.ino!==before.ino
     ||live.size!==before.size)return null;

@@ -10,7 +10,8 @@ import path from 'node:path';
 import {createHash,X509Certificate} from 'node:crypto';
 import {createLinuxNativeOwnerSessionProvider}
   from './native-owner-session-provider-linux.mjs';
-import {readLinuxOwnerTunnelPin,resolvePinnedOwnerTunnelDirectory}
+import {readLinuxOwnerTunnelPin,resolvePinnedOwnerTunnelDirectory,
+  selectOwnerEnrollmentProfile}
   from './linux-private-tunnel-owner-pin.mjs';
 import {createLinuxSignedBrokerTransport}
   from './linux-native-tunnel-broker-client.mjs';
@@ -88,17 +89,23 @@ export async function createOwnerPrivatePairBootstrap({profileId,configSha256}={
     ||typeof profileId!=='string'||!ID.test(profileId)
     ||typeof configSha256!=='string'||!/^[a-f0-9]{64}$/.test(configSha256))
     fail('RC012_OWNER_BOOTSTRAP_SCOPE_REQUIRED');
-  const selected=process.env.RC012_OWNER_TUNNEL_PROFILE;
+  const requested=process.env.RC012_OWNER_TUNNEL_PROFILE;
   const port=Number(process.env.RC012_OWNER_PRIVATE_HTTPS_PORT);
-  if(typeof selected!=='string'||!ID.test(selected)
+  if(typeof requested!=='string'||!ID.test(requested)
     ||!Number.isSafeInteger(port)||port<1024||port>65535)
     fail('RC012_OWNER_BOOTSTRAP_PROFILE_PORT_REQUIRED');
-  const uid=process.getuid(),home=os.homedir();
-  const configPath=process.env.REMOTE_COMMANDER_CONFIG;
+  const uid=process.getuid(),home=os.userInfo().homedir;
+  if(typeof home!=='string'||!path.isAbsolute(home)||home==='/'
+    ||path.relative(home,os.homedir())!=='')
+    fail('RC012_OWNER_BOOTSTRAP_HOME_UNTRUSTED');
+  const selected=selectOwnerEnrollmentProfile({home,requested,ownerUid:uid});
   const configDir=path.join(home,'.local','state','chatgpt-remote-commander',
     'profiles',profileId);
   privateDirectory(configDir,uid);
-  if(configPath!==path.join(configDir,'config.json'))
+  // The environment only confirms the exact trusted owner file; never
+  // pass it as the actual file path to open.
+  const configPath=path.join(configDir,'config.json');
+  if(process.env.REMOTE_COMMANDER_CONFIG!==configPath)
     fail('RC012_OWNER_BOOTSTRAP_CONFIG_NOT_PINNED');
   const raw=privateFile(configPath,uid,131072);
   if(createHash('sha256').update(raw).digest('hex')!==configSha256)
@@ -141,6 +148,7 @@ export async function createOwnerPrivatePairBootstrap({profileId,configSha256}={
     tunnelIdHash:signedBroker.expectedTunnelIdHash
   });
   const securityParent=path.join(home,'.local','state','chatgpt-remote-commander');
+  privateDirectory(securityParent,uid);
   const securityDir=path.join(securityParent,'private-pair-security-'+selected);
   fs.mkdirSync(securityDir,{recursive:true,mode:0o700});
   privateDirectory(securityDir,uid);

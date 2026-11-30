@@ -227,11 +227,43 @@ export function expectedArtifact(release,platform,architecture='x64'){
   if(!['linux','win32'].includes(platform)||architecture!=='x64')return null;
   return nativeV012ReleaseAssetSet(release)?.[platform]??null;
 }
-function stageDirectory(){
+// Reject aliases in existing ancestors, not only at the final install slot.
+// An aliased parent can otherwise redirect writes outside the reviewed root.
+export function assertUnaliasedDirectoryChain(directory,code='RC012_AUTO_UPDATE_STAGE_UNTRUSTED'){
+ if(typeof directory!=='string'||!path.isAbsolute(directory)||directory.includes('\0'))
+   fail(code);
+ let cursor=path.parse(directory).root;
+ const parts=directory.slice(cursor.length).split(process.platform==='win32'?/[\\/]/:/\//).filter(Boolean);
+ if(parts.some(part=>part==='.'||part==='..'))
+   fail(code);
+ for(const part of parts){
+   cursor=path.join(cursor,part);
+   const item=fs.lstatSync(cursor,{throwIfNoEntry:false});
+   if(item&&(!item.isDirectory()||item.isSymbolicLink()))
+     fail(code);
+ }
+}
+// Shared native-owner authority for the updater and scheduler. Do not
+// silently create a second staging/source tree after an environment override.
+export function nativeUpdaterOwnerHome(){
+  const home=os.userInfo().homedir;
+  if(typeof home!=='string'||!path.isAbsolute(home)
+    ||path.relative(home,os.homedir())!=='')
+    fail('RC012_AUTO_UPDATE_OWNER_HOME_MISMATCH');
+  return path.resolve(home);
+}
+export function nativeUpdaterWindowsLocal(){
+  if(process.platform!=='win32')fail('RC012_AUTO_UPDATE_PLATFORM_UNSUPPORTED');
+  const local=path.join(nativeUpdaterOwnerHome(),'AppData','Local');
+  if(!process.env.LOCALAPPDATA||path.relative(local,process.env.LOCALAPPDATA)!=='')
+    fail('RC012_AUTO_UPDATE_LOCALAPPDATA_MISMATCH');
+  return local;
+}
+export function stageDirectory(){
   return process.platform==='win32'
-    ?path.join(process.env.LOCALAPPDATA||os.homedir(),
+    ?path.join(nativeUpdaterWindowsLocal(),
       'ChatGPTRemoteCommander','native-auto-update-staging')
-    :path.join(os.homedir(),'.cache','chatgpt-remote-commander',
+    :path.join(nativeUpdaterOwnerHome(),'.cache','chatgpt-remote-commander',
       'native-auto-update-staging');
 }
 export async function discoverApprovedUpdate({
@@ -337,11 +369,13 @@ export async function stageApprovedUpdate({run=spawnSync,api=publicGitHubJson}={
   if(typeof commit!=='string'||!COMMIT.test(commit))
     fail('RC012_AUTO_UPDATE_SOURCE_HEAD_UNAVAILABLE');
   const root=stageDirectory();
+  assertUnaliasedDirectoryChain(root);
   fs.mkdirSync(root,{recursive:true,mode:0o700});
-  if(fs.lstatSync(root).isSymbolicLink())fail('RC012_AUTO_UPDATE_STAGE_UNTRUSTED');
+  assertUnaliasedDirectoryChain(root);
   const dir=path.join(root,selected.tag+'-'+commit.slice(0,12));
+  assertUnaliasedDirectoryChain(dir);
   fs.mkdirSync(dir,{recursive:true,mode:0o700});
-  if(fs.lstatSync(dir).isSymbolicLink())fail('RC012_AUTO_UPDATE_STAGE_UNTRUSTED');
+  assertUnaliasedDirectoryChain(dir);
   const dst=path.join(dir,asset.name);
   if(!fs.existsSync(dst))
     await downloadPublicReleaseAsset({tag:selected.tag,name:asset.name,

@@ -18,12 +18,13 @@ pil.ImageGrab=types.SimpleNamespace()
 sys.modules['PIL']=pil
 scope=runpy.run_path(sys.argv[1],run_name='rc012_x11_readonly_test')
 print(json.dumps({'stop':scope['GLOBAL_STOP'],'stopped':scope['_stop']({}),
-                  'invalid':scope['XDG_STATE_INVALID'],
+                  'invalid':not scope['owner_environment_valid'](),
                   'error':scope['handle']({'action':'status'}).get('error') if scope['_stop']({}) else None}))
 `;
 
 function probe(home, state, ambientHome = home) {
   const env = {...process.env, HOME:ambientHome, RC012_TEST_OS_OWNER_HOME:home};
+  delete env.XDG_CONFIG_HOME;
   if (state === undefined) delete env.XDG_STATE_HOME;
   else env.XDG_STATE_HOME = state;
   const p = spawnSync('python3', ['-c', probeScript, helper], {
@@ -33,7 +34,7 @@ function probe(home, state, ambientHome = home) {
   return JSON.parse(p.stdout.trim());
 }
 
-test('KDE/X11 owner STOP honors absolute custom XDG state root without GUI access',
+test('KDE/X11 rejects unauthorized XDG relocation without GUI access',
   {skip: process.platform !== 'linux'}, () => {
     const home = mkdtempSync(path.join(os.tmpdir(), 'rc012-x11-xdg-custom-'));
     try {
@@ -42,8 +43,9 @@ test('KDE/X11 owner STOP honors absolute custom XDG state root without GUI acces
       mkdirSync(path.dirname(marker), {recursive:true, mode:0o700});
       writeFileSync(marker, '', {mode:0o600});
       const result = probe(home, state);
-      assert.equal(result.stop, marker);
-      assert.equal(result.stopped, true, 'read-only observer must honor owner stop');
+      assert.equal(result.stop, path.join(home, '.local/state/chatgpt-remote-commander/GUI_STOP'));
+      assert.equal(result.invalid, true);
+      assert.equal(result.stopped, true, 'read-only observer must reject alternate state root');
     } finally { rmSync(home, {recursive:true, force:true}); }
   });
 
@@ -69,7 +71,7 @@ test('KDE/X11 refuses relative XDG state before any owner-session observation',
       const result = probe(home, 'attacker-relative-state');
       assert.equal(result.invalid, true);
       assert.equal(result.stopped, true);
-      assert.equal(result.error, 'GUI_XDG_ROOT_INVALID');
+      assert.equal(result.error, 'GUI_LOCAL_STOP');
       assert.equal(result.stop, path.join(home, '.local/state/chatgpt-remote-commander/GUI_STOP'));
     } finally { rmSync(home, {recursive:true, force:true}); }
   });
@@ -94,19 +96,19 @@ test('KDE/X11 retains legacy owner emergency STOP after moving to custom XDG roo
       writeFileSync(legacy, '', {mode:0o600});
       const custom = path.join(home, 'private-state');
       const result = probe(home, custom);
-      assert.equal(result.stop, path.join(custom, 'chatgpt-remote-commander/GUI_STOP'));
+      assert.equal(result.stop, legacy);
       assert.equal(result.stopped, true);
       assert.equal(result.error, 'GUI_LOCAL_STOP');
     } finally { rmSync(home, {recursive:true, force:true}); }
   });
 
-test('KDE/X11 custom XDG root with no STOP retains read-only availability decision',
+test('KDE/X11 rejects unapproved alternate XDG state without STOP',
   {skip: process.platform !== 'linux'}, () => {
     const home = mkdtempSync(path.join(os.tmpdir(), 'rc012-x11-no-stop-'));
     try {
       const result = probe(home, path.join(home, 'private-state'));
-      assert.equal(result.stopped, false);
-      assert.equal(result.invalid, false);
+      assert.equal(result.stopped, true);
+      assert.equal(result.invalid, true);
     } finally { rmSync(home, {recursive:true, force:true}); }
   });
 
@@ -156,7 +158,7 @@ root=pathlib.Path(sys.argv[2])
 pwd=types.ModuleType('pwd');pwd.getpwuid=lambda _:types.SimpleNamespace(pw_dir=str(root));sys.modules['pwd']=pwd
 pil=types.ModuleType('PIL');pil.ImageGrab=types.SimpleNamespace();sys.modules['PIL']=pil
 os.environ['HOME']=str(root)
-os.environ['XDG_STATE_HOME']=str(root/'state')
+os.environ['XDG_STATE_HOME']=str(root/'.local/state')
 ns=runpy.run_path(sys.argv[1],run_name='no_desktop_stop_observation')
 g=ns['handle'].__globals__
 marker=pathlib.Path(ns['GLOBAL_STOP']);marker.parent.mkdir(parents=True)
