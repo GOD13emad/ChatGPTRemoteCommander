@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const MAX_BODY = 16 * 1024 * 1024;
+const MAX_STATE_BYTES = 1024 * 1024;
 const LOOPBACK = '127.0.0.1';
 const MODERN_VERSION = '2026-07-28';
 const SUBSCRIPTION_ID_META_KEY = 'io.modelcontextprotocol/subscriptionId';
@@ -59,20 +60,45 @@ export function validateRouterState(value) {
 }
 export function readRouterState(file) {
   file=localFile(file);
-  const stat=fs.lstatSync(file);
-  if(!stat.isFile()||stat.nlink>1) fail('ROUTER_STATE_ALIAS');
-  return validateRouterState(JSON.parse(fs.readFileSync(file,'utf8')));
+  const first=fs.lstatSync(file);
+  const maxBytes=MAX_STATE_BYTES;
+  if(!first.isFile()||first.isSymbolicLink()||first.nlink!==1||
+    first.size<1||first.size>maxBytes) fail('ROUTER_STATE_ALIAS');
+  let fd;
+  try {
+    fd=fs.openSync(file,fs.constants.O_RDONLY|
+      (fs.constants.O_NOFOLLOW??0)|(fs.constants.O_NONBLOCK??0));
+    const same=(a,b)=>a.isFile()&&a.nlink===1&&a.dev===b.dev&&a.ino===b.ino&&a.size===b.size;
+    const opened=fs.fstatSync(fd);
+    if(!same(opened,first))fail('ROUTER_STATE_CHANGED');
+    const buf=Buffer.alloc(opened.size+1);
+    let received=0;
+    while(received<buf.length){
+      const count=fs.readSync(fd,buf,received,buf.length-received,received);
+      if(!count)break;
+      received+=count;
+    }
+    const after=fs.fstatSync(fd),current=fs.lstatSync(localFile(file));
+    if(received!==opened.size||!same(after,opened)||!same(current,opened))
+      fail('ROUTER_STATE_CHANGED');
+    return validateRouterState(JSON.parse(buf.toString('utf8',0,received)));
+  }catch(error){
+    if(typeof error?.message==='string'&&error.message.startsWith('ROUTER_'))throw error;
+    fail('ROUTER_STATE_CHANGED');
+  }finally{if(fd!==undefined)fs.closeSync(fd);}
 }
 export function writeRouterStateAtomic(file,state,expectedGeneration=null) {
   file=localFile(file);
   const next=validateRouterState(state);
+  const encoded=JSON.stringify(next,null,2)+'\n';
+  if(Buffer.byteLength(encoded,'utf8')>MAX_STATE_BYTES)fail('ROUTER_STATE_TOO_LARGE');
   if(fs.existsSync(file) && expectedGeneration!==null){
     const current=readRouterState(file);
     if(current.generation!==expectedGeneration) fail('ROUTER_GENERATION_CONFLICT');
   }
   fs.mkdirSync(path.dirname(file),{recursive:true});
   const tmp=file+'.tmp-'+process.pid+'-'+Date.now().toString(36);
-  fs.writeFileSync(tmp,JSON.stringify(next,null,2)+'\n',{encoding:'utf8',mode:0o600});
+  fs.writeFileSync(tmp,encoded,{encoding:'utf8',mode:0o600});
   fs.renameSync(tmp,file);
   return next;
 }
