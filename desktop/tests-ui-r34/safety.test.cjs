@@ -61,3 +61,13 @@ test('R262 Control Center executable version must match Core release metadata',(
  assert.deepEqual(values,[pack.version,fileVersion,fileVersion]);
  assert.match(project,/<UseWindowsForms>true<\/UseWindowsForms>/);
 });
+
+test('Dashboard machine process identities are fixed to supported trusted locations',()=>{
+ assert.ok(core.includes(String.raw`private const string TrustedPowerShell = @"C:\Program Files\PowerShell\7\pwsh.exe";`));
+ assert.ok(core.includes(String.raw`private const string TrustedExplorer = @"C:\Windows\explorer.exe";`));
+ assert.match(core,/string\.Equals\(programFiles, TrustedProgramFiles, StringComparison\.OrdinalIgnoreCase\)/);
+ assert.match(core,/string\.Equals\(windows, TrustedWindowsRoot, StringComparison\.OrdinalIgnoreCase\)/);
+ assert.match(core,/new ProcessStartInfo\(TrustedPowerShell\) \{ UseShellExecute = false \}/);
+ assert.match(core,/new ProcessStartInfo\(TrustedExplorer\) \{ UseShellExecute = false \}/);
+ assert.doesNotMatch(core,/ProcessStartInfo\(Path\.Combine\(windows/);
+});
