@@ -266,7 +266,7 @@ def handle(req):
 def main():
     if "--self-test" in sys.argv:
         print(json.dumps({"ok": True, "protocol": 1, "input": False,
-                          "supported": sorted(_ALLOWED), "stopped": _stop({})))
+                          "supported": sorted(_ALLOWED), "stopped": _stop({})}))
         return 0
     if "--server" in sys.argv:
         print('{"ok":true,"ready":true,"protocol":1}', flush=True)
