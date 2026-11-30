@@ -127,6 +127,41 @@ test('invalid async effect delay is rejected before creating a file',async()=>{
     await assert.rejects(fs.stat(target),{code:'ENOENT'});
   }finally{await fs.rm(dir,{recursive:true,force:true});}
 });
+test('async file fixtures reject foreign paths and aliased effects before writing or spawning',async()=>{
+  const {spawnSync}=await import('node:child_process');
+  const fs=await import('node:fs/promises');
+  const root=await fs.mkdtemp(path.join(os.tmpdir(),'rc-async-'));
+  const outside=await fs.mkdtemp(path.join(os.tmpdir(),'rc-fixture-outside-'));
+  try{
+    const foreign=path.join(outside,'effect.txt'),target=path.join(root,'effect.txt');
+    const run=(argv,cwd=root)=>spawnSync(process.execPath,[fixture,...argv],{
+      cwd,encoding:'utf8',timeout:3000,maxBuffer:8192});
+    const reject=(argv,cwd=root)=>{
+      const result=run(argv,cwd);
+      assert.notEqual(result.status,0,result.stderr);
+      assert.match(result.stderr,/QA_FIXTURE_PRIVATE_PATH_REQUIRED/);
+    };
+    reject(['effect',foreign,'1']);reject(['write',foreign,'wrong']);
+    reject(['linger-stdio','parent-done',path.join(outside,'linger-stdio.ready'),'100']);
+    reject(['effect',foreign,'1'],outside);
+    assert.deepEqual(await fs.readdir(outside),[]);
+    await fs.writeFile(foreign,'unchanged',{mode:0o600});
+    await fs.link(foreign,target);
+    reject(['effect',target,'1']);reject(['write',target,'wrong']);
+    assert.equal(await fs.readFile(foreign,'utf8'),'unchanged');
+    await fs.unlink(target);
+    if(process.platform==='linux'){
+      await fs.symlink(foreign,target);
+      reject(['effect',target,'1']);await fs.unlink(target);
+    }
+    assert.equal(run(['effect',target,'1']).status,0);
+    assert.equal(run(['effect',target,'1']).status,0);
+    assert.equal(await fs.readFile(target,'utf8'),'xx');
+    assert.equal(run(['write',target,'ok']).status,0);
+    assert.equal(await fs.readFile(target,'utf8'),'ok');
+    assert.equal(await fs.readFile(foreign,'utf8'),'unchanged');
+  }finally{await fs.rm(root,{recursive:true,force:true});await fs.rm(outside,{recursive:true,force:true});}
+});
 test('lost acknowledgement retry reuses one operation and one external effect', async () => {
   await withManager(async ({ manager, root }) => {
     const effect = path.join(root, 'effect.txt');
