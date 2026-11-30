@@ -115,14 +115,7 @@ internal sealed class NotionSetupForm : Form
         var basePath = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "ChatGPTRemoteCommander", "app");
-#if DEBUG
-        // Developer previews may use a disposable local importer fixture.
-        // Release builds must never run a credential-import script from an
-        // environment-controlled directory.
-        var overrideRoot = Environment.GetEnvironmentVariable("REMOTE_COMMANDER_NOTION_CLI_ROOT");
-        if (!string.IsNullOrWhiteSpace(overrideRoot))
-            basePath = Path.GetFullPath(overrideRoot);
-#endif
+
         var file = Path.GetFullPath(Path.Combine(basePath, "tools", "notion-pat-import.mjs"));
         var expected = Path.GetFullPath(Path.Combine(basePath, "tools"))
             .TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
