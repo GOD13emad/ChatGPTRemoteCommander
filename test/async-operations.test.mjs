@@ -2,10 +2,10 @@ import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import os from 'node:os';
 import path from 'node:path';
-import { mkdir, mkdtemp, open, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, open, readFile, readdir, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { createHash, randomUUID } from 'node:crypto';
-import { createAsyncOperationTools } from '../src/async-operations.mjs';
+import { createAsyncOperationTools, assertUnaliasedNativeAsyncAncestors } from '../src/async-operations.mjs';
 import { DeliveryStore } from '../src/delivery-store.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -75,6 +75,34 @@ async function withManager(fn, overrides = {}) {
   try { await fn({ manager, root }); } finally { await rm(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 }); }
 }
 
+test('native protected operation paths reject symlinked ancestors before any directory creation',{
+  skip:process.platform!=='linux'
+},async()=>{
+  const base=await mkdtemp(path.join(os.tmpdir(),'rc-native-async-ancestor-'));
+  try{
+    const outside=path.join(base,'outside'),alias=path.join(base,'alias');
+    await mkdir(outside,{mode:0o700});
+    await symlink(outside,alias,'dir');
+    await assert.rejects(
+      assertUnaliasedNativeAsyncAncestors(path.join(alias,'operations','new')),
+      /ASYNC_NATIVE_ROOT_STORAGE_UNTRUSTED/
+    );
+    assert.deepEqual(await readdir(outside),[]);
+    // Linux resolves symlink/.. before the lexical-normalizing path.join.
+    // Reject the raw component so the validator cannot inspect the wrong tree.
+    for (const escaped of [
+      path.join(base, 'alias') + '/../inside/operations',
+      path.join(base, 'missing') + '/./operations'
+    ]) {
+      await assert.rejects(assertUnaliasedNativeAsyncAncestors(escaped),
+        /ASYNC_NATIVE_ROOT_STORAGE_UNTRUSTED/);
+    }
+    assert.deepEqual(await readdir(outside),[]);
+    await assert.doesNotReject(
+      assertUnaliasedNativeAsyncAncestors(path.join(base,'new-owned-root','operations'))
+    );
+  }finally{await rm(base,{recursive:true,force:true});}
+});
 test('async worker fixture bounds untrusted numeric arguments before allocating output',async()=>{
   const {spawnSync}=await import('node:child_process');
   for(const args of [['large','999999999'],['large','NaN'],['sleep','999999999']]){

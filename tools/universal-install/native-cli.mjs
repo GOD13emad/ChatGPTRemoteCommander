@@ -17,6 +17,7 @@ import {createNativeFileJournal}
 import {createDependencyPlan,discoverProviderTargets,verifyStagedProviderArtifacts,resolveNativeOsPrerequisites,verifyNodeVendorProvenance} from './dependency-plan.mjs';
 
 import {publicGitHubBackoffStore} from './managed-updates.mjs';
+import {observeNativeGitHubPublication} from './native-github-publication.mjs';
 
 const fail=s=>{throw Object.assign(new Error(s),{code:s});};
 function options(args){
@@ -201,6 +202,27 @@ export async function nativeApproval(plan,{
   }finally{rl.close();}
 }
 export async function nativeCli(argv=process.argv.slice(2)){
+  // Only read current native service status. Never write owner systemd or
+  // override Windows Task Scheduler until that installed OS adapter is proven.
+  if(argv[0]==='--activation-service-status'){
+    if(argv.length!==1)fail('UNIVERSAL_NATIVE_CLI_ARGUMENTS_INVALID');
+    if(process.platform!=='linux')
+      fail('RC012_NATIVE_WINDOWS_PRODUCTION_SERVICE_NOT_QUALIFIED');
+    const {createNativeLinuxProductionService}=await import('./native-production-systemd.mjs');
+    const s=createNativeLinuxProductionService().read();
+    return {schema:'rc012-native-production-service-status-v1',
+      platform:'linux',scope:s.scope,installedModule:s.installedModule,
+      nativeCandidateServiceObserved:true,legacyServiceObserved:true,
+      productionServiceEffectAuthorized:false,workerGrantIssued:false,
+      mainMcpCutover:false,changesApplied:false};
+  }
+  // Trusted owner GH CLI, explicit immutable repository ID and tag; read-only.
+  // A publication observation is NOT a grant, install, approval or cutover.
+  if(argv[0]==='--publication-status'){
+    if(argv.length!==3)fail('UNIVERSAL_NATIVE_CLI_ARGUMENTS_INVALID');
+    return {...await observeNativeGitHubPublication({tag:argv[1],sourceCommit:argv[2]}),
+      nativeEffect:false,ownerGrantIssued:false,stablePromotionApproved:false};
+  }
   if(argv[0]==='--dependency-verify-node-vendor'){
     if(argv.length!==5||Buffer.byteLength(argv[1])>16384)fail('UNIVERSAL_NATIVE_CLI_ARGUMENTS_INVALID');
     let target;

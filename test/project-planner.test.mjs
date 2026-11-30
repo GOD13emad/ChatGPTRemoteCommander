@@ -118,6 +118,12 @@ test('abort stops an active provider and pre-aborted requests never start', asyn
   await assert.rejects(planner.plan({}, { signal: controller.signal }), { code: 'PLANNER_ABORTED' });
 });
 
+test('planner rejects PATH-resolved or relative command executables before launching',async()=>{
+ for(const executable of [path.basename(process.execPath),'./' + path.basename(process.execPath),'../other-binary']){
+  const planner=createCommandPlanner({kind:'command',executable});
+  await assert.rejects(planner.plan({marker:'do-not-run'}),{code:'PLANNER_START_FAILED'});
+ }
+});
 test('missing executable fails without returning operating system details', async () => {
   const planner = createCommandPlanner({ kind: 'command', executable: path.join(os.tmpdir(), 'missing-planner-executable-93ba.exe') });
   await assert.rejects(planner.plan({}), { code: 'PLANNER_START_FAILED', message: 'PLANNER_START_FAILED' });

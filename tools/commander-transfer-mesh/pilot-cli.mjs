@@ -25,6 +25,14 @@ function checkTransferRoot(){
   const entry=fs.lstatSync(cursor);
   if(!entry.isDirectory()||entry.isSymbolicLink())fail('TRANSFER_ROOT_ALIAS_DENIED');
  }
+ // Syncthing runs under the same owner identity; a group/world-writable
+ // transfer root permits other local users to substitute inbound manifests,
+ // receipts and payloads even when every symlink check passes.
+ if(process.platform!=='win32'&&typeof process.getuid==='function'){
+  const state=fs.lstatSync(root);
+  if(state.uid!==process.getuid()||(state.mode&0o077)!==0)
+    fail('TRANSFER_ROOT_NOT_OWNER_PRIVATE');
+ }
 }
 // Explicit owner destinations may be outside the transfer root, but must
 // not use a symlink/junction to redirect writes to a different location.
@@ -143,10 +151,54 @@ function copyVerifiedPartial(source,part,bytes){
  return oldBytes;
 }
 
+// Peer-supplied Syncthing metadata must remain an ordinary, bounded file.
+// Bind authorization and bytes to the same inode instead of reopening an
+// attacker-swappable manifest pathname after checking its parent directory.
+function readPinnedManifest(file){
+ // The peer-selected path must be lexically confined to the owner-private
+ // Syncthing root *before* any filesystem access. Keep this check separate
+ // from inode verification: neither control alone prevents both escapes.
+ if(typeof file!=='string'||!path.isAbsolute(file))
+  fail('TRANSFER_MANIFEST_OUTSIDE_ROOT');
+ const relative=path.relative(root,file);
+ if(relative==='..'||relative.startsWith('..'+path.sep)||path.isAbsolute(relative))
+  fail('TRANSFER_MANIFEST_OUTSIDE_ROOT');
+ const baseline=fs.lstatSync(file);
+ if(!baseline.isFile()||baseline.isSymbolicLink()||baseline.nlink!==1
+   ||baseline.size<2||baseline.size>16384
+   ||(process.platform!=='win32'&&baseline.uid!==process.getuid()))
+   fail('TRANSFER_MANIFEST_FILE_UNSAFE');
+ let fd;
+ try{
+  fd=fs.openSync(file,fs.constants.O_RDONLY
+    |(fs.constants.O_NOFOLLOW||0)|(fs.constants.O_NONBLOCK||0));
+ }catch{fail('TRANSFER_MANIFEST_FILE_UNSAFE');}
+ try{
+  const actual=fs.fstatSync(fd);
+  if(!actual.isFile()||actual.nlink!==1||actual.dev!==baseline.dev
+    ||actual.ino!==baseline.ino||actual.size!==baseline.size
+    ||(process.platform!=='win32'&&actual.uid!==process.getuid()))
+    fail('TRANSFER_MANIFEST_FILE_UNSAFE');
+  const bytes=Buffer.alloc(actual.size+1);
+  let total=0;
+  while(total<bytes.length){
+   const count=fs.readSync(fd,bytes,total,bytes.length-total,null);
+   if(count===0)break;
+   total+=count;
+  }
+  const after=fs.fstatSync(fd);
+  if(total!==actual.size||after.size!==actual.size
+    ||after.mtimeMs!==actual.mtimeMs||after.ctimeMs!==actual.ctimeMs)
+    fail('TRANSFER_MANIFEST_FILE_CHANGED');
+  try{return JSON.parse(bytes.subarray(0,total).toString('utf8'));}
+  catch{fail('TRANSFER_MANIFEST_JSON_INVALID');}
+ }finally{fs.closeSync(fd);}
+}
+
 function checkIncoming(peer,self,id){
  const p=transferPaths(peer,self,id);
  if(!fs.existsSync(p.payload)||!fs.existsSync(p.manifest))fail('Transfer is pending');
- const m=JSON.parse(fs.readFileSync(p.manifest,'utf8'));
+ const m=readPinnedManifest(p.manifest);
  if(m.schema!=='ctmesh-v1'||m.id!==id||m.from!==peer||m.to!==self)fail('Identity mismatch');
  if(typeof m.name!=='string'||m.name!==path.basename(m.name)||/[\\/:*?"<>|\x00-\x1f]/.test(m.name)||m.name==='.'||m.name==='..')fail('Unsafe filename');
  if(!Number.isSafeInteger(m.bytes)||m.bytes<0||!(/^[0-9a-f]{64}$/.test(m.sha256)))fail('Invalid metadata');

@@ -70,8 +70,32 @@ export function createNativeFileJournal({
       })+'\n';
       // Set before I/O so a partial write cannot be treated as a clean abort.
       recordAttempted=true;
-      const fd=fs.openSync(path.join(root,'events.jsonl'),'a',0o600);
-      try{fs.writeSync(fd,line);fs.fsyncSync(fd);}finally{fs.closeSync(fd);}
+      // Journal appends are security evidence. Never follow a substituted
+      // owner-path symlink/FIFO or accept a replaced inode between checks.
+      ownerRoot(root);
+      const events=path.join(root,'events.jsonl');
+      let baseline;
+      try{baseline=fs.lstatSync(events);}catch(error){
+        if(error?.code!=='ENOENT')throw error;
+      }
+      const safe=file=>file.isFile()&&!file.isSymbolicLink()
+        &&file.nlink===1
+        &&(process.platform==='win32'||file.uid===process.getuid())
+        &&(process.platform==='win32'||(file.mode&0o077)===0);
+      if(baseline&&!safe(baseline))
+        fail('UNIVERSAL_NATIVE_JOURNAL_EVENT_UNTRUSTED');
+      let fd;
+      try{
+        fd=fs.openSync(events,fs.constants.O_WRONLY|fs.constants.O_APPEND|
+          fs.constants.O_CREAT|(fs.constants.O_NOFOLLOW??0)|(fs.constants.O_NONBLOCK??0),0o600);
+      }catch{fail('UNIVERSAL_NATIVE_JOURNAL_EVENT_UNTRUSTED');}
+      try{
+        const opened=fs.fstatSync(fd);
+        if(!safe(opened)||(baseline&&(baseline.dev!==opened.dev||baseline.ino!==opened.ino)))
+          fail('UNIVERSAL_NATIVE_JOURNAL_EVENT_UNTRUSTED');
+        fs.writeSync(fd,line);
+        fs.fsyncSync(fd);
+      }finally{fs.closeSync(fd);}
       if(['VERIFIED','ROLLBACK_VERIFIED','NO_CHANGE_VERIFIED','PRE_EFFECT_ABORTED'].includes(stage))
         terminal=true;
     },

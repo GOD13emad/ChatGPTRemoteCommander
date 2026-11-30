@@ -104,6 +104,70 @@ class UserLocalLifecycleTests(unittest.TestCase):
         self.assertEqual(p.read_text(), "user data must remain")
         self.assertTrue(c.exists())
 
+    def test_uninstall_rejects_parent_symlink_swap_before_member_deletion(self):
+        self.assert_ok("--install")
+        active = self.scope / "current"
+        held = self.scope / "held-valid-qa"
+        outside = self.base / "external-user-files"
+        outside.mkdir(mode=0o700)
+        sentinel = outside / "README.txt"
+        sentinel.write_text("must remain intact")
+        spec = importlib.util.spec_from_file_location(
+            "qa_removal_fd_guard", ROOT / "tools/manage-linux-control-center-qa.py"
+        )
+        manager = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(manager)
+        base_open = manager.os.open
+        openings = 0
+
+        def swap_after_manifest_verification(name, flags, *args, **kwargs):
+            nonlocal openings
+            if name == active:
+                openings += 1
+                if openings == 2:
+                    active.rename(held)
+                    active.symlink_to(outside, target_is_directory=True)
+            return base_open(name, flags, *args, **kwargs)
+
+        with patch.object(manager.os, "open", side_effect=swap_after_manifest_verification):
+            with self.assertRaises(OSError):
+                manager.remove_owned(active)
+        self.assertEqual(openings, 2)
+        self.assertEqual(sentinel.read_text(), "must remain intact")
+        self.assertTrue((held / "MANIFEST.json").is_file())
+        self.assertEqual(len(list(held.iterdir())), len(FILES))
+
+    def test_verified_source_is_not_reopened_after_swap_during_qa_install(self):
+        # The source payload has been bound to validated directory/member FDs.
+        # Reopening its pathname after that validation can read a symlink
+        # outside the approved bundle, even if a later checksum check fails.
+        spec = importlib.util.spec_from_file_location(
+            "qa_install_source_pinning", ROOT / "tools/manage-linux-control-center-qa.py"
+        )
+        manager = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(manager)
+        manager.ensure_parents(self.scope)
+        secret = self.base / "outside-private-notes"
+        secret.write_bytes(b"must-not-be-read-as-install-payload")
+        read_original = (self.source / "README.txt").read_bytes()
+        original_reader = manager.read_payload
+        swapped = []
+
+        def swap_after_verified_read(folder, *args, **kwargs):
+            result = original_reader(folder, *args, **kwargs)
+            if Path(folder) == self.source and not swapped:
+                (self.source / "README.txt").rename(self.source / "README.saved")
+                (self.source / "README.txt").symlink_to(secret)
+                swapped.append(True)
+            return result
+
+        with patch.object(manager, "read_payload", side_effect=swap_after_verified_read):
+            manager.install(self.source, self.scope)
+        self.assertTrue(swapped)
+        self.assertEqual((self.scope / "current/README.txt").read_bytes(), read_original)
+        self.assertEqual(secret.read_bytes(), b"must-not-be-read-as-install-payload")
+        self.assertTrue((self.source / "README.txt").is_symlink())
+
     def test_home_missing_or_symlink_is_rejected_before_any_write(self):
         no_home = dict(self.env)
         no_home.pop("HOME", None)

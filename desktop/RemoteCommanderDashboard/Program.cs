@@ -24,6 +24,14 @@ internal sealed record ProfileRow(
 
 internal sealed class DashboardForm : Form
 {
+    // Match the Core's supported fixed machine executable locations. A
+    // resolved special-folder value is checked for compatibility, never
+    // used to construct a process executable. Nonstandard paths fail closed.
+    private const string TrustedWindowsRoot = @"C:\Windows";
+    private const string TrustedProgramFiles = @"C:\Program Files";
+    private const string TrustedPowerShell = @"C:\Program Files\PowerShell\7\pwsh.exe";
+    private const string TrustedExplorer = @"C:\Windows\explorer.exe";
+
     private readonly string stateRoot =
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "ChatGPTRemoteCommander");
@@ -528,14 +536,13 @@ internal sealed class DashboardForm : Form
         }
 
         var programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
-        if (!Path.IsPathFullyQualified(programFiles))
+        if (!string.Equals(programFiles, TrustedProgramFiles, StringComparison.OrdinalIgnoreCase))
         {
-            MessageBox.Show(this, "Windows Program Files could not be resolved.", "Remote Commander",
+            MessageBox.Show(this, "The supported Windows Program Files location could not be verified.", "Remote Commander",
                 MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
-        var pwsh = Path.Combine(programFiles, "PowerShell", "7", "pwsh.exe");
-        var start = new ProcessStartInfo(pwsh) { UseShellExecute = false };
+        var start = new ProcessStartInfo(TrustedPowerShell) { UseShellExecute = false };
         start.ArgumentList.Add("-NoLogo");
         start.ArgumentList.Add("-NoProfile");
         // Preserve the OS's normal script execution policy; do not force a
@@ -573,9 +580,10 @@ internal sealed class DashboardForm : Form
     {
         var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         var windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
-        if (!Path.IsPathFullyQualified(local) || !Path.IsPathFullyQualified(windows))
+        if (!Path.IsPathFullyQualified(local) ||
+            !string.Equals(windows, TrustedWindowsRoot, StringComparison.OrdinalIgnoreCase))
         {
-            MessageBox.Show(this, "The Windows or local application directory could not be resolved.",
+            MessageBox.Show(this, "The supported Windows or local application directory could not be verified.",
                 "Remote Commander", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
@@ -585,7 +593,7 @@ internal sealed class DashboardForm : Form
         try
         {
             Directory.CreateDirectory(directory);
-            var start = new ProcessStartInfo(Path.Combine(windows, "explorer.exe")) { UseShellExecute = false };
+            var start = new ProcessStartInfo(TrustedExplorer) { UseShellExecute = false };
             start.ArgumentList.Add(directory);
             StartDashboardProcess(start, "Windows Explorer");
         }

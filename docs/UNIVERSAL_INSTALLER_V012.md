@@ -494,3 +494,163 @@ Debian-family source bootstrap uses native APT to refresh trusted catalogs (boun
 
 
 Windows metadata inventory recognizes the existing fixed Program Files `RCGlobalTools/bin` paths for gh, rg, uv and uvx, in addition to their existing provider-specific paths. Multiple locations and unsafe/reparse entries remain unresolved; metadata never authorizes execution or establishes provenance. Do not install an additional WinGet package merely because an existing portable deployment has no WinGet registration. Other custom paths, wrappers and installer ownership still require independent qualification.
+
+### Shared post-package Production activation transaction (NoPromote, source QA)
+
+The native package installer deliberately leaves the active connector on its
+old release. A **separate stage of that same `tools/universal-install` engine**,
+`production-activation.mjs`, now specifies the shared activation contract for
+both Windows and Linux. It does **not** install another Core, Tunnel, daemon or
+independent state authority. It reuses the existing exclusive native journal;
+reconciliation is required when an effect is uncertain. Only a trusted native
+OS adapter may provide observations, current-owner consent and service effects.
+The source module alone is **not** a wired, installed or promoted OS adapter.
+
+To avoid a circular first-release gate, the same transaction has two exact
+and **noninterchangeable** owner-consent channels:
+
+1. `candidate` — privately evaluate an exact `-dev.N` source-pinned native
+   candidate **before public Stable publication**, using the independently
+   verified publisher/provenance bytes **and old rollback artifact**, genuine
+   native owner seat, pinned Tunnel and signed Worker key, witness, existing
+   protected route, old live Core and native service adapter. A genuine owner
+   approval is still mandatory. This can only stage the **existing** protected
+   production bootstrap `OWNER_PINNED_OPERATIONS_V1`; it grants no Worker
+   identity, tool permission, account access, new Tunnel or primary cutover.
+   The candidate must remain unpublished, not merely lacking an owner's
+   release approval. The trusted native OS adapter must separately observe
+   the authoritative GitHub Release publication state for the exact expected
+   repository/tag/source HEAD; a published-but-not-accepted prerelease does
+   **not** qualify as private/unpublished. Dev packages without independent
+   provenance/rollback verification **remain blocked**.
+2. `stable` — after private operational acceptance and the separate verified
+   publication gate, accept only a signed, independently approved Stable
+   native package, never a dev candidate or a self-asserted release flag.
+   Publishing a tag, having Authenticode metadata and passing source QA do
+   not retroactively certify the prior private candidate's operation. The
+   trusted publication observation must identify `PUBLISHED_ACCEPTED`, not
+   merely a non-draft release or a local `publishApproved` boolean.
+
+The native adapter observation contract explicitly carries a verified
+publication classification: `UNPUBLISHED`, `PUBLISHED_UNACCEPTED`,
+`PUBLISHED_ACCEPTED` or `UNKNOWN`. It must produce an independently verified
+`publicationObservationVerified` result from GitHub's release API and exact
+pinned tag/source identity, **not from the package manifest or a release flag**.
+Unknown/unverified state, `PUBLISHED_UNACCEPTED`, or disagreement with
+`releasePublishedAndAccepted` is fail-closed before any service effect;
+recheck the same observation after native consent and after the effect.
+Rollback still remains available if release publication later changes.
+No source-only fixture authorizes an adapter to assert these facts in production.
+See GitHub REST Releases docs:
+https://docs.github.com/en/rest/releases/releases .
+
+A candidate acceptance proves only that the protected Core is ready for
+**separate real J01/Worker/renewal and mTLS tests**. Those tests must pass
+before the public `0.12.0` release is approved. After approved Stable
+publication, the final public installed Core, primary MCP cutover and tested
+rollback are distinct subsequent gates. The original Tunnel bytes, key,
+profile, 0.11 service and ChatGPT main connector remain untouched by **either**
+bootstrap transaction. Windows Authenticode/public publisher acceptance is
+separate from Sigstore source-artifact provenance; the first-publication
+unsigned waiver never changes the provenance requirement.
+
+An exact post-effect readback and native journal commit are mandatory. If
+activation fails, the adapter must restore the candidate bootstrap and prove
+rollback while preserving the original Tunnel and Core; otherwise the same
+native journal retains its lock for explicit reconciliation. Explicit rollback
+remains permitted if the public stable release is later revoked or protected
+Core health is lost, provided the current native owner, old live Core/Tunnel
+and trusted native rollback adapter still validate. This prevents a broken
+production service from trapping the owner without a rollback route.
+
+Source QA: shared in-memory Windows/Linux adapter regressions and a real
+native-journal fixture on each OS. The candidate and Stable channels have
+distinct approval transaction IDs and explicitly fail their opposite release
+conditions. Real owner-visible Windows/Linux candidate/Stable activation,
+release provenance for the finally installed bytes, service-control adapters,
+Signed Worker registration/renewal, primary ChatGPT connector migration and
+multi-host rollback are still **NOT_RUN**. This source-only test never grants
+a Stable release or changes the running Core/Tunnel.
+Upstream building blocks: `systemctl --user` (systemd user services), official
+OpenAI Tunnel Client `mcp.oauth_discovery: disabled` for static mTLS, and GitHub
+Actions/Sigstore provenance. Authenticode publisher trust is a separate gate;
+a self-signed certificate carrying a project author is not a public publisher.
+
+### Real GitHub publication observation (single native CLI; read-only)
+
+The existing `tools/universal-install/native-cli.mjs` now exposes:
+
+```
+node tools/universal-install/native-cli.mjs --publication-status v0.12.0-dev.86 EXACT_40_HEX_SOURCE_HEAD
+```
+
+This performs the **same on-host, official** authenticated `gh api` GitHub REST
+release observation on Linux and Windows. `gh` is selected by the existing
+trusted native executable policy and checked for a safe version; **ambient
+`GH_TOKEN`, `GH_HOST`, proxy, TLS-CA and arbitrary PATH are not inherited**.
+The repository numeric ID/owner ID and the exact full name are pinned; an
+authenticated owner with GitHub `push` privilege is required before accepting
+a 404 release-by-tag as `UNPUBLISHED`. A public published release is checked
+against its actual Git reference and resolved commit (including annotated
+tags). A candidate's missing public release under a privileged owner is
+`UNPUBLISHED`; a public release with an exact source tag is
+`PUBLISHED_UNACCEPTED` until **independent** signed package, provenance,
+release-train and fleet admission finish. Unknown/draft, mismatched source,
+403/429, incomplete responses or absent owner access fail closed. All output is
+bounded and contains no GitHub credential, keys or signed-worker grants.
+
+This command cannot install, switch systemd/Windows services, register a
+Worker, publish a Release, approve Stable or migrate the ChatGPT connector.
+The product's OS activation adapter must still bind this observation and its
+repeat-after-consent result to the **same** signed native artifact and existing
+native journal before promoting a candidate. A passing CLI observation is
+**not** proof of that adapter or a real operational cutover. Uses the official
+GitHub REST `GET /repos/{owner}/{repo}/releases/tags/{tag}` and immutable repo
+ID/ref reads, not a new authentication service.
+
+The same observer accepts later stable/development release families from
+`0.12.0` onward (including `0.13.0` and `1.0.0`) through a bounded SemVer
+validator. Only this **read-only** observation is future-compatible; the
+separate Stable product manifest/admission rules must still explicitly qualify
+each actual future release train and independent package provenance.
+
+### Native Linux systemd candidate-service effect adapter (NoPromote)
+
+The existing *single* `native-cli` has a non-mutating Linux inspection route:
+
+```
+node tools/universal-install/native-cli.mjs --activation-service-status
+```
+
+The `tools/universal-install/native-production-systemd.mjs` service adapter
+reuses the **same** protected `default-v012` user-service instance and
+fixed installed Core-module paths, switching only the two pinned bootstrap declarations
+inside the owner's existing 0600 drop-in after the shared activation
+transaction's independent source/rollback checks, exact native owner approval,
+and exclusive crash-safe native journal. Its irreversible-effect boundary
+requires the common `READY` transaction plan under independent native
+owner approval and the same journal; it never edits the
+Tunnel, original 0.11 unit, unrelated services or an OS-level service.
+It validates exact owner UID, sole drop-in identity, no symlinks or group/world
+permissions, active candidate and legacy PIDs, original file hash and a durable
+owner-only baseline backup; uses atomic replace plus `fsync`, `systemctl --user
+daemon-reload` and restart of **only the candidate service**. It rechecks the
+candidate and legacy PID and rejects all other file bytes changing. On failure
+the common `executeProductionActivation` orchestrator must invoke the already
+implemented `restore()` and independently verify the baseline; an interrupted
+or uncertain result retains the original journal lock until reconciliation.
+
+This module is a *native Linux service effect primitive*, not a self-sufficient
+production installer. It does not independently produce a Signed Worker grant,
+J01 owner identity, trusted publisher proof or an approved package SHA.
+**No live activation command is exposed** by `native-cli`; only inspection is.
+Actual production activation requires integrating this effect primitive into
+a trusted owner-installed complete OS evidence/consent adapter and verifying
+protected tools after restart. The Windows native service identity and exact
+Task Scheduler/NSIS effect adapter remain unqualified; its status invocation
+explicitly fails closed rather than using an arbitrary existing Windows task.
+The stable/public-release and main MCP cutover are separate later gates.
+
+Reference platform APIs: systemd `systemctl --user show`, `daemon-reload`,
+`restart` and owner-scoped drop-ins. Use official systemd documentation; do
+not implement a duplicate background tunnel or create host-specific scripts.

@@ -18,16 +18,18 @@ if(chunks*chunkBytes>8*1024*1024){
 fs.writeFileSync(pidFile, String(process.pid) + '\n');
 for (let i = 0; i < chunks; i += 1) {
   const byte = 65 + (i % 26);
-  if(chunkBytes>1048576)process.exit(2);
-  const chunk = Buffer.alloc(chunkBytes, byte);
-  await new Promise((resolve, reject) => {
-    const stream = i % 5 === 4 ? process.stderr : process.stdout;
-    if (stream.write(chunk)) resolve();
-    else {
-      stream.once('drain', resolve);
-      stream.once('error', reject);
-    }
-  });
+  // Keep the size proof on the branch that performs the allocation.
+  if (chunkBytes <= 1048576) {
+    const chunk = Buffer.alloc(chunkBytes, byte);
+    await new Promise((resolve, reject) => {
+      const stream = i % 5 === 4 ? process.stderr : process.stdout;
+      if (stream.write(chunk)) resolve();
+      else {
+        stream.once('drain', resolve);
+        stream.once('error', reject);
+      }
+    });
+  } else process.exit(2);
   await new Promise(resolve => setTimeout(resolve, 8));
 }
 process.stdout.write(Buffer.from('TUNNEL_CHILD_DONE\n'));

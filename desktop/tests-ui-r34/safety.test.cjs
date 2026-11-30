@@ -61,3 +61,36 @@ test('R262 Control Center executable version must match Core release metadata',(
  assert.deepEqual(values,[pack.version,fileVersion,fileVersion]);
  assert.match(project,/<UseWindowsForms>true<\/UseWindowsForms>/);
 });
+
+test('Dashboard machine process identities are fixed to supported trusted locations',()=>{
+ assert.ok(core.includes(String.raw`private const string TrustedPowerShell = @"C:\Program Files\PowerShell\7\pwsh.exe";`));
+ assert.ok(core.includes(String.raw`private const string TrustedExplorer = @"C:\Windows\explorer.exe";`));
+ assert.match(core,/string\.Equals\(programFiles, TrustedProgramFiles, StringComparison\.OrdinalIgnoreCase\)/);
+ assert.match(core,/string\.Equals\(windows, TrustedWindowsRoot, StringComparison\.OrdinalIgnoreCase\)/);
+ assert.match(core,/new ProcessStartInfo\(TrustedPowerShell\) \{ UseShellExecute = false \}/);
+ assert.match(core,/new ProcessStartInfo\(TrustedExplorer\) \{ UseShellExecute = false \}/);
+ assert.doesNotMatch(core,/ProcessStartInfo\(Path\.Combine\(windows/);
+});
+
+
+test('Notion token importer path override exists only in non-release Debug builds',()=>{
+ const notion=fs.readFileSync(path.join(ui,'NotionSetupForm.cs'),'utf8');
+ const marker=notion.indexOf('Environment.GetEnvironmentVariable("REMOTE_COMMANDER_NOTION_CLI_ROOT")');
+ assert.ok(marker>0);
+ const open=notion.lastIndexOf('#if DEBUG',marker);
+ const close=notion.indexOf('#endif',marker);
+ assert.ok(open>0&&close>marker,'untrusted developer importer root is Debug-only');
+ assert.ok(notion.includes('Path.Combine(\n            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)') ||
+   notion.includes('Path.Combine(\r\n            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)'));
+});
+
+
+test('profile inventory rejects junctioned Core instance roots before reading records',()=>{
+ const inventory=fs.readFileSync(path.join(ui,'IsolatedProfileInventory.cs'),'utf8');
+ assert.match(inventory,/new DirectoryInfo\(stateRoot\)/);
+ assert.match(inventory,/new DirectoryInfo\(root\)/);
+ assert.match(inventory,/state\.Attributes\.HasFlag\(FileAttributes\.ReparsePoint\)/);
+ assert.match(inventory,/instances\.Attributes\.HasFlag\(FileAttributes\.ReparsePoint\)/);
+ assert.ok(inventory.indexOf('instances.Attributes.HasFlag(FileAttributes.ReparsePoint)') <
+   inventory.indexOf('Directory.EnumerateDirectories(root)'));
+});

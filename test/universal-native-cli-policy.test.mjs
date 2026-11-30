@@ -184,3 +184,40 @@ test('native CLI verifies staged declared provider bytes without granting instal
     assert.deepEqual(fs.readdirSync(dir),[name]);
   }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
+
+test('publication status is read-only and rejects malformed or extra input before GitHub IO',()=>{
+ for(const args of [
+  ['--publication-status'],
+  ['--publication-status','v0.12.0'],
+  ['--publication-status','v0.12.0','wrong-commit'],
+  ['--publication-status','v0.12.0','a'.repeat(40),'--apply'],
+  ['--publication-status','v0.12.0;rm','a'.repeat(40)]
+ ]){
+  const r=run(args);
+  assert.equal(r.status,2);
+  const out=JSON.parse(r.stderr);
+  assert.equal(out.liveCoreChanged,false);
+  assert.match(out.code,/^(?:RC012_PUBLICATION_PIN_INVALID|UNIVERSAL_NATIVE_CLI_ARGUMENTS_INVALID)$/);
+ }
+});
+
+test('native service status is inspection-only; cannot embed an owner approval or action',()=>{
+ for(const args of [
+  ['--activation-service-status','--apply'],
+  ['--activation-service-status','--rollback'],
+  ['--activation-service-status','--attested-gui-approval']
+ ]){
+  const r=run(args);
+  assert.equal(r.status,2);
+  const result=JSON.parse(r.stderr);
+  assert.equal(result.liveCoreChanged,false);
+  assert.equal(result.code,'UNIVERSAL_NATIVE_CLI_ARGUMENTS_INVALID');
+ }
+ if(process.platform==='win32'){
+  const r=run(['--activation-service-status']);
+  assert.equal(r.status,2);
+  const result=JSON.parse(r.stderr);
+  assert.equal(result.code,'RC012_NATIVE_WINDOWS_PRODUCTION_SERVICE_NOT_QUALIFIED');
+  assert.equal(result.liveCoreChanged,false);
+ }
+});

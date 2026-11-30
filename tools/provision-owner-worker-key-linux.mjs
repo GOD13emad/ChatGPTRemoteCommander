@@ -42,11 +42,36 @@ function privateDir(p,uid){
     fail('RC012_WORKER_KEY_DIRECTORY_NOT_PRIVATE');
 }
 function privateFile(p,uid,max=262144){
-  const s=fs.lstatSync(p);
-  if(!s.isFile()||s.isSymbolicLink()||s.nlink!==1||s.uid!==uid
-    ||(s.mode&0o077)!==0||s.size<1||s.size>max)
+  // Pin the inode to a live descriptor before reading owner-key material.
+  // Reopening a path after lstat permits a concurrent symlink swap.
+  const initial=fs.lstatSync(p);
+  if(!initial.isFile()||initial.isSymbolicLink()||initial.nlink!==1||initial.uid!==uid
+    ||(initial.mode&0o077)!==0||initial.size<1||initial.size>max)
     fail('RC012_WORKER_KEY_FILE_NOT_PRIVATE');
-  return fs.readFileSync(p);
+  let fd;
+  try{
+    fd=fs.openSync(p,fs.constants.O_RDONLY
+      |fs.constants.O_NOFOLLOW|fs.constants.O_CLOEXEC|fs.constants.O_NONBLOCK);
+  }catch{fail('RC012_WORKER_KEY_FILE_NOT_PRIVATE');}
+  try{
+    const opened=fs.fstatSync(fd);
+    if(!opened.isFile()||opened.nlink!==1||opened.uid!==uid
+      ||(opened.mode&0o077)!==0||opened.size<1||opened.size>max
+      ||opened.dev!==initial.dev||opened.ino!==initial.ino)
+      fail('RC012_WORKER_KEY_FILE_NOT_PRIVATE');
+    const data=Buffer.alloc(opened.size+1);
+    let offset=0;
+    while(offset<data.length){
+      const count=fs.readSync(fd,data,offset,data.length-offset,null);
+      if(count===0)break;
+      offset+=count;
+    }
+    const after=fs.fstatSync(fd);
+    if(offset!==opened.size||after.size!==opened.size||after.mtimeMs!==opened.mtimeMs
+      ||after.ctimeMs!==opened.ctimeMs)
+      fail('RC012_WORKER_KEY_FILE_CHANGED');
+    return data.subarray(0,offset);
+  }finally{fs.closeSync(fd);}
 }
 export function keyIdForSeed(seed){
   if(!Buffer.isBuffer(seed)||seed.length!==32)

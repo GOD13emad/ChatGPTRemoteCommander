@@ -76,6 +76,38 @@ test('same transfer ID cannot be silently reused',()=>{
   assert.match(failed.stderr,/EEXIST/);
  });
 });
+test('incoming Syncthing manifest symlink never reads an external owner file',t=>{
+ withFixtures((src,dst)=>{
+  const id='manifest-alias-001',data=crypto.randomBytes(1024);
+  send(src,id,data);const folder=mirror(src,dst,id);
+  const manifest=path.join(folder,'manifest.json');
+  const outside=path.join(dst,'owner-private-external.json');
+  fs.copyFileSync(manifest,outside);
+  fs.unlinkSync(manifest);
+  try{fs.symlinkSync(outside,manifest);}
+  catch(e){if(e.code==='EPERM'){t.skip('Windows symlink creation needs privilege');return;}throw e;}
+  const observed=run(dst,'status','--peer','PC','--id',id);
+  assert.notEqual(observed.status,0,'external manifest was accepted');
+  assert.match(observed.stderr,/TRANSFER_MANIFEST_FILE_UNSAFE/);
+  const dest=path.join(dst,'inbox');
+  const received=run(dst,'receive','--peer','PC','--id',id,'--dest',dest);
+  assert.notEqual(received.status,0,'external manifest was accepted for delivery');
+  assert.equal(fs.existsSync(dest),false);
+  assert.equal(fs.lstatSync(manifest).isSymbolicLink(),true);
+ });
+});
+test('incoming manifest over hard size bound is rejected before peer metadata parsing',()=>{
+ withFixtures((src,dst)=>{
+  const id='manifest-oversize-001';
+  send(src,id,Buffer.from('owner-test-payload'));
+  const folder=mirror(src,dst,id);
+  fs.writeFileSync(path.join(folder,'manifest.json'),Buffer.alloc(16385,0x20));
+  const result=run(dst,'status','--peer','PC','--id',id);
+  assert.notEqual(result.status,0);
+  assert.match(result.stderr,/TRANSFER_MANIFEST_FILE_UNSAFE/);
+  assert.equal(fs.existsSync(path.join(dst,'inbox')),false);
+ });
+});
 test('corrupt incoming payload never reaches inbox',()=>{
  withFixtures((src,dst)=>{
   send(src,'test-corrupt-001',crypto.randomBytes(1024));

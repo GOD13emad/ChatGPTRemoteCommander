@@ -1,4 +1,5 @@
 import os from 'node:os';
+import {assertAllowedShellCommand} from './blocked-shell-policy.mjs';
 import {boundedCommandTimeout} from './command-timeout-limits.mjs';
 import { synchronousCommandInput } from './retry-guard.mjs';
 import { effectivePowerMode } from './effective-power-mode.mjs';
@@ -240,11 +241,7 @@ function checkShell(ctx, command) {
   if (cfg.allowShell !== true) throw new Error('shell execution is disabled');
   if (typeof command !== 'string' || command.trim().length === 0) throw new Error('command is required');
   assertNoDirectLinuxGuiMutation(command);
-  for (const raw of cfg.blockedShellPatterns || []) {
-    const pattern = new RegExp(raw, 'i');
-    if (pattern.test(command)) throw new Error(`command blocked by policy: ${raw}`);
-  }
-  return command;
+  return assertAllowedShellCommand(command,cfg.blockedShellPatterns ?? []);
 }
 async function capture(command, cwd, timeoutMs, outputLimit, {
   allowCodex = false, workflowOperation = null, file = null, args = null
