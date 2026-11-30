@@ -126,6 +126,28 @@ test('Linux adapter grants and revokes on Portal Deactivated', {skip:process.pla
   await adapter.close();
 });
 
+test('Linux native GUI input uses OS owner identity, never redirected HOME or XDG_STATE_HOME', {skip:process.platform!=='linux'},()=>{
+  const script=[
+    'import importlib.machinery,importlib.util,os,pwd,sys',
+    'from pathlib import Path',
+    'loader=importlib.machinery.SourceFileLoader("capture",sys.argv[1])',
+    'spec=importlib.util.spec_from_loader(loader.name,loader)',
+    'm=importlib.util.module_from_spec(spec);loader.exec_module(m)',
+    'native=Path(pwd.getpwuid(os.getuid()).pw_dir)',
+    'assert m.STATE==native/".local/state/chatgpt-remote-commander"',
+    'assert m.RECEIVER==native/".local/libexec/chatgpt-remote-commander/gui-libei-receiver"',
+    'assert m.owner_state_environment_valid() is False',
+    'assert m.incident_pending() is True',
+    'print("NATIVE_OWNER_GUI_STATE_FAIL_CLOSED_PASS")'
+  ].join('\n');
+  const env={...process.env,HOME:'/tmp/rc012-forged-home',
+    XDG_STATE_HOME:'/tmp/rc012-forged-state'};
+  const result=spawnSync('python3',['-c',script,path.join(root,'tools','gui-input-capture-linux.py')],
+    {encoding:'utf8',timeout:10000,env});
+  assert.equal(result.status,0,result.stderr||result.stdout);
+  assert.match(result.stdout,/NATIVE_OWNER_GUI_STATE_FAIL_CLOSED_PASS/);
+});
+
 test('Linux Portal and EIS capability scopes exactly match requested pointer/keyboard access', {skip:process.platform!=='linux'}, ()=>{
   const python = "import importlib.machinery,importlib.util,sys\n" +
     "loader=importlib.machinery.SourceFileLoader('rc_capture',sys.argv[1]);spec=importlib.util.spec_from_loader(loader.name,loader);m=importlib.util.module_from_spec(spec);loader.exec_module(m)\n" +
