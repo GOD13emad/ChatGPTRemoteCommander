@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-import base64, json, os, sys, time, select
+import base64, json, os, pwd, sys, time, select
 import gi
 gi.require_version('Gio','2.0')
 gi.require_version('GLib','2.0')
@@ -13,18 +13,24 @@ MUTTER_DEST='org.gnome.Mutter.RemoteDesktop'
 MUTTER_PATH='/org/gnome/Mutter/RemoteDesktop'
 MUTTER_IFACE='org.gnome.Mutter.RemoteDesktop'
 MUTTER_SESSION_IFACE='org.gnome.Mutter.RemoteDesktop.Session'
+# The OS account is authoritative for the owner-default STOP/token roots.
+# Inherited HOME may be empty, relative or refer to a different account.
+OWNER_HOME = pwd.getpwuid(os.getuid()).pw_dir
+if not os.path.isabs(OWNER_HOME) or os.path.normpath(OWNER_HOME) == '/':
+    raise RuntimeError('GUI_OWNER_STATE_HOME_INVALID')
+
 # A relative XDG root must never move owner STOP/token lookup to process CWD.
 # Reject GUI operations on invalid roots until Core's shared locator is qualified.
-def xdg_root(name, default):
+def xdg_root(name, folder):
     value = os.environ.get(name)
-    return value if value and os.path.isabs(value) else os.path.expanduser(default)
+    return value if value and os.path.isabs(value) else os.path.join(OWNER_HOME, folder)
 
 XDG_ROOT_INVALID = any(value and not os.path.isabs(value)
                        for value in (os.environ.get('XDG_CONFIG_HOME'), os.environ.get('XDG_STATE_HOME')))
-TOKEN_PATH=os.path.join(xdg_root('XDG_CONFIG_HOME','~/.config'),'chatgpt-remote-commander','gui-extension-token')
-GLOBAL_STOP=os.path.join(xdg_root('XDG_STATE_HOME','~/.local/state'),'chatgpt-remote-commander','GUI_STOP')
+TOKEN_PATH=os.path.join(xdg_root('XDG_CONFIG_HOME','.config'),'chatgpt-remote-commander','gui-extension-token')
+GLOBAL_STOP=os.path.join(xdg_root('XDG_STATE_HOME','.local/state'),'chatgpt-remote-commander','GUI_STOP')
 # Preserve a pre-migration owner STOP latch when XDG_STATE_HOME changes.
-OWNER_DEFAULT_STOP=os.path.join(os.path.expanduser('~/.local/state'),'chatgpt-remote-commander','GUI_STOP')
+OWNER_DEFAULT_STOP=os.path.join(OWNER_HOME,'.local','state','chatgpt-remote-commander','GUI_STOP')
 OPERATION_TIMEOUT_S=6.0
 
 class GuiFailure(Exception):
