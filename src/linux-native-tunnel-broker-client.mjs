@@ -25,28 +25,32 @@ export function isTransientNativeWitnessFailure(error){
 function privateOwnerPath(file,uid,kind,max=8192){
   if(typeof file!=='string'||!path.isAbsolute(file)||file.includes('\0'))
     fail('RC012_NATIVE_WITNESS_PATH_INVALID');
-  const dir=path.dirname(file),folder=fs.lstatSync(dir);
-  if(!folder.isDirectory()||folder.isSymbolicLink()
-    ||folder.uid!==uid||(folder.mode&0o077)!==0)
-    fail('RC012_NATIVE_WITNESS_DIRECTORY_UNSAFE');
-  const stat=fs.lstatSync(file);
-  if(stat.isSymbolicLink()||stat.uid!==uid||(stat.mode&0o077)!==0
-    ||(kind==='socket'&&!stat.isSocket())
-    ||(kind==='file'&&(!stat.isFile()||stat.nlink!==1
-      ||stat.size<1||stat.size>max)))
-    fail('RC012_NATIVE_WITNESS_PATH_UNSAFE');
-  if(kind==='socket')return true;
-  // Hold the checked directory inode while resolving the leaf. The pathname
-  // is never read after lstat: bytes come only from the opened descriptor.
+  const dir=path.dirname(file);
+  // Resolve the leaf through the opened directory and compare both identities
+  // with their current links before returning any bytes.
   let dirFd,fileFd,data;
   try{
-    dirFd=fs.openSync(dir,fs.constants.O_RDONLY|fs.constants.O_DIRECTORY
-      |fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK);
-    const pinnedDir=fs.fstatSync(dirFd);
-    if(!pinnedDir.isDirectory()||pinnedDir.dev!==folder.dev
-      ||pinnedDir.ino!==folder.ino||pinnedDir.uid!==uid
-      ||(pinnedDir.mode&0o077)!==0)
+    try{
+      dirFd=fs.openSync(dir,fs.constants.O_RDONLY|fs.constants.O_DIRECTORY
+        |fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK);
+    }catch(error){
+      if(error?.code==='ELOOP'||error?.code==='ENOTDIR')
+        fail('RC012_NATIVE_WITNESS_DIRECTORY_UNSAFE');
+      throw error;
+    }
+    const pinnedDir=fs.fstatSync(dirFd,{bigint:true});
+    const folder=fs.lstatSync(dir,{bigint:true});
+    if(!folder.isDirectory()||folder.isSymbolicLink()||!pinnedDir.isDirectory()
+      ||pinnedDir.dev!==folder.dev||pinnedDir.ino!==folder.ino
+      ||pinnedDir.uid!==BigInt(uid)||(pinnedDir.mode&0o077n)!==0n)
       fail('RC012_NATIVE_WITNESS_DIRECTORY_UNSAFE');
+    const stat=fs.lstatSync(file);
+    if(stat.isSymbolicLink()||stat.uid!==uid||(stat.mode&0o077)!==0
+      ||(kind==='socket'&&!stat.isSocket())
+      ||(kind==='file'&&(!stat.isFile()||stat.nlink!==1
+        ||stat.size<1||stat.size>max)))
+      fail('RC012_NATIVE_WITNESS_PATH_UNSAFE');
+    if(kind==='socket')return true;
     fileFd=fs.openSync('/proc/self/fd/'+dirFd+'/'+path.basename(file),
       fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK);
     const opened=fs.fstatSync(fileFd);
@@ -63,7 +67,7 @@ function privateOwnerPath(file,uid,kind,max=8192){
       read+=size;
     }
     const after=fs.fstatSync(fileFd),leafNow=fs.lstatSync(file);
-    const dirNow=fs.lstatSync(dir);
+    const dirNow=fs.lstatSync(dir,{bigint:true});
     if(!leafNow.isFile()||leafNow.isSymbolicLink()||leafNow.nlink!==1
       ||leafNow.dev!==opened.dev||leafNow.ino!==opened.ino
       ||after.dev!==opened.dev||after.ino!==opened.ino

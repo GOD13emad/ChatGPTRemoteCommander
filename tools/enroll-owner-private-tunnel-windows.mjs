@@ -5,7 +5,7 @@ import { readPinnedFileSync } from '../src/pinned-file-read-sync.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {createHash,X509Certificate} from 'node:crypto';
+import {createHash,randomUUID,X509Certificate} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {createWindowsNativeOwnerSessionProvider}
@@ -86,33 +86,54 @@ async function health(port,startedAtMs){
   });
   return info;
 }
-function recordOwner(dir,record){
+export function writeWindowsOwnerTunnelPin(dir,record,{creationApproved=false}={}){
   const dest=path.join(dir,'owner-tunnel-trust.json');
   const allowed=Object.keys(record).sort().join(',');
-  if(fs.existsSync(dest)){
+  function readExisting(){
     const parsed=JSON.parse(regular(dest,4096).toString('utf8'));
     const keys=Object.keys(parsed).sort().join(',');
     if(keys!==allowed||Object.keys(record)
       .some(k=>k!=='enrolledAtMs'&&parsed[k]!==record[k]))
       fail('RC012_WINDOWS_TUNNEL_OWNER_PIN_DRIFT');
-    return {reused:true,record:parsed};
+    return parsed;
   }
-  const data=JSON.stringify(record)+'\n';
-  if(Buffer.byteLength(data)>4096)fail('RC012_WINDOWS_OWNER_PIN_BOUNDS');
-  let fd,created=false;
+
+  try{return {reused:true,record:readExisting()};}
+  catch(error){if(error?.code!=='ENOENT')throw error;}
+  if(creationApproved!==true)fail('RC012_WINDOWS_TUNNEL_NATIVE_OWNER_CONSENT_REQUIRED');
+
+  const data=Buffer.from(JSON.stringify(record)+'\n','utf8');
+  if(data.length>4096)fail('RC012_WINDOWS_OWNER_PIN_BOUNDS');
+  const stage=path.join(dir,'.owner-tunnel-trust-'+randomUUID()+'.tmp');
+  const fd=fs.openSync(stage,'wx',0o600);
+  let identity;
+  let reused=false;
   try{
-    fd=fs.openSync(dest,fs.constants.O_WRONLY|fs.constants.O_CREAT
-      |fs.constants.O_EXCL,0o600);
-    created=true;fs.writeFileSync(fd,data);fs.fsyncSync(fd);fs.closeSync(fd);fd=null;
-    const check=JSON.parse(regular(dest,4096).toString('utf8'));
-    if(Object.keys(record).some(k=>check[k]!==record[k]))
-      fail('RC012_WINDOWS_TUNNEL_PIN_READBACK_MISMATCH');
-    return {reused:false,record:check};
-  }catch(e){
-    if(fd!==null&&fd!==undefined)fs.closeSync(fd);
-    if(created)fs.unlinkSync(dest);
-    throw e;
+    identity=fs.fstatSync(fd,{bigint:true});
+    fs.writeFileSync(fd,data);
+    fs.fsyncSync(fd);
+    const written=fs.fstatSync(fd,{bigint:true});
+    if(!readPinnedFileSync(stage,4096,written,'RC012_WINDOWS_TUNNEL_OWNER_PIN_READBACK_MISMATCH').equals(data))
+      fail('RC012_WINDOWS_TUNNEL_OWNER_PIN_READBACK_MISMATCH');
+    try{fs.linkSync(stage,dest);}
+    catch(error){if(error?.code!=='EEXIST')throw error;reused=true;}
+    if(!reused){
+      const published=fs.lstatSync(dest,{bigint:true});
+      if(!published.isFile()||published.dev!==written.dev||published.ino!==written.ino)
+        fail('RC012_WINDOWS_TUNNEL_OWNER_PIN_READBACK_MISMATCH');
+    }
+  }finally{
+    fs.closeSync(fd);
+    if(identity){
+      const current=fs.lstatSync(stage,{bigint:true,throwIfNoEntry:false});
+      if(current?.isFile()&&current.dev===identity.dev&&current.ino===identity.ino)
+        fs.unlinkSync(stage);
+    }
   }
+  const check=readExisting();
+  if(!reused&&check.enrolledAtMs!==record.enrolledAtMs)
+    fail('RC012_WINDOWS_TUNNEL_OWNER_PIN_READBACK_MISMATCH');
+  return {reused,record:check};
 }
 // Windows COMPUTERNAME can be truncated to 15 characters while os.hostname()
 // reports the full host identity. For read-only preflight, derive the host
@@ -167,6 +188,7 @@ async function main(){
     return;
   }
   const pinPath=path.join(dir,'owner-tunnel-trust.json');
+  let creationApproved=false;
   if(!fs.existsSync(pinPath)){
     const message=[
       'Approve exactly this existing local Windows private Tunnel identity?',
@@ -184,6 +206,7 @@ async function main(){
       expectedOsSessionId:seat.osSessionId
     });
     if(!approved)fail('RC012_WINDOWS_TUNNEL_NATIVE_OWNER_CONSENT_REQUIRED');
+    creationApproved=true;
   }
   const seatAfter=await owner.getOwnerSessionSnapshot();
   const current=currentNativeProcess(profile,y.port);
@@ -196,10 +219,10 @@ async function main(){
     ||digest(new X509Certificate(regular(path.join(dir,'client.crt'))).raw)!==sha
     ||!Number.isSafeInteger(healthNow.lastPollAtMs))
     fail('RC012_WINDOWS_TUNNEL_PIN_CHANGED_DURING_CONSENT');
-  const result=recordOwner(dir,record);
+  const result=writeWindowsOwnerTunnelPin(dir,record,{creationApproved});
   console.log(JSON.stringify({
     result:'RC012_WINDOWS_OWNER_SINGLE_TUNNEL_PIN_ENROLLED_PASS',
-    host,profile,reused:result.reused,ownerConsentRequested:!result.reused,
+    host,profile,reused:result.reused,ownerConsentRequested:creationApproved,
     nativeOwnerVerified:true,processAndSocketVerified:true,
     controlPlanePollVerified:true,noApiKeyRead:true,
     tunnelChanged:false,workerGrantIssued:false,fullAccessActive:false

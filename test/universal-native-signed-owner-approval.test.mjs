@@ -162,6 +162,20 @@ test('public attestation retrieval fails closed on missing or invalid bundles',a
         verificationMaterial:{},dsseEnvelope:null}}
     ]})})}),/PUBLIC_ATTESTATION_UNTRUSTED/);
 });
+test('public attestation stream enforces its size limit before materializing the body',async()=>{
+  let consumed=0;
+  async function* stream(){
+    for(let i=0;i<8;i++){
+      consumed++;
+      yield Buffer.alloc(1024*1024,0x20);
+    }
+  }
+  await assert.rejects(publicNativeAttestationBundles('f'.repeat(64),{
+    fetcher:async()=>({status:200,body:stream(),
+      text:async()=>assert.fail('an available stream must not be buffered by text()')})
+  }),/PUBLIC_ATTESTATION_UNTRUSTED/);
+  assert.equal(consumed,5);
+});
 test('public offline bundle verifier demands official gh success and pinned subject',async()=>{
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-public-sigstore-test-'));
  const artifact=path.join(dir,'Remote-Commander-Unified-0.12.0-dev.10-Linux-amd64.deb');

@@ -851,12 +851,14 @@ test('Linux encrypted backup guard independently decrypts an exact owner-local r
     '--name='+credentialName,sourceFile,cipherFile],{timeout:6000,encoding:'utf8'});
   assert.equal(enc.status,0,enc.stderr);
   fs.chmodSync(cipherFile,0o600);
+  const sourceSnapshot=fs.readFileSync(sourceFile);
+  const cipherSnapshot=fs.readFileSync(cipherFile);
   const payload={schema:1,scope:'MMZ_HOST_THREE_OWNER_PRIVATE_TUNNEL_YAML_ROLLBACK_ONLY',
    sameHostEncryptedRestoreProven:true,profiles:{[profile]:{
     backupFile:cipherName,credentialName,encryption:'systemd-creds-user-host-non-null',
-    sourceBytes:fs.statSync(sourceFile).size,cipherBytes:fs.statSync(cipherFile).size,
-    sourceSha256:hash(fs.readFileSync(sourceFile)),
-    ciphertextSha256:hash(fs.readFileSync(cipherFile))
+    sourceBytes:sourceSnapshot.length,cipherBytes:cipherSnapshot.length,
+    sourceSha256:hash(sourceSnapshot),
+    ciphertextSha256:hash(cipherSnapshot)
    }}};
   const save=()=>fs.writeFileSync(receiptFile,JSON.stringify(payload),{mode:0o600});
   save();
