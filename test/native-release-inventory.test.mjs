@@ -4,14 +4,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
-import {spawnSync} from 'node:child_process';
+import {spawnSync,execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {inspectNativeReleaseInventory} from '../tools/universal-install/native-release-inventory.mjs';
 import {nativeV012ReleaseAssetSet} from '../tools/universal-install/release-admission-0.12.mjs';
 const version='0.12.1';
 const names=['Remote-Commander-Unified-'+version+'-Windows-x64.exe','Remote-Commander-Unified-'+version+'-Linux-amd64.deb'];
 const fixture=t=>{
- const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-release-inventory-'));
+ const dir=fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(),'rc012-release-inventory-')));
  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
  for(const [i,n] of names.entries())fs.writeFileSync(path.join(dir,n),Buffer.alloc(1500+i,i+1));
  return dir;
@@ -49,8 +49,33 @@ test('rejects an alias hard link even with an otherwise valid pair',async t=>{
  await assert.rejects(inspectNativeReleaseInventory({version,directory}));
 });
 
+test('inventory rejects an aliased ancestor without reading release bytes', {skip:process.platform!=='linux'},async t=>{
+ const scratch=fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(),'rc012-inventory-ancestor-')));
+ t.after(()=>fs.rmSync(scratch,{recursive:true,force:true}));
+ const real=path.join(scratch,'real'),alias=path.join(scratch,'alias'),directory=path.join(real,'assets');
+ fs.mkdirSync(directory,{recursive:true,mode:0o700});
+ for(const name of names)fs.writeFileSync(path.join(directory,name),Buffer.alloc(1500));
+ fs.symlinkSync(real,alias,'dir');
+ assert.ok((await inspectNativeReleaseInventory({version,directory})).inventoryOnly);
+ await assert.rejects(inspectNativeReleaseInventory({version,directory:path.join(alias,'assets')}),/RC012_NATIVE_RELEASE_INVENTORY_DENIED/);
+});
+test('inventory rejects a regular candidate raced to FIFO without blocking', {skip:process.platform!=='linux'},t=>{
+ const directory=fixture(t),scratch=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-inventory-fifo-'));
+ t.after(()=>fs.rmSync(scratch,{recursive:true,force:true}));
+ const file=path.join(directory,names[0]),fifo=path.join(scratch,'fifo'),hook=path.join(scratch,'hook.mjs');
+ execFileSync('/usr/bin/mkfifo',[fifo]);
+ fs.writeFileSync(hook,`import fs from 'node:fs';const original=fs.lstatSync;let swapped=false;fs.lstatSync=function(p,...a){const st=original.call(fs,p,...a);if(p===${JSON.stringify(file)}&&!swapped){swapped=true;fs.renameSync(p,p+'.original');fs.renameSync(${JSON.stringify(fifo)},p);}return st;};`);
+ const cli=fileURLToPath(new URL('../tools/universal-install/native-release-inventory.mjs',import.meta.url));
+ const result=spawnSync(process.execPath,['--import',hook,cli,version,directory],{encoding:'utf8',timeout:3000});
+ assert.equal(result.error,undefined,result.error?.message);
+ assert.equal(result.status,2,result.stderr);assert.equal(result.stdout,'');
+ assert.match(result.stderr,/RC012_NATIVE_RELEASE_INVENTORY_DENIED/);
+ assert.equal(fs.lstatSync(file).isFIFO(),true);
+ assert.equal(fs.statSync(file+'.original').size,1500);
+});
+
 test('development inventory must be explicitly selected and remain non-promoting',async t=>{
- const directory=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-dev-inventory-'));
+ const directory=fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(),'rc012-dev-inventory-')));
  t.after(()=>fs.rmSync(directory,{recursive:true,force:true}));
  const dev='0.12.0-dev.25';
  const devNames=['Remote-Commander-Unified-'+dev+'-Windows-x64.exe','Remote-Commander-Unified-'+dev+'-Linux-amd64.deb'];
@@ -77,7 +102,7 @@ test('development inventory must be explicitly selected and remain non-promoting
 });
 
 test('CLI requires an explicit development channel and cannot promote a candidate',t=>{
- const directory=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-dev-inventory-cli-'));
+ const directory=fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(),'rc012-dev-inventory-cli-')));
  t.after(()=>fs.rmSync(directory,{recursive:true,force:true}));
  const dev='0.12.0-dev.25';
  for(const suffix of ['Windows-x64.exe','Linux-amd64.deb'])

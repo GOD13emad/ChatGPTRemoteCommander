@@ -1,9 +1,9 @@
 // File inventory only: no release approval, signing, installation or publishing.
 import fs from 'node:fs';
 import path from 'node:path';
-import {createHash} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import {nativeV012ReleaseAssetSet,nativeV012DevCandidateAssetSet} from './release-admission-0.12.mjs';
+import {hashBoundNativeCandidate} from './signed-native-provenance.mjs';
 
 const deny=()=>{throw Error('RC012_NATIVE_RELEASE_INVENTORY_DENIED');};
 export async function inspectNativeReleaseInventory({version,directory,channel='stable'}={}){
@@ -11,36 +11,33 @@ export async function inspectNativeReleaseInventory({version,directory,channel='
    channel==='development'?/^0\.12\.0-dev\.[1-9][0-9]*$/:null;
  if(!pattern||typeof version!=='string'||!pattern.test(version)
     ||typeof directory!=='string'||!path.isAbsolute(directory))deny();
- const root=fs.lstatSync(directory);
+ // Local CLI directory is an explicit input, but it must name one real
+ // canonical directory throughout the inventory operation.
+ if(path.normalize(directory)!==directory||path.relative(directory,fs.realpathSync.native(directory))!=='')deny();
+ const root=fs.lstatSync(directory,{bigint:true});
  if(!root.isDirectory()||root.isSymbolicLink())deny();
+ const sameRoot=()=>{
+  const st=fs.lstatSync(directory,{bigint:true});
+  if(!st.isDirectory()||st.isSymbolicLink()||st.dev!==root.dev||st.ino!==root.ino
+    ||st.mode!==root.mode||st.mtimeNs!==root.mtimeNs||st.ctimeNs!==root.ctimeNs
+    ||path.relative(directory,fs.realpathSync.native(directory))!=='')deny();
+ };
  const entries=fs.readdirSync(directory,{withFileTypes:true});
  const names=['Remote-Commander-Unified-'+version+'-Windows-x64.exe',
               'Remote-Commander-Unified-'+version+'-Linux-amd64.deb'];
  if(entries.length!==names.length||entries.some(e=>!e.isFile()||e.isSymbolicLink()||!names.includes(e.name)))deny();
  const assets=[];
  for(const name of names){
+  sameRoot();
+  // Reuse the same bounded descriptor/hash identity check as the signed
+  // native candidate verifier. A hash inventory is not publisher trust.
   const filename=path.join(directory,name);
-  const original=fs.lstatSync(filename);
-  if(!original.isFile()||original.isSymbolicLink()||original.nlink!==1
-     ||original.size<1024||original.size>1536*1024*1024)deny();
-  const fd=fs.openSync(filename,fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW||0));
-  try{
-   const before=fs.fstatSync(fd);
-   if(!before.isFile()||before.dev!==original.dev||before.ino!==original.ino
-      ||before.size!==original.size||before.nlink!==1)deny();
-   const hash=createHash('sha256');
-   const buffer=Buffer.alloc(64*1024);
-   let count=0;
-   for(let n;(n=fs.readSync(fd,buffer,0,buffer.length,null))>0;){
-    count+=n;if(count>before.size)deny();hash.update(buffer.subarray(0,n));
-   }
-   const after=fs.fstatSync(fd),linked=fs.lstatSync(filename);
-   if(count!==before.size||after.size!==before.size||after.mtimeMs!==before.mtimeMs
-      ||after.ctimeMs!==before.ctimeMs||linked.dev!==before.dev||linked.ino!==before.ino
-      ||linked.nlink!==1||linked.isSymbolicLink())deny();
-   assets.push({name,state:'uploaded',size:count,digest:'sha256:'+hash.digest('hex')});
-  }finally{fs.closeSync(fd);}
+  let candidate;
+  try{candidate=hashBoundNativeCandidate(filename);}catch{deny();}
+  sameRoot();
+  assets.push({name,state:'uploaded',size:Number(candidate.snapshot.size),digest:'sha256:'+candidate.sha256});
  }
+ sameRoot();
  const release={tag_name:'v'+version,assets,
    ...(channel==='development'?{channel,draft:true,prerelease:true}:{})};
  const validate=channel==='development'?nativeV012DevCandidateAssetSet:nativeV012ReleaseAssetSet;
