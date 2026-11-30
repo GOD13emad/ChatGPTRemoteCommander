@@ -244,13 +244,21 @@ export async function rebindOwnerWorkerKeyCapsule({
     };
     archive=path.posix.join('/proc/self/fd',String(historyFd),
       'v1-'+previous.receiptSha256+'.json');
-    if(fs.existsSync(archive)){
-      if(hash(privateFile(archive,ownerUid,4096))!==previous.receiptSha256)
-        fail('RC012_WORKER_KEY_REBIND_ARCHIVE_CONFLICT');
-    }else{
-      const af=fs.openSync(archive,fs.constants.O_WRONLY
+    // Do not pre-check archive existence: a second owner process can publish
+    // the same receipt between that check and exclusive create. Atomic EXCL
+    // elects a single writer; an existing inode is accepted ONLY when its
+    // private pinned bytes exactly match this verified v1 receipt.
+    let af;
+    try{
+      af=fs.openSync(archive,fs.constants.O_WRONLY
         |fs.constants.O_CREAT|fs.constants.O_EXCL
         |fs.constants.O_NOFOLLOW,0o600);
+    }catch(error){
+      if(error?.code!=='EEXIST')throw error;
+      if(hash(privateFile(archive,ownerUid,4096))!==previous.receiptSha256)
+        fail('RC012_WORKER_KEY_REBIND_ARCHIVE_CONFLICT');
+    }
+    if(af!==undefined){
       try{fs.writeFileSync(af,previousBytes);fs.fsyncSync(af);}
       finally{fs.closeSync(af);}
     }

@@ -299,6 +299,57 @@ test('worker rebind refuses archive publication after private history directory 
  }
 });
 
+test('owner rebind accepts identical archive created concurrently but rejects conflicting archive',{
+  skip:process.platform!=='linux'
+},async()=>{
+ for(const conflict of [false,true]){
+  const root=make(),f=capsule(root);
+  const receipt=path.join(f.folder,'worker-key-id.json');
+  const previous=fs.readFileSync(receipt);
+  const expected='v1-'+hash(previous)+'.json';
+  const original=fs.openSync;
+  let injected=false;
+  const conflictData=Buffer.from('SYNTHETIC_CONFLICTING_ARCHIVE');
+  try{
+   fs.openSync=function(file,flags,...rest){
+    if(!injected&&typeof file==='string'&&path.basename(file)===expected
+      &&typeof flags==='number'&&(flags&fs.constants.O_EXCL)!==0
+      &&(flags&fs.constants.O_CREAT)!==0){
+     injected=true;
+     // Synthetic same-owner winner publishes the archive first, between
+     // preflight and atomic exclusive creation by this rebind operation.
+     fs.writeFileSync(file,conflict?conflictData:previous,{mode:0o600,flag:'wx'});
+    }
+    return original.call(this,file,flags,...rest);
+   };
+   const args={
+    directory:f.folder,profile:id.profileId,identity:nextIdentity,
+    ownerUid:process.getuid(),unseal:()=>Buffer.from(f.seed),
+    authorizeOwner:async()=>true,verifyCurrent:async()=>true
+   };
+   const result=await rebindOwnerWorkerKeyCapsule(args).then(
+    value=>({ok:true,value}),error=>({ok:false,code:error?.code||error?.message})
+   );
+   assert.equal(injected,true,'exclusive archive publication was contested');
+   const archive=path.join(root,'worker-identity-receipt-history',expected);
+   assert.deepEqual(fs.readFileSync(archive),conflict?conflictData:previous);
+   if(conflict){
+    assert.deepEqual(result,{ok:false,code:'RC012_WORKER_KEY_REBIND_ARCHIVE_CONFLICT'});
+    assert.deepEqual(fs.readFileSync(receipt),previous);
+   }else{
+    assert.deepEqual(result,{ok:true,value:{rebound:true,receiptSchema:2}});
+    assert.equal(inspectOwnerWorkerKeyCapsule({
+     directory:f.folder,profile:id.profileId,identity:nextIdentity,
+     ownerUid:process.getuid(),unseal:()=>Buffer.from(f.seed)
+    }).receiptSchema,2);
+   }
+  }finally{
+   fs.openSync=original;
+   fs.rmSync(root,{recursive:true,force:true});
+  }
+ }
+});
+
 test('worker rebind rejects stale owner, corrupted ciphertext and mid-approval Tunnel replacement',{skip:process.platform!=='linux'},async()=>{
   const root=make();
   try{
