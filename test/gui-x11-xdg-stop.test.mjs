@@ -1,0 +1,58 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+
+const helper = fileURLToPath(new URL('../tools/gui-control-x11.py', import.meta.url));
+// Import only the read-only stop check, without PIL, X11, desktop or loginctl.
+const probeScript = String.raw`
+import json,runpy,sys,types
+pil=types.ModuleType('PIL')
+pil.ImageGrab=types.SimpleNamespace()
+sys.modules['PIL']=pil
+scope=runpy.run_path(sys.argv[1],run_name='rc012_x11_readonly_test')
+print(json.dumps({'stop':scope['GLOBAL_STOP'],'stopped':scope['_stop']({})}))
+`;
+
+function probe(home, state) {
+  const env = {...process.env, HOME:home};
+  if (state === undefined) delete env.XDG_STATE_HOME;
+  else env.XDG_STATE_HOME = state;
+  const p = spawnSync('python3', ['-c', probeScript, helper], {
+    env, encoding:'utf8', timeout:5000, maxBuffer:65536
+  });
+  assert.equal(p.status, 0, p.error?.message || p.stderr);
+  return JSON.parse(p.stdout.trim());
+}
+
+test('KDE/X11 owner STOP honors absolute custom XDG state root without GUI access',
+  {skip: process.platform !== 'linux'}, () => {
+    const home = mkdtempSync(path.join(os.tmpdir(), 'rc012-x11-xdg-custom-'));
+    try {
+      const state = path.join(home, 'owner-state');
+      const marker = path.join(state, 'chatgpt-remote-commander/GUI_STOP');
+      mkdirSync(path.dirname(marker), {recursive:true, mode:0o700});
+      writeFileSync(marker, '', {mode:0o600});
+      const result = probe(home, state);
+      assert.equal(result.stop, marker);
+      assert.equal(result.stopped, true, 'read-only observer must honor owner stop');
+    } finally { rmSync(home, {recursive:true, force:true}); }
+  });
+
+test('KDE/X11 owner STOP preserves default for unset or empty XDG state',
+  {skip: process.platform !== 'linux'}, () => {
+    const home = mkdtempSync(path.join(os.tmpdir(), 'rc012-x11-xdg-default-'));
+    try {
+      const marker = path.join(home, '.local/state/chatgpt-remote-commander/GUI_STOP');
+      mkdirSync(path.dirname(marker), {recursive:true, mode:0o700});
+      writeFileSync(marker, '', {mode:0o600});
+      for (const state of [undefined, '']) {
+        const result = probe(home, state);
+        assert.equal(result.stop, marker);
+        assert.equal(result.stopped, true);
+      }
+    } finally { rmSync(home, {recursive:true, force:true}); }
+  });
