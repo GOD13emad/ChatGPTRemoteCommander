@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createWorkflowTools } from '../src/workflow-tools.mjs';
 import { createProjectEngine } from '../src/project-engine.mjs';
@@ -69,9 +69,20 @@ function makeFixture({ root, planner, scheduler = false, runner = {}, afterDispa
   };
 }
 
-async function claimWorker(root) {
+async function claimWorker() {
+  // The actual cross-process fixture is selected by the native child cwd,
+  // never a caller-provided absolute directory argument.
+  const root = fs.realpathSync.native(process.cwd());
+  const temporary = fs.realpathSync.native(os.tmpdir());
+  const st = fs.lstatSync(root);
+  if (path.dirname(root) !== temporary
+    || !/^rc-engine-integration-[A-Za-z0-9]{6}$/.test(path.basename(root))
+    || !st.isDirectory() || st.isSymbolicLink()
+    || (process.platform !== 'win32' && (st.uid !== process.getuid()
+      || (st.mode & 0o077) !== 0)))
+    throw new Error('PROJECT_INTEGRATION_PRIVATE_FIXTURE_REQUIRED');
   // Simulate a loaded Windows runner delaying the worker's first IPC message.
-  if (process.argv[4] === '--qa-slow-start') await new Promise(resolve => setTimeout(resolve, 8500));
+  if (process.argv[3] === '--qa-slow-start') await new Promise(resolve => setTimeout(resolve, 8500));
   const release = deferred();
   process.on('message', message => { if (message?.kind === 'release') release.resolve(); });
   const fixture = makeFixture({ root, planner: async () => {
@@ -85,7 +96,7 @@ async function claimWorker(root) {
 }
 
 if (process.argv[2] === '--claim-worker') {
-  await claimWorker(process.argv[3]);
+  await claimWorker();
 } else {
   // The full hosted Windows qualification runner has measured scheduler test
   // wall time >10 s during serial SQLite/child-process-heavy suites. The
@@ -299,6 +310,15 @@ if (process.argv[2] === '--claim-worker') {
     });
   }
 
+  test('claim worker refuses a non-private native cwd before file effects', () => {
+    const child = spawnSync(process.execPath,
+      [fileURLToPath(import.meta.url), '--claim-worker'], {
+        cwd: os.tmpdir(), encoding: 'utf8', timeout: 10000, windowsHide: true
+      });
+    assert.notEqual(child.status, 0);
+    assert.match(child.stderr, /PROJECT_INTEGRATION_PRIVATE_FIXTURE_REQUIRED/);
+  });
+
   // Windows hosted runners can delay Node child IPC startup; keep a bounded, real cross-process claim check.
   const claimWinCI = process.platform === 'win32';
   test('separate Node processes cannot claim the same project run concurrently', { timeout: claimWinCI ? 30000 : 12000 }, async () => {
@@ -310,7 +330,7 @@ if (process.argv[2] === '--claim-worker') {
     let child, exited, workerTimer;
     try {
       await fixture.create(); await fixture.start();
-      child = spawn(process.execPath, [fileURLToPath(import.meta.url), '--claim-worker', fixture.root, ...(process.platform === 'win32' ? ['--qa-slow-start'] : [])], { stdio: ['ignore', 'pipe', 'pipe', 'ipc'], windowsHide: true });
+      child = spawn(process.execPath, [fileURLToPath(import.meta.url), '--claim-worker', ...(process.platform === 'win32' ? ['--qa-slow-start'] : [])], { cwd: fixture.root, stdio: ['ignore', 'pipe', 'pipe', 'ipc'], windowsHide: true });
       workerTimer = setTimeout(() => child.kill(), claimWinCI ? 22000 : 8000);
       let stderr = '';
       child.stderr.on('data', chunk => { stderr += chunk.toString(); });
