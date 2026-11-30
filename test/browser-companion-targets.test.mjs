@@ -211,6 +211,23 @@ test('catalog receipt binds the exact source and rejects tampering',async t=>{
   const catalog=path.join(root,'products.json'),manifest=path.join(root,'source.json');
   fs.writeFileSync(catalog,raw);fs.writeFileSync(manifest,JSON.stringify(receipt));
   assert.equal(readCatalog(root,source,'linux').actionAuthorization,false);
+  const replacement=path.join(root,'replacement.json'),retired=path.join(root,'retired.json');
+  fs.copyFileSync(catalog,replacement);
+  const original=fs.lstatSync;
+  let swapped=false;
+  try{
+    fs.lstatSync=function(candidate,...args){
+      const stat=original(candidate,...args);
+      if(!swapped&&candidate===catalog){
+        swapped=true;
+        fs.renameSync(catalog,retired);
+        fs.renameSync(replacement,catalog);
+      }
+      return stat;
+    };
+    assert.throws(()=>readCatalog(root,source,'linux'),/WORKSPACE_CATALOG_INVALID/);
+    assert.equal(swapped,true);
+  }finally{fs.lstatSync=original;}
   assert.throws(()=>readCatalog(root,{...source,tree:'c'.repeat(40)},'linux'),/WORKSPACE_CATALOG_INVALID/);
   fs.appendFileSync(catalog,' ');
   assert.throws(()=>readCatalog(root,source,'linux'),/WORKSPACE_CATALOG_INVALID/);

@@ -46,7 +46,8 @@ test('first 0.12 npm archive is one unified installable runtime without legacy a
     assert.doesNotMatch(name,/(?:^|\/)(?:CHANGELOG|WORK_SETUP|SECURITY_AUDIT|PROJECT_BRAIN)\.md$/i);
     assert.doesNotMatch(name,/(?:^|\/)(?:tests|__tests__)(?:\/|$)|(?:^|\/)test_[^/]+/i);
     assert.doesNotMatch(name,/\.test\.(?:mjs|cjs|js|py)$/i);
-    assert.doesNotMatch(name,/(?:^|\/)__pycache__\/|\.pyc$/i);
+    const parts=name.toLowerCase().split('/');
+    assert.ok(!parts.slice(0,-1).includes('__pycache__')&&!parts.at(-1).endsWith('.pyc'),name);
     assert.doesNotMatch(name,/(?:v010|v011|0\.10|0\.11)/i);
     assert.doesNotMatch(name,/^desktop\/.+\/(?:bin|obj)\//i);
     assert.notEqual(name,'src/server.mjs');

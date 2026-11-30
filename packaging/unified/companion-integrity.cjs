@@ -11,10 +11,26 @@ const FILES=Object.freeze([
 ]);
 const fail=(ok,code)=>{if(!ok)throw Error(code);};
 function readRegular(file,max){
-  const stat=fs.lstatSync(file);
-  fail(stat.isFile()&&!stat.isSymbolicLink()&&stat.nlink===1&&
-    stat.size>0&&stat.size<=max,'COMPANION_UNTRUSTED_FILE');
-  return fs.readFileSync(file);
+  let fd;
+  try{
+    fd=fs.openSync(file,fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW||0)|(fs.constants.O_NONBLOCK||0));
+    const before=fs.fstatSync(fd),first=fs.lstatSync(file);
+    const same=(a,b)=>a.dev===b.dev&&a.ino===b.ino&&a.size===b.size
+      &&a.mtimeMs===b.mtimeMs&&a.ctimeMs===b.ctimeMs&&a.nlink===b.nlink;
+    if(!before.isFile()||!first.isFile()||first.isSymbolicLink()||before.nlink!==1
+      ||before.size<1||before.size>max||!same(before,first))throw Error('COMPANION_UNTRUSTED_FILE');
+    const bytes=Buffer.alloc(before.size);
+    let offset=0;
+    while(offset<bytes.length){
+      const n=fs.readSync(fd,bytes,offset,bytes.length-offset,offset);
+      if(n<=0)throw Error('COMPANION_UNTRUSTED_FILE');
+      offset+=n;
+    }
+    const after=fs.fstatSync(fd),last=fs.lstatSync(file);
+    if(!after.isFile()||!last.isFile()||last.isSymbolicLink()
+      ||!same(before,after)||!same(after,last))throw Error('COMPANION_UNTRUSTED_FILE');
+    return bytes;
+  }finally{if(fd!==undefined)fs.closeSync(fd);}
 }
 function verifyCompanion({companionRoot,sourceManifest=null,expectedCommit,expectedTree=null}){
   fail(typeof companionRoot==='string'&&path.isAbsolute(companionRoot)&&
@@ -41,7 +57,7 @@ function verifyCompanion({companionRoot,sourceManifest=null,expectedCommit,expec
   for(const [name,hash] of listed){
     fail(names.has(name)&&SHA64.test(hash),'COMPANION_UNLISTED_OR_UNSAFE_PATH');
   }
-  let checked=0;
+  let checked=0,verifiedManifest;
   const found=new Set();
   function walk(dir,prefix=''){
     for(const entry of fs.readdirSync(dir,{withFileTypes:true})){
@@ -65,13 +81,16 @@ function verifyCompanion({companionRoot,sourceManifest=null,expectedCommit,expec
         const content=readRegular(abs,65536);
         fail(createHash('sha256').update(content).digest('hex')===receipt.files[relative],
           'COMPANION_FILE_SHA_MISMATCH');
+        if(relative===EXTENSION+'manifest.json')verifiedManifest=content;
         found.add(relative);checked++;
       }
     }
   }
   walk(root);
   fail(checked===receipt.count,'COMPANION_FILE_MISSING');
-  const manifest=JSON.parse(readRegular(path.join(root,EXTENSION+'manifest.json'),65536));
+  // Parse the exact bytes whose manifest hash was verified, never reopen the path.
+  fail(Buffer.isBuffer(verifiedManifest),'COMPANION_FILE_MISSING');
+  const manifest=JSON.parse(verifiedManifest);
   const exactKeys=(obj,keys)=>obj&&typeof obj==='object'&&!Array.isArray(obj)
     &&Object.keys(obj).length===keys.length&&keys.every(k=>Object.hasOwn(obj,k));
   const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
