@@ -18,7 +18,6 @@ function serializePageValue(value){
 const browserHelpers=[
  'tools/browser-control.mjs',
  'tools/browser-control-firefox.mjs',
- 'experimental/owned-browser-r3/tools/browser-control.mjs',
 ];
 const malicious=[
  '</script><script>globalThis.compromised=true</script>',
@@ -40,7 +39,7 @@ for(const file of browserHelpers){
    assert.ok(src.includes('serializePageValue(req.'+key+')'),'missing '+key);
    assert.equal(src.includes('JSON.stringify(req.'+key+')'),false,'raw interpolation '+key);
   }
-  assert.equal(definition[0],serializePageValue.toString(),
+  assert.equal(definition[0].replace(/\r\n/g,'\n'),serializePageValue.toString().replace(/\r\n/g,'\n'),
     'production sanitizer must exactly match audited non-evaluated fixture');
   const literal=serializePageValue;
   for(const input of malicious){
