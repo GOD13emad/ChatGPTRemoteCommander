@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
-import { spawnSync } from 'node:child_process';
+import { spawnSync, execFileSync } from 'node:child_process';
 import { resolveNativePackageOutput, verifyNativePackageOutput } from '../tools/native-package-output-guard.mjs';
 
 const root=path.resolve(import.meta.dirname,'..');
@@ -109,13 +109,57 @@ linuxOnlyTest('native package output guard enforces no-clobber and staged-to-fin
   try{
     const dir=path.join(tmp,'dist','installer');fs.mkdirSync(dir,{recursive:true});
     const output=path.join(dir,'Remote-Commander-Linux-amd64.deb');
-    const bytes=Buffer.from('native-package-fixture');
+    const bytes=Buffer.alloc(1500,7);
     const sha=createHash('sha256').update(bytes).digest('hex');
     fs.writeFileSync(output,bytes);
     assert.throws(()=>resolveNativePackageOutput(tmp),{code:'NATIVE_PACKAGE_OUTPUT_ALREADY_EXISTS'});
     assert.equal(verifyNativePackageOutput(tmp,output,sha),sha);
     assert.throws(()=>verifyNativePackageOutput(tmp,output,'0'.repeat(64)),{code:'NATIVE_PACKAGE_OUTPUT_SHA256_MISMATCH'});
   }finally{fs.rmSync(tmp,{recursive:true,force:true});}
+});
+
+linuxOnlyTest('native package output guard rejects hardlinked artifact bytes',()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-native-package-hardlink-'));
+ try{
+  const out=path.join(dir,'dist','installer','Remote-Commander-Linux-amd64.deb');
+  fs.mkdirSync(path.dirname(out),{recursive:true});
+  const bytes=Buffer.alloc(1500,4),digest=createHash('sha256').update(bytes).digest('hex');
+  fs.writeFileSync(out,bytes);
+  const alias=path.join(dir,'alias');fs.linkSync(out,alias);
+  assert.throws(()=>verifyNativePackageOutput(dir,out,digest),{code:'NATIVE_PACKAGE_OUTPUT_TARGET_UNSAFE'});
+  assert.equal(fs.readFileSync(alias).equals(bytes),true);
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
+
+linuxOnlyTest('native package verifier refuses FIFO raced into the checked output without hanging',()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-native-package-fifo-'));
+ try{
+  const out=path.join(dir,'dist','installer','Remote-Commander-Linux-amd64.deb');
+  fs.mkdirSync(path.dirname(out),{recursive:true});
+  const bytes=Buffer.alloc(1500,7),digest=createHash('sha256').update(bytes).digest('hex');
+  fs.writeFileSync(out,bytes);
+  const fifo=path.join(dir,'fifo'),hook=path.join(dir,'hook.mjs');
+  execFileSync('mkfifo',[fifo]);
+  // Fixed executable fixture; paths remain data passed through the environment.
+  fs.writeFileSync(hook,`import fs from 'node:fs';
+ const target=process.env.RC012_QA_PACKAGE_FIFO_TARGET;
+ const fifo=process.env.RC012_QA_PACKAGE_FIFO_SOURCE;
+ if(!target||!fifo)throw Error('QA_PACKAGE_FIFO_ENV_REQUIRED');
+ const original=fs.lstatSync;let n=0;
+ fs.lstatSync=function(p,...a){const stat=original.call(fs,p,...a);
+  if(p===target&&++n===2){fs.renameSync(p,p+'.original');fs.renameSync(fifo,p);}
+  return stat;};`);
+  const cli=path.join(root,'tools','native-package-output-guard.mjs');
+  const result=spawnSync(process.execPath,['--import',hook,cli,'verify',dir,out,digest],{
+    encoding:'utf8',timeout:3000,
+    env:{...process.env,RC012_QA_PACKAGE_FIFO_TARGET:out,RC012_QA_PACKAGE_FIFO_SOURCE:fifo}
+  });
+  assert.equal(result.error,undefined,result.error?.message);
+  assert.notEqual(result.status,0,result.stderr);
+  assert.match(result.stderr,/NATIVE_PACKAGE_OUTPUT_TARGET_UNSAFE/);
+  assert.equal(fs.lstatSync(out).isFIFO(),true);
+  assert.equal(fs.statSync(out+'.original').size,1500);
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
 
 linuxOnlyTest('native package output guard rejects a symlink at the final artifact path',()=>{
