@@ -103,6 +103,35 @@ function regular(target) {
   if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1) fail('DELIVERY_STATE_ALIAS');
   return stat;
 }
+// Validate the open descriptor and the current pathname before returning bytes.
+// A separate lstat + readFile(path) can follow a substituted file or FIFO.
+function readPinnedArtifactFile(target, maxBytes) {
+  const first=regular(target);
+  if(!Number.isSafeInteger(first.size)||first.size<1||first.size>maxBytes)
+    fail('DELIVERY_ARTIFACT_CHANGED');
+  let fd;
+  try {
+    const flags=fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW??0)|(fs.constants.O_NONBLOCK??0);
+    fd=fs.openSync(target,flags);
+    const opened=fs.fstatSync(fd);
+    const same=(a,b)=>a.isFile()&&a.nlink===1&&a.dev===b.dev&&a.ino===b.ino&&a.size===b.size;
+    if(!same(opened,first))fail('DELIVERY_ARTIFACT_CHANGED');
+    const bytes=Buffer.alloc(opened.size);
+    let offset=0;
+    while(offset<bytes.length){
+      const count=fs.readSync(fd,bytes,offset,bytes.length-offset,offset);
+      if(!count)break;
+      offset+=count;
+    }
+    const after=fs.fstatSync(fd),current=regular(target);
+    if(offset!==bytes.length||!same(after,opened)||!same(current,opened))
+      fail('DELIVERY_ARTIFACT_CHANGED');
+    return bytes;
+  }catch(error){
+    if(error?.deliveryCode)throw error;
+    fail('DELIVERY_ARTIFACT_CHANGED');
+  }finally{if(fd!==undefined)fs.closeSync(fd);}
+}
 function within(root, target) {
   const relative = path.relative(root, target);
   return relative === '' || (!relative.startsWith('..' + path.sep) && relative !== '..' && !path.isAbsolute(relative));
@@ -320,10 +349,9 @@ export class DeliveryStore {
     return this.artifactPaths(id).plain;
   }
   readArchivedArtifact(target, ref) {
-    const archived = regular(target);
-    if (archived.size > MAX_ARTIFACT_BYTES + 1024 * 1024) fail('DELIVERY_ARTIFACT_CHANGED');
     let bytes;
-    try { bytes = gunzipSync(fs.readFileSync(target), { maxOutputLength: MAX_ARTIFACT_BYTES + 1 }); }
+    try { bytes = gunzipSync(readPinnedArtifactFile(target, MAX_ARTIFACT_BYTES + 1024 * 1024),
+      { maxOutputLength: MAX_ARTIFACT_BYTES + 1 }); }
     catch { fail('DELIVERY_ARTIFACT_CHANGED'); }
     if (bytes.length !== ref.bytes || digest(bytes) !== ref.sha256) fail('DELIVERY_ARTIFACT_CHANGED');
     return bytes;
@@ -334,7 +362,7 @@ export class DeliveryStore {
     const sha256 = digest(bytes), targets = this.artifactPaths(sha256);
     if (fs.existsSync(targets.plain)) {
       const stat = regular(targets.plain);
-      if (stat.size !== bytes.length || digest(fs.readFileSync(targets.plain)) !== sha256) fail('DELIVERY_ARTIFACT_CHANGED');
+      if (stat.size !== bytes.length || digest(readPinnedArtifactFile(targets.plain, MAX_ARTIFACT_BYTES)) !== sha256) fail('DELIVERY_ARTIFACT_CHANGED');
       return { id: sha256, sha256, bytes: bytes.length };
     }
     if (fs.existsSync(targets.archive)) {
@@ -348,7 +376,7 @@ export class DeliveryStore {
       try { fs.fsyncSync(parent); } finally { fs.closeSync(parent); }
     }
     const stat = regular(targets.plain);
-    if (stat.size !== bytes.length || digest(fs.readFileSync(targets.plain)) !== sha256) fail('DELIVERY_ARTIFACT_CHANGED');
+    if (stat.size !== bytes.length || digest(readPinnedArtifactFile(targets.plain, MAX_ARTIFACT_BYTES)) !== sha256) fail('DELIVERY_ARTIFACT_CHANGED');
     return { id: sha256, sha256, bytes: bytes.length };
   }
   readArtifact({ deliveryId, correlationId, offset = 0, maxBytes = MAX_CHUNK_BYTES }) {
@@ -360,13 +388,16 @@ export class DeliveryStore {
     if (fs.existsSync(targets.plain)) {
       const before = regular(targets.plain);
       if (before.size !== ref.bytes) fail('DELIVERY_ARTIFACT_CHANGED');
-      const fd = fs.openSync(targets.plain, 'r');
+      const fd = fs.openSync(targets.plain, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW??0) | (fs.constants.O_NONBLOCK??0));
       try {
         const opened = fs.fstatSync(fd);
         if (!opened.isFile() || opened.nlink !== 1 || opened.ino !== before.ino || opened.dev !== before.dev) fail('DELIVERY_STATE_ALIAS');
         const length = Math.min(maxBytes, Math.max(0, ref.bytes - offset)), chunk = Buffer.alloc(length);
         const count = length ? fs.readSync(fd, chunk, 0, length, offset) : 0;
-        if (count !== length || fs.fstatSync(fd).size !== ref.bytes) fail('DELIVERY_ARTIFACT_CHANGED');
+        const after = fs.fstatSync(fd), current = regular(targets.plain);
+        if (count !== length || after.size !== ref.bytes || after.ino !== opened.ino || after.dev !== opened.dev
+          || current.ino !== opened.ino || current.dev !== opened.dev || current.size !== opened.size)
+          fail('DELIVERY_ARTIFACT_CHANGED');
         return {
           deliveryId, artifactId: ref.id, sha256: ref.sha256, bytes: ref.bytes, offset,
           encoding: 'base64', data: chunk.toString('base64'), chunkSha256: digest(chunk),
@@ -451,7 +482,7 @@ export class DeliveryStore {
       scanned += 1;
       const before = regular(targets.plain);
       if (before.size !== ref.bytes) fail('DELIVERY_ARTIFACT_CHANGED');
-      const bytes = fs.readFileSync(targets.plain);
+      const bytes = readPinnedArtifactFile(targets.plain, MAX_ARTIFACT_BYTES);
       if (digest(bytes) !== ref.sha256) fail('DELIVERY_ARTIFACT_CHANGED');
       const compressed = gzipSync(bytes, { level: 9 });
       const temp = targets.archive + '.tmp-' + process.pid + '-' + randomUUID();
