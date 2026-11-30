@@ -656,6 +656,22 @@ Reference platform APIs: systemd `systemctl --user show`, `daemon-reload`,
 not implement a duplicate background tunnel or create host-specific scripts.
 
 
+### Signed Native Witness recovery after a verified Tunnel epoch rotation
+
+The already-installed owner-native Witness performs a bounded read-only
+identity check of its pinned Tunnel every 30 seconds. Only the exact
+`RC012_LINUX_OWNER_TRUST_TUNNEL_INSTANCE_CHANGED` result, which follows
+independent current process/owner/Tunnel health attestation, retires its
+in-memory proof signer and exits nonzero. An authenticated request that
+encounters the same changed epoch receives a denial before retirement.
+Transient lost network, stale health, changed PIN, changed OS owner,
+invalid client request and queue exhaustion NEVER trigger this restart.
+The existing systemd user unit's `Restart=on-failure` is the sole recovery
+manager; the Core requires its separately approved `PartOf` dependency.
+After restart, J01 and short-lived Worker grants must be freshly bound:
+no approval, enrollment, key material, privilege or trust is carried over.
+This is not a public MCP cutover or an installation authorization.
+
 ### Native Linux service lifecycle qualification (NoPromote)
 
 The common production-systemd test suite has an explicit native user-manager

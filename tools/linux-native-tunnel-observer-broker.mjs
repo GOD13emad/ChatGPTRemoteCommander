@@ -18,6 +18,8 @@ import {resolveLinuxNativeWitnessEnrollmentMode}
   from '../src/linux-native-witness-enrollment-mode.mjs';
 import {createBoundedNativeWitnessQueue}
   from '../src/linux-native-witness-bounded-queue.mjs';
+import {createNativeWitnessRotationGuard,isVerifiedPinnedTunnelRotation}
+  from '../src/linux-native-witness-rotation-guard.mjs';
 
 const fail=code=>{throw Object.assign(new Error(code),{code});};
 const ID=/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
@@ -143,26 +145,48 @@ async function main(){
     });}catch(error){
       // A full bounded queue is the only retryable refusal. All failed
       // native proofs, signature checks and identities remain hard-denied.
+      // One fully verified, different live Tunnel epoch invalidates the
+      // in-memory signing session. Deny THIS request, then let systemd
+      // restart the Witness and its PartOf-bound Core. No grant is copied.
+      if(isVerifiedPinnedTunnelRotation(error))
+        res.once('finish',()=>rotation.requestRestart(error));
       const busy=error?.code==='RC012_NATIVE_WITNESS_BUSY';
       return respond(res,busy?429:403,
         {error:busy?'BUSY':'ATTESTATION_REFUSED'});
     }
   });
   server.on('clientError',(_err,socket)=>socket.destroy());
-  process.umask(0o077);
-  server.listen(socketPath,()=>{
-    fs.chmodSync(socketPath,0o600);
-    console.log('RC012_OWNER_NATIVE_WITNESS_LISTENING_READ_ONLY',profile);
-  });
   const stat=()=>{try{return fs.lstatSync(socketPath);}catch{return null;}};
-  process.on('SIGTERM',()=>{
+  let closing=false;
+  function closeServer(rotated=false){
+    if(closing)return;
+    closing=true;
+    rotation.stop();
+    if(rotated){
+      // Non-zero exit delegates recovery to Restart=on-failure and makes
+      // existing J01/Worker state fail closed in the restarted Core.
+      process.exitCode=75;
+      console.error('RC012_NATIVE_BROKER_VERIFIED_TUNNEL_ROTATION');
+    }
     const before=stat();
     server.close(()=>{
       const after=stat();
       if(before&&after&&before.ino===after.ino&&after.isSocket())
         fs.unlinkSync(socketPath);
     });
+    server.closeAllConnections?.();
+  }
+  const rotation=createNativeWitnessRotationGuard({
+    probe:()=>pinned.resolveTransportIdentity(),
+    shutdown:()=>closeServer(true)
   });
+  process.umask(0o077);
+  server.listen(socketPath,()=>{
+    fs.chmodSync(socketPath,0o600);
+    console.log('RC012_OWNER_NATIVE_WITNESS_LISTENING_READ_ONLY',profile);
+    rotation.start();
+  });
+  process.on('SIGTERM',()=>closeServer(false));
 }
 main().catch(error=>{
   console.error(error?.code??'RC012_OWNER_NATIVE_WITNESS_START_FAILED');
