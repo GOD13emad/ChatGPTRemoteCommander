@@ -92,16 +92,19 @@ export function createV012PrivateNativeWorkerGrantAdapter({
     expectedOwnerSidHash:i.expectedOwnerSidHash
   });
   const registry=ownerStack.grantRegistry;
-  // Record only fixed boundary labels, once per distinct stage per process.
-  // Never log exception objects, native sessions, owner IDs or key material.
-  const ownerDenialsObserved=new Set();
+  // Fixed categorical reasons only, with a per-stage cap. An earlier
+  // pre-J01 failure must not hide a later post-J01 admission failure.
+  // Never log exception objects, native sessions, IDs or key material.
+  const ownerDenialCounts=new Map();
   const stageLabels=new Set(['SID_PRE','OWNER_SID','BINDING_READ',
     'BINDING_SCHEMA','PAIR_CONTEXT_READ','ROUTE_READ','SID_POST',
     'SID_CHANGED','BINDING_FIELDS','BINDING_EXPIRED','PAIR_CONTEXT',
     'ROUTE_CONTEXT']);
   function recordOwnerDenial(stage){
-    if(!stageLabels.has(stage)||ownerDenialsObserved.has(stage))return;
-    ownerDenialsObserved.add(stage);
+    if(!stageLabels.has(stage))return;
+    const count=ownerDenialCounts.get(stage)??0;
+    if(count>=8)return;
+    ownerDenialCounts.set(stage,count+1);
     try{process.stderr.write('RC012_NATIVE_WORKER_OWNER_DENIAL '+stage+'\n');}catch{}
   }
   function clock(){
