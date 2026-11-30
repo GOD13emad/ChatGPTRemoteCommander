@@ -23,11 +23,27 @@ function projectAddons(doc,platform){
 }
 function readCatalog(root,source,platform){
   const read=(name,max)=>{
-    const file=path.join(root,name),st=fs.lstatSync(file);
-    if(!st.isFile()||st.isSymbolicLink()||st.size<1||st.size>max)invalid();
-    const bytes=fs.readFileSync(file);
-    if(bytes.length!==st.size)invalid();
-    return bytes;
+    const file=path.join(root,name);
+    let fd;
+    try{
+      fd=fs.openSync(file,fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW||0)|(fs.constants.O_NONBLOCK||0));
+      const before=fs.fstatSync(fd),first=fs.lstatSync(file);
+      const same=(a,b)=>a.dev===b.dev&&a.ino===b.ino&&a.size===b.size
+        &&a.mtimeMs===b.mtimeMs&&a.ctimeMs===b.ctimeMs&&a.nlink===b.nlink;
+      if(!before.isFile()||!first.isFile()||first.isSymbolicLink()||before.nlink!==1
+        ||before.size<1||before.size>max||!same(before,first))invalid();
+      const bytes=Buffer.alloc(before.size);
+      let offset=0;
+      while(offset<bytes.length){
+        const n=fs.readSync(fd,bytes,offset,bytes.length-offset,offset);
+        if(n<=0)invalid();
+        offset+=n;
+      }
+      const after=fs.fstatSync(fd),last=fs.lstatSync(file);
+      if(!after.isFile()||!last.isFile()||last.isSymbolicLink()
+        ||!same(before,after)||!same(after,last))invalid();
+      return bytes;
+    }finally{if(fd!==undefined)fs.closeSync(fd);}
   };
   const receipt=JSON.parse(read('source.json',1024).toString('utf8'));
   const raw=read('products.json',16384);

@@ -118,3 +118,24 @@ test('self-consistent manifest cannot widen hosts, permissions or extension scri
     assert.throws(()=>x.verify(),/COMPANION_UNEXPECTED_EXTENSION_PERMISSIONS/);
   }
 });
+
+test('companion receipt rejects a replacement inode even when bytes are identical',t=>{
+  const x=fixture(t),target=path.join(x.root,'source-manifest.json');
+  const replacement=path.join(x.temp,'replacement.json'),retired=path.join(x.temp,'retired.json');
+  fs.copyFileSync(target,replacement);
+  const original=fs.lstatSync;
+  let swapped=false;
+  try{
+    fs.lstatSync=function(file,...args){
+      const st=original(file,...args);
+      if(!swapped&&file===target){
+        swapped=true;
+        fs.renameSync(target,retired);
+        fs.renameSync(replacement,target);
+      }
+      return st;
+    };
+    assert.throws(()=>x.verify(),/COMPANION_UNTRUSTED_FILE/);
+    assert.equal(swapped,true);
+  }finally{fs.lstatSync=original;}
+});
