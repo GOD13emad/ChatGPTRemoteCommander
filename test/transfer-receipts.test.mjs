@@ -237,6 +237,23 @@ test('shared challenge and receipt sidecars are immutable and bounded',async t=>
   assert.equal(readTransferReceiptSidecar(f.root,'PC','receipts','missing-001'),null);
 });
 
+test('receipt sidecar rejects modification during descriptor read before returning JSON',t=>{
+  const f=fixture();t.after(f.cleanup);
+  const id='changed-read-001';
+  const file=path.join(f.root,'pairs','PC','receipts',id+'.json');
+  writeTransferReceiptSidecar(f.root,'PC','receipts',id,{fixture:'original'});
+  const read=fs.readSync.bind(fs);
+  let changed=false;
+  t.mock.method(fs,'readSync',(...args)=>{
+    const n=read(...args);
+    if(n>0&&!changed){changed=true;fs.appendFileSync(file,' ');}
+    return n;
+  });
+  assert.throws(()=>readTransferReceiptSidecar(f.root,'PC','receipts',id),
+    errorCode('TRANSFER_RECEIPT_RECORD_CHANGED'));
+  assert.equal(changed,true);
+});
+
 test('receipt authority requires trusted identity, signer, owner authorization and a private ledger path',t=>{
   const f=fixture();t.after(f.cleanup);
   assert.throws(()=>createTransferReceiptAuthority({issuer:ISSUER,audience:AUDIENCE}),errorCode('TRANSFER_RECEIPT_AUTHORITY_REQUIRED'));
