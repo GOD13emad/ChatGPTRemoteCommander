@@ -221,3 +221,21 @@ test('native service status is inspection-only; cannot embed an owner approval o
   assert.equal(result.liveCoreChanged,false);
  }
 });
+
+test('read-only activation Witness status rejects invalid arguments and foreign paths',()=>{
+  for(const args of [
+    ['--activation-witness-status'],
+    ['--activation-witness-status','test','/tmp/proof.sock'],
+    ['--activation-witness-status','test','/tmp/proof.sock','/tmp/public.pem','--apply']
+  ]){
+    const r=run(args);
+    assert.equal(r.status,2);
+    assert.equal(JSON.parse(r.stderr).code,'UNIVERSAL_NATIVE_CLI_ARGUMENTS_INVALID');
+  }
+  const r=run(['--activation-witness-status','test','/tmp/proof.sock','/tmp/public.pem']);
+  assert.equal(r.status,2);
+  const result=JSON.parse(r.stderr);
+  assert.match(result.code,process.platform==='linux'
+    ?/^RC012_OWNER_WITNESS_/:/^RC012_NATIVE_WINDOWS_WITNESS_STATUS_NOT_QUALIFIED$/);
+  assert.equal(result.liveCoreChanged,false);
+});
