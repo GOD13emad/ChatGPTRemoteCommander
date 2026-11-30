@@ -138,9 +138,22 @@ test('wrong incident resolution identifier cannot erase a pending record',()=>ow
 }));
 test('default GUI incident root uses OS owner and rejects ambient relocation',()=>{
  const home=os.userInfo().homedir;
- assert.equal(nativeGuiIncidentFile(),path.join(home,
-  ...(process.platform==='win32'?['AppData','Local']:['.local','state']),
-  'chatgpt-remote-commander','gui-pending-native-input-v1.json'));
+ const base=path.join(home,
+  ...(process.platform==='win32'?['AppData','Local']:['.local','state']));
+ const expected=path.join(base,'chatgpt-remote-commander','gui-pending-native-input-v1.json');
+ const ambient=process.platform==='win32'?process.env.LOCALAPPDATA:process.env.XDG_STATE_HOME;
+ const redirected=ambient!==undefined&&(!path.isAbsolute(ambient)
+   ||path.relative(base,ambient)!=='');
+ const ownerMismatch=path.relative(home,os.homedir())!=='';
+ if(redirected||ownerMismatch){
+  // R157 intentionally isolates LOCALAPPDATA under an independent owner-test
+  // root; it must exercise rejection without declaring normal install broken.
+  assert.throws(()=>nativeGuiIncidentFile(),error=>
+   error.guiCode===(ownerMismatch?'GUI_INCIDENT_OWNER_HOME_MISMATCH':
+     'GUI_INCIDENT_OWNER_STATE_MISMATCH'));
+ }else{
+  assert.equal(nativeGuiIncidentFile(),expected);
+ }
  const script=[
   'import {nativeGuiIncidentFile} from '+JSON.stringify(
    new URL('../src/gui-incident-store.mjs',import.meta.url).href)+';',
