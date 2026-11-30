@@ -1150,19 +1150,24 @@ export function verifyStagedProviderArtifacts({base=root,target,stagingDirectory
 // Rotate by reviewed source change, never by accepting a caller's keyring digest.
 const nodeReleaseKeyring=Object.freeze(json(root,'tools/node-release-keyring.json'));
 check(/^[a-f0-9]{40}$/.test(nodeReleaseKeyring.commit)&&hashPattern.test(nodeReleaseKeyring.sha256),'DEPENDENCY_NODE_KEYRING_PIN_INVALID');
-function readNodeEvidence(file,limit){
+// Shared bounded, descriptor-bound reader for small native installer evidence.
+// A local caller explicitly selects the file; these checks establish integrity
+// of the read, not authorization or publisher trust.
+export function readBoundedNativeEvidence(file,limit,{minimum=1}={}){
+ check(Number.isSafeInteger(limit)&&limit>0&&limit<=2*1024*1024&&
+  Number.isSafeInteger(minimum)&&minimum>=1&&minimum<=limit,'DEPENDENCY_NODE_EVIDENCE_UNSAFE');
  check(typeof file==='string'&&path.isAbsolute(file)&&path.normalize(file)===file,
   'DEPENDENCY_NODE_EVIDENCE_PATH_INVALID');
  let fd;
  try{
   const first=fs.lstatSync(file,{bigint:true});
-  check(first.isFile()&&!first.isSymbolicLink()&&first.nlink===1n&&first.size>0n&&first.size<=BigInt(limit)&&fs.realpathSync.native(file)===file,'DEPENDENCY_NODE_EVIDENCE_UNSAFE');
+  check(first.isFile()&&!first.isSymbolicLink()&&first.nlink===1n&&first.size>=BigInt(minimum)&&first.size<=BigInt(limit)&&fs.realpathSync.native(file)===file,'DEPENDENCY_NODE_EVIDENCE_UNSAFE');
   const same=(a,b)=>a.dev===b.dev&&a.ino===b.ino&&a.mode===b.mode&&a.nlink===b.nlink&&a.size===b.size&&a.mtimeNs===b.mtimeNs&&a.ctimeNs===b.ctimeNs;
   fd=fs.openSync(file,fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW??0)|(fs.constants.O_NONBLOCK??0));
   check(same(first,fs.fstatSync(fd,{bigint:true})),'DEPENDENCY_NODE_EVIDENCE_CHANGED');
   const data=Buffer.alloc(Number(first.size));let offset=0;
   while(offset<data.length){const n=fs.readSync(fd,data,offset,data.length-offset,null);check(n>0,'DEPENDENCY_NODE_EVIDENCE_CHANGED');offset+=n;}
-  check(same(first,fs.fstatSync(fd,{bigint:true}))&&same(first,fs.lstatSync(file,{bigint:true})),'DEPENDENCY_NODE_EVIDENCE_CHANGED');
+  check(fs.readSync(fd,Buffer.alloc(1),0,1,null)===0&&same(first,fs.fstatSync(fd,{bigint:true}))&&same(first,fs.lstatSync(file,{bigint:true}))&&fs.realpathSync.native(file)===file,'DEPENDENCY_NODE_EVIDENCE_CHANGED');
   return data;
  }finally{if(fd!==undefined)fs.closeSync(fd);}
 }
@@ -1175,9 +1180,9 @@ export function verifyNodeVendorProvenance({target,stagingDirectory,signaturePat
  check(target.provider==='nodejs'&&plainVersion.test(version)&&target.artifacts?.length===1,'DEPENDENCY_NODE_TARGET_INVALID');
  const asset=target.artifacts[0],name='node-v'+version+'-'+(platform==='linux'?'linux-'+architecture+'.tar.xz':architecture+'.msi');
  check(asset.name===name&&asset.digestAlgorithm==='sha256'&&hashPattern.test(asset.digest),'DEPENDENCY_NODE_TARGET_INVALID');
- const keyring=readNodeEvidence(keyringPath,2*1024*1024);
+ const keyring=readBoundedNativeEvidence(keyringPath,2*1024*1024);
  check(createHash('sha256').update(keyring).digest('hex')===nodeReleaseKeyring.sha256,'DEPENDENCY_NODE_KEYRING_PIN_MISMATCH');
- const signed=readNodeEvidence(signaturePath,128*1024);
+ const signed=readBoundedNativeEvidence(signaturePath,128*1024);
  const scratch=fs.mkdtempSync(path.join(os.tmpdir(),'rc-node-gpgv-'));
  try{
   const key=path.join(scratch,'pubring.kbx');
