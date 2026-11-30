@@ -128,6 +128,48 @@ test('corrupt incident fails closed; GUI helper is never invoked',()=>ownFile(as
  await assert.rejects(c.run('gui_session_begin',{mode:'observe'}),/GUI_INCIDENT_STORAGE_UNAVAILABLE/);
  assert.equal(c.calls,0);
 }));
+test('incident lstat-to-read symlink substitution fails closed',{skip:process.platform==='win32'},()=>ownFile(async file=>{
+ const store=createGuiInputIncidentStore({file});
+ await store.begin('gui_key_press');
+ const nativeLstat=fs.lstat;
+ let switched=false;
+ try{
+  fs.lstat=async function(...args){
+   const stat=await nativeLstat(...args);
+   if(!switched&&args[0]===file){
+    switched=true;
+    await fs.rename(file,file+'.original');
+    await fs.symlink(file+'.original',file);
+   }
+   return stat;
+  };
+  await assert.rejects(store.pending(),error=>
+   error.guiCode==='GUI_INCIDENT_STORAGE_UNAVAILABLE');
+  assert.equal(switched,true);
+ }finally{fs.lstat=nativeLstat;}
+}));
+test('incident lstat-to-read regular-file replacement fails closed',()=>ownFile(async file=>{
+ const store=createGuiInputIncidentStore({file});
+ await store.begin('gui_mouse_click');
+ const nativeLstat=fs.lstat;
+ let switched=false;
+ try{
+  fs.lstat=async function(...args){
+   const stat=await nativeLstat(...args);
+   if(!switched&&args[0]===file){
+    switched=true;
+    await fs.rename(file,file+'.original');
+    const forged=JSON.parse(await fs.readFile(file+'.original','utf8'));
+    forged.id+='-forged-owner-state-replacement';
+    await fs.writeFile(file,JSON.stringify(forged)+'\n');
+   }
+   return stat;
+  };
+  await assert.rejects(store.pending(),error=>
+   error.guiCode==='GUI_INCIDENT_STORAGE_UNAVAILABLE');
+  assert.equal(switched,true);
+ }finally{fs.lstat=nativeLstat;}
+}));
 test('wrong incident resolution identifier cannot erase a pending record',()=>ownFile(async file=>{
  const s=createGuiInputIncidentStore({file});
  const a=await s.begin('gui_mouse_click');
