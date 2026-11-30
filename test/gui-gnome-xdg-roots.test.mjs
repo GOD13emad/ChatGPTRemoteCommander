@@ -10,7 +10,10 @@ const helper = fileURLToPath(new URL('../tools/gui-control-linux.py', import.met
 // Test only import-time path selection. Stub PyGObject so no DBus, GUI,
 // clipboard, keyboard or physical desktop operation can be dispatched.
 const probeScript = String.raw`
-import json,runpy,sys,types
+import json,runpy,sys,types,os
+pwd=types.ModuleType('pwd')
+pwd.getpwuid=lambda uid:types.SimpleNamespace(pw_dir=os.environ['RC012_TEST_OS_OWNER_HOME'])
+sys.modules['pwd']=pwd
 gi=types.ModuleType('gi')
 gi.require_version=lambda *_:None
 repository=types.ModuleType('gi.repository')
@@ -28,7 +31,7 @@ print(json.dumps({'stop':scope['GLOBAL_STOP'],
 `;
 
 function probe(home, vars = {}) {
-  const env = {...process.env, HOME:home};
+  const env = {...process.env, HOME:home, RC012_TEST_OS_OWNER_HOME:home};
   delete env.XDG_STATE_HOME;
   delete env.XDG_CONFIG_HOME;
   Object.assign(env, vars);
@@ -132,5 +135,23 @@ test('GNOME treats dangling owner STOP symlink as latched after XDG relocation',
       result = probe(home, {XDG_STATE_HOME:current});
       assert.equal(result.stopped, true);
       assert.equal(result.error, 'GUI_LOCAL_STOP');
+    } finally { rmSync(home, {recursive:true, force:true}); }
+  });
+
+test('GNOME owner-default STOP and token ignore an inherited foreign or empty HOME',
+  {skip: process.platform !== 'linux'}, () => {
+    const home = mkdtempSync(path.join(os.tmpdir(), 'rc012-gnome-owner-home-'));
+    try {
+      const expectedStop = path.join(home, '.local/state/chatgpt-remote-commander/GUI_STOP');
+      const expectedToken = path.join(home, '.config/chatgpt-remote-commander/gui-extension-token');
+      mkdirSync(path.dirname(expectedStop), {recursive:true, mode:0o700});
+      writeFileSync(expectedStop, '', {mode:0o600});
+      for (const ambient of ['', 'relative-home', path.join(home, 'untrusted-home')]) {
+        const result = probe(home, {HOME:ambient, XDG_STATE_HOME:'', XDG_CONFIG_HOME:''});
+        assert.equal(result.stop, expectedStop);
+        assert.equal(result.token, expectedToken);
+        assert.equal(result.stopped, true);
+        assert.equal(result.error, 'GUI_LOCAL_STOP');
+      }
     } finally { rmSync(home, {recursive:true, force:true}); }
   });
