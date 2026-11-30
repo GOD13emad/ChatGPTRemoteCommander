@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import {
-  createTransferReceiptAuthority, readTransferReceiptSidecar, writeTransferReceiptSidecar
+  createTransferReceiptAuthority, readTransferReceiptSidecar, writeTransferReceiptSidecar, readBoundedTransferJson
 } from '../src/transfer-receipts.mjs';
 
 const ISSUER='commander-transfer';
@@ -271,4 +271,16 @@ test('receipt protocol exposes no worker execution capability',async t=>{
     ['createChallenge','getIssuedReceipt','issueReceipt','validateIncomingChallenge','verifyReceipt'].sort());
   assert.equal(f.sender.execute,undefined);
   assert.equal(f.sender.run,undefined);
+});
+
+test('native Windows 8.3 parent alias preserves safe JSON record read',t=>{
+  if(process.platform!=='win32')return t.skip('Windows-specific NTFS alias');
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc39-alias-receipt-'));
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  const file=path.join(root,'item.json');
+  fs.writeFileSync(file,'{"safe":true}');
+  const canonical=fs.realpathSync.native(file);
+  if(path.resolve(canonical).toLowerCase()===path.resolve(file).toLowerCase())
+    return t.skip('No NTFS short-name alias on this Windows host');
+  assert.deepEqual(readBoundedTransferJson(file),{safe:true});
 });

@@ -128,10 +128,26 @@ function ensureDirectory(directory){
 }
 function verifyDirectoryExisting(directory,code='TRANSFER_RECEIPT_LEDGER_UNTRUSTED'){
   const resolved=path.resolve(directory);
-  const st=fs.lstatSync(resolved);
+  const st=fs.lstatSync(resolved,{bigint:true});
   if(!st.isDirectory()||st.isSymbolicLink())fail(code);
   const real=fs.realpathSync.native(resolved);
-  if(path.relative(resolved,real)!=='')fail(code);
+  if(path.relative(resolved,real)!==''){
+    // An actual NTFS 8.3 ancestor may resolve to its long spelling.
+    // Accept only this spelling difference, never a reparse-point redirect.
+    if(process.platform!=='win32'||
+      !resolved.split(path.sep).some(part=>/~[1-9]\d*(?:\.|$)/i.test(part)))fail(code);
+    let ancestor=resolved,rootReached=false;
+    for(let depth=0;depth<128;depth++){
+      const part=fs.lstatSync(ancestor,{bigint:true});
+      if(!part.isDirectory()||part.isSymbolicLink())fail(code);
+      const parent=path.dirname(ancestor);
+      if(parent===ancestor){rootReached=true;break;}
+      ancestor=parent;
+    }
+    const canonical=fs.lstatSync(real,{bigint:true});
+    if(!rootReached||!canonical.isDirectory()||canonical.isSymbolicLink()
+      ||canonical.dev!==st.dev||canonical.ino!==st.ino)fail(code);
+  }
   return real;
 }
 // One bounded reader for receipt ledgers, transfer manifests and durable jobs.
