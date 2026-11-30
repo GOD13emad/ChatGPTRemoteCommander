@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
-import {spawnSync} from 'node:child_process';
+import {spawnSync,execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {inspectNativeReleaseInventory} from '../tools/universal-install/native-release-inventory.mjs';
 import {nativeV012ReleaseAssetSet} from '../tools/universal-install/release-admission-0.12.mjs';
@@ -47,6 +47,32 @@ test('rejects an alias hard link even with an otherwise valid pair',async t=>{
  t.after(()=>fs.rmSync(outside,{recursive:true,force:true}));
  fs.linkSync(original,path.join(outside,'copy'));
  await assert.rejects(inspectNativeReleaseInventory({version,directory}));
+});
+
+test('inventory rejects a regular candidate raced to FIFO without blocking', {skip:process.platform!=='linux'},t=>{
+ const directory=fixture(t),scratch=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-inventory-fifo-'));
+ t.after(()=>fs.rmSync(scratch,{recursive:true,force:true}));
+ const file=path.join(directory,names[0]),fifo=path.join(scratch,'fifo'),hook=path.join(scratch,'hook.mjs');
+ execFileSync('/usr/bin/mkfifo',[fifo]);
+ // Keep subprocess source constant: fixture paths are data, never code.
+ fs.writeFileSync(hook,`import fs from 'node:fs';
+ const target=process.env.RC012_QA_RELEASE_FIFO_TARGET;
+ const fifo=process.env.RC012_QA_RELEASE_FIFO_SOURCE;
+ if(!target||!fifo)throw Error('QA_RELEASE_FIFO_ENV_REQUIRED');
+ const original=fs.lstatSync;let swapped=false;
+ fs.lstatSync=function(p,...a){const st=original.call(fs,p,...a);
+  if(p===target&&!swapped){swapped=true;fs.renameSync(p,p+'.original');fs.renameSync(fifo,p);}
+  return st;};`);
+ const cli=fileURLToPath(new URL('../tools/universal-install/native-release-inventory.mjs',import.meta.url));
+ const result=spawnSync(process.execPath,['--import',hook,cli,version,directory],{
+  encoding:'utf8',timeout:3000,
+  env:{...process.env,RC012_QA_RELEASE_FIFO_TARGET:file,RC012_QA_RELEASE_FIFO_SOURCE:fifo}
+ });
+ assert.equal(result.error,undefined,result.error?.message);
+ assert.equal(result.status,2,result.stderr);assert.equal(result.stdout,'');
+ assert.match(result.stderr,/RC012_NATIVE_RELEASE_INVENTORY_DENIED/);
+ assert.equal(fs.lstatSync(file).isFIFO(),true);
+ assert.equal(fs.statSync(file+'.original').size,1500);
 });
 
 test('development inventory must be explicitly selected and remain non-promoting',async t=>{

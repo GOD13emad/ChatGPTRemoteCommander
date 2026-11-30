@@ -1,7 +1,7 @@
 // File inventory only: no release approval, signing, installation or publishing.
 import fs from 'node:fs';
 import path from 'node:path';
-import {createHash} from 'node:crypto';
+import {hashBoundNativeCandidate} from './signed-native-provenance.mjs';
 import {fileURLToPath} from 'node:url';
 import {nativeV012ReleaseAssetSet,nativeV012DevCandidateAssetSet} from './release-admission-0.12.mjs';
 
@@ -39,28 +39,13 @@ export async function inspectNativeReleaseInventory({version,directory,channel='
   const candidate=path.join(canonical,name);
   const filename=fs.realpathSync.native(candidate);
   if(filename!==candidate||path.dirname(filename)!==canonical)deny();
-  const original=fs.lstatSync(filename);
-  if(!original.isFile()||original.isSymbolicLink()||original.nlink!==1
-     ||original.size<1024||original.size>1536*1024*1024)deny();
-  const fd=fs.openSync(filename,fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW||0));
+  // Descriptor-bound and nonblocking: never hash a raced FIFO or symlink.
+  // Preserve the organization staging root and asset membership checks.
   try{
-   const before=fs.fstatSync(fd);
-   if(!before.isFile()||before.dev!==original.dev||before.ino!==original.ino
-      ||before.size!==original.size||before.nlink!==1)deny();
-   const hash=createHash('sha256');
-   const buffer=Buffer.alloc(64*1024);
-   let count=0;
-   for(let n;(n=fs.readSync(fd,buffer,0,buffer.length,null))>0;){
-    count+=n;if(count>before.size)deny();hash.update(buffer.subarray(0,n));
-   }
-   const after=fs.fstatSync(fd),linked=fs.lstatSync(filename);
-   if(count!==before.size||after.size!==before.size||after.mtimeMs!==before.mtimeMs
-      ||after.ctimeMs!==before.ctimeMs||linked.dev!==before.dev||linked.ino!==before.ino
-      ||linked.nlink!==1||linked.isSymbolicLink()
-      ||fs.realpathSync.native(filename)!==filename)deny();
+   const pinned=hashBoundNativeCandidate(filename);
    recheckRoot();
-   assets.push({name,state:'uploaded',size:count,digest:'sha256:'+hash.digest('hex')});
-  }finally{fs.closeSync(fd);}
+   assets.push({name,state:'uploaded',size:Number(pinned.snapshot.size),digest:'sha256:'+pinned.sha256});
+  }catch{deny();}
  }
  const release={tag_name:'v'+version,assets,
    ...(channel==='development'?{channel,draft:true,prerelease:true}:{})};
