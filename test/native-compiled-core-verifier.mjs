@@ -2,6 +2,7 @@
 // CI only: prove bytes shipped inside a native installer match the
 // already prepared, exact-commit Core manifest; never execute the installer.
 import fs from 'node:fs';
+import {readPinnedFileSync} from '../src/pinned-file-read-sync.mjs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -12,10 +13,10 @@ const PRIVATE = /coucou|personalization-project-skills|mmz-scientific-skills|pri
 const check = (condition, reason) => { if (!condition) throw Error(reason); };
 
 function trustedRegularFile(file, maxSize) {
-  const stat = fs.lstatSync(file);
-  check(stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1 &&
-    stat.size > 0 && stat.size <= maxSize, 'NATIVE_CORE_UNTRUSTED_FILE');
-  return fs.readFileSync(file);
+  const stat = fs.lstatSync(file,{bigint:true});
+  check(stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1n &&
+    stat.size > 0n && stat.size <= BigInt(maxSize), 'NATIVE_CORE_UNTRUSTED_FILE');
+  return readPinnedFileSync(file,maxSize,stat,'NATIVE_CORE_UNTRUSTED_FILE');
 }
 
 function safeRelative(file) {
@@ -63,18 +64,18 @@ export function verifyCompiledCore({ coreRoot, sourceManifest, expectedCommit })
       const relative = prefix + entry.name;
       check(safeRelative(relative), 'NATIVE_CORE_UNSAFE_EXTRACTED_PATH');
       const full = path.join(directory, entry.name);
-      const stat = fs.lstatSync(full);
+      const stat = fs.lstatSync(full,{bigint:true});
       check(!stat.isSymbolicLink(), 'NATIVE_CORE_SYMLINK_REFUSED');
       if (entry.isDirectory()) {
         check(stat.isDirectory(), 'NATIVE_CORE_UNEXPECTED_DIRECTORY');
         inspect(full, relative + '/');
       } else {
-        check(entry.isFile() && stat.isFile() && stat.nlink === 1,
+        check(entry.isFile() && stat.isFile() && stat.nlink === 1n,
           'NATIVE_CORE_UNEXPECTED_FILE_TYPE');
         if (relative === 'source-manifest.json' && prefix === '') continue;
         check(expected.has(relative), 'NATIVE_CORE_UNLISTED_FILE');
         check(!seen.has(relative), 'NATIVE_CORE_DUPLICATE_FILE');
-        const hash = createHash('sha256').update(fs.readFileSync(full)).digest('hex');
+        const hash = createHash('sha256').update(readPinnedFileSync(full,Number(stat.size),stat,'NATIVE_CORE_UNTRUSTED_FILE')).digest('hex');
         check(hash === expected.get(relative), 'NATIVE_CORE_SHA256_MISMATCH');
         seen.add(relative);
         checked++;

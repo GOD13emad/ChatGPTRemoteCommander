@@ -9,7 +9,7 @@ import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import {
-  appendFile, copyFile, cp, lstat, mkdir, opendir, readFile, readdir,
+  appendFile, cp, lstat, mkdir, opendir, readFile, readdir,
   realpath, rename, rm, stat, writeFile
 } from 'node:fs/promises';
 import { isWithin, isWithinCanonical } from './security-v0.3.mjs';
@@ -177,9 +177,9 @@ async function backupExisting(ctx, target) {
       await cp(target, destination, { recursive: true, force: false });
       return destination;
     }
-    await copyFile(target, destination);
-    const source = await readFile(target);
-    const copy = await readFile(destination);
+    const source = await readPinnedPowerFile(target, info.size, { expectedStat: info });
+    await writeFile(destination, source, { flag: 'wx', mode: info.mode & 0o777 });
+    const copy = await readPinnedPowerFile(destination, source.length);
     if (source.length !== copy.length || digest(source) !== digest(copy)) {
       await rm(path.dirname(destination), { recursive: true, force: true });
       throw new Error('BACKUP_VERIFICATION_FAILED');

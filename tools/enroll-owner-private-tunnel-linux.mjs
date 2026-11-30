@@ -101,11 +101,12 @@ function currentTunnelExecutable(profile,uid){
     }catch{}
   }
   if(matches.length!==1)fail('RC012_OWNER_TUNNEL_PROCESS_AMBIGUOUS');
-  const exe=matches[0],s=fs.lstatSync(exe);
-  if(!s.isFile()||s.isSymbolicLink()||(s.mode&0o022)!==0
-    ||(s.uid!==0&&s.uid!==uid)||s.size<10000||s.size>128*1024*1024)
+  const exe=matches[0],s=fs.lstatSync(exe,{bigint:true});
+  if(!s.isFile()||s.isSymbolicLink()||(s.mode&0o022n)!==0n
+    ||(s.uid!==0n&&s.uid!==BigInt(uid))||s.size<10000n||s.size>128n*1024n*1024n)
     fail('RC012_OWNER_TUNNEL_EXECUTABLE_UNTRUSTED');
-  return Object.freeze({exe,sha256:hash(fs.readFileSync(exe))});
+  return Object.freeze({exe,sha256:hash(readPinnedFileSync(exe,128*1024*1024,s,
+    'RC012_OWNER_TUNNEL_EXECUTABLE_UNTRUSTED'))});
 }
 function verifyPackagedRelocationFiles(old,observed,uid){
   // The target must be an immutable package path, never a caller-selected
@@ -113,11 +114,13 @@ function verifyPackagedRelocationFiles(old,observed,uid){
   for(const [file,expectedUid] of [
     [old.expectedExecutablePath,null],[LINUX_PACKAGED_TUNNEL_EXECUTABLE,0]
   ]){
-    const st=fs.lstatSync(file);
-    if(!st.isFile()||st.isSymbolicLink()||(st.mode&0o022)!==0
-      ||(expectedUid===null?![uid,0].includes(st.uid):st.uid!==expectedUid)
-      ||fs.realpathSync.native(file)!==file||st.size<10000
-      ||st.size>128*1024*1024||hash(fs.readFileSync(file))!==old.expectedExecutableSha256)
+    const st=fs.lstatSync(file,{bigint:true});
+    if(!st.isFile()||st.isSymbolicLink()||(st.mode&0o022n)!==0n
+      ||(expectedUid===null?![BigInt(uid),0n].includes(st.uid):st.uid!==BigInt(expectedUid))
+      ||fs.realpathSync.native(file)!==file||st.size<10000n
+      ||st.size>128n*1024n*1024n
+      ||hash(readPinnedFileSync(file,128*1024*1024,st,
+        'RC012_LINUX_PACKAGED_TUNNEL_EXECUTABLE_UNTRUSTED'))!==old.expectedExecutableSha256)
       fail('RC012_LINUX_PACKAGED_TUNNEL_EXECUTABLE_UNTRUSTED');
   }
   for(let parent=path.dirname(LINUX_PACKAGED_TUNNEL_EXECUTABLE);;parent=path.dirname(parent)){
