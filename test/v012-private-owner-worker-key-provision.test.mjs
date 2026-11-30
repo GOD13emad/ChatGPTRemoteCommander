@@ -8,7 +8,8 @@ import {createHash,randomBytes} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import {
   keyIdForSeed,inspectOwnerWorkerKeyCapsule,
-  rebindOwnerWorkerKeyCapsule,resolvePinnedOwnerTunnelDirectory
+  rebindOwnerWorkerKeyCapsule,resolvePinnedOwnerTunnelDirectory,
+  selectOwnerProvisionedProfile
 } from '../tools/provision-owner-worker-key-linux.mjs';
 
 const dir=path.dirname(fileURLToPath(import.meta.url));
@@ -73,6 +74,30 @@ test('generic owner pair resolver accepts only the pinned historical default ali
     assert.throws(()=>resolve('../Emad'),
       {code:'RC012_WORKER_KEY_OWNER_ARGS_REQUIRED'});
   }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
+test('worker CLI selects an existing private owner security subtree, never an argv-chosen path', {
+  skip:process.platform!=='linux'
+},()=>{
+  const base=make(),uid=process.getuid();
+  try{
+    fs.chmodSync(base,0o700);
+    for(const name of ['Emad','MMZ'])
+      fs.mkdirSync(path.join(base,'private-pair-security-'+name),{mode:0o700});
+    assert.equal(selectOwnerProvisionedProfile({base,requested:'Emad',ownerUid:uid}),'Emad');
+    assert.equal(selectOwnerProvisionedProfile({base,requested:'MMZ',ownerUid:uid}),'MMZ');
+    assert.throws(()=>selectOwnerProvisionedProfile({base,requested:'unprovisioned',ownerUid:uid}),
+      {code:'RC012_WORKER_KEY_PINNED_SECURITY_REQUIRED'});
+    assert.throws(()=>selectOwnerProvisionedProfile({base,requested:'../Emad',ownerUid:uid}),
+      {code:'RC012_WORKER_KEY_OWNER_ARGS_REQUIRED'});
+    fs.symlinkSync(path.join(base,'private-pair-security-Emad'),
+      path.join(base,'private-pair-security-aliased'));
+    assert.throws(()=>selectOwnerProvisionedProfile({base,requested:'aliased',ownerUid:uid}),
+      {code:'RC012_WORKER_KEY_PINNED_SECURITY_REQUIRED'});
+    fs.chmodSync(base,0o755);
+    assert.throws(()=>selectOwnerProvisionedProfile({base,requested:'Emad',ownerUid:uid}),
+      {code:'RC012_WORKER_KEY_DIRECTORY_NOT_PRIVATE'});
+  }finally{fs.rmSync(base,{recursive:true,force:true});}
 });
 
 test('one owner/pair sealed Worker capsule validates exact hash, Ed25519 key and strict file owner ACL without showing seed',{
