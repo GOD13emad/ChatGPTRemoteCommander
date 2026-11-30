@@ -81,11 +81,16 @@ test('owner-pinned unsigned candidate and rollback verify real file bytes withou
  }
 });
 test('owner pin, source head and platform required before reading any artifacts',async()=>{
- await assert.rejects(verifyOwnerPinnedNativeRelease({
-   manifestPath:'/tmp/none',candidatePath:'/tmp/none2',
-   rollbackPath:'/tmp/none3',ownerPinnedHead:'bad',
-   ownerPinnedManifestSha256:'a'.repeat(64),platform:'linux'
- }),/RC012_PROVENANCE_OWNER_PIN_REQUIRED/);
+ const dir=await mkdtemp(path.join(os.tmpdir(),'rc012-invalid-provenance-'));
+ try{
+   // Missing leaves in an exclusively created directory: no ambient /tmp names.
+   await assert.rejects(verifyOwnerPinnedNativeRelease({
+     manifestPath:path.join(dir,'manifest.json'),
+     candidatePath:path.join(dir,'candidate.bin'),
+     rollbackPath:path.join(dir,'rollback.bin'),ownerPinnedHead:'bad',
+     ownerPinnedManifestSha256:'a'.repeat(64),platform:'linux'
+   }),/RC012_PROVENANCE_OWNER_PIN_REQUIRED/);
+ }finally{await rm(dir,{recursive:true,force:true});}
 });
 
 test('fresh one-package release is independently owner-pinned with no fake rollback artifact',async()=>{

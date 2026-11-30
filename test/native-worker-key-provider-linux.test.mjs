@@ -130,14 +130,16 @@ linuxTest('rejects a symlinked credential file and a symlinked credential direct
     await writeFile(credential,f.seed,{mode:0o400});
     await chmod(credential,0o400);
     await chmod(directory,0o500);
-    const parent=join(tmpdir(),`rc-v107-systemd-link-${process.pid}-${Date.now()}`);
-    await symlink(directory,parent);
-    try{
+    // Put the deliberately invalid alias inside a separate private fixture,
+    // rather than claiming a predictable leaf in the shared temporary root.
+    await withCredentialDirectory(async parent=>{
+      const alias=join(parent,'credentials');
+      await symlink(directory,alias);
       const provider=createSystemdWorkerKeyProvider({
-        profileId:'emad',expectedKeyId:f.keyId,credentialsDirectory:parent
+        profileId:'emad',expectedKeyId:f.keyId,credentialsDirectory:alias
       });
       await assert.rejects(provider.loadPrivateKey(),/NATIVE_WORKER_KEY_CREDENTIAL_UNAVAILABLE/);
-    }finally{await rm(parent,{force:true});}
+    });
   });
 });
 
