@@ -1,8 +1,20 @@
 import fs from 'node:fs';
 
+function boundedFixtureInteger(value,fallback,maximum){
+ const number=Number(value??fallback);
+ if(!Number.isSafeInteger(number)||number<1||number>maximum){
+  process.stderr.write('TUNNEL_FIXTURE_UNBOUNDED_INPUT\n');
+  process.exit(2);
+ }
+ return number;
+}
 const pidFile = process.argv[2];
-const chunks = Number(process.argv[3] ?? 12);
-const chunkBytes = Number(process.argv[4] ?? 65536);
+const chunks = boundedFixtureInteger(process.argv[3],12,128);
+const chunkBytes = boundedFixtureInteger(process.argv[4],65536,1024*1024);
+if(chunks*chunkBytes>8*1024*1024){
+ process.stderr.write('TUNNEL_FIXTURE_UNBOUNDED_INPUT\n');
+ process.exit(2);
+}
 fs.writeFileSync(pidFile, String(process.pid) + '\n');
 for (let i = 0; i < chunks; i += 1) {
   const byte = 65 + (i % 26);

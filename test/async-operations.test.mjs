@@ -75,6 +75,17 @@ async function withManager(fn, overrides = {}) {
   try { await fn({ manager, root }); } finally { await rm(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 }); }
 }
 
+test('async worker fixture bounds untrusted numeric arguments before allocating output',async()=>{
+  const {spawnSync}=await import('node:child_process');
+  for(const args of [['large','999999999'],['large','NaN'],['sleep','999999999']]){
+    const result=spawnSync(process.execPath,[fixture,...args],{
+      encoding:'utf8',timeout:3000,maxBuffer:4096
+    });
+    assert.equal(result.status,2,result.stderr);
+    assert.equal(result.stdout,'');
+    assert.match(result.stderr,/QA_FIXTURE_INTEGER_OUT_OF_RANGE/);
+  }
+});
 test('lost acknowledgement retry reuses one operation and one external effect', async () => {
   await withManager(async ({ manager, root }) => {
     const effect = path.join(root, 'effect.txt');
