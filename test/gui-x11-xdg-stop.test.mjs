@@ -16,7 +16,7 @@ sys.modules['PIL']=pil
 scope=runpy.run_path(sys.argv[1],run_name='rc012_x11_readonly_test')
 print(json.dumps({'stop':scope['GLOBAL_STOP'],'stopped':scope['_stop']({}),
                   'invalid':scope['XDG_STATE_INVALID'],
-                  'error':scope['handle']({'action':'status'}).get('error') if scope['XDG_STATE_INVALID'] else None}))
+                  'error':scope['handle']({'action':'status'}).get('error') if scope['_stop']({}) else None}))
 `;
 
 function probe(home, state) {
@@ -80,4 +80,29 @@ test('Linux GUI Python sources parse without touching the actual desktop',
         encoding:'utf8', timeout:5000, maxBuffer:65536
       });
     assert.equal(syntax.status, 0, syntax.error?.message || syntax.stderr);
+  });
+
+test('KDE/X11 retains legacy owner emergency STOP after moving to custom XDG root',
+  {skip: process.platform !== 'linux'}, () => {
+    const home = mkdtempSync(path.join(os.tmpdir(), 'rc012-x11-legacy-stop-'));
+    try {
+      const legacy = path.join(home, '.local/state/chatgpt-remote-commander/GUI_STOP');
+      mkdirSync(path.dirname(legacy), {recursive:true, mode:0o700});
+      writeFileSync(legacy, '', {mode:0o600});
+      const custom = path.join(home, 'private-state');
+      const result = probe(home, custom);
+      assert.equal(result.stop, path.join(custom, 'chatgpt-remote-commander/GUI_STOP'));
+      assert.equal(result.stopped, true);
+      assert.equal(result.error, 'GUI_LOCAL_STOP');
+    } finally { rmSync(home, {recursive:true, force:true}); }
+  });
+
+test('KDE/X11 custom XDG root with no STOP retains read-only availability decision',
+  {skip: process.platform !== 'linux'}, () => {
+    const home = mkdtempSync(path.join(os.tmpdir(), 'rc012-x11-no-stop-'));
+    try {
+      const result = probe(home, path.join(home, 'private-state'));
+      assert.equal(result.stopped, false);
+      assert.equal(result.invalid, false);
+    } finally { rmSync(home, {recursive:true, force:true}); }
   });
