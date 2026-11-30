@@ -6,7 +6,7 @@ import path from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {createGuiController} from '../src/gui-tools-windows.mjs';
-import {createGuiInputIncidentStore} from '../src/gui-incident-store.mjs';
+import {createGuiInputIncidentStore,nativeGuiIncidentFile} from '../src/gui-incident-store.mjs';
 
 const ownFile=async(run)=>{
  const root=await fs.mkdtemp(path.join(os.tmpdir(),'rc-gui-incident-j01-'));
@@ -136,6 +136,32 @@ test('wrong incident resolution identifier cannot erase a pending record',()=>ow
  await s.resolve(a);
  assert.equal(await s.pending(),null);
 }));
+test('default GUI incident root uses OS owner and rejects ambient relocation',()=>{
+ const home=os.userInfo().homedir;
+ assert.equal(nativeGuiIncidentFile(),path.join(home,
+  ...(process.platform==='win32'?['AppData','Local']:['.local','state']),
+  'chatgpt-remote-commander','gui-pending-native-input-v1.json'));
+ const script=[
+  'import {nativeGuiIncidentFile} from '+JSON.stringify(
+   new URL('../src/gui-incident-store.mjs',import.meta.url).href)+';',
+  'try{nativeGuiIncidentFile();process.exitCode=91;}',
+  "catch(e){if(!String(e.guiCode).startsWith('GUI_INCIDENT_OWNER_'))process.exitCode=92;}"
+ ].join('\n');
+ const env={...process.env};
+ if(process.platform==='win32')env.LOCALAPPDATA='Z:\\forged\\local';
+ else env.XDG_STATE_HOME='/tmp/forged-state-elsewhere';
+ const result=spawnSync(process.execPath,['--input-type=module','-e',script],{
+  env,encoding:'utf8',timeout:10000,windowsHide:true
+ });
+ assert.equal(result.status,0,result.stderr);
+ if(process.platform!=='win32'){
+  const injected=spawnSync(process.execPath,['--input-type=module','-e',script],{
+   env:{...process.env,HOME:'/tmp/forged-home-elsewhere'},
+   encoding:'utf8',timeout:10000,windowsHide:true
+  });
+  assert.equal(injected.status,0,injected.stderr);
+ }
+});
 test('two processes cannot begin the same desktop input concurrently',()=>ownFile(async file=>{
  const x=createGuiInputIncidentStore({file}),y=createGuiInputIncidentStore({file});
  const [a,b]=await Promise.allSettled([x.begin('gui_mouse_click'),y.begin('gui_mouse_click')]);
