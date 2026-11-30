@@ -126,8 +126,8 @@ test('Ubuntu 24.04 disposable server CI uses official signed HTTPS APT sources',
  const workflow=fs.readFileSync(path.join(root,'.github/workflows/server-install-canary.yml'),'utf8');
  assert.match(workflow,/runs-on: ubuntu-24\.04/);
  assert.match(workflow,/ubuntu:24\.04/);
- assert.ok(workflow.includes('https://archive.ubuntu.com/ubuntu'));
- assert.ok(workflow.includes('https://security.ubuntu.com/ubuntu'));
+ const expected='sed -i "s#http://archive.ubuntu.com/ubuntu#https://archive.ubuntu.com/ubuntu#g; s#http://security.ubuntu.com/ubuntu#https://security.ubuntu.com/ubuntu#g" /etc/apt/sources.list.d/ubuntu.sources';
+ assert.ok(workflow.split('\n').some(line=>line.trim()===expected),'exact official HTTPS APT rewrite is required');
  assert.match(workflow,/Signed-By: \/usr\/share\/keyrings\/ubuntu-archive-keyring\.gpg/);
  assert.match(workflow,/Acquire::Retries=3/);
  assert.doesNotMatch(workflow,/--allow-unauthenticated|--no-check-certificate/);

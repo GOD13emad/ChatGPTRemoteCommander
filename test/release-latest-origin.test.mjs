@@ -45,5 +45,6 @@ test('updater discovery patterns are anchored to the exact trusted release origi
 });
 test('Windows fallback and Linux API fallback remain present for nonmatching redirects',()=>{
  assert.match(windows,/Invoke-RestMethod 'https:\/\/api[.]github[.]com\/repos\/TandemVector-Labs\/ChatGPTRemoteCommander-v012\/releases\/latest'/);
- assert.ok(linux.includes('https://api.github.com/repos/TandemVector-Labs/ChatGPTRemoteCommander-v012/releases/latest'));
+ const expected="body=\"$(curl_fetch -H 'User-Agent: ChatGPTRemoteCommander-Updater' https://api.github.com/repos/TandemVector-Labs/ChatGPTRemoteCommander-v012/releases/latest 2>/dev/null || true)\"";
+ assert.ok(linux.split('\n').some(line=>line.trim()===expected),'exact Linux fallback command is required');
 });
