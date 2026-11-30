@@ -87,7 +87,7 @@ test('company branding in package and Windows installer is project metadata only
  const installer=readFileSync('desktop/install-windows.ps1','utf8');
  assert.equal(pkg.author,'Aliakbar Emadoddin (GOD13emad)');
  assert.deepEqual(pkg.contributors,['MMZ (mohammadmohammadzadeh19960-code)']);
- assert.match(pkg.publisherBrand,/TandemVector Labs/);
+ assert.equal(pkg.publisherBrand,'TandemVector Labs (GitHub: TandemVector-Labs)');
  assert.match(inno,/AppPublisher=TandemVector Labs/);
  assert.match(csproj,/<Company>TandemVector Labs<\/Company>/);
  assert.match(csproj,/<Authors>Aliakbar Emadoddin;MMZ<\/Authors>/);
