@@ -10,11 +10,20 @@ const STOP_PATH=GLib.build_filenamev([GLib.get_user_state_dir(),'chatgpt-remote-
 const TOKEN_PATH=GLib.build_filenamev([GLib.get_user_config_dir(),'chatgpt-remote-commander','gui-extension-token']);
 const sleep=ms=>new Promise(resolve=>GLib.timeout_add(GLib.PRIORITY_DEFAULT,Math.max(1,ms),()=>{resolve();return GLib.SOURCE_REMOVE;}));
 const fail=code=>{throw new Error(code);};
+// Only an explicitly missing marker is clear; unsafe paths or I/O errors latch STOP.
+function stopMarkerExists(path) {
+  try {
+    Gio.File.new_for_path(path).query_info('standard::type', Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS, null);
+    return true;
+  } catch (error) {
+    return !(error?.matches?.(Gio.IOErrorEnum, Gio.IOErrorEnum.NOT_FOUND) === true);
+  }
+}
 class Service {
   constructor(){this._destroyed=false;this._token='';try{const[ok,bytes]=GLib.file_get_contents(TOKEN_PATH);if(ok)this._token=new TextDecoder().decode(bytes).trim();}catch(_) {}}
   destroy(){this._destroyed=true;this._token='';}
   _authorized(req){if(this._destroyed)fail('GUI_EXTENSION_DISABLED');if(!this._token||typeof req.auth!=='string'||req.auth.length<32||req.auth!==this._token)fail('GUI_EXTENSION_AUTH_FAILED');}
-  _stopped(req=null){if(this._destroyed)return true;if(Gio.File.new_for_path(STOP_PATH).query_exists(null))return true;const requested=req?.stopFile;return typeof requested==='string'&&requested.endsWith('/var/GUI_STOP')&&Gio.File.new_for_path(requested).query_exists(null);}
+  _stopped(req=null){if(this._destroyed)return true;if(stopMarkerExists(STOP_PATH))return true;const requested=req?.stopFile;return typeof requested==='string'&&requested.endsWith('/var/GUI_STOP')&&stopMarkerExists(requested);}
 
   _screens(){const monitors=Main.layoutManager.monitors??[],primary=Main.layoutManager.primaryIndex??0,screens=[];for(let i=0;i<monitors.length;i++){const g=monitors[i];screens.push({index:i,left:g.x,top:g.y,width:g.width,height:g.height,primary:i===primary});}return screens;}
   _windowHandle(w){if(!w)return'0';try{const id=w.get_id();if(Number.isSafeInteger(id)&&id>0)return String(id);}catch(_){}try{const id=w.get_stable_sequence();if(Number.isSafeInteger(id)&&id>0)return String(id);}catch(_){}return'0';}

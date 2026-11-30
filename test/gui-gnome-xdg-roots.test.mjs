@@ -4,7 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync, symlinkSync, existsSync, readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync, symlinkSync, existsSync, readFileSync, lstatSync } from 'node:fs';
 
 const helper = fileURLToPath(new URL('../tools/gui-control-linux.py', import.meta.url));
 // Test only import-time path selection. Stub PyGObject so no DBus, GUI,
@@ -289,4 +290,45 @@ print('PASS: observation STOP boundary')
     assert.equal(p.status,0,p.error?.message || p.stderr);
     assert.match(p.stdout,/PASS: observation STOP boundary/);
   } finally { rmSync(home,{recursive:true,force:true}); }
+});
+
+
+test('GNOME extension distinguishes absent STOP from unsafe path or filesystem errors', {skip: process.platform !== 'linux'}, () => {
+  // Execute the actual Service implementation in a synthetic context only:
+  // no Shell/DBus/desktop operation is possible.
+  const source=readFileSync(new URL('../gnome-extension/chatgpt-remote-commander-linux-safe-v2@god13emad/extension.js',import.meta.url),'utf8')
+    .replace(/^import .*;$/gm,'').replace(/^export default class .*$/m,'');
+  const root=mkdtempSync(path.join(os.tmpdir(),'rc012-ext-stop-'));
+  const stop=path.join(root,'chatgpt-remote-commander','GUI_STOP');
+  const ownerDir=path.dirname(stop);
+  const domain={NOT_FOUND:'ENOENT'};
+  let failure=null;
+  const Gio={IOErrorEnum:domain,FileQueryInfoFlags:{NOFOLLOW_SYMLINKS:1},File:{
+    new_for_path(p){return {
+      query_exists(){try {if(failure)throw Error(failure); lstatSync(p);return true;}catch{return false;}},
+      query_info(attrs,flags,cancellable){
+        assert.equal(attrs,'standard::type');assert.equal(flags,1);assert.equal(cancellable,null);
+        try {if(failure)throw Object.assign(Error(failure),{code:failure});return lstatSync(p);}
+        catch(e){e.matches=(d,c)=>d===domain&&e.code===c;throw e;}
+      }
+    };}
+  }};
+  const GLib={build_filenamev:parts=>path.join(...parts),get_user_state_dir:()=>root,get_user_config_dir:()=>root};
+  try {
+    const service=runInNewContext(source+'\nObject.create(Service.prototype);',{Gio,GLib});
+    service._destroyed=false;
+    assert.equal(service._stopped({}),false,'missing STOP is not a stop');
+    writeFileSync(ownerDir,'synthetic non-directory parent');
+    assert.equal(service._stopped({}),true,'ENOTDIR must fail closed');
+    rmSync(ownerDir);mkdirSync(ownerDir);
+    symlinkSync(path.join(root,'missing-target'),stop);
+    assert.equal(service._stopped({}),true,'dangling symlink remains STOP');
+    rmSync(stop);writeFileSync(stop,'');
+    assert.equal(service._stopped({}),true,'regular marker remains STOP');
+    rmSync(stop);
+    failure='EACCES';assert.equal(service._stopped({}),true,'permission errors must fail closed');
+    failure='EIO';assert.equal(service._stopped({}),true,'I/O errors must fail closed');
+    failure=null;assert.equal(service._stopped({}),false);
+    service._destroyed=true;assert.equal(service._stopped({}),true);
+  } finally {rmSync(root,{recursive:true,force:true});}
 });
