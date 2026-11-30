@@ -140,6 +140,11 @@ jobs:
         run: node test/universal-native-coordinator-hosted.mjs --run --expected-commit "${{ github.event.pull_request.head.sha || github.sha }}"
       # The native Core and merged candidate now correctly share one version.
       # A real upgrade must start from different, independently attested bytes.
+      # Source-pinned dev.45 rollback baseline from the successful 2026-11-28
+      # workflow_dispatch. The current historic dev.12 artifact expired under
+      # GitHub's seven-day QA retention; a different-hash cache cannot replace it.
+      # This is still a TEMPORARY QA baseline: expiry must remain a hard failure,
+      # and signed installed rollback requires its own owner acceptance.
       - name: Fetch exact attested historical Linux DEB (NoPromote)
         if: runner.os == 'Linux'
         shell: bash
@@ -148,10 +153,10 @@ jobs:
         run: |
           set -euo pipefail
           repo=GOD13emad/ChatGPTRemoteCommander
-          old_commit=e2d58bb0d59eb11ac8d6075913ff4258cab32d47
-          old_ref=refs/heads/fix/rc012-dev12-minimatch-runtime-20261123
-          old_hash=4a6cecd5eef2faca8d726dbf6ac3cd1d6118a4ba86518a3a63dc76e3ae79915e
-          run=45153904956
+          old_commit=d9a847da34c1488959182676d386e20b308cc15a
+          old_ref=refs/heads/fix/rc012-https-private-tunnel-supervisor-20261128
+          old_hash=64d8ad49a49fff9e78c18a910becba7ceaf4d279fe81851a12ca8a48704171b2
+          run=46139963234
           gh run view "$run" --repo "$repo" --json headSha,headBranch,conclusion,event | \
             jq -e --arg sha "$old_commit" --arg ref "$old_ref" \
             '.headSha==$sha and ("refs/heads/"+.headBranch)==$ref and .conclusion=="success" and .event=="workflow_dispatch"' >/dev/null
@@ -159,15 +164,18 @@ jobs:
           test ! -e "$dest" && test ! -L "$dest"
           mkdir -m 700 "$dest"
           gh run download "$run" --repo "$repo" --name rc-unified-linux-deb-qa --dir "$dest"
-          old="$dest/Remote-Commander-Unified-0.12.0-dev.12-Linux-amd64.deb"
+          old="$dest/Remote-Commander-Unified-0.12.0-dev.45-Linux-amd64.deb"
           test -f "$old" && test ! -L "$old"
           printf '%s  %s\n' "$old_hash" "$old" | sha256sum -c -
           gh attestation verify "$old" --repo "$repo" --source-digest "$old_commit" \
             --source-ref "$old_ref" --signer-workflow "$repo/.github/workflows/unified-installer-pilot.yml" \
             --deny-self-hosted-runners
           test "$(dpkg-deb --field "$old" Package)" = chatgpt-remote-commander
-          test "$(dpkg-deb --field "$old" Version)" = '0.12.0~dev.12'
+          test "$(dpkg-deb --field "$old" Version)" = '0.12.0~dev.45'
           test "$(dpkg-deb --field "$old" Architecture)" = amd64
+          candidate="$(node -p "require('./package.json').version.replace('-dev.','~dev.')")"
+          dpkg --compare-versions "$candidate" gt '0.12.0~dev.45'
+          echo RC012_HISTORICAL_DEB_NEWER_CANDIDATE_ASSERTED
           echo RC012_HISTORICAL_DEB_ATTESTED_PASS
       - name: One common native install/upgrade/rollback lifecycle on both hosted OSes (NoPromote)
         shell: bash

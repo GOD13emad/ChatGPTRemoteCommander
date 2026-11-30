@@ -18,6 +18,7 @@ test('0.12 development train has one valid NoPromote identity and a pinned sourc
  assert.equal(manifest.sourceVersion,corePkg.version);
  assert.equal(manifest.sourceVersion,guiPkg.version);
  assert.match(manifest.sourceVersion,/^0\.12\.0-dev\.[1-9][0-9]*$/);
+ assert.equal(compareReleaseVersions(manifest.sourceVersion,'0.12.0-dev.86'),1,'qualified candidate must advance dev.86 without reusing version');
  assert.equal(compareReleaseVersions(manifest.sourceVersion,'0.12.0-dev.24'),1,
    'qualified successor advances existing QA dev.24 without reusing its package identity');
  assert.equal(compareReleaseVersions('0.12.0',manifest.sourceVersion),1,'must remain development, never Stable');
