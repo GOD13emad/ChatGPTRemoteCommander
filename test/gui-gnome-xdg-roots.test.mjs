@@ -24,7 +24,7 @@ print(json.dumps({'stop':scope['GLOBAL_STOP'],
                   'token':scope['TOKEN_PATH'],
                   'stopped':scope['stopped'](),
                   'invalid':scope['XDG_ROOT_INVALID'],
-                  'error':scope['handle']({'action':'status'}).get('error') if scope['XDG_ROOT_INVALID'] else None}))
+                  'error':scope['handle']({'action':'status'}).get('error') if scope['stopped']() else None}))
 `;
 
 function probe(home, vars = {}) {
@@ -86,5 +86,30 @@ test('GNOME rejects relative XDG state or config roots before GUI/DBus dispatch'
         assert.equal(result.stop, path.join(home, '.local/state/chatgpt-remote-commander/GUI_STOP'));
         assert.equal(result.token, path.join(home, '.config/chatgpt-remote-commander/gui-extension-token'));
       }
+    } finally { rmSync(home, {recursive:true, force:true}); }
+  });
+
+test('GNOME retains legacy owner emergency STOP across custom XDG state relocation',
+  {skip: process.platform !== 'linux'}, () => {
+    const home = mkdtempSync(path.join(os.tmpdir(), 'rc012-gnome-legacy-stop-'));
+    try {
+      const legacy = path.join(home, '.local/state/chatgpt-remote-commander/GUI_STOP');
+      mkdirSync(path.dirname(legacy), {recursive:true, mode:0o700});
+      writeFileSync(legacy, '', {mode:0o600});
+      const custom = path.join(home, 'new-owner-state');
+      const result = probe(home, {XDG_STATE_HOME:custom});
+      assert.equal(result.stop, path.join(custom, 'chatgpt-remote-commander/GUI_STOP'));
+      assert.equal(result.stopped, true);
+      assert.equal(result.error, 'GUI_LOCAL_STOP');
+    } finally { rmSync(home, {recursive:true, force:true}); }
+  });
+
+test('GNOME custom XDG root remains usable when neither current nor previous STOP exists',
+  {skip: process.platform !== 'linux'}, () => {
+    const home = mkdtempSync(path.join(os.tmpdir(), 'rc012-gnome-no-stop-'));
+    try {
+      const result = probe(home, {XDG_STATE_HOME:path.join(home, 'private-state')});
+      assert.equal(result.stopped, false);
+      assert.equal(result.invalid, false);
     } finally { rmSync(home, {recursive:true, force:true}); }
   });
