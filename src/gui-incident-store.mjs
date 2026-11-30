@@ -31,8 +31,18 @@ export function nativeGuiIncidentFile(){
     throw fail('GUI_INCIDENT_OWNER_STATE_MISMATCH');
   return path.join(base,'chatgpt-remote-commander','gui-pending-native-input-v1.json');
 }
-export function createGuiInputIncidentStore({file=nativeGuiIncidentFile(),now=()=>new Date().toISOString(),id=()=>randomUUID()}={}){
-  if(!path.isAbsolute(file))throw fail('GUI_INCIDENT_PATH_INVALID');
+export function createGuiInputIncidentStore({file,now=()=>new Date().toISOString(),id=()=>randomUUID()}={}){
+  if(file===undefined){
+    try{file=nativeGuiIncidentFile();}
+    catch(error){
+      if(!String(error?.guiCode??'').startsWith('GUI_INCIDENT_OWNER_'))throw error;
+      // Reuse the controller's existing incidentStore.pending() fail-closed
+      // branch: deny all native GUI input, but do not prevent Core startup.
+      const unavailable=async()=>{throw fail('GUI_INCIDENT_STORAGE_UNAVAILABLE');};
+      return Object.freeze({pending:unavailable,begin:unavailable,resolve:unavailable});
+    }
+  }
+  if(typeof file!=='string'||!path.isAbsolute(file))throw fail('GUI_INCIDENT_PATH_INVALID');
   const folder=path.dirname(file);
   async function pending(){
     let st;

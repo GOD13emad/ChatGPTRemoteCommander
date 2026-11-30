@@ -162,6 +162,22 @@ test('default GUI incident root uses OS owner and rejects ambient relocation',()
   assert.equal(injected.status,0,injected.stderr);
  }
 });
+test('unsafe ambient state disables native GUI without preventing optional controller creation',()=>{
+ const script=[
+  'import {createGuiInputIncidentStore} from '+JSON.stringify(
+   new URL('../src/gui-incident-store.mjs',import.meta.url).href)+';',
+  'const journal=createGuiInputIncidentStore();',
+  'try{await journal.pending();process.exitCode=91;}',
+  "catch(e){if(e.guiCode!=='GUI_INCIDENT_STORAGE_UNAVAILABLE')process.exitCode=92;}"
+ ].join('\n');
+ const env={...process.env};
+ if(process.platform==='win32')env.LOCALAPPDATA='Z:\\forged\\local';
+ else env.XDG_STATE_HOME='/tmp/forged-state-elsewhere';
+ const checked=spawnSync(process.execPath,['--input-type=module','-e',script],{
+  env,encoding:'utf8',timeout:10000,windowsHide:true
+ });
+ assert.equal(checked.status,0,checked.stderr);
+});
 test('two processes cannot begin the same desktop input concurrently',()=>ownFile(async file=>{
  const x=createGuiInputIncidentStore({file}),y=createGuiInputIncidentStore({file});
  const [a,b]=await Promise.allSettled([x.begin('gui_mouse_click'),y.begin('gui_mouse_click')]);
