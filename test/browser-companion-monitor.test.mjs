@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
 import { mkdtemp, mkdir, readFile, stat, rm, symlink, writeFile } from 'node:fs/promises';
+import { renameSync, symlinkSync } from 'node:fs';
 import {ensureWindowsMonitorDirectories} from '../src/browser-companion-windows-private.mjs';
 import { defaultBrowserCompanionRoot, sanitizeMonitorSnapshot, writeBrowserCompanionMonitor, browserCompanionInstanceRoot, writeBrowserCompanionInstanceMonitor, startBrowserCompanionMonitor, listBrowserCompanionInstances, selectBrowserCompanionInstance } from '../src/browser-companion-monitor.mjs';
 
@@ -391,3 +392,28 @@ test('project summary publishes only generation-bound recorded review and worker
   assert.equal(JSON.parse(await readFile(file,'utf8')).observedAtEpochMs,1000);
   assert.equal(JSON.parse(await readFile(result.target,'utf8')).observedAtEpochMs,2000);
 });
+
+// Reproduce a race after the original private-root admission, before publish.
+// A changed path must never send the snapshot into a different directory.
+test('Linux monitor stays bound to its checked directory after a root swap',
+ {skip:process.platform!=='linux'},async()=>{
+  const base=await mkdtemp(path.join(os.tmpdir(),'rc-monitor-postcheck-swap-'));
+  const root=path.join(base,'owner'),moved=path.join(base,'original'),foreign=path.join(base,'foreign');
+  let injected=false;
+  try{
+    await mkdir(root,{mode:0o700});await mkdir(foreign,{mode:0o700});
+    await assert.rejects(writeBrowserCompanionMonitor(root,{identity:{deviceName:'synthetic'}},{
+      now:()=>{
+        renameSync(root,moved);
+        symlinkSync(foreign,root,'dir');
+        injected=true;
+        return 6000;
+      }
+    }),/BROWSER_COMPANION_ROOT_CHANGED/);
+    assert.equal(injected,true,'race hook must run after private root validation');
+    await assert.rejects(readFile(path.join(foreign,'commander-monitor.json'),'utf8'),
+      {code:'ENOENT'},'foreign directory must never receive owner monitor bytes');
+    const saved=JSON.parse(await readFile(path.join(moved,'commander-monitor.json'),'utf8'));
+    assert.equal(saved.observedAtEpochMs,6000,'pinned original may receive monitor data');
+  }finally{await rm(base,{recursive:true,force:true});}
+ });
