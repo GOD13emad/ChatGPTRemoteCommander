@@ -243,11 +243,27 @@ export function assertUnaliasedDirectoryChain(directory,code='RC012_AUTO_UPDATE_
      fail(code);
  }
 }
-function stageDirectory(){
+// Shared native-owner authority for the updater and scheduler. Do not
+// silently create a second staging/source tree after an environment override.
+export function nativeUpdaterOwnerHome(){
+  const home=os.userInfo().homedir;
+  if(typeof home!=='string'||!path.isAbsolute(home)
+    ||path.relative(home,os.homedir())!=='')
+    fail('RC012_AUTO_UPDATE_OWNER_HOME_MISMATCH');
+  return path.resolve(home);
+}
+export function nativeUpdaterWindowsLocal(){
+  if(process.platform!=='win32')fail('RC012_AUTO_UPDATE_PLATFORM_UNSUPPORTED');
+  const local=path.join(nativeUpdaterOwnerHome(),'AppData','Local');
+  if(!process.env.LOCALAPPDATA||path.relative(local,process.env.LOCALAPPDATA)!=='')
+    fail('RC012_AUTO_UPDATE_LOCALAPPDATA_MISMATCH');
+  return local;
+}
+export function stageDirectory(){
   return process.platform==='win32'
-    ?path.join(process.env.LOCALAPPDATA||os.homedir(),
+    ?path.join(nativeUpdaterWindowsLocal(),
       'ChatGPTRemoteCommander','native-auto-update-staging')
-    :path.join(os.homedir(),'.cache','chatgpt-remote-commander',
+    :path.join(nativeUpdaterOwnerHome(),'.cache','chatgpt-remote-commander',
       'native-auto-update-staging');
 }
 export async function discoverApprovedUpdate({

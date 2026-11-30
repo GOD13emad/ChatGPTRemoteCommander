@@ -94,3 +94,47 @@ test('Linux staging unit rejects ambiguous path syntax before rendering',()=>{
  }
  assert.throws(()=>linuxUnitFiles({...safe,ghBinary:'/opt/a:b/gh'}),/UNSAFE_PATH/);
 });
+
+
+test('staging and scheduler share native owner roots and reject redirected environment without writes',async()=>{
+ const fs=await import('node:fs');
+ const os=await import('node:os');
+ const path=await import('node:path');
+ const {spawnSync}=await import('node:child_process');
+ const home=os.userInfo().homedir;
+ // R157 deliberately redirects the parent HOME and LOCALAPPDATA to an
+ // isolated fixture. Exercise the positive native-owner contract only in
+ // a read-only child with the real account paths; do not change the runner
+ // environment or the production updater's fail-closed checks.
+ const nativeEnv=Object.fromEntries(Object.entries(process.env)
+   .filter(([key])=>!['HOME','USERPROFILE','LOCALAPPDATA'].includes(key.toUpperCase())));
+ nativeEnv.HOME=home;
+ nativeEnv.USERPROFILE=home;
+ nativeEnv.LOCALAPPDATA=path.join(home,'AppData','Local');
+ const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-updater-env-'));
+ try{
+  const updater=JSON.stringify(new URL('../tools/universal-install/managed-updates.mjs',import.meta.url).href);
+  const scheduler=JSON.stringify(new URL('../tools/universal-install/managed-update-scheduler.mjs',import.meta.url).href);
+  const imports='import {stageDirectory} from '+updater+';import {targetRoot} from '+scheduler;
+  const local=path.join(home,'AppData','Local','ChatGPTRemoteCommander');
+  const expectedStage=process.platform==='win32'?path.join(local,'native-auto-update-staging'):
+   path.join(home,'.cache','chatgpt-remote-commander','native-auto-update-staging');
+  const expectedTarget=process.platform==='win32'?path.join(local,'native-auto-updater'):
+   path.join(home,'.local','lib','ChatGPTRemoteCommander','native-auto-updater');
+  const positive=spawnSync(process.execPath,['--input-type=module','-e',
+   imports+';import assert from "node:assert/strict";assert.equal(stageDirectory(),process.argv[1]);assert.equal(targetRoot(),process.argv[2]);',
+   expectedStage,expectedTarget],{env:nativeEnv,encoding:'utf8',timeout:6000});
+  assert.equal(positive.status,0,positive.stderr);
+  const script=imports+
+   ';for(const fn of [stageDirectory,targetRoot]){try{fn();throw Error("unexpected acceptance")}catch(e){if(e.code!==process.argv[1])throw e;}}';
+  const check=(env,code)=>{
+   const r=spawnSync(process.execPath,['--input-type=module','-e',script,code],
+     {env,encoding:'utf8',timeout:6000});
+   assert.equal(r.status,0,r.stderr);
+  };
+  check({...nativeEnv,HOME:tmp,USERPROFILE:tmp,LOCALAPPDATA:tmp},'RC012_AUTO_UPDATE_OWNER_HOME_MISMATCH');
+  if(process.platform==='win32')
+   check({...nativeEnv,LOCALAPPDATA:tmp},'RC012_AUTO_UPDATE_LOCALAPPDATA_MISMATCH');
+  assert.deepEqual(fs.readdirSync(tmp),[]);
+ }finally{fs.rmSync(tmp,{recursive:true,force:true});}
+});
