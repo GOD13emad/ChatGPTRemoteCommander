@@ -13,8 +13,16 @@ MUTTER_DEST='org.gnome.Mutter.RemoteDesktop'
 MUTTER_PATH='/org/gnome/Mutter/RemoteDesktop'
 MUTTER_IFACE='org.gnome.Mutter.RemoteDesktop'
 MUTTER_SESSION_IFACE='org.gnome.Mutter.RemoteDesktop.Session'
-TOKEN_PATH=os.path.join((os.environ.get('XDG_CONFIG_HOME') or os.path.expanduser('~/.config')),'chatgpt-remote-commander','gui-extension-token')
-GLOBAL_STOP=os.path.join((os.environ.get('XDG_STATE_HOME') or os.path.expanduser('~/.local/state')),'chatgpt-remote-commander','GUI_STOP')
+# A relative XDG root must never move owner STOP/token lookup to process CWD.
+# Reject GUI operations on invalid roots until Core's shared locator is qualified.
+def xdg_root(name, default):
+    value = os.environ.get(name)
+    return value if value and os.path.isabs(value) else os.path.expanduser(default)
+
+XDG_ROOT_INVALID = any(value and not os.path.isabs(value)
+                       for value in (os.environ.get('XDG_CONFIG_HOME'), os.environ.get('XDG_STATE_HOME')))
+TOKEN_PATH=os.path.join(xdg_root('XDG_CONFIG_HOME','~/.config'),'chatgpt-remote-commander','gui-extension-token')
+GLOBAL_STOP=os.path.join(xdg_root('XDG_STATE_HOME','~/.local/state'),'chatgpt-remote-commander','GUI_STOP')
 OPERATION_TIMEOUT_S=6.0
 
 class GuiFailure(Exception):
@@ -27,7 +35,7 @@ def remaining_ms(deadline, cap=2500):
     if left <= 0: fail('GUI_OPERATION_TIMEOUT')
     return max(1,min(cap,left))
 def stopped(req=None):
-    if os.path.exists(GLOBAL_STOP): return True
+    if XDG_ROOT_INVALID or os.path.exists(GLOBAL_STOP): return True
     p=req.get('stopFile') if isinstance(req,dict) else None
     return isinstance(p,str) and p.endswith('/var/GUI_STOP') and os.path.exists(p)
 def check(req, deadline):
@@ -405,6 +413,7 @@ def convert_screenshot(req,result):
 
 def handle(req):
     if not isinstance(req,dict): return guierr('GUI_REQUEST_INVALID')
+    if XDG_ROOT_INVALID: return guierr('GUI_XDG_ROOT_INVALID')
     if stopped(req): return guierr('GUI_LOCAL_STOP')
     action=req.get('action')
     if action=='status':
