@@ -94,3 +94,13 @@ test('profile inventory rejects junctioned Core instance roots before reading re
  assert.ok(inventory.indexOf('instances.Attributes.HasFlag(FileAttributes.ReparsePoint)') <
    inventory.indexOf('Directory.EnumerateDirectories(root)'));
 });
+
+
+test('browser executable gate validates deployed current version junction without accepting an external path',()=>{
+ const guard=fs.readFileSync(path.join(ui,'BrowserExecutableGate.cs'),'utf8');
+ assert.match(core,/BrowserExecutableGate\.Select\(local\)/);
+ assert.match(guard,/current\.ResolveLinkTarget\(true\)/);
+ assert.match(guard,/activePath\.StartsWith\(rootPrefix, StringComparison\.OrdinalIgnoreCase\)/);
+ assert.match(guard,/binary\.Attributes\.HasFlag\(FileAttributes\.ReparsePoint\)/);
+ assert.ok(guard.indexOf('activePath.StartsWith(rootPrefix') < guard.indexOf('return binary.FullName'));
+});

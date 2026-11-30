@@ -561,12 +561,9 @@ internal sealed class DashboardForm : Form
                 MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
-        var candidates = new[]
-        {
-            Path.Combine(local, "Programs", "Remote Commander Browser", "current", "chatgpt-cef-v2.exe"),
-            Path.Combine(local, "Programs", "Remote Commander Browser", "current", "RemoteCommanderBrowser.exe")
-        };
-        var target = candidates.FirstOrDefault(File.Exists);
+        // The product's "current" junction is valid only when its final
+        // target remains under the browser installation root.
+        var target = BrowserExecutableGate.Select(local);
         if (target is null)
         {
             MessageBox.Show(this, "Remote Commander Browser is not installed yet.", "Remote Commander",
