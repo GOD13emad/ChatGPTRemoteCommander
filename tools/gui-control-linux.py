@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-import base64, json, os, pwd, sys, time, select
+import base64, json, os, pwd, re, stat, sys, time, select
 import gi
 gi.require_version('Gio','2.0')
 gi.require_version('GLib','2.0')
@@ -411,10 +411,36 @@ def jpeg_rgba_self_test():
     ok,data,mime,encoded=encode_pixbuf(pix,'jpeg',75)
     return bool(ok and mime=='image/jpeg' and not encoded.get_has_alpha() and data[:2]==b'\xff\xd8' and data[-2:]==b'\xff\xd9')
 
+def trusted_screenshot_file(path):
+    # The GNOME extension creates shot-UUID.png under the private GLib runtime directory.
+    # An extension response must not authorize reading or deleting any other file.
+    if not isinstance(path,str) or not os.path.isabs(path):
+        return False
+    if not re.fullmatch(r'shot-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}[.]png',os.path.basename(path)):
+        return False
+    try:
+        runtime=GLib.get_user_runtime_dir()
+        if not isinstance(runtime,str) or not os.path.isabs(runtime):
+            return False
+        runtime=os.path.normpath(runtime)
+        app=os.path.join(runtime,'chatgpt-remote-commander')
+        directory=os.path.join(app,'gui')
+        if os.path.dirname(path)!=directory:
+            return False
+        for folder in (runtime,app,directory):
+            st=os.lstat(folder)
+            if not stat.S_ISDIR(st.st_mode) or st.st_uid!=os.getuid() or st.st_mode & 0o077:
+                return False
+        st=os.lstat(path)
+        return stat.S_ISREG(st.st_mode) and st.st_uid==os.getuid()
+    except (OSError,ValueError,TypeError):
+        return False
+
 def convert_screenshot(req,result):
     path=result.get('path')
+    if not trusted_screenshot_file(path):
+        return guierr('GUI_CAPTURE_FILE_UNTRUSTED')
     try:
-        if not isinstance(path,str) or not os.path.isfile(path): return guierr('GUI_CAPTURE_FILE_MISSING')
         pix=GdkPixbuf.Pixbuf.new_from_file(path); max_width=max(320,min(1920,int(req.get('maxWidth',1600))))
         if pix.get_width()>max_width:
             width=max_width; height=max(1,round(pix.get_height()*width/pix.get_width())); pix=pix.scale_simple(width,height,GdkPixbuf.InterpType.BILINEAR)
@@ -426,7 +452,7 @@ def convert_screenshot(req,result):
         return {'ok':True,'data':base64.b64encode(data).decode('ascii'),'mimeType':mime,'width':encoded.get_width(),'height':encoded.get_height(),'snapshot':result.get('snapshot'),'capturedAt':result.get('capturedAt')}
     except Exception: return guierr('GUI_IMAGE_ENCODE_FAILED')
     finally:
-        if isinstance(path,str):
+        if trusted_screenshot_file(path):
             try: os.unlink(path)
             except OSError: pass
 
