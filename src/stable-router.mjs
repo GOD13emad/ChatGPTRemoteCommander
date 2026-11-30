@@ -59,9 +59,32 @@ export function validateRouterState(value) {
 }
 export function readRouterState(file) {
   file=localFile(file);
-  const stat=fs.lstatSync(file);
-  if(!stat.isFile()||stat.nlink>1) fail('ROUTER_STATE_ALIAS');
-  return validateRouterState(JSON.parse(fs.readFileSync(file,'utf8')));
+  const first=fs.lstatSync(file);
+  const maxBytes=1024*1024;
+  if(!first.isFile()||first.isSymbolicLink()||first.nlink!==1||
+    first.size<1||first.size>maxBytes) fail('ROUTER_STATE_ALIAS');
+  let fd;
+  try {
+    fd=fs.openSync(file,fs.constants.O_RDONLY|
+      (fs.constants.O_NOFOLLOW??0)|(fs.constants.O_NONBLOCK??0));
+    const same=(a,b)=>a.isFile()&&a.nlink===1&&a.dev===b.dev&&a.ino===b.ino&&a.size===b.size;
+    const opened=fs.fstatSync(fd);
+    if(!same(opened,first))fail('ROUTER_STATE_CHANGED');
+    const buf=Buffer.alloc(opened.size+1);
+    let received=0;
+    while(received<buf.length){
+      const count=fs.readSync(fd,buf,received,buf.length-received,received);
+      if(!count)break;
+      received+=count;
+    }
+    const after=fs.fstatSync(fd),current=fs.lstatSync(localFile(file));
+    if(received!==opened.size||!same(after,opened)||!same(current,opened))
+      fail('ROUTER_STATE_CHANGED');
+    return validateRouterState(JSON.parse(buf.toString('utf8',0,received)));
+  }catch(error){
+    if(typeof error?.message==='string'&&error.message.startsWith('ROUTER_'))throw error;
+    fail('ROUTER_STATE_CHANGED');
+  }finally{if(fd!==undefined)fs.closeSync(fd);}
 }
 export function writeRouterStateAtomic(file,state,expectedGeneration=null) {
   file=localFile(file);
