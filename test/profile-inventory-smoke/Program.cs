@@ -39,6 +39,25 @@ try
     WriteRecord(47836, "MMZ", sha);
     File.AppendAllText(config, " ");
     Require(IsolatedProfileInventory.Discover(temp).Count == 0, "changed config bytes denied");
+    // A junction in the *instances parent* cannot be detected by checking
+    // the profile leaf alone. Prove the payload is otherwise valid and
+    // refuse its redirected parent before any inventory JSON is read.
+    File.WriteAllBytes(config, bytes);
+    WriteRecord(47836, "MMZ", sha);
+    var instances = Path.Combine(temp, "instances");
+    var outside = Path.Combine(temp, "synthetic-external");
+    Directory.Move(instances, outside);
+    try
+    {
+        Directory.CreateSymbolicLink(instances, outside);
+        Require(File.Exists(record), "synthetic aliased record is reachable");
+        Require(IsolatedProfileInventory.Discover(temp).Count == 0,
+            "junctioned instances root denied");
+    }
+    catch (UnauthorizedAccessException) when (OperatingSystem.IsWindows())
+    {
+        Console.WriteLine("SKIP junction test: OS symbolic-link privilege unavailable");
+    }
     var live = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ChatGPTRemoteCommander");
     var liveRecord = Path.Combine(live,"instances","MMZ","instance.json");
     if (File.Exists(liveRecord))
