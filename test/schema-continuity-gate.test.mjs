@@ -5,24 +5,21 @@ import { once } from 'node:events';
 import { classifyToolSchemaCompatibility, evaluateSchemaContinuity, validateLocalSchemaEndpoint, fetchToolSchema } from '../tools/schema-continuity-gate.mjs';
 
 function server(handler){return http.createServer(handler);}
-let portCursor=20000+(process.pid%10000);
 async function listen(s){
-  for(let attempt=0;attempt<500;attempt+=1){
-    const port=portCursor++;
-    if(portCursor>45000)portCursor=20000;
-    try{
-      await new Promise((resolve,reject)=>{
-        const cleanup=()=>{s.off('error',onError);s.off('listening',onListening);};
-        const onError=error=>{cleanup();reject(error);};
-        const onListening=()=>{cleanup();resolve();};
-        s.once('error',onError);s.once('listening',onListening);s.listen(port,'127.0.0.1');
-      });
-      return port;
-    }catch(error){
-      if(error?.code!=='EADDRINUSE')throw error;
-    }
-  }
-  throw new Error('SAFE_TEST_PORT_UNAVAILABLE');
+  // Let the OS atomically reserve a free numeric loopback port. Fixed test
+  // ranges collide with parallel Windows qualification runs and exclusions.
+  await new Promise((resolve,reject)=>{
+    const cleanup=()=>{s.off('error',onError);s.off('listening',onListening);};
+    const onError=error=>{cleanup();reject(error);};
+    const onListening=()=>{cleanup();resolve();};
+    s.once('error',onError);s.once('listening',onListening);
+    s.listen(0,'127.0.0.1');
+  });
+  const address=s.address();
+  if(!address||typeof address==='string'
+    ||!Number.isSafeInteger(address.port)||address.port<1)
+    throw Error('SAFE_TEST_PORT_UNAVAILABLE');
+  return address.port;
 }
 async function close(s){
   // Revoke actively held HTTP sockets after stopping new requests. A lingering
@@ -38,10 +35,35 @@ const tool=(required=[])=>({name:'write_text',inputSchema:{type:'object',propert
 
 async function run(oldTools,newTools,continuity){
  const a=schemaServer(oldTools),b=schemaServer(newTools),r=statusServer(continuity);
- const [ap,bp,rp]=await Promise.all([listen(a),listen(b),listen(r)]);
- try{return await evaluateSchemaContinuity({oldUrl:`http://127.0.0.1:${ap}/mcp`,candidateUrl:`http://127.0.0.1:${bp}/mcp`,routerUrl:`http://127.0.0.1:${rp}/router/status`});}
- finally{await Promise.all([close(a),close(b),close(r)]);}
+ try{
+  // Sequential creation leaves no pending listen task after an error.
+  const ap=await listen(a),bp=await listen(b),rp=await listen(r);
+  return await evaluateSchemaContinuity({oldUrl:`http://127.0.0.1:${ap}/mcp`,candidateUrl:`http://127.0.0.1:${bp}/mcp`,routerUrl:`http://127.0.0.1:${rp}/router/status`});
+ }finally{
+  await Promise.all([a,b,r].filter(s=>s.listening).map(close));
+ }
 }
+
+test('schema fixture requests OS-assigned ephemeral loopback port',async()=>{
+ const fixture=server((_req,res)=>res.end('ok'));
+ const original=fixture.listen.bind(fixture);
+ let requested;
+ fixture.listen=function(port,...args){requested=port;return original(port,...args);};
+ try{
+  const port=await listen(fixture);
+  assert.equal(requested,0,'must not pin a predictable or excluded port');
+  assert.equal(fixture.address().address,'127.0.0.1');
+  assert.ok(Number.isInteger(port)&&port>0);
+ }finally{if(fixture.listening)await close(fixture);}
+});
+
+test('parallel schema preflights are isolated by OS loopback allocation',async()=>{
+ const results=await Promise.all(Array.from({length:6},()=>run(
+   [tool([])],[tool([])],null
+ )));
+ assert.equal(results.length,6);
+ for(const result of results){assert.equal(result.ok,true);assert.equal(result.decision,'UNCHANGED_SCHEMA');}
+});
 
 test('R479 fixture teardown closes an intentionally active HTTP request',{timeout:2500},async()=>{
   const fixture=server((_req,_res)=>{}); // deliberate pending HTTP response
