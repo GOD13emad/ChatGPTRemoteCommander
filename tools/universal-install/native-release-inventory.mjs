@@ -11,15 +11,31 @@ export async function inspectNativeReleaseInventory({version,directory,channel='
    channel==='development'?/^0\.12\.0-dev\.[1-9][0-9]*$/:null;
  if(!pattern||typeof version!=='string'||!pattern.test(version)
     ||typeof directory!=='string'||!path.isAbsolute(directory))deny();
- const root=fs.lstatSync(directory);
- if(!root.isDirectory()||root.isSymbolicLink())deny();
- const entries=fs.readdirSync(directory,{withFileTypes:true});
+ // A final-leaf lstat does not reject symlink/junction ancestors.
+ const canonical=fs.realpathSync.native(directory);
+ const expected=path.normalize(directory);
+ if(process.platform==='win32'
+      ?canonical.toLowerCase()!==expected.toLowerCase()
+      :canonical!==expected)deny();
+ const root=fs.lstatSync(canonical);
+ if(!root.isDirectory()||root.isSymbolicLink()
+    ||(process.platform!=='win32'&&(root.uid!==process.getuid()||(root.mode&0o022)!==0)))deny();
+ const recheckRoot=()=>{
+  const latest=fs.lstatSync(canonical);
+  if(!latest.isDirectory()||latest.isSymbolicLink()||latest.dev!==root.dev||latest.ino!==root.ino
+     ||(process.platform!=='win32'&&(latest.uid!==root.uid||(latest.mode&0o022)!==0))
+     ||fs.realpathSync.native(directory)!==canonical)deny();
+ };
+ const entries=fs.readdirSync(canonical,{withFileTypes:true});
+ recheckRoot();
  const names=['Remote-Commander-Unified-'+version+'-Windows-x64.exe',
               'Remote-Commander-Unified-'+version+'-Linux-amd64.deb'];
  if(entries.length!==names.length||entries.some(e=>!e.isFile()||e.isSymbolicLink()||!names.includes(e.name)))deny();
  const assets=[];
  for(const name of names){
-  const filename=path.join(directory,name);
+  recheckRoot();
+  const filename=path.join(canonical,name);
+  if(fs.realpathSync.native(filename)!==filename)deny();
   const original=fs.lstatSync(filename);
   if(!original.isFile()||original.isSymbolicLink()||original.nlink!==1
      ||original.size<1024||original.size>1536*1024*1024)deny();
@@ -37,7 +53,9 @@ export async function inspectNativeReleaseInventory({version,directory,channel='
    const after=fs.fstatSync(fd),linked=fs.lstatSync(filename);
    if(count!==before.size||after.size!==before.size||after.mtimeMs!==before.mtimeMs
       ||after.ctimeMs!==before.ctimeMs||linked.dev!==before.dev||linked.ino!==before.ino
-      ||linked.nlink!==1||linked.isSymbolicLink())deny();
+      ||linked.nlink!==1||linked.isSymbolicLink()
+      ||fs.realpathSync.native(filename)!==filename)deny();
+   recheckRoot();
    assets.push({name,state:'uploaded',size:count,digest:'sha256:'+hash.digest('hex')});
   }finally{fs.closeSync(fd);}
  }
