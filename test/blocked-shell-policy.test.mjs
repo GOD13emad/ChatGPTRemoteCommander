@@ -26,5 +26,7 @@ test('unknown patterns and invalid data fail closed, never silently grant shell'
 test('literal policies are case-insensitive and do not evaluate regex metacharacters',()=>{
  assert.throws(()=>assertAllowedShellCommand('git Protected', ['protected']),
    /command blocked by policy/);
- assert.equal(assertAllowedShellCommand('git status',['other.command']),'git status');
+ assert.equal(assertAllowedShellCommand('git status',['other-command']),'git status');
+ assert.throws(()=>assertAllowedShellCommand('fooXbar',['foo.bar']),
+   /SHELL_BLOCKED_POLICY_UNSUPPORTED_PATTERN/);
 });

@@ -4,7 +4,7 @@
 // closed rather than silently removing a configured command restriction.
 const SHUTDOWN_WORDS = /(^|\s)(reboot|poweroff|halt)(\s|$)/i;
 const SYSTEMCTL_SHUTDOWN = /systemctl\s+(reboot|poweroff|halt)/i;
-const LITERAL_POLICY = /^[A-Za-z0-9][A-Za-z0-9 _./:-]{0,127}$/;
+const LITERAL_POLICY = /^[A-Za-z0-9][A-Za-z0-9 _/:-]{0,127}$/;
 
 export function assertAllowedShellCommand(command, patterns) {
   if (typeof command !== 'string' || !command.trim()) {
