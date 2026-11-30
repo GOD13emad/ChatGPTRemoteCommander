@@ -36,10 +36,21 @@ def remaining_ms(deadline, cap=2500):
     left=int((deadline-time.monotonic())*1000)
     if left <= 0: fail('GUI_OPERATION_TIMEOUT')
     return max(1,min(cap,left))
+def stop_marker_exists(marker):
+    # lstat observes a STOP marker even if it is a dangling symlink.
+    # An unreadable or malformed marker path is an unsafe stop state.
+    try:
+        os.lstat(marker)
+        return True
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+
 def stopped(req=None):
-    if XDG_ROOT_INVALID or os.path.exists(GLOBAL_STOP) or os.path.exists(OWNER_DEFAULT_STOP): return True
+    if XDG_ROOT_INVALID or stop_marker_exists(GLOBAL_STOP) or stop_marker_exists(OWNER_DEFAULT_STOP): return True
     p=req.get('stopFile') if isinstance(req,dict) else None
-    return isinstance(p,str) and p.endswith('/var/GUI_STOP') and os.path.exists(p)
+    return isinstance(p,str) and p.endswith('/var/GUI_STOP') and stop_marker_exists(p)
 def check(req, deadline):
     if stopped(req): fail('GUI_LOCAL_STOP')
     if time.monotonic() >= deadline: fail('GUI_OPERATION_TIMEOUT')
