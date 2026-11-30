@@ -28,7 +28,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   package:
-    name: ${{ matrix.os }} â€” source-pinned installer
+    name: ${{ matrix.os }} — source-pinned installer
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     strategy:
