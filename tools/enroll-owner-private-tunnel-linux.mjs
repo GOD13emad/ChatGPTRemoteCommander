@@ -37,6 +37,28 @@ function ownerFile(file,uid,size=65536){
 }
 
 /**
+ * Select an exact, existing ordinary owner-private YAML from the native
+ * account's own profile inventory. Raw argv names are only selectors; no
+ * sensitive path component is constructed from caller-supplied text.
+ */
+export function selectOwnerEnrollmentProfile({home,requested,ownerUid}={}){
+  if(typeof requested!=='string'
+    ||!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(requested)
+    ||requested==='.'||requested==='..'
+    ||typeof home!=='string'||!path.isAbsolute(home))
+    fail('RC012_SELECTED_OWNER_TUNNEL_PROFILE_REQUIRED');
+  const dir=path.join(home,'.config','tunnel-client');
+  ownerDirectory(dir,ownerUid);
+  const known=fs.readdirSync(dir,{withFileTypes:true})
+    .filter(entry=>entry.isFile()&&/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\.yaml$/.test(entry.name))
+    .map(entry=>entry.name.slice(0,-5))
+    .find(candidate=>candidate===requested);
+  if(!known)fail('RC012_SELECTED_OWNER_TUNNEL_PROFILE_REQUIRED');
+  ownerFile(path.join(dir,known+'.yaml'),ownerUid,16384);
+  return known;
+}
+
+/**
  * Resolve the owner-local pair directory for the exact Tunnel profile.
  * Historical single-profile Emad uses the default pair only while the
  * canonical chatgpt-remote-commander profile YAML is absent. Once that
@@ -133,16 +155,21 @@ async function main(){
   if(migrate)args.shift();
   if(process.platform!=='linux'||args.length!==2)
     fail('RC012_LINUX_TUNNEL_OWNER_ENROLL_ARGS_REQUIRED');
-  const [profileId,hostId]=args;
-  if(![profileId,hostId].every(s=>typeof s==='string'&&ID.test(s)
+  const [requestedProfile,hostId]=args;
+  if(![requestedProfile,hostId].every(s=>typeof s==='string'&&ID.test(s)
     &&s!=='.'&&s!=='..'))
     fail('RC012_LINUX_TUNNEL_OWNER_ENROLL_ARGS_REQUIRED');
-  const uid=process.getuid();
-  const directory=resolveLinuxOwnerPairEnrollmentDirectory({
-    home:os.homedir(),profileId
+  const uid=process.getuid(),home=os.userInfo().homedir;
+  if(typeof home!=='string'||!path.isAbsolute(home)||home==='/'
+    ||path.relative(home,os.homedir())!=='')
+    fail('RC012_LINUX_TUNNEL_OWNER_HOME_UNTRUSTED');
+  const profileId=selectOwnerEnrollmentProfile({
+    home,requested:requestedProfile,ownerUid:uid
   });
+  const directory=resolveLinuxOwnerPairEnrollmentDirectory({home,profileId});
   ownerDirectory(directory,uid);
-  const profile=activeHealthPort(profileId,uid);
+  const profile=activeHealthPort(profileId,uid,
+    path.join(home,'.config','tunnel-client'));
   const executable=currentTunnelExecutable(profileId,uid);
   const clientPem=ownerFile(path.join(directory,'client.crt'),uid);
   const cert=new X509Certificate(clientPem);
