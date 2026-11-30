@@ -227,14 +227,14 @@ test('owner-context refusals identify fixed read stage but never expose native o
   f.state.bound=false;
   for(let n=0;n<3;n++)await assert.rejects(f.adapter.resolveOwnerContext(),
    {code:'V012_NATIVE_WORKER_OWNER_CONTEXT_REQUIRED'});
-  assert.deepEqual(observed,['RC012_NATIVE_WORKER_OWNER_DENIAL BINDING_READ\n']);
+  assert.deepEqual(observed,Array(3).fill('RC012_NATIVE_WORKER_OWNER_DENIAL BINDING_READ\n'));
   f.state.bound=true;
   const orig=f.stack.resolveOwnerContext;
   f.stack.resolveOwnerContext=async()=>({...await orig(),tunnelIdHash:'0'.repeat(64)});
   await assert.rejects(f.adapter.resolveOwnerContext(),
    {code:'V012_NATIVE_WORKER_OWNER_CONTEXT_REQUIRED'});
   assert.deepEqual(observed,[
-   'RC012_NATIVE_WORKER_OWNER_DENIAL BINDING_READ\n',
+   ...Array(3).fill('RC012_NATIVE_WORKER_OWNER_DENIAL BINDING_READ\n'),
    'RC012_NATIVE_WORKER_OWNER_DENIAL PAIR_CONTEXT\n'
   ]);
   assert.ok(observed.every(line=>!line.includes(OWNER)&&!line.includes(TUNNEL)));
@@ -512,4 +512,31 @@ test('dynamic production route propagates across Ed25519 authority and private a
    ownerContext:await f.stack.resolveOwnerContext(f.pair)
   }),false);
  }finally{f.close();}
+});
+
+
+test('native Worker denial stage remains observable after a previous pre-J01 refusal and is bounded',async()=>{
+  const f=fixture();
+  const original=process.stderr.write;
+  const observed=[];
+  try{
+    process.stderr.write=function(chunk,...args){
+      const text=String(chunk);
+      if(text.startsWith('RC012_NATIVE_WORKER_OWNER_DENIAL ')){
+        observed.push(text);
+        return true;
+      }
+      return original.call(this,chunk,...args);
+    };
+    f.state.bound=false;
+    for(let i=0;i<12;i++)
+      await assert.rejects(f.adapter.resolveOwnerContext(),
+        {code:'V012_NATIVE_WORKER_OWNER_CONTEXT_REQUIRED'});
+    assert.equal(observed.filter(s=>s==='RC012_NATIVE_WORKER_OWNER_DENIAL BINDING_READ\n').length,8);
+    f.state.bound=true;
+    assert.equal((await f.adapter.resolveOwnerContext()).bindingId,f.state.bindingId);
+  }finally{
+    process.stderr.write=original;
+    f.close();
+  }
 });
