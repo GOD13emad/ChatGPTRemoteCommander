@@ -115,7 +115,7 @@ export async function validatePinnedRegularFile(file, expectedSha256, limit) {
  */
 export async function stagePinnedInstaller(installer, expectedSha256) {
   await validatePinnedRegularFile(installer, expectedSha256, MAX_PACKAGE_BYTES);
-  const scratch = mkdtempSync(path.join(os.tmpdir(), 'rc-v101-installed-denial-'));
+  const scratch = mkdtempSync(path.join(realpathSync.native(os.tmpdir()), 'rc-v101-installed-denial-'));
   const staged = path.join(scratch, 'pinned-installer' + path.extname(installer));
   try {
     copyFileSync(installer, staged, constants.COPYFILE_EXCL);
