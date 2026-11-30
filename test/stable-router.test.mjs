@@ -49,6 +49,17 @@ test('router state read rejects post-lstat replacement by another regular inode'
   }finally{fs.lstatSync=nativeLstat;}
  }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
+test('router writer rejects over-limit state without losing active generation',()=>{
+ const root=temp(),file=path.join(root,'router.json');
+ const state={schema:1,profile:'fixture',generation:1,
+   active:{port:48321,version:'0.12.0-dev.88',commit:'a'.repeat(40),configSha256:'b'.repeat(64)}};
+ try {
+  writeRouterStateAtomic(file,state);
+  assert.throws(()=>writeRouterStateAtomic(file,{...state,generation:2,
+    extra:'x'.repeat(1024*1024)},1),/ROUTER_STATE_TOO_LARGE/);
+  assert.equal(readRouterState(file).generation,1);
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
 test('stable router switches atomically and drains in-flight request on old backend',async()=>{
  const root=temp();let router,a,b;try{
    let releaseA;const waitA=new Promise(r=>releaseA=r);

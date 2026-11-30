@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const MAX_BODY = 16 * 1024 * 1024;
+const MAX_STATE_BYTES = 1024 * 1024;
 const LOOPBACK = '127.0.0.1';
 const MODERN_VERSION = '2026-07-28';
 const SUBSCRIPTION_ID_META_KEY = 'io.modelcontextprotocol/subscriptionId';
@@ -60,7 +61,7 @@ export function validateRouterState(value) {
 export function readRouterState(file) {
   file=localFile(file);
   const first=fs.lstatSync(file);
-  const maxBytes=1024*1024;
+  const maxBytes=MAX_STATE_BYTES;
   if(!first.isFile()||first.isSymbolicLink()||first.nlink!==1||
     first.size<1||first.size>maxBytes) fail('ROUTER_STATE_ALIAS');
   let fd;
@@ -89,13 +90,15 @@ export function readRouterState(file) {
 export function writeRouterStateAtomic(file,state,expectedGeneration=null) {
   file=localFile(file);
   const next=validateRouterState(state);
+  const encoded=JSON.stringify(next,null,2)+'\n';
+  if(Buffer.byteLength(encoded,'utf8')>MAX_STATE_BYTES)fail('ROUTER_STATE_TOO_LARGE');
   if(fs.existsSync(file) && expectedGeneration!==null){
     const current=readRouterState(file);
     if(current.generation!==expectedGeneration) fail('ROUTER_GENERATION_CONFLICT');
   }
   fs.mkdirSync(path.dirname(file),{recursive:true});
   const tmp=file+'.tmp-'+process.pid+'-'+Date.now().toString(36);
-  fs.writeFileSync(tmp,JSON.stringify(next,null,2)+'\n',{encoding:'utf8',mode:0o600});
+  fs.writeFileSync(tmp,encoded,{encoding:'utf8',mode:0o600});
   fs.renameSync(tmp,file);
   return next;
 }
