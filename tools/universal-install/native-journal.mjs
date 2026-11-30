@@ -27,7 +27,7 @@ export function createNativeFileJournal({
       'chatgpt-remote-commander','rc-universal-native-journal')
 }={}){
   const root=ownerRoot(directory);
-  let lockHandle=null,lockPath=path.join(root,'install.lock'),txn=null,terminal=false,recordAttempted=false;
+  let lockHandle=null,lockPath=path.join(root,'install.lock'),txn=null,terminal=false,recordAttempted=false,lockRecord=null;
   function checkLock(){
     if(!lockHandle||!id.test(txn||''))
       fail('UNIVERSAL_NATIVE_JOURNAL_LOCK_REQUIRED');
@@ -47,8 +47,8 @@ export function createNativeFileJournal({
         schema:'rc-universal-native-lock-v1',transactionId,
         pid:process.pid,openedAt:new Date().toISOString()
       })+'\n');
-      try{fs.writeSync(lockHandle,bytes);fs.fsyncSync(lockHandle);}
-      catch(e){fs.closeSync(lockHandle);lockHandle=null;throw e;}
+      try{fs.writeSync(lockHandle,bytes);fs.fsyncSync(lockHandle);lockRecord=Buffer.from(bytes);}
+      catch(e){fs.closeSync(lockHandle);lockHandle=null;lockRecord=null;throw e;}
     },
     async write(stage,data){
       checkLock();
@@ -102,14 +102,34 @@ export function createNativeFileJournal({
     async close(){
       if(!lockHandle)return;
       const h=lockHandle;lockHandle=null;
-      fs.closeSync(h);
-      // After uncertain outcome preserve lock as an explicit recovery gate.
+      let held;
+      try{held=fs.fstatSync(h);}
+      finally{fs.closeSync(h);}
+      // An owner lock is one exact transaction inode. Reading a substituted
+      // pathname (or merely finding its transaction ID as a substring) does
+      // not authorize unlinking a foreign lock. Preserve uncertain effects.
       if(terminal){
-        const saved=fs.readFileSync(lockPath,'utf8');
-        if(!saved.includes('"transactionId":"'+txn+'"'))
+        ownerRoot(root);
+        let fd;
+        try{fd=fs.openSync(lockPath,fs.constants.O_RDONLY|
+          (fs.constants.O_NOFOLLOW??0)|(fs.constants.O_NONBLOCK??0));}
+        catch{fail('UNIVERSAL_NATIVE_LOCK_OWNER_DRIFT');}
+        try{
+          const live=fs.fstatSync(fd);
+          if(!live.isFile()||live.nlink!==1||live.dev!==held.dev||live.ino!==held.ino
+            ||(process.platform!=='win32'&&live.uid!==process.getuid())
+            ||live.size!==lockRecord?.length)
+            fail('UNIVERSAL_NATIVE_LOCK_OWNER_DRIFT');
+          const saved=fs.readFileSync(fd);
+          if(!saved.equals(lockRecord))fail('UNIVERSAL_NATIVE_LOCK_OWNER_DRIFT');
+        }finally{fs.closeSync(fd);}
+        const beforeUnlink=fs.lstatSync(lockPath);
+        if(!beforeUnlink.isFile()||beforeUnlink.isSymbolicLink()
+          ||beforeUnlink.dev!==held.dev||beforeUnlink.ino!==held.ino)
           fail('UNIVERSAL_NATIVE_LOCK_OWNER_DRIFT');
         fs.unlinkSync(lockPath);
       }
+      lockRecord=null;
     }
   });
 }

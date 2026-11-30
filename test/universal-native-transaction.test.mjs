@@ -216,6 +216,24 @@ test('native journal event append cannot follow a substituted symlink',async t=>
  await j.close();
  assert.equal(fs.existsSync(path.join(dir,'install.lock')),true);
 });
+test('verified journal cannot release a replacement lock inode',async t=>{
+ const root=fs.mkdtempSync(path.join(os.homedir(),'rc-universal-native-lock-swap-'));
+ t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ const dir=path.join(root,'journal'),j=createNativeFileJournal({directory:dir});
+ const tx='a'.repeat(64);
+ await j.claim(tx);
+ await j.write('VERIFIED',{action:'apply'});
+ const lock=path.join(dir,'install.lock'),original=path.join(dir,'original-owner-lock');
+ try{fs.renameSync(lock,original);}
+ catch(error){if(process.platform==='win32'&&['EPERM','EACCES'].includes(error.code)){
+  t.skip('Windows open lock cannot be renamed by OS policy');return;
+ }throw error;}
+ fs.writeFileSync(lock,JSON.stringify({schema:'rc-universal-native-lock-v1',
+  transactionId:tx,pid:999999,openedAt:'synthetic'})+'\n',{mode:0o600,flag:'wx'});
+ await assert.rejects(j.close(),{code:'UNIVERSAL_NATIVE_LOCK_OWNER_DRIFT'});
+ assert.equal(fs.existsSync(lock),true,'replacement lock must not be unlinked');
+ assert.equal(fs.existsSync(original),true,'original owner record must be retained');
+});
 test('success journal releases only the owned lock, never records secrets',async()=>{
   const root=fs.mkdtempSync(path.join(os.homedir(),'rc-universal-native-qa-'));
   try{
