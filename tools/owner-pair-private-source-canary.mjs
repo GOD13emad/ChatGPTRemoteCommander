@@ -10,6 +10,7 @@ import {mkdtemp,readFile,writeFile,rm} from 'node:fs/promises';
 import {spawn} from 'node:child_process';
 import net from 'node:net';
 import https from 'node:https';
+import tls from 'node:tls';
 import {X509Certificate,createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
 import {createWindowsNativeOwnerSessionProvider}
@@ -95,7 +96,7 @@ async function probeTls(port,ownerCertDir,withClient=true){
   return new Promise(resolve=>{
     const req=https.request({
       host:'127.0.0.1',port,path:'/mcp',method:'POST',minVersion:'TLSv1.3',
-      ca,...credentials,
+      secureContext:tls.createSecureContext({ca,...credentials}),
       headers:{'content-type':'application/json'}
     },res=>{
       const tlsAuthorized=res.socket?.authorized===true;

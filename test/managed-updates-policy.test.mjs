@@ -208,14 +208,17 @@ test('asset download persists every byte under short writes and rejects zero pro
  const crypto=await import('node:crypto');
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-short-write-'));
  const name='Remote-Commander-Unified-0.12.0-Linux-amd64.deb';
- const dest=path.join(root,name),partial=dest+'.partial-'+process.pid;
+ const dest=path.join(root,name),partialPrefix=dest+'.partial-';
+ let partial=null;
  const bytes=Buffer.alloc(1537,42);
  const digest=crypto.createHash('sha256').update(bytes).digest('hex');
  const original=fs.writeSync,open=fs.openSync;
  let targetFd,zero=false,calls=0;
  const mockOpen=t.mock.method(fs,'openSync',function(file,...args){
    const fd=open.call(fs,file,...args);
-   if(file===partial)targetFd=fd;
+   if(typeof file==='string'&&file.startsWith(partialPrefix)){
+     partial=file;targetFd=fd;
+   }
    return fd;
  });
  const mockWrite=t.mock.method(fs,'writeSync',function(fd,buffer,...args){
@@ -234,6 +237,7 @@ test('asset download persists every byte under short writes and rejects zero pro
    await download();
    assert.deepEqual(fs.readFileSync(dest),bytes);
    assert.ok(calls>2);
+   assert.equal(typeof partial,'string');
    assert.equal(fs.existsSync(partial),false);
    fs.unlinkSync(dest);
    zero=true;
@@ -335,5 +339,49 @@ test('quota exhaustion never becomes NO_APPROVED_NEW_RELEASE or a signed promoti
      })
    }),/RC012_AUTO_UPDATE_PUBLIC_API_RATE_LIMITED/);
    assert.equal(calls,1,'persistent quota stops all further discovery calls');
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
+test('stable updater uses atomic no-clobber publication when destination appears after digest',async t=>{
+ const fs=(await import('node:fs')).default;
+ const os=await import('node:os'),path=await import('node:path');
+ const {createHash}=await import('node:crypto');
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-atomic-asset-'));
+ const name='Remote-Commander-Unified-0.12.0-Linux-amd64.deb';
+ const dest=path.join(root,name);
+ const bytes=Buffer.alloc(1536,23), intruder=Buffer.from('already-published');
+ const digest=createHash('sha256').update(bytes).digest('hex');
+ const link=fs.linkSync;
+ let raced=false;
+ const mock=t.mock.method(fs,'linkSync',function(source,target){
+   if(target===dest){raced=true;fs.writeFileSync(dest,intruder,{flag:'wx',mode:0o600});}
+   return link.call(fs,source,target);
+ });
+ try{
+   await assert.rejects(downloadPublicReleaseAsset({tag:'v0.12.0',name,
+     destination:dest,expectedSha256:digest,expectedBytes:bytes.length,
+     fetcher:async()=>({status:200,url:'https://release-assets.githubusercontent.com/fixture',
+       body:(async function*(){yield bytes;})()})
+   }),/ASSET_DESTINATION_EXISTS/);
+   assert.equal(raced,true);
+   assert.deepEqual(fs.readFileSync(dest),intruder);
+   assert.deepEqual(fs.readdirSync(root),[name]);
+ }finally{mock.mock.restore();fs.rmSync(root,{recursive:true,force:true});}
+});
+
+test('stable updater refuses a group-readable download staging directory before writes',async t=>{
+ if(process.platform==='win32')return t.skip('POSIX mode check');
+ const fs=(await import('node:fs')).default;
+ const os=await import('node:os'),path=await import('node:path');
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-unsafe-asset-'));
+ const name='Remote-Commander-Unified-0.12.0-Linux-amd64.deb';
+ fs.chmodSync(root,0o750);
+ try{
+  await assert.rejects(downloadPublicReleaseAsset({tag:'v0.12.0',name,
+    destination:path.join(root,name),expectedSha256:'0'.repeat(64),expectedBytes:1500,
+    fetcher:async()=>({status:200,url:'https://release-assets.githubusercontent.com/fixture',
+      body:(async function*(){yield Buffer.alloc(1500);})()})
+  }),/STAGE_UNTRUSTED/);
+  assert.deepEqual(fs.readdirSync(root),[]);
  }finally{fs.rmSync(root,{recursive:true,force:true});}
 });

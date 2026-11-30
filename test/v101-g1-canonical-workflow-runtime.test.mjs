@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import https from 'node:https';
+import tls from 'node:tls';
 import {spawnSync} from 'node:child_process';
 import {generateKeyPairSync} from 'node:crypto';
 import {WorkflowStore} from '../src/workflow-store.mjs';
@@ -183,7 +184,8 @@ test('integrated G1 opens only an owner-scoped mTLS TLS listener with no anonymo
     const answer=await new Promise(resolve=>{
       const req=https.get({host:'127.0.0.1',port:live.port,
         path:'/.well-known/oauth-protected-resource/mcp-v2',
-        ca:fs.readFileSync(cert,'utf8'),servername:'localhost',timeout:1500},res=>{
+        secureContext:tls.createSecureContext({ca:fs.readFileSync(cert,'utf8')}),
+        servername:'localhost',timeout:1500},res=>{
         res.resume();res.on('end',()=>resolve({status:res.statusCode}));
       });
       req.on('error',error=>resolve({error:error.code||'SSL_DENIED'}));

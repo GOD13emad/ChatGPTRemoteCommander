@@ -349,7 +349,8 @@ export async function publicNativeAttestationBundles(sha256,{fetcher=fetch}={}){
   let text;
   try{text=await response.text();}
   catch{fail('UNIVERSAL_NATIVE_PUBLIC_ATTESTATION_UNAVAILABLE');}
-  if(typeof text!=='string'||text.length<50||text.length>MAX_PUBLIC_ATTESTATION_BYTES)
+  if(typeof text!=='string'||text.length<50
+    ||Buffer.byteLength(text,'utf8')>MAX_PUBLIC_ATTESTATION_BYTES)
     fail('UNIVERSAL_NATIVE_PUBLIC_ATTESTATION_UNTRUSTED');
   let list;
   try{list=JSON.parse(text).attestations;}
@@ -357,7 +358,12 @@ export async function publicNativeAttestationBundles(sha256,{fetcher=fetch}={}){
   if(!Array.isArray(list)||list.length<1||list.length>30)
     fail('UNIVERSAL_NATIVE_PUBLIC_ATTESTATION_UNTRUSTED');
   const bundles=list.map(v=>v?.bundle);
-  if(bundles.some(b=>!b||typeof b!=='object'||Array.isArray(b)))
+  if(bundles.some(b=>!b||typeof b!=='object'||Array.isArray(b)
+    ||b.mediaType!=='application/vnd.dev.sigstore.bundle.v0.3+json'
+    ||!b.verificationMaterial||typeof b.verificationMaterial!=='object'
+    ||Array.isArray(b.verificationMaterial)
+    ||!b.dsseEnvelope||typeof b.dsseEnvelope!=='object'
+    ||Array.isArray(b.dsseEnvelope)))
     fail('UNIVERSAL_NATIVE_PUBLIC_ATTESTATION_UNTRUSTED');
   return bundles;
 }

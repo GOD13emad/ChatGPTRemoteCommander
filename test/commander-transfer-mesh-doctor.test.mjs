@@ -5,7 +5,7 @@ import path from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import assert from 'node:assert/strict';
-import {evaluatePeerConnectivity,assessDaemonIdentity,isExpectedPeerFolder,findDuplicateMeshFolderIds} from '../tools/commander-transfer-mesh/doctor.mjs';
+import {evaluatePeerConnectivity,assessDaemonIdentity,isExpectedPeerFolder,findDuplicateMeshFolderIds,fetchSyncthingLocal} from '../tools/commander-transfer-mesh/doctor.mjs';
 
 const peers={
  PC:'EFE6R4U-O3B6JVV-N4OKZFL-7X4U24W-A5GFD4G-TM4OPRK-AXBDALA-OCJUBQ6',
@@ -212,4 +212,34 @@ test('standalone doctor denies node file aliases before attempting any API conne
   assert.equal(report.ok,false);
   assert.ok(report.errors.some(x=>x.includes('DOCTOR_NODE_FILE_ALIAS_DENIED')));
  }finally{fs.rmSync(scratch,{recursive:true,force:true});}
+});
+
+test('Syncthing diagnostic authenticates only reviewed loopback routes and never follows redirects',async()=>{
+ const calls=[];
+ const fetcher=async(url,init)=>{
+   calls.push({url,redirect:init.redirect,headers:init.headers});
+   return {ok:false,status:302};
+ };
+ await assert.rejects(fetchSyncthingLocal({base:'http://127.0.0.1:8384',url:'/rest/system/status',
+   key:'local-test-key',fetcher}),/Local API HTTP 302/);
+ assert.deepEqual(calls,[{url:'http://127.0.0.1:8384/rest/system/status',
+   redirect:'error',headers:{'X-API-Key':'local-test-key'}}]);
+ for(const [base,url,authenticated] of [
+   ['http://example.invalid:8384','/rest/system/status',true],
+   ['http://127.0.0.1:8384','/rest/../../secret',true],
+   ['http://127.0.0.1:8384','/rest/system/status',false],
+   ['http://127.0.0.1:8384','/rest/noauth/health',true]
+ ]){
+  await assert.rejects(fetchSyncthingLocal({base,url,authenticated,
+    key:'local-test-key',fetcher}),/DOCTOR_REST_TARGET_DENIED/);
+ }
+ assert.equal(calls.length,1,'no forbidden request was dispatched');
+ const result=await fetchSyncthingLocal({base:'http://127.0.0.1:8384',
+   url:'/rest/noauth/health',authenticated:false,
+   fetcher:async(_url,init)=>{
+     assert.deepEqual(init.headers,{});
+     assert.equal(init.redirect,'error');
+     return {ok:true,json:async()=>({status:'OK'})};
+   }});
+ assert.deepEqual(result,{status:'OK'});
 });

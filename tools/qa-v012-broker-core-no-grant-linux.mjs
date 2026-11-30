@@ -4,6 +4,7 @@
 // route, privileged effect or live service/tunnel can be granted or changed.
 import fs from 'node:fs';
 import https from 'node:https';
+import tls from 'node:tls';
 import {createHash} from 'node:crypto';
 import {createOwnerPrivatePairBootstrap}
   from '../src/rc012-owner-enrolled-no-grant-bootstrap-linux.mjs';
@@ -15,7 +16,8 @@ function post({port,ca,cert,key,method,name,timeoutMs=5000}){
   return new Promise(resolve=>{
     const req=https.request({
       host:'127.0.0.1',port,path:'/mcp',method:'POST',
-      ca,cert,key,rejectUnauthorized:true,minVersion:'TLSv1.3',
+      secureContext:tls.createSecureContext({ca,...(cert?{cert,key}:{})}),
+      rejectUnauthorized:true,minVersion:'TLSv1.3',
       maxVersion:'TLSv1.3',timeout:timeoutMs,
       headers:{'content-type':'application/json'}
     },res=>{

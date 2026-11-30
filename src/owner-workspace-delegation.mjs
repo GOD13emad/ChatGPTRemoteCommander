@@ -1,5 +1,5 @@
 import path from 'node:path';
-import {readFile} from 'node:fs/promises';
+import {readPinnedPowerFile} from './pinned-power-file-read.mjs';
 
 // Optional, read-only CUA inventory from the existing same-owner Windows broker.
 // Do not proxy mutation methods, browser state, screenshots, or raw window titles.
@@ -8,7 +8,8 @@ const handle=/^[1-9][0-9]{0,18}$/;
 const firefox=/^firefox(?:\.exe)?$/i;
 const error=code=>{throw Error('OWNER_WORKSPACE_'+code);};
 export function createOwnerWorkspaceReadOnlyProxy({
- config,primaryStatus,platform=process.platform,fetchImpl=globalThis.fetch,readFileImpl=readFile
+ config,primaryStatus,platform=process.platform,fetchImpl=globalThis.fetch,
+ readFileImpl=async file=>(await readPinnedPowerFile(file,68)).toString('utf8')
 }={}){
  const policy=config?.ownerWorkspaceDelegation;
  if(policy?.enabled!==true)return null;
@@ -30,7 +31,15 @@ export function createOwnerWorkspaceReadOnlyProxy({
       primary.incidentPending===true||primary.incidentStoreUnavailable===true||
       primary.reason==='NATIVE_OUTCOME_UNCERTAIN_RESTART_REQUIRED')
      return {handled:false};
-   const secret=(await readFileImpl(policy.authFile,'utf8')).trim();
+   // Read a maximum 68-byte owner credential from one identity-checked file.
+   // Preserve the established 64-hex wire protocol; never read arbitrary
+   // credential-shaped paths into memory or expand the loopback destination.
+   let secret;
+   try{
+    const raw=await readFileImpl(policy.authFile,'utf8');
+    if(typeof raw!=='string'||raw.length>68)error('AUTH_INVALID');
+    secret=raw.trim();
+   }catch{error('AUTH_INVALID');}
    if(!AUTH.test(secret))error('AUTH_INVALID');
    let response;
    try{
