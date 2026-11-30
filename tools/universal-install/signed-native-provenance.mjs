@@ -45,7 +45,7 @@ function candidateSnapshot(file,expected){
 }
 // Bind a bounded read to the inspected regular file, and recheck its path.
 // This is an artifact integrity precondition, not local OS actor isolation.
-function hashBoundNativeCandidate(file,expected){
+export function hashBoundNativeCandidate(file,expected){
   const st=candidateSnapshot(file,expected);
   const digest=createHash('sha256');
   const buf=Buffer.alloc(64*1024);
