@@ -1,4 +1,5 @@
 import {CORE_VERSION} from '../src/runtime-version.mjs';
+import {awaitPrivateCanaryHealth} from '../tools/owner-pair-private-source-canary.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -1104,8 +1105,32 @@ test('v0.12 protected Core composition uses J01 and signed worker before real re
   }
 });
 
+test('canary readiness waits for actual health beyond 100 CI startup probes, never guessing acceptance',async()=>{
+ let attempts=0,elapsed=0;
+ const observed=await awaitPrivateCanaryHealth({
+  probe:async()=>{
+   if(++attempts<=120)throw Error('simulated shared-runner startup');
+   return {ok:true,json:async()=>({protectedIngress:{
+    wired:false,code:'NATIVE_OWNER_WINDOWS_SNAPSHOT_FAILED'}})};
+  },
+  hasExited:()=>false,now:()=>elapsed,sleep:async ms=>{elapsed+=ms;},
+  timeoutMs:25000
+ });
+ assert.equal(attempts,121);
+ assert.equal(observed.protectedIngress.wired,false);
+ assert.equal(observed.protectedIngress.code,'NATIVE_OWNER_WINDOWS_SNAPSHOT_FAILED');
+ const absent=await awaitPrivateCanaryHealth({
+  probe:async()=>{throw Error('no health response');},hasExited:()=>false,
+  now:()=>elapsed,sleep:async ms=>{elapsed+=ms;},timeoutMs:1000
+ });
+ assert.equal(absent,null,'a missing health response cannot become verified ingress');
+ await assert.rejects(awaitPrivateCanaryHealth({
+  probe:async()=>({ok:true,json:async()=>({protectedIngress:{wired:true}})}),
+  hasExited:()=>true
+ }),{code:'RC012_PROTECTED_CORE_CHILD_EXITED'});
+});
 test('real full-catalog 0.12 owner-local protected boot stays fail-closed without native grants',{
-  timeout:30000
+  timeout:55000
 },async t=>{
   // Probe a real interactive WTS seat from this test process. The
   // standard-user isolated updater may deliberately drop GitHub environment
@@ -1130,7 +1155,7 @@ test('real full-catalog 0.12 owner-local protected boot stays fail-closed withou
     const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
     const result=spawnSync(process.execPath,[
       path.join(root,'tools/owner-pair-private-source-canary.mjs'),dir
-    ],{cwd:root,encoding:'utf8',windowsHide:true,timeout:20000,
+    ],{cwd:root,encoding:'utf8',windowsHide:true,timeout:45000,
       maxBuffer:8192});
     assert.equal(result.error,undefined,result.error?.message);
     // A Windows process without an OS-confirmed interactive WTS seat MUST
