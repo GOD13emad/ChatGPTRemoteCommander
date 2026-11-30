@@ -149,9 +149,37 @@ def read_payload(folder: Path):
 
 
 def remove_owned(folder: Path):
+    # An approved QA slot may be removed only from the same pinned inode that
+    # was inspected. Deleting folder/file by pathname after validation can
+    # follow an attacker-swapped parent symlink into another directory.
     read_payload(folder)
-    for file in sorted(FILES):
-        (folder / file).unlink()
+    initial = ordinary(folder, directory=True)
+    fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    try:
+        live = os.fstat(fd)
+        if (live.st_dev, live.st_ino) != (initial.st_dev, initial.st_ino):
+            refuse("REMOVAL_ROOT_CHANGED")
+        if set(os.listdir(fd)) != FILES:
+            refuse("REMOVAL_MEMBER_CHANGED")
+        members = {}
+        for name in sorted(FILES):
+            entry = os.stat(name, dir_fd=fd, follow_symlinks=False)
+            if (entry.st_uid != os.getuid() or not stat.S_ISREG(entry.st_mode)
+                    or entry.st_nlink != 1 or entry.st_mode & 0o022):
+                refuse("REMOVAL_MEMBER_CHANGED")
+            members[name] = (entry.st_dev, entry.st_ino, entry.st_size,
+                             entry.st_mtime_ns, entry.st_ctime_ns)
+        for name, expected in members.items():
+            entry = os.stat(name, dir_fd=fd, follow_symlinks=False)
+            if (entry.st_dev, entry.st_ino, entry.st_size,
+                    entry.st_mtime_ns, entry.st_ctime_ns) != expected:
+                refuse("REMOVAL_MEMBER_CHANGED")
+            os.unlink(name, dir_fd=fd)
+        before_rmdir = folder.lstat()
+        if (before_rmdir.st_dev, before_rmdir.st_ino) != (live.st_dev, live.st_ino):
+            refuse("REMOVAL_ROOT_CHANGED")
+    finally:
+        os.close(fd)
     folder.rmdir()
 
 

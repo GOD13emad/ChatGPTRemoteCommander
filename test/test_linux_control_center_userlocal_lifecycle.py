@@ -104,6 +104,39 @@ class UserLocalLifecycleTests(unittest.TestCase):
         self.assertEqual(p.read_text(), "user data must remain")
         self.assertTrue(c.exists())
 
+    def test_uninstall_rejects_parent_symlink_swap_before_member_deletion(self):
+        self.assert_ok("--install")
+        active = self.scope / "current"
+        held = self.scope / "held-valid-qa"
+        outside = self.base / "external-user-files"
+        outside.mkdir(mode=0o700)
+        sentinel = outside / "README.txt"
+        sentinel.write_text("must remain intact")
+        spec = importlib.util.spec_from_file_location(
+            "qa_removal_fd_guard", ROOT / "tools/manage-linux-control-center-qa.py"
+        )
+        manager = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(manager)
+        base_open = manager.os.open
+        openings = 0
+
+        def swap_after_manifest_verification(name, flags, *args, **kwargs):
+            nonlocal openings
+            if name == active:
+                openings += 1
+                if openings == 2:
+                    active.rename(held)
+                    active.symlink_to(outside, target_is_directory=True)
+            return base_open(name, flags, *args, **kwargs)
+
+        with patch.object(manager.os, "open", side_effect=swap_after_manifest_verification):
+            with self.assertRaises(OSError):
+                manager.remove_owned(active)
+        self.assertEqual(openings, 2)
+        self.assertEqual(sentinel.read_text(), "must remain intact")
+        self.assertTrue((held / "MANIFEST.json").is_file())
+        self.assertEqual(len(list(held.iterdir())), len(FILES))
+
     def test_home_missing_or_symlink_is_rejected_before_any_write(self):
         no_home = dict(self.env)
         no_home.pop("HOME", None)
