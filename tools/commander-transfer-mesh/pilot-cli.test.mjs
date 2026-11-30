@@ -228,6 +228,49 @@ test('verified dead-owner lock is reclaimed, foreign lock is never deleted',()=>
 });
 
 
+test('stale receive lock never reads a substituted external leaf after a path check',
+ {skip:process.platform==='win32'},()=>{
+ withFixtures((src,dst)=>{
+  const id='stale-lock-swap-001',data=crypto.randomBytes(4096);
+  const {receipt}=send(src,id,data);mirror(src,dst,id);
+  const inbox=path.join(dst,'inbox');fs.mkdirSync(inbox);
+  const lock=path.join(inbox,'.ctmesh-'+id+'.lock');
+  const owner={schema:'ctmesh-receive-lock-v1',host:os.hostname(),peer:'PC',id,
+   sha256:receipt.sha256,pid:2147483647};
+  fs.writeFileSync(lock,JSON.stringify(owner)+'\n');
+  const external=path.join(dst,'external-sensitive.json');
+  fs.writeFileSync(external,JSON.stringify({...owner,host:'unrelated'})+'\n');
+  const marker=path.join(dst,'external-read-marker');
+  const preload=path.join(dst,'swap-on-read.cjs');
+  // Deliberately instrument the old path-based read. The new descriptor-only
+  // implementation must never invoke this hook for a stale receive lock.
+  fs.writeFileSync(preload,[
+   "const fs=require('node:fs');",
+   "const original=fs.readFileSync;",
+   "fs.readFileSync=function(file,...args){",
+   " if(file===process.env.RC012_LOCK_TO_SWAP){",
+   "  fs.unlinkSync(file);fs.symlinkSync(process.env.RC012_EXTERNAL,file);",
+   "  const bytes=original.call(this,file,...args);",
+   "  fs.writeFileSync(process.env.RC012_READ_MARKER,'outside-read',{flag:'wx'});",
+   "  return bytes;",
+   " }",
+   " return original.call(this,file,...args);",
+   "};"
+  ].join('\n'));
+  const received=spawnSync(process.execPath,['--require',preload,path.join(dst,'transfer.mjs'),
+   'receive','--peer','PC','--id',id,'--dest',inbox],{
+   encoding:'utf8',timeout:15000,
+   env:{...process.env,COMMANDER_TRANSFER_HOME:dst,
+    RC012_LOCK_TO_SWAP:lock,RC012_EXTERNAL:external,RC012_READ_MARKER:marker}
+  });
+  assert.equal(fs.existsSync(marker),false,
+   'read-only lock admission must never follow a replaced path to another file');
+  assert.equal(received.status,0,received.stderr);
+  assert.deepEqual(fs.readFileSync(path.join(inbox,'sample.bin')),data);
+  assert.equal(fs.existsSync(lock),false);
+  assert.deepEqual(JSON.parse(fs.readFileSync(external,'utf8')).host,'unrelated');
+ });
+});
 test('real child-process kill during final receive safely resumes a verified prefix',()=>{
  withFixtures((src,dst)=>{
   const id='killmid-finalcopy-001',data=crypto.randomBytes(8*1024*1024);
