@@ -5,7 +5,6 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { readFile, realpath } from 'node:fs/promises';
-import { pathToFileURL } from 'node:url';
 
 const ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const HASH = /^[a-f0-9]{64}$/;
@@ -372,7 +371,19 @@ export async function loadV102WorkerExecutionAccess({ config, spec, projectDir, 
   if (createHash('sha256').update(source).digest('hex') !== policy.providerSha256) {
     fail('V102_WORKER_PROVIDER_HASH_MISMATCH');
   }
-  const provider = await import(pathToFileURL(providerPath).href);
+  // Import the same bytes whose digest was approved. Importing the pathname
+  // after hashing would reopen it, allowing a different module to execute.
+  // Data ESM supports node: builtins; relative/unpinned dependencies fail closed.
+  const identity = createHash('sha256').update(providerReal).digest('hex');
+  const verifiedUrl = 'data:text/javascript;base64,' + source.toString('base64') + '#provider-' + identity;
+  let provider;
+  try { provider = await import(verifiedUrl); }
+  catch (error) {
+    if (['ERR_UNSUPPORTED_RESOLVE_REQUEST','ERR_INVALID_URL','ERR_MODULE_NOT_FOUND'].includes(error?.code)) {
+      fail('V102_WORKER_PROVIDER_DEPENDENCY_UNSUPPORTED');
+    }
+    throw error;
+  }
   if (typeof provider.createWorkerExecutionAccess !== 'function') fail('V102_WORKER_PROVIDER_CONTRACT_INVALID');
   const services = await provider.createWorkerExecutionAccess({ config, spec, projectDir });
   if (!services || typeof services !== 'object'

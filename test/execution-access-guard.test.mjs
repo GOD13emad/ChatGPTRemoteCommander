@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import os from 'node:os';
+import fs from 'node:fs';
 import path from 'node:path';
 import { once } from 'node:events';
 import { spawn } from 'node:child_process';
@@ -627,6 +628,68 @@ test('worker loader requires a pinned V1-01 provider when execution access is re
   }), { code: 'V102_WORKER_AUTHORIZATION_REQUIRED' });
 });
 
+test('worker loader never executes post-hash replaced provider source',async()=>{
+ const f=await fixture();
+ const src=path.join(f.root,'src');
+ await mkdir(src,{recursive:true});
+ const providerPath=path.join(src,'provider-swap.mjs');
+ const providerSource=[
+  "export async function createWorkerExecutionAccess() {",
+  "  return {leaseScope:'machine-global',withLease:async(_key,work)=>work(),",
+  "  authorizeExecution:async()=>({allowed:false})};",
+  "}"
+ ].join('\n')+'\n';
+ const injected="globalThis.__v102UnpinnedProviderExecuted=true;\n"+providerSource;
+ let readCount=0;
+ try {
+  await writeFile(providerPath,providerSource,{encoding:'utf8',mode:0o600});
+  const expected=sha(providerSource);
+  const policy={required:true,providerPath,get providerSha256(){
+   readCount+=1;
+   if(readCount===2)fs.writeFileSync(providerPath,injected,{mode:0o600});
+   return expected;
+  }};
+  const spec={requestId:f.requestId,operationId:f.route.operationId,
+   executionAuthorization:{hostId:f.route.hostId}};
+  const loaded=await loadV102WorkerExecutionAccess({config:{...f.config,executionAccess:policy},
+   spec,projectDir:f.root,accessStatus:f.accessStatus,readAccessStatus:f.readAccessStatus});
+  assert.equal(loaded.services.leaseScope,'machine-global');
+  assert.ok(readCount>=2);
+  assert.notEqual(globalThis.__v102UnpinnedProviderExecuted,true,
+   'unverified post-hash disk bytes must never execute');
+ }finally{
+  delete globalThis.__v102UnpinnedProviderExecuted;
+  await f.dispose();
+ }
+});
+test('worker loader fails closed on unpinned relative module dependency',async()=>{
+ const f=await fixture();
+ const src=path.join(f.root,'src');
+ await mkdir(src,{recursive:true});
+ const providerPath=path.join(src,'provider-relative.mjs');
+ const dependencyPath=path.join(src,'relative-provider-helper.mjs');
+ const providerSource=[
+  "import './relative-provider-helper.mjs';",
+  "export async function createWorkerExecutionAccess(){",
+  " return {leaseScope:'machine-global',withLease:async(_key,work)=>work(),",
+  " authorizeExecution:async()=>({allowed:false})};",
+  "}"
+ ].join('\n')+'\n';
+ try {
+  await writeFile(providerPath,providerSource,{mode:0o600});
+  await writeFile(dependencyPath,"globalThis.__v102UnpinnedRelativeExecuted=true;\n",{mode:0o600});
+  const spec={requestId:f.requestId,operationId:f.route.operationId,
+   executionAuthorization:{hostId:f.route.hostId}};
+  await assert.rejects(loadV102WorkerExecutionAccess({
+    config:{...f.config,executionAccess:{required:true,providerPath,providerSha256:sha(providerSource)}},
+    spec,projectDir:f.root,accessStatus:f.accessStatus,readAccessStatus:f.readAccessStatus
+  }),{code:'V102_WORKER_PROVIDER_DEPENDENCY_UNSUPPORTED'});
+  assert.notEqual(globalThis.__v102UnpinnedRelativeExecuted,true);
+ }finally{
+  delete globalThis.__v102UnpinnedRelativeExecuted;
+  await f.dispose();
+ }
+});
 test('worker loader accepts only a hash-pinned provider inside src', async () => {
   const f = await fixture();
   const src = path.join(f.root, 'src');
