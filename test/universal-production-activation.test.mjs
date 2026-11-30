@@ -144,3 +144,16 @@ test('existing shared native journal writes durable activation effect and releas
   assert.equal(lines[0].txn,out.transactionId);
  }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
+
+test('one shared native activation supports later stable 0.13 and 1.0, never historical or prerelease',()=>{
+ const fixture=state('linux');
+ for(const version of ['0.12.0','0.12.1','0.13.0','0.99.5','1.0.0','2.3.7'])
+  assert.equal(planProductionActivation({...fixture,packageVersion:version},
+    {action:'activate'}).status,'READY',version);
+ for(const version of ['0.11.99','0.12.0-dev.86','0.13.0-dev.1'])
+  assert.equal(planProductionActivation({...fixture,packageVersion:version},
+    {action:'activate'}).status,'BLOCKED',version);
+ for(const version of ['0.12.0-alpha.1','1.0.0+untrusted','100000000000000000000000000000000000.0.0'])
+  assert.throws(()=>planProductionActivation({...fixture,packageVersion:version}),
+    {code:'RC012_ACTIVATION_INSPECTION_UNTRUSTED'});
+});

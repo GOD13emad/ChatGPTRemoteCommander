@@ -9,7 +9,21 @@ import {isProxy} from 'node:util/types';
 export const ACTIVATION_SCHEMA='rc012-universal-production-activation-v1';
 const SHA=/^[a-f0-9]{40}$/;
 const HEX=/^[a-f0-9]{64}$/;
-const VERSION=/^0\.12\.0$/;
+// One release-train stage for 0.12 stable and later stable versions, not
+// an ever-expanding per-dev/per-host allowlist.
+const VERSION=/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-dev\.[1-9]\d*)?$/;
+function boundedVersion(value){
+  if(typeof value!=='string'||value.length>64)return null;
+  const match=VERSION.exec(value);
+  if(!match)return null;
+  const numbers=match.slice(1,4).map(Number);
+  return numbers.every(Number.isSafeInteger)?numbers:null;
+}
+function stableReleaseEligible(value){
+  const numbers=boundedVersion(value);
+  return !!numbers&&!value.includes('-')
+    &&(numbers[0]>0||numbers[1]>=12);
+}
 const FAIL=c=>{throw Object.assign(new Error(c),{code:c});};
 const hash=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
 const REQUIRED=Object.freeze(['inspect','activate','verify','restore','verifyRestored']);
@@ -40,7 +54,7 @@ function snapshot(v){
     ||!SHA.test(v.sourceCommit??'')||!HEX.test(v.nativePackageSha256??'')
     ||!HEX.test(v.originalTunnelSha256??'')
     ||!HEX.test(v.originalLegacyRuntimeSha256??'')
-    ||typeof v.packageVersion!=='string'
+    ||!boundedVersion(v.packageVersion)
     ||!['OWNER_PINNED_READ_ONLY_CANARY','OWNER_PINNED_OPERATIONS_V1']
       .includes(v.bootstrapScope)
     ||CHECKS.some(k=>typeof v[k]!=='boolean'))
@@ -52,7 +66,8 @@ export function planProductionActivation(raw,{action='plan'}={}){
     FAIL('RC012_ACTIVATION_ACTION_INVALID');
   const s=snapshot(raw);
   const missing=(action==='rollback'?ROLLBACK_CHECKS:CHECKS).filter(k=>s[k]!==true);
-  if(action!=='rollback'&&!VERSION.test(s.packageVersion))missing.push('stableCoreVersionRequired');
+  if(action!=='rollback'&&!stableReleaseEligible(s.packageVersion))
+    missing.push('stableCoreVersionRequired');
   if(s.bootstrapScope==='OWNER_PINNED_OPERATIONS_V1'&&action!=='rollback')
     missing.push('alreadyProduction');
   if(s.bootstrapScope==='OWNER_PINNED_READ_ONLY_CANARY'&&action==='rollback')
