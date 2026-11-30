@@ -581,7 +581,7 @@ a self-signed certificate carrying a project author is not a public publisher.
 The existing `tools/universal-install/native-cli.mjs` now exposes:
 
 ```
-node tools/universal-install/native-cli.mjs --publication-status v0.12.0-dev.86 EXACT_40_HEX_SOURCE_HEAD
+node tools/universal-install/native-cli.mjs --publication-status v0.12.0-dev.87 EXACT_40_HEX_SOURCE_HEAD
 ```
 
 This performs the **same on-host, official** authenticated `gh api` GitHub REST

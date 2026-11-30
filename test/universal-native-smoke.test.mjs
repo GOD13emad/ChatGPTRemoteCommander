@@ -52,12 +52,12 @@ test('commit/profile/platform mismatches fail closed; synthetic CI variables can
   assert.equal(admittedDisposableHost({spec,env:{}}),false);
 });
 
-test('Linux same-family rollback uses independently attested dev.12 rather than the current native component',()=>{
+test('Linux same-family rollback uses independently attested dev.45 rather than the current native component',()=>{
   const workflow=fs.readFileSync(path.join(root,'.github/workflows/unified-installer-pilot.yml'),'utf8');
   const shell=fs.readFileSync(path.join(root,'test/unified-native-upgrade-smoke.sh'),'utf8');
-  const oldHash='4a6cecd5eef2faca8d726dbf6ac3cd1d6118a4ba86518a3a63dc76e3ae79915e';
-  const oldCommit='e2d58bb0d59eb11ac8d6075913ff4258cab32d47';
-  assert.ok(workflow.includes('45153904956'));
+  const oldHash='64d8ad49a49fff9e78c18a910becba7ceaf4d279fe81851a12ca8a48704171b2';
+  const oldCommit='d9a847da34c1488959182676d386e20b308cc15a';
+  assert.ok(workflow.includes('46139963234'));
   assert.ok(workflow.includes(oldCommit));
   assert.ok(workflow.includes(oldHash));
   assert.match(workflow,/gh attestation verify /);
@@ -65,7 +65,7 @@ test('Linux same-family rollback uses independently attested dev.12 rather than 
   assert.match(workflow,/--signer-workflow/);
   assert.match(workflow,/--deny-self-hosted-runners/);
   assert.ok(shell.includes(oldHash));
-  assert.match(shell,/OLD="\$ROOT\/dist\/qa-historical\/Remote-Commander-Unified-0\.12\.0-dev\.12-Linux-amd64\.deb"/);
+  assert.match(shell,/OLD="\$ROOT\/dist\/qa-historical\/Remote-Commander-Unified-0\.12\.0-dev\.45-Linux-amd64\.deb"/);
   assert.doesNotMatch(shell,/OLD="\$ROOT\/dist\/installer\//);
   assert.match(shell,/RC012_HISTORICAL_DEB_DIGEST_MISMATCH/);
   assert.match(shell,/RC012_NATIVE_UPGRADE_VERSION_ORDER_INVALID/);

@@ -35,7 +35,7 @@ test('invalid negative numbers and invalid roles fail closed',()=>{
  }
 });
 test('live old R06 worker cannot pass modern policy inspection',()=>{
- const root=fs.mkdtempSync(path.join(os.tmpdir(),'ctmesh-preflight-'));
+ const root=fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()),'ctmesh-preflight-'));
  try{
   fs.writeFileSync(path.join(root,'node.json'),JSON.stringify({alias:'PC'}));
   fs.writeFileSync(path.join(root,'durable-send.mjs'),"console.error('old');process.exit(1);\n");
@@ -47,7 +47,7 @@ test('live old R06 worker cannot pass modern policy inspection',()=>{
  }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
 test('modern worker capability and no transfer job provide read-only preflight result',()=>{
- const root=fs.mkdtempSync(path.join(os.tmpdir(),'ctmesh-preflight-'));
+ const root=fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()),'ctmesh-preflight-'));
  try{
   fs.writeFileSync(path.join(root,'node.json'),JSON.stringify({alias:'PC'}));
   const backend=fileURLToPath(new URL('./durable-send.mjs',import.meta.url));
@@ -63,7 +63,7 @@ test('modern worker capability and no transfer job provide read-only preflight r
 });
 
 test('MMZ preflight counts existing reservations and rejects the legacy four-peer backend',()=>{
- const root=fs.mkdtempSync(path.join(os.tmpdir(),'ctmesh-preflight-mmz-'));
+ const root=fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()),'ctmesh-preflight-mmz-'));
  try{
   fs.writeFileSync(path.join(root,'node.json'),JSON.stringify({alias:'PC'}));
   const jobs=path.join(root,'jobs','MMZ');fs.mkdirSync(jobs,{recursive:true});
@@ -82,7 +82,7 @@ test('MMZ preflight counts existing reservations and rejects the legacy four-pee
 });
 
 test('preflight rejects a staged executable with unexpected bytes without running it',()=>{
- const root=fs.mkdtempSync(path.join(os.tmpdir(),'ctmesh-untrusted-preflight-'));
+ const root=fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()),'ctmesh-untrusted-preflight-'));
  try{
   fs.writeFileSync(path.join(root,'node.json'),JSON.stringify({alias:'PC'}));
   const marker=path.join(root,'untrusted-script-executed.txt');
@@ -101,7 +101,7 @@ test('preflight rejects a staged executable with unexpected bytes without runnin
 
 
 test('preflight rejects aliased journal directories and linked identity records',()=>{
- const scratch=fs.mkdtempSync(path.join(os.tmpdir(),'ctmesh-preflight-alias-'));
+ const scratch=fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()),'ctmesh-preflight-alias-'));
  try{
   const root=path.join(scratch,'root'),outside=path.join(scratch,'outside');
   fs.mkdirSync(root,{mode:0o700});fs.mkdirSync(outside,{mode:0o700});
@@ -148,7 +148,7 @@ function fifoRaceHookSource(){
   ].join('\n');
 }
 test('preflight fails promptly when a validated record is raced to a FIFO', {skip:process.platform!=='linux'},()=>{
- const scratch=fs.mkdtempSync(path.join(os.tmpdir(),'ctmesh-fifo-race-'));
+ const scratch=fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()),'ctmesh-fifo-race-'));
  try{
   const root=path.join(scratch,'root'),record=path.join(root,'node.json');
   const fifo=path.join(scratch,'staged.pipe'),hook=path.join(scratch,'race-hook.mjs');
@@ -167,7 +167,7 @@ test('preflight fails promptly when a validated record is raced to a FIFO', {ski
  }finally{fs.rmSync(scratch,{recursive:true,force:true});}
 });
 test('preflight fails promptly when deployed backend digest is raced to a FIFO', {skip:process.platform!=='linux'},()=>{
- const scratch=fs.mkdtempSync(path.join(os.tmpdir(),'ctmesh-worker-fifo-race-'));
+ const scratch=fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()),'ctmesh-worker-fifo-race-'));
  try{
   const root=path.join(scratch,'root'),backend=path.join(root,'durable-send.mjs');
   const fifo=path.join(scratch,'staged.pipe'),hook=path.join(scratch,'race-hook.mjs');
@@ -188,7 +188,7 @@ test('preflight fails promptly when deployed backend digest is raced to a FIFO',
  }finally{fs.rmSync(scratch,{recursive:true,force:true});}
 });
 test('preflight bounds job records and rejects hardlinks without omitting reservations',()=>{
- const root=fs.mkdtempSync(path.join(os.tmpdir(),'ctmesh-preflight-record-'));
+ const root=fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()),'ctmesh-preflight-record-'));
  try{
   fs.writeFileSync(path.join(root,'node.json'),JSON.stringify({alias:'PC'}));
   fs.copyFileSync(fileURLToPath(new URL('./durable-send.mjs',import.meta.url)),path.join(root,'durable-send.mjs'));
