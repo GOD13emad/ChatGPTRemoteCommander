@@ -11,9 +11,20 @@ const IDS={
  EmadServer:'YMR5MPK-PW254V4-UX6FHRA-IYBRSN6-BGJMRNO-TTKJGX7-MQEOL3R-LP2VOQF',
  Amirreza:'X6EKTD2-6ZF3WUF-L2AQAHU-VYIQACY-A5BXTIP-F5U5UJE-AT6EREF-2PG6UA6'
 };
-const root=process.env.COMMANDER_TRANSFER_HOME || (process.platform==='win32'
+const requestedRoot=process.env.COMMANDER_TRANSFER_HOME || (process.platform==='win32'
  ?path.join(process.env.LOCALAPPDATA||path.join(os.homedir(),'AppData','Local'),'CommanderTransferPilot')
  :path.join(os.homedir(),'.local','share','commander-transfer-pilot'));
+function sameCanonicalPath(canonical,requested){
+ const normalized=path.normalize(requested);
+ return process.platform==='win32'
+  ?canonical.toLowerCase()===normalized.toLowerCase()
+  :canonical===normalized;
+}
+function checkedCanonicalPath(requested,code){
+ const canonical=fs.realpathSync.native(requested);
+ if(!sameCanonicalPath(canonical,requested))throw Error(code);
+ return canonical;
+}
 const output={schema:'ctmesh-doctor-v1',ok:false,alias:null,version:null,apiStatus:'unavailable',
  activePairCount:0,legacyBroadcastPaused:false,staleMisconfiguredActive:0,connectedPeers:0,
  expectedPeers:Object.keys(IDS).length-1,disconnectedPeers:[],connectivityReady:false,transports:{},errors:[]};
@@ -64,14 +75,16 @@ export function isExpectedPeerFolder(folder,{localDeviceId,peerId,root,peerName}
   // A leaf lstat follows a symlink in an ancestor: validate the entire
   // lexical owner-root lineage before trusting Syncthing's pair directory.
   for(let directory=path.resolve(root);;){
-    const stat=fs.lstatSync(directory);
+    const canonical=checkedCanonicalPath(directory,'DOCTOR_PAIR_DIRECTORY_ALIAS_DENIED');
+    const stat=fs.lstatSync(canonical);
     if(!stat.isDirectory()||stat.isSymbolicLink())return false;
     const parent=path.dirname(directory);
     if(parent===directory)break;
     directory=parent;
   }
   for(const directory of [path.resolve(root,'pairs'),expected]){
-    const stat=fs.lstatSync(directory);
+    const canonical=checkedCanonicalPath(directory,'DOCTOR_PAIR_DIRECTORY_ALIAS_DENIED');
+    const stat=fs.lstatSync(canonical);
     if(!stat.isDirectory()||stat.isSymbolicLink())return false;
   }
   return fs.realpathSync(folder.path)===fs.realpathSync(expected);
@@ -92,10 +105,15 @@ export function findDuplicateMeshFolderIds(folders){
 
 async function main(){
 try {
- const node=JSON.parse(fs.readFileSync(path.join(root,'node.json'),'utf8'));
+ const selectedRoot=path.resolve(requestedRoot);
+ const root=checkedCanonicalPath(selectedRoot,'DOCTOR_OWNER_ROOT_ALIAS_DENIED');
+ if(!fs.lstatSync(root).isDirectory())throw Error('DOCTOR_OWNER_ROOT_INVALID');
+ const nodePath=checkedCanonicalPath(path.join(root,'node.json'),'DOCTOR_NODE_FILE_ALIAS_DENIED');
+ const node=JSON.parse(fs.readFileSync(nodePath,'utf8'));
  output.alias=node.alias;
  if(!Object.hasOwn(IDS,node.alias)||node.deviceID!==IDS[node.alias])throw new Error('Node identity mismatch');
- const xml=fs.readFileSync(path.join(root,'state','config.xml'),'utf8');
+ const configPath=checkedCanonicalPath(path.join(root,'state','config.xml'),'DOCTOR_CONFIG_FILE_ALIAS_DENIED');
+ const xml=fs.readFileSync(configPath,'utf8');
  const key=xml.match(/<apikey>([^<]+)<\/apikey>/)?.[1];
  if(!key)throw new Error('Local REST key missing');
  const fetchLocal=async(base,url,authenticated=true)=>{
