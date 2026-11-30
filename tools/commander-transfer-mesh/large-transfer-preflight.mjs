@@ -30,16 +30,63 @@ export function evaluateLargeTransfer({bytes,freeBytes,pendingBytes=0n,maxSource
 }
 
 function opt(a,k,def){const i=a.indexOf('--'+k);return i<0?def:a[i+1];}
+// Match the enrolled durable sender's existing no-alias directory policy.
+function checkedDirectory(directory,{missing=false,root=false}={}){
+  let entry;
+  try{entry=fs.lstatSync(directory);}
+  catch(error){if(missing&&error?.code==='ENOENT')return false;throw error;}
+  if(!entry.isDirectory()||entry.isSymbolicLink())throw Error('PREFLIGHT_DIRECTORY_UNSAFE');
+  if(root&&typeof process.getuid==='function'&&
+    (entry.uid!==process.getuid()||(entry.mode&0o022)!==0))throw Error('PREFLIGHT_DIRECTORY_UNSAFE');
+  return true;
+}
+function checkedRoot(root){
+  const chain=[];
+  for(let dir=root;;dir=path.dirname(dir)){
+    chain.push(dir);
+    if(path.dirname(dir)===dir)break;
+  }
+  for(const dir of chain.reverse())checkedDirectory(dir,{root:dir===root});
+}
+const MAX_RECORD_BYTES=1024*1024;
+function readRecord(file){
+  const deny=()=>{throw Error('PREFLIGHT_RECORD_UNSAFE');};
+  const before=fs.lstatSync(file);
+  if(!before.isFile()||before.isSymbolicLink()||before.nlink!==1||
+    before.size<1||before.size>MAX_RECORD_BYTES)deny();
+  const fd=fs.openSync(file,fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW||0));
+  try{
+    const live=fs.fstatSync(fd);
+    if(!live.isFile()||live.nlink!==1||live.dev!==before.dev||live.ino!==before.ino||
+      live.size!==before.size)deny();
+    // Fixed-size buffer plus EOF check: a growing record cannot trigger an
+    // unbounded read, and an uncertain concurrent edit fails closed.
+    const data=Buffer.alloc(before.size+1);let total=0;
+    while(total<data.length){
+      const n=fs.readSync(fd,data,total,data.length-total,null);
+      if(!n)break;
+      total+=n;
+    }
+    const after=fs.fstatSync(fd),linked=fs.lstatSync(file);
+    if(total!==before.size||after.size!==before.size||after.nlink!==1||
+      after.mtimeMs!==live.mtimeMs||after.ctimeMs!==live.ctimeMs||
+      !linked.isFile()||linked.isSymbolicLink()||linked.nlink!==1||
+      linked.dev!==live.dev||linked.ino!==live.ino)deny();
+    return JSON.parse(data.subarray(0,total).toString('utf8'));
+  }finally{fs.closeSync(fd);}
+}
 function readJournal(root){
   let pending=0n,active=0;
   const jobs=path.join(root,'jobs');
-  if(!fs.existsSync(jobs))return {pending,active};
+  if(!checkedDirectory(jobs,{missing:true}))return {pending,active};
   for(const p of fs.readdirSync(jobs,{withFileTypes:true})){
-    if(!p.isDirectory()||!PEERS.has(p.name))continue;
-    for(const j of fs.readdirSync(path.join(jobs,p.name),{withFileTypes:true})){
+    if(!PEERS.has(p.name))continue;
+    const peerDir=path.join(jobs,p.name);
+    checkedDirectory(peerDir);
+    for(const j of fs.readdirSync(peerDir,{withFileTypes:true})){
       if(!j.name.endsWith('.json'))continue;
       if(!j.isFile()||j.isSymbolicLink())throw Error('UNSAFE_JOB_RECORD');
-      const v=JSON.parse(fs.readFileSync(path.join(jobs,p.name,j.name),'utf8'));
+      const v=readRecord(path.join(peerDir,j.name));
       if(!Number.isSafeInteger(v.bytes)||v.bytes<0)throw Error('INVALID_JOB_RECORD');
       if(['PUBLISHED','CANCELLED'].includes(v.status))continue;
       pending+=BigInt(v.bytes);
@@ -95,9 +142,10 @@ function main(){
  const root=path.resolve(opt(argv,'root',process.env.COMMANDER_TRANSFER_HOME||
    (process.platform==='win32'?path.join(process.env.LOCALAPPDATA||os.homedir(),'CommanderTransferPilot'):path.join(os.homedir(),'.local/share/commander-transfer-pilot'))));
  const role=opt(argv,'role','send'),peer=opt(argv,'peer'),num=opt(argv,'bytes',TEN_GIB.toString());
- if(!PEERS.has(peer)||!fs.existsSync(root)||!/^[1-9][0-9]*$/.test(num))throw Error('INVALID_PREFLIGHT_ARGUMENTS');
+ if(!PEERS.has(peer)||!/^[1-9][0-9]*$/.test(num))throw Error('INVALID_PREFLIGHT_ARGUMENTS');
+ checkedRoot(root);
  const bytes=BigInt(num);
- const alias=JSON.parse(fs.readFileSync(path.join(root,'node.json'),'utf8')).alias;
+ const alias=readRecord(path.join(root,'node.json')).alias;
  if(!PEERS.has(alias)||alias===peer)throw Error('PREFLIGHT_PEER_IDENTITY_INVALID');
  const stat=fs.statfsSync(root,{bigint:true}),j=readJournal(root);
  const configMax=BigInt(opt(argv,'max-source-bytes',(16n*G).toString()));
