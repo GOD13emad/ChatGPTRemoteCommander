@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-import base64, json, os, sys, time, select
+import base64, json, os, pwd, sys, time, select
 import gi
 gi.require_version('Gio','2.0')
 gi.require_version('GLib','2.0')
@@ -13,8 +13,21 @@ MUTTER_DEST='org.gnome.Mutter.RemoteDesktop'
 MUTTER_PATH='/org/gnome/Mutter/RemoteDesktop'
 MUTTER_IFACE='org.gnome.Mutter.RemoteDesktop'
 MUTTER_SESSION_IFACE='org.gnome.Mutter.RemoteDesktop.Session'
-TOKEN_PATH=os.path.join(os.environ.get('XDG_CONFIG_HOME',os.path.expanduser('~/.config')),'chatgpt-remote-commander','gui-extension-token')
-GLOBAL_STOP=os.path.join(os.environ.get('XDG_STATE_HOME',os.path.expanduser('~/.local/state')),'chatgpt-remote-commander','GUI_STOP')
+# The same OS account authority used by KDE/InputCapture owns these
+# native GUI credentials and stop receipts. Ambient XDG/HOME is not a path
+# selector; a mismatch denies input rather than moving to a second journal.
+OWNER_HOME=pwd.getpwuid(os.getuid()).pw_dir
+OWNER_CONFIG=os.path.join(OWNER_HOME,'.config')
+OWNER_STATE=os.path.join(OWNER_HOME,'.local','state')
+TOKEN_PATH=os.path.join(OWNER_CONFIG,'chatgpt-remote-commander','gui-extension-token')
+GLOBAL_STOP=os.path.join(OWNER_STATE,'chatgpt-remote-commander','GUI_STOP')
+PROJECT_STOP=os.path.join(os.path.realpath(os.path.dirname(__file__)),'..','var','GUI_STOP')
+
+def owner_environment_valid():
+    return (os.path.isabs(OWNER_HOME) and OWNER_HOME != '/'
+            and (os.environ.get('HOME') in (None,OWNER_HOME))
+            and (os.environ.get('XDG_CONFIG_HOME') in (None,OWNER_CONFIG))
+            and (os.environ.get('XDG_STATE_HOME') in (None,OWNER_STATE)))
 OPERATION_TIMEOUT_S=6.0
 
 class GuiFailure(Exception):
@@ -27,14 +40,16 @@ def remaining_ms(deadline, cap=2500):
     if left <= 0: fail('GUI_OPERATION_TIMEOUT')
     return max(1,min(cap,left))
 def stopped(req=None):
+    if not owner_environment_valid(): return True
     if os.path.exists(GLOBAL_STOP): return True
     p=req.get('stopFile') if isinstance(req,dict) else None
-    return isinstance(p,str) and p.endswith('/var/GUI_STOP') and os.path.exists(p)
+    return isinstance(p,str) and os.path.normpath(p)==os.path.normpath(PROJECT_STOP) and os.path.exists(PROJECT_STOP)
 def check(req, deadline):
     if stopped(req): fail('GUI_LOCAL_STOP')
     if time.monotonic() >= deadline: fail('GUI_OPERATION_TIMEOUT')
 
 def token():
+    if not owner_environment_valid(): return None
     try:
         with open(TOKEN_PATH,'r',encoding='utf-8') as f: value=f.read().strip()
         if len(value)<32: raise ValueError()

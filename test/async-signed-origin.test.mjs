@@ -1792,7 +1792,7 @@ test('actual independent Node processes serialize V1-06 handoff and reuse a veri
   const gate=path.join(f.root,'allow-native-response.gate');
   const childScript=fileURLToPath(new URL('./async-handoff-cross-process-child.mjs',import.meta.url));
   const launch=()=>{
-    const cp=spawn(process.execPath,[childScript,f.root,operationId,marker,gate],{
+    const cp=spawn(process.execPath,[childScript,operationId,'dispatch'],{
       cwd:f.root,stdio:['ignore','pipe','pipe'],windowsHide:true
     });
     let stdout='',stderr='';
@@ -1860,7 +1860,7 @@ test('process crash preserves the original native claim across a different Node 
   const gate=path.join(f.root,'crashed-process-gate');
   const childScript=fileURLToPath(new URL('./async-handoff-cross-process-child.mjs',import.meta.url));
   const launch=operationId=>{
-    const cp=spawn(process.execPath,[childScript,f.root,operationId,marker,gate],{
+    const cp=spawn(process.execPath,[childScript,operationId,'crash'],{
       cwd:f.root,stdio:['ignore','pipe','pipe'],windowsHide:true
     });
     let stdout='',stderr='';
