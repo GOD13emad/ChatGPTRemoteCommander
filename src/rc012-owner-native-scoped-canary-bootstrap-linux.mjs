@@ -8,7 +8,8 @@ import path from 'node:path';
 import {createHash,X509Certificate} from 'node:crypto';
 import {createLinuxNativeOwnerSessionProvider}
   from './native-owner-session-provider-linux.mjs';
-import {readLinuxOwnerTunnelPin,resolvePinnedOwnerTunnelDirectory}
+import {readLinuxOwnerTunnelPin,resolvePinnedOwnerTunnelDirectory,
+  selectOwnerEnrollmentProfile}
   from './linux-private-tunnel-owner-pin.mjs';
 import {createLinuxSignedBrokerTransport}
   from './linux-native-tunnel-broker-client.mjs';
@@ -84,12 +85,16 @@ export async function createPinnedOwnerPrivatePairBootstrap({
     ||['get','register','revoke','isRevoked']
       .some(k=>typeof ownerWorkerRegistry[k]!=='function'))
     fail('RC012_CANARY_OWNER_BOOTSTRAP_REQUIRED');
-  const selected=process.env.RC012_OWNER_TUNNEL_PROFILE;
+  const requested=process.env.RC012_OWNER_TUNNEL_PROFILE;
   const port=Number(process.env.RC012_OWNER_PRIVATE_HTTPS_PORT);
-  if(!ident(selected)||!Number.isSafeInteger(port)
+  if(!ident(requested)||!Number.isSafeInteger(port)
     ||port<1024||port>65535)
     fail('RC012_CANARY_PAIR_PORT_REQUIRED');
-  const uid=process.getuid(),home=os.homedir();
+  const uid=process.getuid(),home=os.userInfo().homedir;
+  if(typeof home!=='string'||!path.isAbsolute(home)||home==='/'
+    ||path.relative(home,os.homedir())!=='')
+    fail('RC012_CANARY_OWNER_HOME_UNTRUSTED');
+  const selected=selectOwnerEnrollmentProfile({home,requested,ownerUid:uid});
   const configDir=path.join(home,'.local/state/chatgpt-remote-commander/profiles',profileId);
   privateDir(configDir,uid);
   const expectedConfig=path.join(configDir,'config.json');
