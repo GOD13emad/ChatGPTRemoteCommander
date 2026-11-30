@@ -1055,11 +1055,13 @@ export function verifyStagedDependencyArtifact({artifact,filePath}={}){
  const same=(a,b)=>a.dev===b.dev&&a.ino===b.ino&&a.mode===b.mode&&a.nlink===b.nlink&&a.size===b.size&&a.mtimeNs===b.mtimeNs&&a.ctimeNs===b.ctimeNs;
  let fd,buffer;
  try{
-  const before=fs.lstatSync(filePath,{bigint:true});
-  if(!before.isFile()||before.isSymbolicLink()||before.nlink!==1n||before.size<=0n||before.size>limit||fs.realpathSync.native(filePath)!==filePath)
+  const canonicalFile=fs.realpathSync.native(filePath);
+  if(canonicalFile!==filePath)fail('DEPENDENCY_ARTIFACT_FILE_UNSAFE');
+  const before=fs.lstatSync(canonicalFile,{bigint:true});
+  if(!before.isFile()||before.isSymbolicLink()||before.nlink!==1n||before.size<=0n||before.size>limit)
    fail('DEPENDENCY_ARTIFACT_FILE_UNSAFE');
   if(Object.hasOwn(artifact,'size')&&before.size!==BigInt(artifact.size))fail('DEPENDENCY_ARTIFACT_SIZE_MISMATCH');
-  fd=fs.openSync(filePath,fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW??0)|(fs.constants.O_NONBLOCK??0));
+  fd=fs.openSync(canonicalFile,fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW??0)|(fs.constants.O_NONBLOCK??0));
   if(!same(before,fs.fstatSync(fd,{bigint:true})))fail('DEPENDENCY_ARTIFACT_CHANGED');
   const hash=createHash(algorithm);buffer=Buffer.alloc(64*1024);
   let remaining=Number(before.size);
@@ -1068,7 +1070,7 @@ export function verifyStagedDependencyArtifact({artifact,filePath}={}){
    if(n===0)fail('DEPENDENCY_ARTIFACT_CHANGED');
    hash.update(buffer.subarray(0,n));remaining-=n;
   }
-  if(!same(before,fs.fstatSync(fd,{bigint:true}))||!same(before,fs.lstatSync(filePath,{bigint:true}))||fs.realpathSync.native(filePath)!==filePath)
+  if(!same(before,fs.fstatSync(fd,{bigint:true}))||!same(before,fs.lstatSync(canonicalFile,{bigint:true}))||fs.realpathSync.native(filePath)!==canonicalFile)
    fail('DEPENDENCY_ARTIFACT_CHANGED');
   if(hash.digest('hex')!==artifact.digest)fail('DEPENDENCY_ARTIFACT_DIGEST_MISMATCH');
   return Object.freeze({name:artifact.name,digestAlgorithm:algorithm,digest:artifact.digest,bytes:Number(before.size),
@@ -1113,19 +1115,25 @@ export function verifyStagedProviderArtifacts({base=root,target,stagingDirectory
  const limit=16n*1024n*1024n*1024n;
  const same=(a,b)=>a.dev===b.dev&&a.ino===b.ino&&a.mode===b.mode&&a.nlink===b.nlink&&a.size===b.size&&a.mtimeNs===b.mtimeNs&&a.ctimeNs===b.ctimeNs;
  const names=new Set(artifacts.map(a=>a.name));
+ let canonicalDirectory;
  function exactDirectory(){
-  const handle=fs.opendirSync(stagingDirectory);let count=0;
+  const handle=fs.opendirSync(canonicalDirectory);let count=0;
   try{for(let entry;(entry=handle.readSync())!==null;){
    check(++count<=expected&&entry.isFile()&&names.has(entry.name),'DEPENDENCY_SET_DIRECTORY_MISMATCH');
   }}finally{handle.closeSync();}
   check(count===expected,'DEPENDENCY_SET_DIRECTORY_MISMATCH');
  }
  try{
-  const before=fs.lstatSync(stagingDirectory,{bigint:true});
-  check(before.isDirectory()&&!before.isSymbolicLink()&&fs.realpathSync.native(stagingDirectory)===stagingDirectory,'DEPENDENCY_SET_PATH_INVALID');
+  canonicalDirectory=fs.realpathSync.native(stagingDirectory);
+  check(canonicalDirectory===stagingDirectory,'DEPENDENCY_SET_PATH_INVALID');
+  const before=fs.lstatSync(canonicalDirectory,{bigint:true});
+  check(before.isDirectory()&&!before.isSymbolicLink(),'DEPENDENCY_SET_PATH_INVALID');
   exactDirectory();let total=0n;
   const members=artifacts.map(artifact=>{
-   const filePath=path.join(stagingDirectory,artifact.name),stat=fs.lstatSync(filePath,{bigint:true});
+   const candidate=path.join(canonicalDirectory,artifact.name);
+   const filePath=fs.realpathSync.native(candidate);
+   check(filePath===candidate,'DEPENDENCY_SET_MEMBER_UNSAFE');
+   const stat=fs.lstatSync(filePath,{bigint:true});
    check(stat.isFile()&&!stat.isSymbolicLink()&&stat.nlink===1n&&stat.size>0n,'DEPENDENCY_SET_MEMBER_UNSAFE');
    total+=stat.size;check(total<=limit,'DEPENDENCY_SET_SIZE_LIMIT');
    return {artifact,filePath,stat};
@@ -1135,8 +1143,8 @@ export function verifyStagedProviderArtifacts({base=root,target,stagingDirectory
    check(BigInt(receipt.bytes)===stat.size,'DEPENDENCY_SET_CHANGED');return receipt;
   });
   exactDirectory();
-  check(same(before,fs.lstatSync(stagingDirectory,{bigint:true}))&&fs.realpathSync.native(stagingDirectory)===stagingDirectory&&
-   members.every(m=>same(m.stat,fs.lstatSync(m.filePath,{bigint:true}))),'DEPENDENCY_SET_CHANGED');
+  check(same(before,fs.lstatSync(canonicalDirectory,{bigint:true}))&&fs.realpathSync.native(stagingDirectory)===canonicalDirectory&&
+   members.every(m=>same(m.stat,fs.lstatSync(m.filePath,{bigint:true}))&&fs.realpathSync.native(m.filePath)===m.filePath),'DEPENDENCY_SET_CHANGED');
   return Object.freeze({schema:'rc-staged-provider-byte-verification-v1',provider,platform,architecture,version:target.version,
    declaredArtifactsVerified:true,artifactCount:expected,bytes:Number(total),artifacts:Object.freeze(receipts),
    independentProvenanceVerified:false,compatibilityQualified:false,executionAuthorized:false,changesApplied:false});
@@ -1160,14 +1168,16 @@ export function readBoundedNativeEvidence(file,limit,{minimum=1}={}){
   'DEPENDENCY_NODE_EVIDENCE_PATH_INVALID');
  let fd;
  try{
-  const first=fs.lstatSync(file,{bigint:true});
-  check(first.isFile()&&!first.isSymbolicLink()&&first.nlink===1n&&first.size>=BigInt(minimum)&&first.size<=BigInt(limit)&&fs.realpathSync.native(file)===file,'DEPENDENCY_NODE_EVIDENCE_UNSAFE');
+  const canonicalFile=fs.realpathSync.native(file);
+  check(canonicalFile===file,'DEPENDENCY_NODE_EVIDENCE_UNSAFE');
+  const first=fs.lstatSync(canonicalFile,{bigint:true});
+  check(first.isFile()&&!first.isSymbolicLink()&&first.nlink===1n&&first.size>=BigInt(minimum)&&first.size<=BigInt(limit),'DEPENDENCY_NODE_EVIDENCE_UNSAFE');
   const same=(a,b)=>a.dev===b.dev&&a.ino===b.ino&&a.mode===b.mode&&a.nlink===b.nlink&&a.size===b.size&&a.mtimeNs===b.mtimeNs&&a.ctimeNs===b.ctimeNs;
-  fd=fs.openSync(file,fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW??0)|(fs.constants.O_NONBLOCK??0));
+  fd=fs.openSync(canonicalFile,fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW??0)|(fs.constants.O_NONBLOCK??0));
   check(same(first,fs.fstatSync(fd,{bigint:true})),'DEPENDENCY_NODE_EVIDENCE_CHANGED');
   const data=Buffer.alloc(Number(first.size));let offset=0;
   while(offset<data.length){const n=fs.readSync(fd,data,offset,data.length-offset,null);check(n>0,'DEPENDENCY_NODE_EVIDENCE_CHANGED');offset+=n;}
-  check(fs.readSync(fd,Buffer.alloc(1),0,1,null)===0&&same(first,fs.fstatSync(fd,{bigint:true}))&&same(first,fs.lstatSync(file,{bigint:true}))&&fs.realpathSync.native(file)===file,'DEPENDENCY_NODE_EVIDENCE_CHANGED');
+  check(fs.readSync(fd,Buffer.alloc(1),0,1,null)===0&&same(first,fs.fstatSync(fd,{bigint:true}))&&same(first,fs.lstatSync(canonicalFile,{bigint:true}))&&fs.realpathSync.native(file)===canonicalFile,'DEPENDENCY_NODE_EVIDENCE_CHANGED');
   return data;
  }finally{if(fd!==undefined)fs.closeSync(fd);}
 }
