@@ -441,6 +441,7 @@ def convert_screenshot(req,result):
     if not trusted_screenshot_file(path):
         return guierr('GUI_CAPTURE_FILE_UNTRUSTED')
     try:
+        if stopped(req): return guierr('GUI_LOCAL_STOP')
         pix=GdkPixbuf.Pixbuf.new_from_file(path); max_width=max(320,min(1920,int(req.get('maxWidth',1600))))
         if pix.get_width()>max_width:
             width=max_width; height=max(1,round(pix.get_height()*width/pix.get_width())); pix=pix.scale_simple(width,height,GdkPixbuf.InterpType.BILINEAR)
@@ -449,6 +450,7 @@ def convert_screenshot(req,result):
         if not ok: return guierr('GUI_IMAGE_ENCODE_FAILED')
         limit=max(262144,min(4194304,int(req.get('maxBytes',2097152))))
         if len(data)>limit: return guierr('GUI_IMAGE_BYTE_LIMIT')
+        if stopped(req): return guierr('GUI_LOCAL_STOP')
         return {'ok':True,'data':base64.b64encode(data).decode('ascii'),'mimeType':mime,'width':encoded.get_width(),'height':encoded.get_height(),'snapshot':result.get('snapshot'),'capturedAt':result.get('capturedAt')}
     except Exception: return guierr('GUI_IMAGE_ENCODE_FAILED')
     finally:
@@ -463,16 +465,23 @@ def handle(req):
     action=req.get('action')
     if action=='status':
         ext=invoke_extension(req,3000)
+        if stopped(req): return guierr('GUI_LOCAL_STOP')
         if not ext.get('ok'): return {'ok':True,'available':False,'backend':'gnome-mutter-remote-desktop','reason':ext.get('error','GUI_GNOME_EXTENSION_UNAVAILABLE'),'screens':[]}
         rd=mutter_capabilities(); caps=dict(ext.get('capabilities') or {}); caps['mouse']=rd['available']; caps['keyboard']=rd['available']
         ext.update({'available':bool(ext.get('available',True) and rd['available']),'backend':'gnome-mutter-remote-desktop','inputTransport':'org.gnome.Mutter.RemoteDesktop','mutterRemoteDesktop':rd,'capabilities':caps})
+        if stopped(req): return guierr('GUI_LOCAL_STOP')
         return ext
     if action in {'move','moveRelative','scroll','click','drag','typeText','keyPress'}:
         try: return handle_input(req)
         except GuiFailure as e: return guierr(e.code)
         except Exception: return guierr('GUI_MUTTER_REMOTE_DESKTOP_FAILED')
     r=invoke_extension(req,6000)
-    if action=='screenshot' and r.get('ok'): return convert_screenshot(req,r)
+    if action=='screenshot' and r.get('ok'):
+        r=convert_screenshot(req,r)
+    # Observation results may not leave this helper after local STOP is asserted.
+    # Do not relabel already-dispatched mutations as NOT_APPLIED.
+    if action in {'cursor','listWindows','screenshot','guard'} and stopped(req):
+        return guierr('GUI_LOCAL_STOP')
     return r
 
 def main():
