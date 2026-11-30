@@ -163,6 +163,19 @@ test('periodic server monitor remains bound to its exact instance and exposes on
   assert.equal(JSON.parse(await readFile(path.join(browserCompanionInstanceRoot(base,a),'commander-monitor.json'),'utf8')).identity.profile,a.profile);
   assert.equal(JSON.parse(await readFile(path.join(browserCompanionInstanceRoot(base,b),'commander-monitor.json'),'utf8')).identity.profile,b.profile);
 });
+test('Linux monitor refuses symlinked ancestors before private root creation',{skip:process.platform!=='linux'},async t=>{
+ const temp=await mkdtemp(path.join(os.tmpdir(),'rc-monitor-parent-alias-'));
+ t.after(()=>rm(temp,{recursive:true,force:true}));
+ const outside=path.join(temp,'outside');
+ await mkdir(outside,{mode:0o700});
+ const alias=path.join(temp,'alias');
+ await symlink(outside,alias,'dir');
+ const scope={profile:'qa',port:51913};
+ const target=path.join(alias,'private','browser-companion');
+ await assert.rejects(()=>writeBrowserCompanionInstanceMonitor(target,scope,
+   {identity:{profile:'qa',port:51913}},{}),/BROWSER_COMPANION_ROOT_UNSAFE/);
+ assert.deepEqual(await (await import('node:fs/promises')).readdir(outside),[]);
+});
 test('unsafe instance directory symlink is rejected without chmod or writing its destination',{skip:process.platform!=='linux'},async t=>{
   const base=await mkdtemp(path.join(os.tmpdir(),'rc-monitor-link-'));
   t.after(()=>rm(base,{recursive:true,force:true}));

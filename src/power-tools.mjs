@@ -1,4 +1,5 @@
 import os from 'node:os';
+import {assertAllowedShellCommand} from './blocked-shell-policy.mjs';
 import {boundedCommandTimeout} from './command-timeout-limits.mjs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
@@ -61,11 +62,7 @@ function checkShell(ctx, command) {
   const cfg = power(ctx);
   if (cfg.allowShell !== true) throw new Error('shell execution is disabled');
   if (typeof command !== 'string' || command.trim().length === 0) throw new Error('command is required');
-  for (const raw of cfg.blockedShellPatterns || []) {
-    const pattern = new RegExp(raw, 'i');
-    if (pattern.test(command)) throw new Error(`command blocked by policy: ${raw}`);
-  }
-  return command;
+  return assertAllowedShellCommand(command,cfg.blockedShellPatterns ?? []);
 }
 async function capture(command, cwd, timeoutMs, outputLimit) {
   const child = spawn('pwsh.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', command], {

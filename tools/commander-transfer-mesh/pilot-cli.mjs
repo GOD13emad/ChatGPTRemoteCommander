@@ -4,9 +4,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
-const root=path.resolve(process.env.COMMANDER_TRANSFER_HOME || (process.platform==='win32'
- ?path.join(process.env.LOCALAPPDATA||path.join(os.homedir(),'AppData','Local'),'CommanderTransferPilot')
- :path.join(os.homedir(),'.local','share','commander-transfer-pilot')));
+import {fileURLToPath} from 'node:url';
+// The installed portable CLI resides inside its enrolled transfer root,
+// as does durable-send.mjs. Inherited environment data cannot select a
+// different tree; the legacy setting is only a consistency assertion.
+const root=path.dirname(fileURLToPath(import.meta.url));
+const configuredRoot=process.env.COMMANDER_TRANSFER_HOME;
 const args=process.argv.slice(2),cmd=args.shift();
 const arg=(k,fallback)=>{const i=args.indexOf('--'+k);if(i<0)return fallback;if(i===args.length-1)throw Error('Missing value '+k);return args[i+1];};
 const validAlias=/^(PC|Linux|MMZ|EmadServer|Amirreza)$/;
@@ -19,11 +22,39 @@ function hash(file){let h=crypto.createHash('sha256'),b=Buffer.allocUnsafe(10485
 // Validate preexisting directories beneath the app-managed transfer root.
 // Peer and transfer ID validation alone cannot prevent symlinked ancestors.
 function checkTransferRoot(){
+ if(configuredRoot!==undefined){
+  if(!path.isAbsolute(configuredRoot))fail('TRANSFER_ROOT_ABSOLUTE_REQUIRED');
+  if(path.relative(root,configuredRoot)!=='')fail('TRANSFER_ROOT_MISMATCH');
+ }
  let cursor=path.parse(root).root;
  for(const component of root.slice(cursor.length).split(path.sep).filter(Boolean)){
   cursor=path.join(cursor,component);
   const entry=fs.lstatSync(cursor);
   if(!entry.isDirectory()||entry.isSymbolicLink())fail('TRANSFER_ROOT_ALIAS_DENIED');
+ }
+ // Syncthing runs under the same owner identity; a group/world-writable
+ // transfer root permits other local users to substitute inbound manifests,
+ // receipts and payloads even when every symlink check passes.
+ if(process.platform!=='win32'&&typeof process.getuid==='function'){
+  const state=fs.lstatSync(root);
+  if(state.uid!==process.getuid()||(state.mode&0o077)!==0)
+    fail('TRANSFER_ROOT_NOT_OWNER_PRIVATE');
+ }
+}
+// Explicit owner destinations may be outside the transfer root, but must
+// not use a symlink/junction to redirect writes to a different location.
+function checkReceiverDestination(raw,destination){
+ if(typeof raw!=='string'||!raw||raw.includes('\0')||!path.isAbsolute(destination))
+   fail('TRANSFER_DESTINATION_ALIAS_DENIED');
+ const rawParts=raw.split(/[\\\\/]/);
+ if(rawParts.some(x=>x==='.'||x==='..'))fail('TRANSFER_DESTINATION_ALIAS_DENIED');
+ let cursor=path.parse(destination).root;
+ for(const component of destination.slice(cursor.length).split(path.sep).filter(Boolean)){
+  cursor=path.join(cursor,component);
+  let entry;
+  try{entry=fs.lstatSync(cursor);}
+  catch(error){if(error?.code==='ENOENT')continue;throw error;}
+  if(!entry.isDirectory()||entry.isSymbolicLink())fail('TRANSFER_DESTINATION_ALIAS_DENIED');
  }
 }
 function checkInternalTransferPaths(peer,id){
@@ -127,10 +158,54 @@ function copyVerifiedPartial(source,part,bytes){
  return oldBytes;
 }
 
+// Peer-supplied Syncthing metadata must remain an ordinary, bounded file.
+// Bind authorization and bytes to the same inode instead of reopening an
+// attacker-swappable manifest pathname after checking its parent directory.
+function readPinnedManifest(file){
+ // The peer-selected path must be lexically confined to the owner-private
+ // Syncthing root *before* any filesystem access. Keep this check separate
+ // from inode verification: neither control alone prevents both escapes.
+ if(typeof file!=='string'||!path.isAbsolute(file))
+  fail('TRANSFER_MANIFEST_OUTSIDE_ROOT');
+ const relative=path.relative(root,file);
+ if(relative==='..'||relative.startsWith('..'+path.sep)||path.isAbsolute(relative))
+  fail('TRANSFER_MANIFEST_OUTSIDE_ROOT');
+ const baseline=fs.lstatSync(file);
+ if(!baseline.isFile()||baseline.isSymbolicLink()||baseline.nlink!==1
+   ||baseline.size<2||baseline.size>16384
+   ||(process.platform!=='win32'&&baseline.uid!==process.getuid()))
+   fail('TRANSFER_MANIFEST_FILE_UNSAFE');
+ let fd;
+ try{
+  fd=fs.openSync(file,fs.constants.O_RDONLY
+    |(fs.constants.O_NOFOLLOW||0)|(fs.constants.O_NONBLOCK||0));
+ }catch{fail('TRANSFER_MANIFEST_FILE_UNSAFE');}
+ try{
+  const actual=fs.fstatSync(fd);
+  if(!actual.isFile()||actual.nlink!==1||actual.dev!==baseline.dev
+    ||actual.ino!==baseline.ino||actual.size!==baseline.size
+    ||(process.platform!=='win32'&&actual.uid!==process.getuid()))
+    fail('TRANSFER_MANIFEST_FILE_UNSAFE');
+  const bytes=Buffer.alloc(actual.size+1);
+  let total=0;
+  while(total<bytes.length){
+   const count=fs.readSync(fd,bytes,total,bytes.length-total,null);
+   if(count===0)break;
+   total+=count;
+  }
+  const after=fs.fstatSync(fd);
+  if(total!==actual.size||after.size!==actual.size
+    ||after.mtimeMs!==actual.mtimeMs||after.ctimeMs!==actual.ctimeMs)
+    fail('TRANSFER_MANIFEST_FILE_CHANGED');
+  try{return JSON.parse(bytes.subarray(0,total).toString('utf8'));}
+  catch{fail('TRANSFER_MANIFEST_JSON_INVALID');}
+ }finally{fs.closeSync(fd);}
+}
+
 function checkIncoming(peer,self,id){
  const p=transferPaths(peer,self,id);
  if(!fs.existsSync(p.payload)||!fs.existsSync(p.manifest))fail('Transfer is pending');
- const m=JSON.parse(fs.readFileSync(p.manifest,'utf8'));
+ const m=readPinnedManifest(p.manifest);
  if(m.schema!=='ctmesh-v1'||m.id!==id||m.from!==peer||m.to!==self)fail('Identity mismatch');
  if(typeof m.name!=='string'||m.name!==path.basename(m.name)||/[\\/:*?"<>|\x00-\x1f]/.test(m.name)||m.name==='.'||m.name==='..')fail('Unsafe filename');
  if(!Number.isSafeInteger(m.bytes)||m.bytes<0||!(/^[0-9a-f]{64}$/.test(m.sha256)))fail('Invalid metadata');
@@ -140,7 +215,7 @@ function checkIncoming(peer,self,id){
 }
 try{
  checkTransferRoot();
- const self=JSON.parse(fs.readFileSync(path.join(root,'node.json'),'utf8')).alias;
+ const self=readPinnedManifest(path.join(root,'node.json')).alias;
  if(!validAlias.test(self))fail('Unrecognized local device');
  if(cmd==='info'){json({schema:'ctmesh-v1',device:self,transport:'Syncthing 2.1.6',root});}
  else{
@@ -174,8 +249,11 @@ try{
        const {m}=checkIncoming(peer,self,id);
        if(cmd==='status')json({status:'RECEIVED_HASH_VERIFIED',...m});
        else{
-         const dest=path.resolve(arg('dest',path.join(root,'received')));
+         const rawDest=arg('dest',path.join(root,'received'));
+         const dest=path.resolve(rawDest);
+         checkReceiverDestination(rawDest,dest);
          fs.mkdirSync(dest,{recursive:true});
+         checkReceiverDestination(rawDest,dest);
          const target=path.join(dest,m.name);
          if(fs.existsSync(target))fail('Destination exists; overwrite forbidden');
          const part=path.join(dest,'.ctmesh-'+id+'.part');
@@ -184,11 +262,13 @@ try{
          let resumedBytes=0;
          try{
            if(fs.existsSync(target))fail('Destination exists; overwrite forbidden');
+           checkReceiverDestination(rawDest,dest);
            resumedBytes=copyVerifiedPartial(p.payload,part,m.bytes);
            // Re-hash source after copy; Syncthing may have changed incoming bytes.
            if(fs.statSync(part).size!==m.bytes||hash(part)!==m.sha256||
              fs.statSync(p.payload).size!==m.bytes||hash(p.payload)!==m.sha256)
                fail('Temporary destination failed verification');
+           checkReceiverDestination(rawDest,dest);
            fs.linkSync(part,target); // atomic and target-exclusive on NTFS/ext4
            fs.unlinkSync(part);
            if(hash(target)!==m.sha256)fail('Final verification failed');

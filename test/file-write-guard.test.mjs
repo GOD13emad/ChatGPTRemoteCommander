@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { execFileSync } from 'node:child_process';
+import {WINDOWS_SYSTEM_ROOT} from '../src/platform.mjs';
 import {guardFileWrite,readBoundHostConfiguration} from '../src/file-write-guard.mjs';
 import {writeText} from '../src/tools-v0.3.mjs';
 import {canonicalizeRoots,isWithin,safeExistingPath,safeWritablePath} from '../src/security-v0.3.mjs';
@@ -161,7 +162,7 @@ test('Windows Host config accepts identity-verified NTFS short names but writes 
   const file=path.join(dir,'config.json'),raw='{"source":"short-name"}';
   fs.writeFileSync(file,raw);
   // Fixed command, fixed relative fixture name, no untrusted interpolation.
-  const cmd=path.join(process.env.SystemRoot||'C:\\\\Windows','System32','cmd.exe');
+  const cmd=path.win32.join(WINDOWS_SYSTEM_ROOT,'System32','cmd.exe');
   const shortDir=execFileSync(cmd,['/d','/c','for %I in ("Long Configuration Directory") do @echo %~sI'],
     {cwd:root,encoding:'utf8',windowsVerbatimArguments:true}).trim();
   assert.equal(fs.realpathSync.native(shortDir).toLowerCase(),dir.toLowerCase());

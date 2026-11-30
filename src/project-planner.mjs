@@ -276,7 +276,19 @@ export function createCommandPlanner(config, { allowCodex = false } = {}) {
       if (Buffer.byteLength(serialized, 'utf8') > MAX_INPUT_BYTES) throw fail('PLANNER_INPUT_LIMIT');
       let scratch, scratchRoot, cleanupSafe = true;
       try {
-        await assertNoCodexDelegatingScript(executable, launchArgs, process.cwd(), { allowCodex });
+        // Do not resolve an operator-configured process through PATH or a
+        // transient working directory. Bind the launch to an existing,
+        // canonical executable rather than a relative/bare program name.
+        if (!path.isAbsolute(executable)) throw fail('PLANNER_START_FAILED');
+        let pinnedExecutable;
+        try {
+          pinnedExecutable = await realpath(executable);
+          const info = await lstat(pinnedExecutable);
+          if (!info.isFile() || info.isSymbolicLink()
+              || (process.platform !== 'win32' && (info.mode & 0o111) === 0))
+            throw fail('PLANNER_START_FAILED');
+        } catch { throw fail('PLANNER_START_FAILED'); }
+        await assertNoCodexDelegatingScript(pinnedExecutable, launchArgs, process.cwd(), { allowCodex });
         scratchRoot = await realpath(os.tmpdir());
         scratch = await realpath(await mkdtemp(path.join(scratchRoot, 'rc-project-planner-')));
         let commandArgs = [...launchArgs];
@@ -295,7 +307,7 @@ export function createCommandPlanner(config, { allowCodex = false } = {}) {
           commandArgs.push('-');
           input = INSTRUCTIONS + serialized;
         }
-        const result = await runProcess(executable, commandArgs, input, { cwd: scratch, timeoutMs, maxOutputBytes, signal, allowCodex });
+        const result = await runProcess(pinnedExecutable, commandArgs, input, { cwd: scratch, timeoutMs, maxOutputBytes, signal, allowCodex });
         if (signal?.aborted) throw fail('PLANNER_ABORTED');
         if (kind === 'command') return parseProposal(result.stdout);
         inspectCodexEvents(result.stdout);
