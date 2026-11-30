@@ -225,7 +225,7 @@ async function walkSearch(root, current, input, results, depth) {
 export async function searchFiles(ctx, input) {
   const root = resolveTarget(ctx, input.path ?? '.');
   const pattern = String(input.pattern ?? '');
-  const flags = input.ignoreCase === false ? 'g' : 'gi';
+  const flags = input.ignoreCase === false ? '' : 'i';
   const matcher = input.regex === true ? new RegExp(pattern, flags) : new RegExp(pattern.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), flags);
   const options = {
     matcher, searchContent: input.searchContent === true,
