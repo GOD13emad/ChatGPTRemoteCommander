@@ -41,6 +41,23 @@ function privateDir(p,uid){
     ||(s.mode&0o077)!==0||fs.realpathSync.native(p)!==p)
     fail('RC012_WORKER_KEY_DIRECTORY_NOT_PRIVATE');
 }
+// A lock may be unlinked only by the process holding its original inode.
+// Preserve a replacement lock as an unresolved owner-state conflict.
+function releaseOwnedLock(lockPath,fd,ownerUid){
+  if(fd===undefined)fail('RC012_WORKER_KEY_LOCK_OWNER_DRIFT');
+  let held;
+  try{held=fs.fstatSync(fd);}finally{fs.closeSync(fd);}
+  privateDir(path.dirname(lockPath),ownerUid);
+  let live;
+  try{live=fs.lstatSync(lockPath);}
+  catch{fail('RC012_WORKER_KEY_LOCK_OWNER_DRIFT');}
+  if(!held.isFile()||held.nlink!==1||held.uid!==ownerUid
+    ||!live.isFile()||live.isSymbolicLink()||live.nlink!==1
+    ||live.uid!==ownerUid||(live.mode&0o077)!==0
+    ||live.dev!==held.dev||live.ino!==held.ino)
+    fail('RC012_WORKER_KEY_LOCK_OWNER_DRIFT');
+  fs.unlinkSync(lockPath);
+}
 function privateFile(p,uid,max=262144){
   // Pin the inode to a live descriptor before reading owner-key material.
   // Reopening a path after lstat permits a concurrent symlink swap.
@@ -254,7 +271,7 @@ export async function rebindOwnerWorkerKeyCapsule({
     throw e;
   }finally{
     if(temp&&fs.existsSync(temp))fs.unlinkSync(temp);
-    if(fd!==undefined){fs.closeSync(fd);fs.unlinkSync(lock);}
+    if(fd!==undefined)releaseOwnedLock(lock,fd,ownerUid);
   }
 }
 // An owner cannot provision a security subtree by merely naming it in argv.
@@ -425,7 +442,7 @@ async function main(){
       |fs.constants.O_WRONLY|fs.constants.O_NOFOLLOW,0o600);
     locked=true;
     fs.writeFileSync(lockFd,'RC012_OWNER_WORKER_KEY_PROVISION\n');
-    fs.fsyncSync(lockFd);fs.closeSync(lockFd);lockFd=undefined;
+    fs.fsyncSync(lockFd);
     const name='.worker-key-stage-'+randomBytes(12).toString('hex');
     stage=path.join(security,name);
     fs.mkdirSync(stage,{mode:0o700});
@@ -472,9 +489,12 @@ async function main(){
     }));
   }finally{
     secret.fill(0);
-    if(lockFd!==undefined)fs.closeSync(lockFd);
-    if(stage&&fs.existsSync(stage))fs.rmSync(stage,{recursive:true,force:false});
-    if(locked)fs.unlinkSync(lockFile);
+    try{
+      if(stage&&fs.existsSync(stage))fs.rmSync(stage,{recursive:true,force:false});
+    }finally{
+      if(locked)releaseOwnedLock(lockFile,lockFd,uid);
+      else if(lockFd!==undefined)fs.closeSync(lockFd);
+    }
   }
 }
 if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url))

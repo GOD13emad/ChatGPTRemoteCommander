@@ -308,3 +308,33 @@ test('owner rebind refuses a Tunnel change between consent and atomic commit',{s
     }),{code:'RC012_WORKER_KEY_RECEIPT_INVALID'});
   }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
+
+test('owner rebind refuses to unlink another transaction lock after pathname replacement',{
+  skip:process.platform!=='linux'
+},async()=>{
+  const root=make();
+  try{
+    const f=capsule(root);
+    const lock=path.join(root,'.worker-key-rebind.lock');
+    const oldLock=path.join(root,'old-worker-rebind-lock');
+    const foreign='SYNTHETIC_FOREIGN_WORKER_LOCK\n';
+    let checks=0;
+    await assert.rejects(rebindOwnerWorkerKeyCapsule({
+      directory:f.folder,profile:id.profileId,identity:nextIdentity,
+      ownerUid:process.getuid(),unseal:()=>Buffer.from(f.seed),
+      authorizeOwner:async()=>true,
+      verifyCurrent:async()=>{
+        checks++;
+        if(checks===2){
+          fs.renameSync(lock,oldLock);
+          fs.writeFileSync(lock,foreign,{mode:0o600});
+          return false;
+        }
+        return true;
+      }
+    }),{code:'RC012_WORKER_KEY_LOCK_OWNER_DRIFT'});
+    assert.equal(checks,2);
+    assert.equal(fs.readFileSync(lock,'utf8'),foreign);
+    assert.equal(fs.readFileSync(oldLock,'utf8'),'RC012_OWNER_KEY_REBIND\n');
+  }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
