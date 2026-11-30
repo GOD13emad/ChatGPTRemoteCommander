@@ -265,7 +265,7 @@ internal sealed class DashboardForm : Form
         var file = Path.Combine(stateRoot, "profile-display-names.json");
         try
         {
-            using var doc = DashboardRoutingFiles.ReadJson(stateRoot, file);
+            using var doc = DashboardRoutingFiles.ReadJson(stateRoot, file, 32768);
             if (doc is null) return labels;
             var root = doc.RootElement;
             if (!root.TryGetProperty("schema", out var schema) || schema.GetInt32() != 1 ||

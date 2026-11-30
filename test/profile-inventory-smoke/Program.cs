@@ -68,6 +68,12 @@ try
     using (var json = DashboardRoutingFiles.ReadJson(routing, route))
         Require(json?.RootElement.GetProperty("profile").GetString() == "MMZ",
             "ordinary bounded routing JSON admitted");
+    File.WriteAllText(route, "{\"padding\":\"" + new string('x', 32769) + "\"}");
+    Require(DashboardRoutingFiles.ReadJson(routing, route, 32768) is null,
+        "labels' previous 32 KiB metadata limit remains enforced");
+    using (var largeButWithinRouterBudget = DashboardRoutingFiles.ReadJson(routing, route))
+        Require(largeButWithinRouterBudget is not null,
+            "valid larger routing metadata uses separate 256 KiB bound");
     File.WriteAllText(route, new string('x', 262145));
     Require(DashboardRoutingFiles.ReadJson(routing, route) is null,
         "oversized routing JSON rejected before parsing");

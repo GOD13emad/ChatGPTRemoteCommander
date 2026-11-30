@@ -31,19 +31,19 @@ internal static class DashboardRoutingFiles
                                   or ArgumentException or NotSupportedException) { return null; }
     }
 
-    internal static JsonDocument? ReadJson(string directory, string file)
+    internal static JsonDocument? ReadJson(string directory, string file, long maxBytes = MaxMetadataBytes)
     {
         try
         {
-            if (!OrdinaryDirectory(directory)) return null;
+            if (!OrdinaryDirectory(directory) || maxBytes is < 2 or > MaxMetadataBytes) return null;
             var parent = Path.GetDirectoryName(Path.GetFullPath(file));
             if (!string.Equals(Path.GetFullPath(directory), parent,
                                StringComparison.OrdinalIgnoreCase)) return null;
             var info = new FileInfo(file);
             if (!info.Exists || info.Attributes.HasFlag(FileAttributes.ReparsePoint)
-                || info.Length is < 2 or > MaxMetadataBytes) return null;
+                || (info.Length < 2 || info.Length > maxBytes)) return null;
             using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read);
-            if (stream.Length != info.Length || stream.Length is < 2 or > MaxMetadataBytes)
+            if (stream.Length != info.Length || (stream.Length < 2 || stream.Length > maxBytes))
                 return null;
             return JsonDocument.Parse(stream, new JsonDocumentOptions { MaxDepth = 32 });
         }
