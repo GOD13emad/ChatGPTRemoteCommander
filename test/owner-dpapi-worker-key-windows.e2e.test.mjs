@@ -12,14 +12,17 @@ import {
 } from 'node:crypto';
 import {createWindowsDpapiWorkerKeyProvider}
   from '../src/native-worker-key-provider-windows.mjs';
+import {WINDOWS_SYSTEM_ROOT} from '../src/platform.mjs';
 
 const ps=path.join(path.dirname(fileURLToPath(import.meta.url)),
   '../tools/owner-dpapi-worker-key-windows.ps1');
 const PROFILE='chatgpt-remote-commander',HOST='qa-nonproduction';
 const PREFIX=Buffer.from('302e020100300506032b657004220420','hex');
 const sha=x=>createHash('sha256').update(x).digest('hex');
-const POWERSHELL=path.join(process.env.ProgramFiles??'C:\\Program Files',
-  'PowerShell','7','pwsh.exe');
+// Windows DPAPI E2E invokes the pinned trusted system-volume location,
+// never a test runner's mutable ProgramFiles environment variable.
+const POWERSHELL=path.win32.join(path.win32.parse(WINDOWS_SYSTEM_ROOT).root,
+  'Program Files','PowerShell','7','pwsh.exe');
 function runPs(args,env,input){
   return spawnSync(POWERSHELL,args,{
     env:env??process.env,input:input??Buffer.alloc(0),
