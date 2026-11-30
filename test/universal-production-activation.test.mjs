@@ -1,0 +1,146 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {createNativeFileJournal} from '../tools/universal-install/native-journal.mjs';
+import {ACTIVATION_SCHEMA,planProductionActivation,executeProductionActivation}
+  from '../tools/universal-install/production-activation.mjs';
+const source='a'.repeat(40),native='b'.repeat(64),tunnel='c'.repeat(64),legacy='d'.repeat(64);
+const fields=['publisherProvenanceVerified','rollbackArtifactVerified',
+  'releasePublishedAndAccepted','ownerInstalledProductionEligible',
+  'nativeOwnerSeatReady','oneTunnelPinned','nativeWitnessReady',
+  'signedWorkerKeyVerified','productionModuleIntegrityVerified',
+  'productionServiceAdapterReady','protectedEndpointReady',
+  'originalLegacyServiceActive','originalTunnelPreserved'];
+function state(platform){return {schema:ACTIVATION_SCHEMA,platform,
+ architecture:'x64',sourceCommit:source,packageVersion:'0.12.0',
+ nativePackageSha256:native,originalTunnelSha256:tunnel,
+ originalLegacyRuntimeSha256:legacy,bootstrapScope:'OWNER_PINNED_READ_ONLY_CANARY',
+ ...Object.fromEntries(fields.map(k=>[k,true]))};}
+function fixture(platform){
+ let v=state(platform);const calls=[];
+ const adapter={
+  inspect:async()=>({...v}),
+  activate:async()=>{calls.push('activate');v={...v,bootstrapScope:'OWNER_PINNED_OPERATIONS_V1'};},
+  verify:async()=>{calls.push('verify');return true;},
+  restore:async()=>{calls.push('restore');v={...v,bootstrapScope:'OWNER_PINNED_READ_ONLY_CANARY'};},
+  verifyRestored:async()=>{calls.push('verifyRestored');return true;}
+ };
+ let terminal=false;
+ const journal={claim:async()=>{calls.push('claim');},
+  write:async(stage)=>{calls.push(stage);if(['VERIFIED','ROLLBACK_VERIFIED','PRE_EFFECT_ABORTED'].includes(stage))terminal=true;},
+  close:async()=>{calls.push('close');if(!terminal)calls.push('LOCK_RETAINED');}};
+ const authorize=async p=>{calls.push('nativeConsent');return {
+   kind:'native-owner-production-approval',transactionId:p.transactionId,approved:true};};
+ return {calls,adapter,journal,authorize,read:()=>v,set:x=>{v={...v,...x}}};
+}
+for(const platform of ['linux','windows']){
+ test(`${platform}: shared release-pinned production activate, no automatic main MCP cutover`,async()=>{
+  const f=fixture(platform);
+  const p=await executeProductionActivation({adapter:f.adapter});
+  assert.equal(p.status,'READY');assert.equal(f.calls.length,0);
+  const r=await executeProductionActivation({action:'activate',...f});
+  assert.equal(r.status,'PRODUCTION_CORE_ACTIVATED');
+  assert.equal(r.mainMcpCutover,false);assert.equal(r.signedWorkerRegistered,false);
+  assert.deepEqual(f.calls,['nativeConsent','claim','INTENT_COMMITTED','activate','verify','VERIFIED','close']);
+  assert.equal(f.read().bootstrapScope,'OWNER_PINNED_OPERATIONS_V1');
+  assert.equal(planProductionActivation(f.read(),{action:'rollback'}).status,'READY');
+  const back=await executeProductionActivation({action:'rollback',...f});
+  assert.equal(back.status,'ROLLBACK_VERIFIED');
+  assert.equal(f.read().bootstrapScope,'OWNER_PINNED_READ_ONLY_CANARY');
+  assert.equal(f.read().originalTunnelSha256,tunnel);
+ });
+ test(`${platform}: candidate, untrusted provenance, legacy absence, missing owner seat fail closed`,async()=>{
+  const f=fixture(platform);
+  for(const edit of [{packageVersion:'0.12.0-dev.86'},
+    {publisherProvenanceVerified:false},{releasePublishedAndAccepted:false},
+    {ownerInstalledProductionEligible:false},{nativeOwnerSeatReady:false},
+    {originalLegacyServiceActive:false},{signedWorkerKeyVerified:false}]){
+    f.set(edit);
+    const p=await executeProductionActivation({action:'activate',...f});
+    assert.equal(p.status,'BLOCKED');assert.ok(p.blockers.length);
+    assert.equal(f.calls.length,0);
+    f.set(Object.fromEntries(Object.keys(edit).map(k=>[k,state(platform)[k]])));
+  }
+ });
+ test(`${platform}: consent mismatch and competing service state never activate`,async()=>{
+  const f=fixture(platform);
+  await assert.rejects(executeProductionActivation({action:'activate',...f,
+    authorize:async p=>({kind:'native-owner-production-approval',transactionId:'f'.repeat(64),approved:true})}),
+    {code:'RC012_ACTIVATION_EXACT_NATIVE_OWNER_CONSENT_REQUIRED'});
+  assert.equal(f.calls.length,0);
+  await assert.rejects(executeProductionActivation({action:'activate',...f,
+    authorize:async p=>{f.set({originalTunnelSha256:'e'.repeat(64)});return {
+      kind:'native-owner-production-approval',transactionId:p.transactionId,approved:true};}}),
+    {code:'RC012_ACTIVATION_PRE_EFFECT_STATE_CHANGED'});
+  assert.deepEqual(f.calls,['claim','PRE_EFFECT_ABORTED','close']);
+ });
+ test(`${platform}: post effect refusal restores exact candidate, keeps old Tunnel`,async()=>{
+  const f=fixture(platform);
+  f.adapter.verify=async()=>{f.calls.push('verify');return false;};
+  await assert.rejects(executeProductionActivation({action:'activate',...f}),
+    {code:'RC012_ACTIVATION_POST_EFFECT_VERIFICATION_FAILED'});
+  assert.deepEqual(f.calls,['nativeConsent','claim','INTENT_COMMITTED','activate','verify',
+    'restore','verifyRestored','ROLLBACK_VERIFIED','close']);
+  assert.equal(f.read().bootstrapScope,'OWNER_PINNED_READ_ONLY_CANARY');
+ });
+ test(`${platform}: failed rollback retains native journal lock for reconciliation`,async()=>{
+  const f=fixture(platform); f.adapter.verify=async()=>false;
+  f.adapter.restore=async()=>{throw Error('unknown effect');};
+  await assert.rejects(executeProductionActivation({action:'activate',...f}),
+    {code:'RC012_ACTIVATION_EFFECT_UNCERTAIN_LOCK_RETAINED'});
+  assert.equal(f.calls.at(-1),'LOCK_RETAINED');
+ });
+}
+test('rollback works if stable release later revoked or protected Core unavailable',async()=>{
+ const f=fixture('linux');
+ await executeProductionActivation({action:'activate',...f});
+ f.set({releasePublishedAndAccepted:false,protectedEndpointReady:false,
+   publisherProvenanceVerified:false});
+ const r=await executeProductionActivation({action:'rollback',...f});
+ assert.equal(r.status,'ROLLBACK_VERIFIED');
+ assert.equal(f.read().bootstrapScope,'OWNER_PINNED_READ_ONLY_CANARY');
+});
+test('reject accessor, extraneous fields, and proxy in untrusted adapter observations',()=>{
+ const x=state('linux');
+ for(const item of [{...x,unexpected:true},
+  Object.defineProperty({...x},'packageVersion',{enumerable:true,get(){throw Error('untrusted getter');}}),
+  new Proxy(x,{get(){throw Error('untrusted proxy');}})])
+  assert.throws(()=>planProductionActivation(item),{code:'RC012_ACTIVATION_INSPECTION_UNTRUSTED'});
+});
+
+test('reject malformed host observation and caller-supplied no-op disguise',()=>{
+ for(const bad of [null,{},state('linux')&&{...state('linux'),sourceCommit:'bogus'},
+  {...state('linux'),bootstrapScope:'OWNER_PINNED_UNKNOWN'},
+  {...state('linux'),signedWorkerKeyVerified:'true'}])
+  assert.throws(()=>planProductionActivation(bad),{code:'RC012_ACTIVATION_INSPECTION_UNTRUSTED'});
+ assert.throws(()=>planProductionActivation(state('linux'),{action:'publish'}),
+   {code:'RC012_ACTIVATION_ACTION_INVALID'});
+});
+
+test('active release-train candidate never authorizes live production activation',()=>{
+ const c=JSON.parse(fs.readFileSync(new URL('../docs/release-train-0.12.json',import.meta.url)));
+ const host={...state('linux'),packageVersion:c.sourceVersion,
+   releasePublishedAndAccepted:c.isStable===true
+     &&c.publishApproved===true&&c.installedPromotionApproved===true};
+ const p=planProductionActivation(host,{action:'activate'});
+ assert.equal(p.status,'BLOCKED');
+ assert.ok(p.blockers.includes('stableCoreVersionRequired'));
+ assert.ok(p.blockers.includes('releasePublishedAndAccepted'));
+});
+
+test('existing shared native journal writes durable activation effect and releases clean lock',async()=>{
+ const root=fs.mkdtempSync(path.join(os.homedir(),'.rc012-activation-native-journal-test-'));
+ try{
+  const f=fixture('linux');
+  const journal=createNativeFileJournal({directory:root});
+  const out=await executeProductionActivation({action:'activate',adapter:f.adapter,
+    authorize:f.authorize,journal});
+  assert.equal(out.status,'PRODUCTION_CORE_ACTIVATED');
+  const lines=fs.readFileSync(path.join(root,'events.jsonl'),'utf8').trim().split('\n').map(JSON.parse);
+  assert.deepEqual(lines.map(l=>l.stage),['INTENT_COMMITTED','VERIFIED']);
+  assert.equal(fs.existsSync(path.join(root,'install.lock')),false);
+  assert.equal(lines[0].txn,out.transactionId);
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});

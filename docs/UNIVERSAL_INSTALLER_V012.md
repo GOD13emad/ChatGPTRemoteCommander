@@ -494,3 +494,46 @@ Debian-family source bootstrap uses native APT to refresh trusted catalogs (boun
 
 
 Windows metadata inventory recognizes the existing fixed Program Files `RCGlobalTools/bin` paths for gh, rg, uv and uvx, in addition to their existing provider-specific paths. Multiple locations and unsafe/reparse entries remain unresolved; metadata never authorizes execution or establishes provenance. Do not install an additional WinGet package merely because an existing portable deployment has no WinGet registration. Other custom paths, wrappers and installer ownership still require independent qualification.
+
+### Shared post-package Production activation transaction (NoPromote, source QA)
+
+The native package installer deliberately leaves the active connector on its
+old release. A **separate stage of that same `tools/universal-install` engine**,
+`production-activation.mjs`, now specifies the shared activation contract for
+both Windows and Linux. It does **not** install another Core, Tunnel, daemon or
+independent state authority. It reuses the existing exclusive native journal;
+reconciliation is required when an effect is uncertain. Only a trusted native
+OS adapter may provide observations, current-owner consent and service effects.
+The source module alone is **not** a wired, installed or promoted OS adapter.
+
+The shared activation stage refuses a `dev.N` package, absent independently
+verified publisher provenance or baseline rollback, unpublished/unaccepted
+stable release, unsafe/unsupported native adapter, missing actual native owner
+seat, pinned Tunnel, signed Worker key, witness or protected endpoint, or
+an unavailable original service. The native owner must approve the exact
+transaction before the candidate service changes. On success, only the
+protected candidate Core's bootstrap scope advances to the existing
+`OWNER_PINNED_OPERATIONS_V1` module. Original 0.11 Tunnel bytes, key, profile,
+legacy Core and main ChatGPT connector **remain unchanged**. This is not a
+Signed Worker grant, signed registration, auto-renewal or MCP cutover. A
+separate real owner authorization and test is required for each of those
+subsequent operational gates.
+
+An exact post-effect readback and native journal commit are mandatory. If
+activation fails, the adapter must restore the candidate bootstrap and prove
+rollback while preserving the original Tunnel and Core; otherwise the same
+native journal retains its lock for explicit reconciliation. Explicit rollback
+remains permitted if the public stable release is later revoked or protected
+Core health is lost, provided the current native owner, old live Core/Tunnel
+and trusted native rollback adapter still validate. This prevents a broken
+production service from trapping the owner without a rollback route.
+
+Source QA: shared in-memory Windows/Linux adapter regression and a real durable
+native-journal fixture. Real owner-visible Windows/Linux activation, release
+provenance, service-control adapters, Signed Worker registration/renewal,
+primary ChatGPT connector migration and multi-host rollback are still **NOT_RUN**.
+No code path is entitled to claim the `0.12.0` stable release from this QA.
+Upstream building blocks: `systemctl --user` (systemd user services), official
+OpenAI Tunnel Client `mcp.oauth_discovery: disabled` for static mTLS, and GitHub
+Actions/Sigstore provenance. Authenticode publisher trust is a separate gate;
+a self-signed certificate carrying a project author is not a public publisher.
