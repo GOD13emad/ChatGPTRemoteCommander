@@ -260,6 +260,14 @@
         "required": false
       },
       {
+        "id": "os-gir-gdkpixbuf",
+        "package": "gir1.2-gdkpixbuf-2.0",
+        "requires": [
+          "os-python3-gi"
+        ],
+        "required": false
+      },
+      {
         "id": "os-xdotool",
         "package": "xdotool",
         "requires": [

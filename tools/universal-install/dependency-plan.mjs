@@ -126,7 +126,7 @@ export function dependencyGraph({base=root,platform,architecture='x64'}={}){
  add('local-ai-runtime',['core-runtime','os-llama-server','os-llama-cli','os-ollama'],'unqualified-external',null);
  for(const id of c.commonComponents){
   const requires=[...d.componentRequires[id]];
-  if(id==='gui-same-owner'&&linux)requires.push('os-python3-pil','os-python3-gi','os-xdotool','os-x11-utils');
+  if(id==='gui-same-owner'&&linux)requires.push('os-python3-pil','os-python3-gi','os-gir-gdkpixbuf','os-xdotool','os-x11-utils');
   if(id==='core')requires.push('tunnel-client');
   add(id,requires,'component',pkg.version);
  }
