@@ -19,7 +19,12 @@ if (mode === 'sleep') {
   // The accepted branch carries the explicit upper-bound invariant all the
   // way to the timer sink. A rejected duration creates no effects.
   if (delay <= 120000) {
-    await new Promise((resolve) => setTimeout(resolve, delay));
+    await new Promise((resolve, reject) => {
+      // This closure executes later: enforce the bound again at the actual
+      // timer sink instead of relying on a distant outer branch.
+      if (delay <= 120000) setTimeout(resolve, delay);
+      else reject(new RangeError('QA_FIXTURE_INTEGER_OUT_OF_RANGE'));
+    });
     process.stdout.write(arg2 || 'done');
   } else process.exit(2);
 } else if (mode === 'linger-stdio') {
@@ -54,7 +59,12 @@ if (mode === 'sleep') {
   const delay=boundedFixtureInteger(arg2,100,120000);
   if (delay <= 120000) {
     await appendFile(arg1, 'x', 'utf8');
-    await new Promise((resolve) => setTimeout(resolve, delay));
+    await new Promise((resolve, reject) => {
+      // This closure executes later: enforce the bound again at the actual
+      // timer sink instead of relying on a distant outer branch.
+      if (delay <= 120000) setTimeout(resolve, delay);
+      else reject(new RangeError('QA_FIXTURE_INTEGER_OUT_OF_RANGE'));
+    });
     process.stdout.write('effect-done');
   } else process.exit(2);
 } else if (mode === 'write') {
