@@ -108,6 +108,53 @@ try
     {
         Console.WriteLine("SKIP routing Junction test: OS symbolic-link privilege unavailable");
     }
+    // Notion import must use the installed owner-local script, not a link
+    // to an external script that would receive the credential on stdin.
+    var notionLocal = Path.Combine(temp, "notion-local");
+    var notionRoot = Path.Combine(notionLocal, "ChatGPTRemoteCommander");
+    var notionApp = Path.Combine(notionRoot, "app");
+    var notionTools = Path.Combine(notionApp, "tools");
+    var notionImporter = Path.Combine(notionTools, "notion-pat-import.mjs");
+    Directory.CreateDirectory(notionTools);
+    Require(NotionImporterGate.Select("relative") is null,
+        "relative Notion install root denied");
+    Require(NotionImporterGate.Select(notionLocal) is null,
+        "missing Notion importer denied");
+    File.WriteAllText(notionImporter, "");
+    Require(NotionImporterGate.Select(notionLocal) is null,
+        "empty Notion importer denied");
+    File.WriteAllText(notionImporter, "// disposable fixture");
+    Require(NotionImporterGate.Select(notionLocal) == notionImporter,
+        "ordinary installed Notion importer admitted");
+    var externalImporter = Path.Combine(temp, "external-importer.mjs");
+    File.WriteAllText(externalImporter, "// disposable external fixture");
+    File.Delete(notionImporter);
+    try
+    {
+        File.CreateSymbolicLink(notionImporter, externalImporter);
+        Require(File.Exists(notionImporter), "synthetic Notion importer link reachable");
+        Require(NotionImporterGate.Select(notionLocal) is null,
+            "redirected Notion importer leaf denied");
+        File.Delete(notionImporter);
+        File.WriteAllText(notionImporter, "// disposable fixture");
+        foreach (var component in new[] { notionTools, notionApp, notionRoot, notionLocal })
+        {
+            var moved = component + "-outside";
+            Directory.Move(component, moved);
+            Directory.CreateSymbolicLink(component, moved);
+            Require(File.Exists(notionImporter), "synthetic redirected install component reachable");
+            Require(NotionImporterGate.Select(notionLocal) is null,
+                "redirected Notion install component denied: " + Path.GetFileName(component));
+            Directory.Delete(component);
+            Directory.Move(moved, component);
+        }
+        Require(NotionImporterGate.Select(notionLocal) == notionImporter,
+            "restored ordinary Notion importer admitted");
+    }
+    catch (UnauthorizedAccessException) when (OperatingSystem.IsWindows())
+    {
+        Console.WriteLine("SKIP Notion symlink fixture: OS symbolic-link privilege unavailable");
+    }
     var live = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ChatGPTRemoteCommander");
     var liveRecord = Path.Combine(live,"instances","MMZ","instance.json");
     if (File.Exists(liveRecord))
