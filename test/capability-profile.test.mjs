@@ -261,3 +261,30 @@ test('safe inherited-name fields remain own data without prototype traversal',()
   assert.equal(merged.settings.hasOwnProperty,'literal');
   assert.equal(Object.getPrototypeOf(merged),Object.prototype);
 });
+
+test('imported new object branches and array descendants reject reserved keys',()=>{
+  const marker='__rc012_deep_config_safety_probe__';
+  assert.equal(Object.hasOwn(Object.prototype,marker),false);
+  const cases=[
+    JSON.parse('{"fresh":{"__proto__":{"'+marker+'":true}}}'),
+    JSON.parse('{"fresh":{"items":[{"__proto__":{"'+marker+'":true}}]}}'),
+    JSON.parse('{"powerMode":{"custom":[{"constructor":{"prototype":{"'+marker+'":true}}}]}}'),
+    JSON.parse('{"fresh":{"items":[{"prototype":{"'+marker+'":true}}]}}')
+  ];
+  try{
+    for(const config of cases){
+      assert.throws(
+        ()=>mergeConfigDefaults({powerMode:{enabled:false}},config),
+        /CAPABILITY_CONFIG_UNSAFE_KEY/
+      );
+      assert.equal(Object.hasOwn(Object.prototype,marker),false);
+    }
+  }finally{
+    delete Object.prototype[marker];
+  }
+});
+test('new safe object branches and arrays retain legitimate values',()=>{
+  const existing={fresh:{items:[{label:'one'},{label:'two'}]},flags:[true,false]};
+  assert.deepEqual(mergeConfigDefaults({powerMode:{enabled:false}},existing),
+    {powerMode:{enabled:false},fresh:{items:[{label:'one'},{label:'two'}]},flags:[true,false]});
+});

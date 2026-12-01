@@ -126,6 +126,24 @@ export function normalizeCapabilityProfile(profile, config, { id = 'default', le
 export function mergeConfigDefaults(defaultConfig, existingConfig) {
   const next = clone(defaultConfig);
   const existing = clone(existingConfig);
+  // JSON values may introduce entirely new object branches or arrays. Inspect
+  // every descendant before copying any imported data, including branches
+  // that would otherwise be retained unchanged by the recursive merge.
+  const assertSafeTree = root => {
+    const pending = [root];
+    while (pending.length) {
+      const current = pending.pop();
+      if (!current || typeof current !== 'object') continue;
+      for (const [key, value] of Object.entries(current)) {
+        if (key === '__proto__' || key === 'constructor' || key === 'prototype') {
+          throw new Error('CAPABILITY_CONFIG_UNSAFE_KEY');
+        }
+        if (value && typeof value === 'object') pending.push(value);
+      }
+    }
+  };
+  assertSafeTree(next);
+  assertSafeTree(existing);
   const merge = (target, source) => {
     // A Map never follows inherited object properties and does not expose an
     // attacker-controlled JavaScript object setter during the merge.
