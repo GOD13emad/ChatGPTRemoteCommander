@@ -286,9 +286,9 @@ test('migration refuses a changed original PIN after consent and a conflicting b
   await assert.rejects(migrateLinuxPackagedTunnelPin({...args,authorizeOwner:async()=>{fs.writeFileSync(p,changed);return true;}}),
     {code:'RC012_LINUX_OWNER_TRUST_CHANGED_DURING_CONSENT'});
   assert.deepEqual(fs.readFileSync(p),changed);
-  assert.equal(fs.existsSync(backup),false);
+  assert.equal(fs.readdirSync(root).includes(path.basename(backup)),false);
   fs.writeFileSync(p,bytes);
-  fs.writeFileSync(backup,'conflicting backup',{mode:0o600});
+  fs.writeFileSync(backup,'conflicting backup',{mode:0o600,flag:'wx'});
   await assert.rejects(migrateLinuxPackagedTunnelPin(args),
     {code:'RC012_LINUX_PACKAGED_TUNNEL_PIN_BACKUP_CONFLICT'});
   assert.deepEqual(fs.readFileSync(p),bytes);
