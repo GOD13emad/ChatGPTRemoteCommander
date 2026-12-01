@@ -126,6 +126,8 @@ async function request(port,cert,key,ca){
     }));
     const req=https.request({
       host:'127.0.0.1',port,path:'/mcp-v2',method:'POST',
+      // Each fixture must authenticate its own certificate in a fresh handshake.
+      agent:false,
       secureContext:tls.createSecureContext({ca,...(cert?{cert,key}:{})})
     },res=>{
       let data='';res.on('data',c=>data+=c);
@@ -253,6 +255,7 @@ async function privatePairRequest(port,cert,key,message,extraHeaders={},serverCa
     const bytes=Buffer.from(JSON.stringify(message));
     const req=https.request({
       host:'127.0.0.1',port,path:'/mcp',method:'POST',
+      agent:false,
       rejectUnauthorized:serverCa!==null,
       secureContext:tls.createSecureContext({... (serverCa?{ca:serverCa}:{}),
         ...(cert?{cert,key}:{})})
