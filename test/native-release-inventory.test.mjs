@@ -276,7 +276,7 @@ test('tagged pair evidence requires two exact proofs and remains non-authorizing
  const originalAccess=fs.accessSync.bind(fs);
  const fakeStat={isFile:()=>true,isSymbolicLink:()=>false,nlink:1,
    size:5*1024*1024,mode:0o100755,uid:process.getuid?.()??0};
- let ghIdentityProbes=0;
+ let ghIdentityProbes=0,nativeAuthChecks=0;
  t.mock.method(fs,'existsSync',p=>p===ghPath?true:originalExists(p));
  t.mock.method(fs,'lstatSync',(p,...args)=>{
    if(p===ghPath){ghIdentityProbes++;return fakeStat;}
@@ -288,8 +288,10 @@ test('tagged pair evidence requires two exact proofs and remains non-authorizing
  const actualSpawn=childProcess.spawnSync.bind(childProcess);
  t.mock.method(childProcess,'spawnSync',(exe,argv,options)=>{
    if(process.platform==='win32'&&exe===windowsNativePowerShell()
-     &&argv.includes('-EncodedCommand'))
+     &&argv.includes('-EncodedCommand')){
+     nativeAuthChecks++;
      return {status:0,stdout:'RC012_GH_SIGNER_VALID',stderr:''};
+   }
    return actualSpawn(exe,argv,options);
  });
  syncBuiltinESMExports();
@@ -319,6 +321,8 @@ test('tagged pair evidence requires two exact proofs and remains non-authorizing
  };
  const receipt=await verifyTaggedNativePair(args,{run:makeRun()});
  assert.ok(ghIdentityProbes>=2,'fixture must exercise the trusted verifier boundary');
+ assert.equal(nativeAuthChecks,process.platform==='win32'?2:0,
+   'fixture must intercept the actual Windows Authenticode subprocess');
  assert.deepEqual(calls,[win,lin]);
  assert.equal(receipt.provenanceVerified,true);
  assert.equal(receipt.publicationApproved,false);
