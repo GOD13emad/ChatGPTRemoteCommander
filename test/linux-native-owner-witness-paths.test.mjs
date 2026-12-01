@@ -104,7 +104,7 @@ test('native signer denies missing, cross-user, alias, or cross-profile Witness 
 // credential, installed Core or Worker enrollment is involved.
 test('pinned native Witness serializes independent fresh challenges and fails closed',
  {skip:process.platform!=='linux'},async t=>{
-  const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-witness-client-'));
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'w-'));
   const hostId='qa-host',profileId='qa-profile';
   const ownerSidHash='b'.repeat(64),tunnelIdHash='c'.repeat(64);
   const leafSha='d'.repeat(64),executableSha='e'.repeat(64);
@@ -113,6 +113,8 @@ test('pinned native Witness serializes independent fresh challenges and fails cl
   const publicKeyPath=path.join(root,'public.pem');
   const pinFile=path.join(root,'pin.json');
   const socketPath=path.join(root,'proof.sock');
+  assert.ok(Buffer.byteLength(socketPath)<=107,
+    'Linux AF_UNIX test socket path exceeds the pathname capacity');
   fs.writeFileSync(publicKeyPath,
     pair.publicKey.export({format:'pem',type:'spki'}),{mode:0o600});
   fs.writeFileSync(pinFile,'{"test":"fixed-owner-pin"}',{mode:0o600});
