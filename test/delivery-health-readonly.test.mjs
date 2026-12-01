@@ -88,7 +88,8 @@ test('CLI rejects repeated and unknown keys at equal argument length, accepts re
   for(const key of ['--profile','--ack','__proto__','constructor','toString']){
     const denied=run(['--state-root',f.root,'--profile','default',key,sha]);
     assert.equal(denied.status,1,key);
-    assert.match(denied.stderr,/^DELIVERY_HEALTH_ARGUMENT\s*$/);
+    assert.equal(denied.stderr.split(/\r?\n/,1)[0],'DELIVERY_HEALTH_ARGUMENT',key);
+    assert.equal(denied.stderr.includes(f.root),false);
     assert.equal(denied.stdout,'');
   }
   assert.equal(shaFile(db),before);
