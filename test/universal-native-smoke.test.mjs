@@ -185,8 +185,45 @@ test('server canary pins offline source in each executed native bootstrap',()=>{
  const docker=workflow.slice(workflow.indexOf('      - name: Exercise Linux bootstrap in clean Ubuntu container'));
  assert.ok(docker.startsWith('      - name: Exercise Linux bootstrap in clean Ubuntu container'));
  assert.ok(docker.includes('-e REMOTE_COMMANDER_REPO_URL=file:///rc012-ci-source.git'));
- assert.ok(docker.includes('git ls-remote "$REMOTE_COMMANDER_REPO_URL" refs/heads/rc012-ci-source'));
- assert.ok(docker.includes(String.raw`$(printf "\t")`),'tab separator must survive outer Docker bash quoting');
- assert.ok(docker.indexOf('git ls-remote "$REMOTE_COMMANDER_REPO_URL"')<docker.indexOf('bash /src/server-install-linux.sh'));
+ const prepare=workflow.slice(workflow.indexOf('      - name: Prepare exact offline source for private Linux server canary'),
+  workflow.indexOf('      - name: Exercise Linux bootstrap in clean Ubuntu container'));
+ const exactRef='git --git-dir="$bare" show-ref --verify --hash refs/heads/rc012-ci-source';
+ assert.ok(prepare.includes(exactRef));
+ assert.ok(prepare.indexOf(exactRef)<prepare.indexOf('RC_CI_BARE_SOURCE='));
+ const bootstrap=docker.indexOf('bash /src/server-install-linux.sh');
+ assert.ok(bootstrap>0);
+ const before=docker.slice(0,bootstrap);
+ assert.ok(before.includes('test -r /rc012-ci-source.git/HEAD'));
+ assert.ok(before.includes('test "$(< /rc012-ci-source.git/HEAD)" = "ref: refs/heads/rc012-ci-source"'));
+ assert.ok(!before.includes('git ls-remote'),'minimal container must not need Git before bootstrap');
  assert.ok(!docker.includes('-e RC_GITHUB_API_TOKEN'),'GitHub auth must not enter Docker');
+});
+
+test('Linux offline-source preflight works before Git installation and rejects wrong mount identity',{
+ skip:process.platform!=='linux'
+},()=>{
+ const workflow=fs.readFileSync(path.join(root,'.github/workflows/server-install-canary.yml'),'utf8');
+ const docker=workflow.slice(workflow.indexOf('      - name: Exercise Linux bootstrap in clean Ubuntu container'));
+ const begin=docker.indexOf('              test "$REMOTE_COMMANDER_REPO_URL"');
+ const bootstrap=docker.indexOf('              bash /src/server-install-linux.sh');
+ const end=docker.lastIndexOf('              GIT_CONFIG_COUNT=1',bootstrap);
+ assert.ok(begin>=0&&end>begin&&bootstrap>end);
+ const preflight=docker.slice(begin,end).replaceAll('/rc012-ci-source.git/HEAD','"$RC_TEST_HEAD"');
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-no-git-'));
+ const head=path.join(dir,'HEAD');
+ const url='file:///rc012-ci-source.git';
+ try{
+  const run=value=>spawnSync('/bin/bash',['--noprofile','--norc','-s'],{
+   input:'set -euo pipefail\nif command -v git >/dev/null 2>&1; then exit 99; fi\n'+preflight,
+   env:{PATH:dir,REMOTE_COMMANDER_REPO_URL:value,RC_TEST_HEAD:head},
+   encoding:'utf8',timeout:5000
+  });
+  fs.writeFileSync(head,'ref: refs/heads/rc012-ci-source\n');
+  assert.equal(run(url).status,0,'valid read-only snapshot must pass without Git');
+  assert.notEqual(run('https://github.com/wrong/repo.git').status,0);
+  fs.writeFileSync(head,'ref: refs/heads/wrong\n');
+  assert.notEqual(run(url).status,0);
+  fs.unlinkSync(head);
+  assert.notEqual(run(url).status,0);
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
