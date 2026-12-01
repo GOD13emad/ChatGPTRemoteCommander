@@ -72,6 +72,22 @@ test('canonical G1 composition rejects missing trust, mismatched audience and ca
   }),/V101_G1_CANONICAL_RUNTIME_BOOTSTRAP_REQUIRED/);
 });
 
+test('canonical runtime rejects non-allowlisted and non-string transport selectors before composing a dispatcher',()=>{
+  const {deps,calls}=fixture();
+  const workflow=Object.fromEntries(['assertionTrust','observedNativeSession',
+    'resolveTrustedInvocation','workflowStore','grantRegistry','authorizeTool','dispatch']
+    .map(key=>[key,deps[key]]));
+  let coerced=false;
+  const nonString={toString(){coerced=true;return 'direct-openai-mtls';}};
+  for(const transport of ['constructor','toString','valueOf','__proto__',nonString,null,undefined]){
+    assert.throws(()=>createV101G1CanonicalWorkflowRuntime({
+      port:0,transport,hostOptions:deps,workflow
+    }),{code:'V101_G1_CANONICAL_RUNTIME_BOOTSTRAP_REQUIRED'});
+  }
+  assert.equal(coerced,false);
+  assert.deepEqual(calls,{trusted:0,dispatch:0,authorize:0,access:0,principal:0});
+});
+
 test('canonical V2 descriptor is discoverable only inside authenticated transport and has no direct dispatch',async()=>{
   const {deps,calls}=fixture();
   const create=createV101CanonicalWorkflowDispatcherFactory(deps);
