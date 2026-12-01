@@ -165,6 +165,7 @@ jobs:
           git clone --quiet --bare --no-tags --no-hardlinks "$GITHUB_WORKSPACE" "$bare"
           git --git-dir="$bare" symbolic-ref HEAD refs/heads/rc012-ci-source
           test "$(git --git-dir="$bare" rev-parse HEAD)" = "$sha"
+          test "$(git --git-dir="$bare" show-ref --verify --hash refs/heads/rc012-ci-source)" = "$sha"
           test "$(git --git-dir="$bare" rev-list --count --all)" = 1
           test ! -e "$bare/objects/info/alternates"
           git --git-dir="$bare" fsck --strict --no-reflogs --no-progress
@@ -220,13 +221,13 @@ jobs:
               python3 -c "import gi; gi.require_version(\"GdkPixbuf\",\"2.0\"); from gi.repository import Gio, GLib, GdkPixbuf; print(\"LINUX_PORTAL_GI_QA_PREREQUISITE_PASS\")"
               # Trust only the SHA-verified, read-only host snapshot. The
               # private checkout token is never forwarded to Docker.
-              # Resolve the exact private snapshot before any installer side effects.
-              # A missing container env must fail here, never fall back to GitHub.
+              # The Git-equipped outer runner proved the exact bare ref and SHA.
+              # A minimal container may not have Git until the bootstrap installs it.
+              # Check the immutable read-only mount and URL with Bash builtins.
+              # The installer then fetches and verifies RC_EXPECTED_COMMIT itself.
               test "$REMOTE_COMMANDER_REPO_URL" = file:///rc012-ci-source.git
-              GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory \
-              GIT_CONFIG_VALUE_0=/rc012-ci-source.git \
-              git ls-remote "$REMOTE_COMMANDER_REPO_URL" refs/heads/rc012-ci-source | \
-                grep -Fx "$RC_EXPECTED_COMMIT$(printf "\t")refs/heads/rc012-ci-source"
+              test -r /rc012-ci-source.git/HEAD
+              test "$(< /rc012-ci-source.git/HEAD)" = "ref: refs/heads/rc012-ci-source"
               GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory \
               GIT_CONFIG_VALUE_0=/rc012-ci-source.git \
               bash /src/server-install-linux.sh \
