@@ -260,7 +260,26 @@ test('tagged pair evidence requires two exact proofs and remains non-authorizing
  const args={version,tag,expectedCommit,directory};
  const repo='TandemVector-Labs/ChatGPTRemoteCommander-v012';
  const calls=[];
+ // Mock only the fixed trusted-gh identity inside this non-promoting fixture.
+ // Production selection, file ownership and Authenticode checks remain intact.
+ const ghPath=process.platform==='win32'
+   ?'C:\\Program Files\\GitHub CLI\\gh.exe':'/usr/bin/gh';
+ const originalExists=fs.existsSync.bind(fs);
+ const originalLstat=fs.lstatSync.bind(fs);
+ const originalAccess=fs.accessSync.bind(fs);
+ const fakeStat={isFile:()=>true,isSymbolicLink:()=>false,nlink:1,
+   size:5*1024*1024,mode:0o100755,uid:process.getuid?.()??0};
+ let ghIdentityProbes=0;
+ t.mock.method(fs,'existsSync',p=>p===ghPath?true:originalExists(p));
+ t.mock.method(fs,'lstatSync',(p,...args)=>{
+   if(p===ghPath){ghIdentityProbes++;return fakeStat;}
+   return originalLstat(p,...args);
+ });
+ t.mock.method(fs,'accessSync',(p,...args)=>p===ghPath?undefined:originalAccess(p,...args));
  const makeRun=({wrongRef=false,failLinux=false,mutateFirst=false}={})=>(_exe,argv)=>{
+  // Fake Windows Authenticode only within the mocked test runner callback.
+  if(argv.includes('-EncodedCommand'))
+   return {status:0,stdout:'RC012_GH_SIGNER_VALID',stderr:''};
   if(argv[0]==='--version')return {status:0,stdout:'gh version 2.103.2 (2026-10-23)\n'};
   assert.deepEqual(argv.slice(0,2),['attestation','verify']);
   assert.equal(argv[argv.indexOf('--source-ref')+1],'refs/tags/v0.12.0');
@@ -284,6 +303,7 @@ test('tagged pair evidence requires two exact proofs and remains non-authorizing
   }}])};
  };
  const receipt=await verifyTaggedNativePair(args,{run:makeRun()});
+ assert.ok(ghIdentityProbes>=2,'fixture must exercise the trusted verifier boundary');
  assert.deepEqual(calls,[win,lin]);
  assert.equal(receipt.provenanceVerified,true);
  assert.equal(receipt.publicationApproved,false);
