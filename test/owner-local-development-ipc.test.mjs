@@ -13,7 +13,9 @@ const config=()=>({
 });
 const access=()=>({configuredTier:'FULL_POWER',effectiveTier:'FULL_POWER'});
 async function isolated(fn){
- const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-dev-sock-'));
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'d-'));
+ assert.ok(Buffer.byteLength(path.join(dir,'rc012-owner-dev-default-v012.sock'),'utf8')<100,
+   'synthetic owner dev IPC socket must fit the enforced 99-byte path budget');
  fs.chmodSync(dir,0o700);
  try{return await fn(dir);}finally{fs.rmSync(dir,{recursive:true,force:true});}
 }
