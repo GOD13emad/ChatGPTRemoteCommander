@@ -265,11 +265,11 @@ test('native recovery full check: WAN proof, fresh Poll recheck, shared lock and
     health.set('owner-b','cold');
     assert.equal(await check('owner-a'),false);
     assert.equal(calls,1);
-    assert.equal(fs.existsSync(stateFile),false,'unverified WAN cannot reserve restart');
+    assert.equal(fs.readdirSync(stateDir).includes(path.basename(stateFile)),false,'unverified WAN cannot reserve restart');
     mode='recover';
     assert.equal(await check('owner-a'),false);
     assert.equal(calls,2);
-    assert.equal(fs.existsSync(stateFile),false,'fresh Poll cancels planned recycle');
+    assert.equal(fs.readdirSync(stateDir).includes(path.basename(stateFile)),false,'fresh Poll cancels planned recycle');
     health.set('owner-a','cold');
     mode='hold';
     const enteredProbe=new Promise(resolve=>{entered=resolve;});
@@ -286,7 +286,9 @@ test('native recovery full check: WAN proof, fresh Poll recheck, shared lock and
     assert.equal(first.marker.profile,'owner-a');
     assert.equal(first.restarts['owner-a'],first.marker.at);
     assert.equal(Object.keys(first.restarts).length,1);
-    assert.equal(fs.statSync(stateFile).mode&0o777,0o600);
+    const stateFd=fs.openSync(stateFile,'r');
+    try{assert.equal(fs.fstatSync(stateFd).mode&0o777,0o600);}
+    finally{fs.closeSync(stateFd);}
     mode='allow';
     assert.equal(await check('owner-b'),false,'no cascade');
     assert.equal(await check('owner-a'),false,'cooldown enforced');
