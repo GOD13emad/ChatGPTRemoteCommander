@@ -613,3 +613,19 @@ test('native DEB merger pins identical canonical Core and GUI candidate versions
   assert.equal(newer.status,0,newer.stderr);
  }
 });
+
+
+test('packaged Electron add-on catalog uses physical resources and preserves exact receipt checks',()=>{
+ const yaml=fs.readFileSync(path.join(repo,'packaging/unified/electron-builder.yml'),'utf8');
+ const parts=yaml.split(/^extraResources:\s*$/m);
+ assert.equal(parts.length,2,'one actual native resource inventory');
+ assert.doesNotMatch(parts[0],/^\s+- from: \.stage\/catalog\s*$/m,'catalog must not use virtual ASAR file descriptors');
+ assert.match(parts[1],/^\s+- from: \.stage\/catalog\s*$/m);
+ assert.match(parts[1],/^\s+to: catalog\s*$/m);
+ const main=fs.readFileSync(path.join(repo,'packaging/unified/main.cjs'),'utf8');
+ assert.match(main,/app\.isPackaged\?path\.join\(process\.resourcesPath,'catalog'\)/);
+ assert.match(main,/path\.join\(__dirname,'\.stage\/catalog'\)/);
+ const reader=fs.readFileSync(path.join(repo,'packaging/unified/workspace-catalog.cjs'),'utf8');
+ assert.match(reader,/fs\.fstatSync\(fd\)/);
+ assert.match(reader,/receipt\.sha256!==createHash\('sha256'\)\.update\(raw\)\.digest\('hex'\)/);
+});
