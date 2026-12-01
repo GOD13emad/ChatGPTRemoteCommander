@@ -159,7 +159,7 @@ the separately authorized native installer and cutover admission checks.
 
 ## Build (not a Stable promotion)
 
-From the repository root: `node packaging/unified/prepare.mjs`. From this directory: `npm ci` and `npm run build:linux` on Linux, or `npm run build:win` on Windows. Build manifests pin the exact `git HEAD` and tree. Uncommitted changes to the embedded Core/tool paths cause failure. Artifacts go to `dist/unified/`.
+From the repository root: `node packaging/unified/prepare.mjs`. From this directory: `npm ci` and `npm run build:linux` on Linux, or `npm run build:win` on Windows. Build manifests pin the exact `git HEAD` and tree. Uncommitted changes to the embedded Core/tool paths cause failure. Artifacts go to `dist/unified/`. Windows builds first create the x64 unpacked application, then create the NSIS installer from that successful output; both phases disable publication. If the first phase fails, the second is not executed. This is native build QA, not release or installation approval.
 
 **One candidate-version authority:** Linux Core packaging, Electron GUI and hosted native upgrade testing derive the `.deb` filename and prerelease version from the root and unified `package.json` identities and require exact equality with `docs/release-train-0.12.json`. A later `0.12.0-dev.N` must advance those sources (including the unified lockfile and applicable runtime/version tests) together; never patch only a DEB control field, product filename, host-local install, or source manifest to conceal a downgrade. The actual owner-host dpkg version comparison still refuses downgrade, same-version or unverifiable candidates, regardless of QA success. Updating the candidate source version does not approve publication, Full Access or cutover.
 
