@@ -28,7 +28,7 @@ def main():
         before = os.lstat(canonical)
         if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1 or before.st_size < 4096:
             raise ValueError("UNSAFE_FILE")
-        fd = os.open(canonical, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        fd = os.open(canonical, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)
     except (OSError, ValueError):
         raise SystemExit("RC012_PACKAGE_PERMISSIONS_ARCHIVE_INVALID") from None
     try:
