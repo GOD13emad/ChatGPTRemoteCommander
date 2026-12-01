@@ -262,7 +262,7 @@ test('tagged pair evidence requires two exact proofs and remains non-authorizing
  const lin='Remote-Commander-Unified-0.12.0-Linux-amd64.deb';
  for(const [i,name] of [win,lin].entries())fs.writeFileSync(path.join(directory,name),Buffer.alloc(1500+i,i+1));
  const args={version,tag,expectedCommit,directory};
- const repo='TandemVector-Labs/ChatGPTRemoteCommander-v012';
+ const repo='GOD13emad/ChatGPTRemoteCommander';
  const calls=[];
  // Mock only the fixed trusted-gh identity inside this non-promoting fixture.
  // Production selection, file ownership and Authenticode checks remain intact.
@@ -310,8 +310,8 @@ test('tagged pair evidence requires two exact proofs and remains non-authorizing
   if(mutateFirst&&name===lin)fs.writeFileSync(path.join(directory,win),Buffer.alloc(1500,7));
   return {status:0,stdout:JSON.stringify([{verificationResult:{
    statement:{predicateType:'https://slsa.dev/provenance/v1',subject:[{name,digest:{sha256:digest}}]},
-   signature:{certificate:{sourceRepositoryIdentifier:'1477266283',
-    sourceRepositoryOwnerIdentifier:'334108004',sourceRepositoryURI:'https://github.com/'+repo,
+   signature:{certificate:{sourceRepositoryIdentifier:'1374266155',
+    sourceRepositoryOwnerIdentifier:'94546844',sourceRepositoryURI:'https://github.com/'+repo,
     sourceRepositoryDigest:expectedCommit,runnerEnvironment:'github-hosted',
     issuer:'https://token.actions.githubusercontent.com',sourceRepositoryRef:ref,
     githubWorkflowRef:ref,githubWorkflowRepository:repo,githubWorkflowSHA:expectedCommit,

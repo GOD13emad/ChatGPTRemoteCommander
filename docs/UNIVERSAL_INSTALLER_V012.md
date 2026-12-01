@@ -153,7 +153,7 @@ separate acceptance gates. The job does not install or promote on owner hosts.
 The same shared CLI supports the **opt-in** `--attested-gui-approval`
 for `--apply`, on **Windows and Linux**. It calls the official GitHub CLI
 `gh attestation verify` against the *actual local package bytes*, pinned
-repository `TandemVector-Labs/ChatGPTRemoteCommander-v012`, source commit from the
+repository `GOD13emad/ChatGPTRemoteCommander`, source commit from the
 declarative manifest and the fixed signed
 `.github/workflows/unified-installer-pilot.yml` workflow identity.
 Self-hosted runners are rejected. For a clean first install, successful Sigstore
@@ -231,8 +231,8 @@ verification tool, NOT a GitHub account binding or package permission.
 On two Windows server hosts, the official WinGet v2.105.0 package was
 user-scope installed with WinGet SHA256 validation and returned an executable;
 both live Commander native dev.8 installations remained unchanged.
-The verifier also pins the immutable GitHub repository ID `1477266283`
-and owner ID `334108004`, in addition to exact source HEAD, workflow,
+The verifier also pins the immutable GitHub repository ID `1374266155`
+and owner ID `94546844`, in addition to exact source HEAD, workflow,
 Sigstore issuer and GitHub-hosted runner. Public API JSON alone never establishes
 authenticity. The `--attested-gui-approval` native CLI now uses the same
 public-bundle verification path before presenting a real owner Yes/Cancel dialog.

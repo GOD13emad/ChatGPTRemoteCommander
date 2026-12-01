@@ -71,7 +71,7 @@ jobs:
           if($LASTEXITCODE -ne 0){throw 'SERVER_CI_BARE_SOURCE_FSCK_FAILED'}
           $localUri=([uri]::new([IO.Path]::GetFullPath($bare))).AbsoluteUri
           if(-not $localUri.StartsWith('file:///')){throw 'SERVER_CI_LOCAL_SOURCE_URI_INVALID'}
-          & git config --file $config ('url.'+$localUri+'.insteadOf') 'https://github.com/TandemVector-Labs/ChatGPTRemoteCommander-v012.git'
+          & git config --file $config ('url.'+$localUri+'.insteadOf') 'https://github.com/GOD13emad/ChatGPTRemoteCommander.git'
           if($LASTEXITCODE -ne 0){throw 'SERVER_CI_REWRITE_CONFIG_FAILED'}
           Add-Content -LiteralPath $env:GITHUB_ENV -Value ('GIT_CONFIG_GLOBAL='+$config)
           Write-Output ('SERVER_CI_WINDOWS_PRIVATE_SOURCE_READY='+$sha)
