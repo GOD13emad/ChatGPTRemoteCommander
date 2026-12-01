@@ -19,6 +19,14 @@ The owner authorizes distribution without a signing certificate for **this exact
 5. Obtain real owner-approved G1/J01 and native GUI positive/negative evidence, authenticated installed version, per-host boot/login and all mandatory feature receipts, then reconcile actual host identity mapping and accept all eight known connectors before `RELEASE_APPROVED`. For the pre-v1.0 forward-only train, preserve verified rescue copies and reject schema-incompatible downgrades; do not require rollback to known-broken 0.10.x/0.11.x releases. v1.0.0 must repeat full compatible rollback and recovery qualification. Offline targets remain pending.
 6. Never label the build `Stable` based solely on a manifest edit, tag, a passing test script, or this waiver. Preserve the previously installed version and its rollback data until exact candidate installation has been independently verified.
 
+## Read-only tagged native pair evidence
+
+After the exact release tag and hosted signatures have been independently authorized and created, the two-package staging root can be checked using:
+
+`node tools/universal-install/native-release-provenance-pair.mjs 0.12.0 v0.12.0 <exact-source-commit> /absolute/package/root`
+
+The command requires the official trusted GitHub CLI, authenticates both package subjects against the exact repository, source commit, tag ref and pinned hosted signer, and repeats the strict two-file inventory after verification. Temporary manifests stay outside the release asset root. Its receipt is evidence only: it does not resolve the current remote tag, create a tag, authorize publication, certify installed behavior, or change the release train. The eventual publisher must independently verify tag resolution and all admission gates and revalidate the exact bytes at publication. The current development workflow and NoPromote remain unchanged; this command must not be used to relabel private fixture builds as a release.
+
 ## Release status
 
 The first public release is not yet admitted. Build identity, artifact provenance, required CI, installed host acceptance and update authorization must be independently verified for the exact release candidate. Development QA receipts are retained in the private engineering record and are not public release evidence.
