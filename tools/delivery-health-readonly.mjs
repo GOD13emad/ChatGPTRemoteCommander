@@ -149,17 +149,24 @@ export function readDeliveryHealth({stateRoot,profile,expectedActiveCommit,now=D
 }
 function main(args) {
   if(args.length!==6)fail('DELIVERY_HEALTH_ARGUMENT');
-  const values={};
+  let stateRoot,profile,expectedActiveCommit;
   for(let i=0;i<args.length;i+=2){
-    const key=args[i];
-    if(!['--state-root','--profile','--expected-active-commit'].includes(key)||key in values)
-      fail('DELIVERY_HEALTH_ARGUMENT');
-    values[key]=args[i+1];
+    const value=args[i+1];
+    if(typeof value!=='string')fail('DELIVERY_HEALTH_ARGUMENT');
+    switch(args[i]){
+      case '--state-root':
+        if(stateRoot!==undefined)fail('DELIVERY_HEALTH_ARGUMENT');
+        stateRoot=value;break;
+      case '--profile':
+        if(profile!==undefined)fail('DELIVERY_HEALTH_ARGUMENT');
+        profile=value;break;
+      case '--expected-active-commit':
+        if(expectedActiveCommit!==undefined)fail('DELIVERY_HEALTH_ARGUMENT');
+        expectedActiveCommit=value;break;
+      default:fail('DELIVERY_HEALTH_ARGUMENT');
+    }
   }
-  return readDeliveryHealth({
-    stateRoot:values['--state-root'],profile:values['--profile'],
-    expectedActiveCommit:values['--expected-active-commit']
-  });
+  return readDeliveryHealth({stateRoot,profile,expectedActiveCommit});
 }
 if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url)){
   try{console.log(JSON.stringify(main(process.argv.slice(2))));}
