@@ -269,7 +269,7 @@ test('existing custom Linux install is preserved when a later dependency fails',
 });
 
 
-test('portable Node reuses existing current before old inherited PATH or vendor fetch',linuxOnly,t=>{
+test('portable Node reuses a patched runtime offline only without explicit prerequisite refresh',linuxOnly,t=>{
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rc-node-bootstrap-reuse-'));
  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
  const body=fs.readFileSync(path.join(repository,'install.sh'),'utf8');
@@ -282,7 +282,7 @@ test('portable Node reuses existing current before old inherited PATH or vendor 
  write(path.join(dir,'.runtime',release,'bin','npx'),'#!/bin/sh\nprintf "10.0.0\\n"\n',true);
  fs.symlinkSync(release,path.join(dir,'.runtime','node-current'));
  write(path.join(dir,'stale-bin','node'),'#!/bin/sh\nprintf "v22.23.2\\n"\n',true);
- const script=['set -euo pipefail','source "$1/functions.sh"','INSTALL_DIR="$1"','INSTALL_PREREQS=1',
+ const script=['set -euo pipefail','source "$1/functions.sh"','INSTALL_DIR="$1"','INSTALL_PREREQS=0',
   'need(){ command -v "$1" >/dev/null 2>&1; }',
   'curl_fetch(){ printf called > "$INSTALL_DIR/unexpected"; return 33; }',
   'install_portable_node',
@@ -293,6 +293,47 @@ test('portable Node reuses existing current before old inherited PATH or vendor 
    env:{...process.env,PATH:path.join(dir,'stale-bin')+':'+process.env.PATH}});
  assert.equal(proc.status,0,proc.stdout+'\n'+proc.stderr);
  assert.match(proc.stdout,/REUSE_PASS/);
+});
+
+test('portable Node refresh checks upstream and reuses an already latest LTS without downloading',linuxOnly,t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rc-node-bootstrap-reuse-'));
+ t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const body=fs.readFileSync(path.join(repository,'install.sh'),'utf8');
+ const funcs=body.slice(body.indexOf('node_version_patched() {'),body.indexOf('ensure_node_path() {'));
+ write(path.join(dir,'functions.sh'),funcs);
+ const arch=process.arch==='arm64'?'arm64':'x64';
+ const release='node-v26.14.0-linux-'+arch;
+ write(path.join(dir,'.runtime',release,'bin','node'),'#!/bin/sh\nprintf "v26.14.0\\n"\n',true);
+ write(path.join(dir,'.runtime',release,'bin','npm'),'#!/bin/sh\nprintf "10.0.0\\n"\n',true);
+ write(path.join(dir,'.runtime',release,'bin','npx'),'#!/bin/sh\nprintf "10.0.0\\n"\n',true);
+ fs.symlinkSync(release,path.join(dir,'.runtime','node-current'));
+ write(path.join(dir,'stale-bin','node'),'#!/bin/sh\nprintf "v22.23.2\\n"\n',true);
+ const script=['set -euo pipefail','source "$1/functions.sh"','INSTALL_DIR="$1"','INSTALL_PREREQS=1',
+  'need(){ command -v "$1" >/dev/null 2>&1; }',
+  'curl_fetch(){ case "$1" in */index.json) printf \'[{"version":"v26.14.0","lts":"Lithium","files":["linux-x64","linux-arm64"]}]\';; *) printf called > "$INSTALL_DIR/unexpected"; return 33;; esac; }',
+  'install_portable_node',
+  'test "$(node --version)" = v26.14.0',
+  'test "$(readlink "$INSTALL_DIR/.runtime/node-current")" = "node-v26.14.0-linux-"$(uname -m | sed "s/x86_64/x64/;s/aarch64/arm64/")',
+  'test ! -e "$INSTALL_DIR/unexpected"','echo UP_TO_DATE_LTS_PASS'].join('\n');
+ const proc=spawnSync('bash',['-c',script,'bash',dir],{encoding:'utf8',timeout:10000,
+   env:{...process.env,PATH:path.join(dir,'stale-bin')+':'+process.env.PATH}});
+ assert.equal(proc.status,0,proc.stdout+'\n'+proc.stderr);
+ assert.match(proc.stdout,/UP_TO_DATE_LTS_PASS/);
+});
+
+test('portable Node selects highest supported LTS from fresh upstream index, not old 22.x',linuxOnly,t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rc-node-lts-selector-'));
+ t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const body=fs.readFileSync(path.join(repository,'install.sh'),'utf8');
+ write(path.join(dir,'functions.sh'),body.slice(body.indexOf('node_version_patched() {'),body.indexOf('ensure_node_path() {')));
+ const script=['set -euo pipefail','source "$1/functions.sh"',
+  'rows=\'[{"version":"v22.23.5","lts":"Jod","files":["linux-x64"]},{"version":"v26.14.0","lts":"Lithium","files":["linux-x64"]},{"version":"v27.0.0","lts":false,"files":["linux-x64"]},{"version":"v24.22.1","lts":"Krypton","files":["linux-x64"]}]\'',
+  'test "$(printf "%s" "$rows" | node_lts_latest_compatible linux-x64)" = v26.14.0',
+  'if printf "%s" "$rows" | node_lts_latest_compatible linux-arm64 >/dev/null 2>&1; then exit 31; fi',
+  'echo LATEST_LTS_SELECTOR_PASS'].join('\n');
+ const p2=spawnSync('bash',['-c',script,'bash',dir],{encoding:'utf8',timeout:10000});
+ assert.equal(p2.status,0,p2.stdout+'\n'+p2.stderr);
+ assert.match(p2.stdout,/LATEST_LTS_SELECTOR_PASS/);
 });
 
 test('portable Node refuses untrusted current link without fetching or replacing it',linuxOnly,t=>{
@@ -314,7 +355,7 @@ test('portable Node refuses untrusted current link without fetching or replacing
  assert.match(output,/UNTRUSTED_DENIED_PASS/);
 });
 
-test('portable Node bootstrap rejects wrong keyring even inside a shell conditional',linuxOnly,t=>{
+test('portable Node refresh refuses wrong keyring without replacing a valid older LTS',linuxOnly,t=>{
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rc-node-bootstrap-reject-'));
  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
  const source=fs.readFileSync(path.join(repository,'install.sh'),'utf8');
@@ -322,19 +363,27 @@ test('portable Node bootstrap rejects wrong keyring even inside a shell conditio
  write(path.join(dir,'functions.sh'),body);
  const pin=fs.readFileSync(path.join(repository,'tools/node-release-keyring.json'),'utf8');
  write(path.join(dir,'tools/node-release-keyring.json'),pin);
- write(path.join(dir,'.runtime/previous/marker'),'old');
- fs.symlinkSync('previous',path.join(dir,'.runtime/node-current'));
- const output=run('bash',['-c',[
+ const arch=process.arch==='arm64'?'arm64':'x64';
+ const stem='node-v22.23.5-linux-'+arch;
+ write(path.join(dir,'.runtime',stem,'bin','node'),'#!/bin/sh\nprintf "v22.23.5\\n"\n',true);
+ write(path.join(dir,'.runtime',stem,'bin','npm'),'#!/bin/sh\nprintf "10.0.0\\n"\n',true);
+ write(path.join(dir,'.runtime',stem,'bin','npx'),'#!/bin/sh\nprintf "10.0.0\\n"\n',true);
+ write(path.join(dir,'.runtime',stem,'marker'),'old');
+ fs.symlinkSync(stem,path.join(dir,'.runtime','node-current'));
+ const result=spawnSync('bash',['-c',[
  'set -euo pipefail','source "$1/functions.sh"','INSTALL_DIR="$1"','INSTALL_PREREQS=1',
  'need(){ [[ "$1" != node ]]; }',
- 'curl_fetch(){ case "$1" in */index.json) printf \'[{"version":"v22.23.5","lts":"Jod","files":["linux-x64","linux-arm64"]}]\';; */pubring.kbx) printf wrong > "$3";; *) printf unexpected > "$INSTALL_DIR/unexpected"; return 5;; esac; }',
- 'if install_portable_node; then exit 42; fi',
- 'test "$(readlink "$INSTALL_DIR/.runtime/node-current")" = previous',
+ 'curl_fetch(){ case "$1" in */index.json) printf \'[{"version":"v26.14.0","lts":"Lithium","files":["linux-x64","linux-arm64"]}]\';; */pubring.kbx) printf wrong > "$3"; printf yes > "$INSTALL_DIR/keyring_requested";; *) printf unexpected > "$INSTALL_DIR/unexpected"; return 5;; esac; }',
+ 'if install_portable_node > "$INSTALL_DIR/output" 2>&1; then exit 42; fi',
+ 'test -f "$INSTALL_DIR/keyring_requested"',
+ 'test "$(readlink "$INSTALL_DIR/.runtime/node-current")" = "'+stem+'"',
+ 'test -f "$INSTALL_DIR/.runtime/'+stem+'/marker"',
  'test ! -e "$INSTALL_DIR/unexpected"','test -z "$(find "$INSTALL_DIR/.runtime" -maxdepth 1 -name ".node-stage.*" -print)"',
- 'echo REJECT_PASS'
- ].join('\n'),'bash',dir]);
- assert.match(output,/REJECT_PASS/);
- assert.equal(fs.readFileSync(path.join(dir,'.runtime/previous/marker'),'utf8'),'old');
+ 'echo KEYRING_REJECT_PASS'
+ ].join('\n'),'bash',dir],{encoding:'utf8',timeout:10000});
+ assert.equal(result.status,0,result.stdout+'\n'+result.stderr+'\n'+fs.readFileSync(path.join(dir,'output'),'utf8'));
+ assert.match(result.stdout,/KEYRING_REJECT_PASS/);
+ assert.equal(fs.readFileSync(path.join(dir,'.runtime',stem,'marker'),'utf8'),'old');
 });
 
 
