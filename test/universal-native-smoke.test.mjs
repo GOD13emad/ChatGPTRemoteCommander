@@ -206,8 +206,13 @@ test('Linux offline-source preflight works before Git installation and rejects w
  const docker=workflow.slice(workflow.indexOf('      - name: Exercise Linux bootstrap in clean Ubuntu container'));
  const begin=docker.indexOf('              test "$REMOTE_COMMANDER_REPO_URL"');
  const bootstrap=docker.indexOf('              bash /src/server-install-linux.sh');
- const end=docker.lastIndexOf('              GIT_CONFIG_COUNT=1',bootstrap);
+ const end=docker.indexOf('              # A file:// Git transport',begin);
  assert.ok(begin>=0&&end>begin&&bootstrap>end);
+ const protectedGit=docker.slice(end,bootstrap);
+ assert.match(protectedGit,/test ! -e \/root\/\.gitconfig/);
+ assert.match(protectedGit,/git config --file \/root\/\.gitconfig --replace-all safe\.directory \/rc012-ci-source\.git/);
+ assert.match(protectedGit,/test "\$\(git config --global --get-all safe\.directory\)" = \/rc012-ci-source\.git/);
+ assert.doesNotMatch(protectedGit,/safe\.directory\s*[:=]\s*\*/);
  const preflight=docker.slice(begin,end).replaceAll('/rc012-ci-source.git/HEAD','"$RC_TEST_HEAD"');
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-no-git-'));
  const head=path.join(dir,'HEAD');
