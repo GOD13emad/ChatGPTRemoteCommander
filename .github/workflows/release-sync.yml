@@ -78,10 +78,12 @@ jobs:
             -Destination $browser
       - name: Build single-file Windows setup with Browser
         shell: pwsh
+        env:
+          RC_BUNDLE_SOURCE_REF: ${{ github.head_ref || github.ref_name }}
         run: |
           $version = node -p "require('./package.json').version"
           $commit=(git rev-parse HEAD).Trim()
-          $sourceRef=if('${{ github.event_name }}' -eq 'pull_request'){'${{ github.head_ref }}'}else{'${{ github.ref_name }}'}
+          $sourceRef=[string]$env:RC_BUNDLE_SOURCE_REF
           if($sourceRef -notmatch '^[A-Za-z0-9._/-]{1,128}$'){throw 'CORE_BUNDLE_SOURCE_REF_INVALID'}
           $bundle=Join-Path $env:RUNNER_TEMP 'remote-commander-core.bundle'
           $bundleRef='refs/heads/'+$sourceRef
