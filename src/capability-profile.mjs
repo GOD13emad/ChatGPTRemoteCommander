@@ -127,26 +127,25 @@ export function mergeConfigDefaults(defaultConfig, existingConfig) {
   const next = clone(defaultConfig);
   const existing = clone(existingConfig);
   const merge = (target, source) => {
+    // A Map never follows inherited object properties and does not expose an
+    // attacker-controlled JavaScript object setter during the merge.
+    const fields = new Map(Object.entries(target));
     for (const [key, value] of Object.entries(source ?? {})) {
       // Persisted JSON is data, never a route through Object.prototype or
       // constructor.prototype. Reject at every nested merge boundary.
       if (key === '__proto__' || key === 'constructor' || key === 'prototype') {
         throw new Error('CAPABILITY_CONFIG_UNSAFE_KEY');
       }
-      const previous = Object.hasOwn(target, key) ? target[key] : undefined;
-      if (value && typeof value === 'object' && !Array.isArray(value)
-        && previous && typeof previous === 'object' && !Array.isArray(previous)) {
-        merge(previous, value);
-      } else {
-        // Define an own data property; never invoke an inherited setter.
-        Object.defineProperty(target, key, {
-          value: clone(value), enumerable: true, writable: true, configurable: true
-        });
-      }
+      const previous = fields.get(key);
+      const merged = value && typeof value === 'object' && !Array.isArray(value)
+        && previous && typeof previous === 'object' && !Array.isArray(previous)
+        ? merge(previous, value) : clone(value);
+      fields.set(key, merged);
     }
+    // Object.fromEntries defines own data properties without invoking setters.
+    return Object.fromEntries(fields);
   };
-  merge(next, existing);
-  return next;
+  return merge(next, existing);
 }
 
 export function migrateCapabilityConfig({

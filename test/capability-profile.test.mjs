@@ -252,3 +252,12 @@ test('safe capability config merge preserves explicit nested preferences and cus
   assert.deepEqual(merged,{powerMode:{enabled:false,allowShell:true},settings:{theme:'dark'},custom:{key:'yes'}});
   assert.equal(original.powerMode.allowShell,false);
 });
+
+test('safe inherited-name fields remain own data without prototype traversal',()=>{
+  const existing=JSON.parse('{"toString":"literal","settings":{"hasOwnProperty":"literal"}}');
+  const merged=mergeConfigDefaults({settings:{enabled:false}},existing);
+  assert.equal(Object.hasOwn(merged,'toString'),true);
+  assert.equal(merged.toString,'literal');
+  assert.equal(merged.settings.hasOwnProperty,'literal');
+  assert.equal(Object.getPrototypeOf(merged),Object.prototype);
+});
