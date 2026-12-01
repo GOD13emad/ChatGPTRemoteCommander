@@ -5,7 +5,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {createWindowsNativeOwnerSessionProvider,
-  selectWindowsNativeOwnerPowerShell} from '../src/native-owner-session-provider-windows.mjs';
+  resolveWindowsNativeOwnerRoamingDirectory,selectWindowsNativeOwnerPowerShell}
+  from '../src/native-owner-session-provider-windows.mjs';
 import {
   createWindowsV101OwnerSecurityStack,
   createWindowsV101V2CandidateHost
@@ -15,6 +16,22 @@ const SID='S-1-5-21-111-222-333-1001';
 const POWERSHELL='C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe';
 const SCRIPT='C:\\Commander\\src\\native-owner-session-windows.ps1';
 const HASH='a'.repeat(64),BINDING='b'.repeat(64);
+test('Windows owner roaming directory comes from the current Windows account', {
+  skip:process.platform!=='win32'
+},async()=>{
+  const previous=process.env.APPDATA;
+  const alternate=fs.mkdtempSync(path.join(os.tmpdir(),'commander-native-roaming-'));
+  try{
+    const expected=await resolveWindowsNativeOwnerRoamingDirectory();
+    assert.notEqual(expected,fs.realpathSync.native(alternate));
+    process.env.APPDATA=alternate;
+    assert.equal(await resolveWindowsNativeOwnerRoamingDirectory(),expected);
+  }finally{
+    if(previous===undefined)delete process.env.APPDATA;
+    else process.env.APPDATA=previous;
+    fs.rmdirSync(alternate);
+  }
+});
 const route=()=>({
   hostId:'host-1',profileId:'profile-1',principalId:'owner-1',
   conversationId:'chat-1',operationId:'step-1',

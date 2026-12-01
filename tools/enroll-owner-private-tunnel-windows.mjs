@@ -8,7 +8,7 @@ import path from 'node:path';
 import {createHash,randomUUID,X509Certificate} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
-import {createWindowsNativeOwnerSessionProvider}
+import {createWindowsNativeOwnerSessionProvider,resolveWindowsNativeOwnerRoamingDirectory}
   from '../src/native-owner-session-provider-windows.mjs';
 import {verifyLinuxTunnelHealthPayload}
   from '../src/native-tunnel-client-observer-linux.mjs';
@@ -16,7 +16,6 @@ import {verifyLinuxTunnelHealthPayload}
 const fail=code=>{throw Object.assign(new Error(code),{code});};
 const ID=/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const HASH=/^[a-f0-9]{64}$/;
-const APPDATA=process.env.APPDATA;
 const NATIVE_PS='C:\\Program Files\\PowerShell\\7\\pwsh.exe';
 const SCRIPT=path.join(path.dirname(fileURLToPath(import.meta.url)),
   'inspect-owner-tunnel-process-windows.ps1');
@@ -30,11 +29,14 @@ function regular(p,max=65536){
 }
 function directory(p){
   const st=fs.lstatSync(p);
-  if(!st.isDirectory()||st.isSymbolicLink())
+  if(!st.isDirectory()||st.isSymbolicLink()
+    ||path.relative(fs.realpathSync.native(p),p)!=='')
     fail('RC012_WINDOWS_OWNER_DIRECTORY_UNTRUSTED');
 }
-function ownerYaml(profile){
-  const p=path.join(APPDATA,'tunnel-client',profile+'.yaml');
+function ownerYaml(appData,profile){
+  const root=path.join(appData,'tunnel-client');
+  directory(root);
+  const p=path.join(root,profile+'.yaml');
   const raw=regular(p,16384);
   const yaml=raw.toString('utf8').replace(/\r\n/g,'\n');
   const matches=[...yaml.matchAll(/^health:[ \t]*(?:#.*)?$/gm)];
@@ -156,14 +158,15 @@ export function resolveWindowsOwnerEnrollmentArgs(args,localHost){
   return Object.freeze({profile,host,mode});
 }
 async function main(){
-  if(process.platform!=='win32'||!APPDATA||!path.isAbsolute(APPDATA))
+  if(process.platform!=='win32')
     fail('RC012_WINDOWS_OWNER_TUNNEL_ENROLL_ARGS_INVALID');
   const {profile,host,mode}=resolveWindowsOwnerEnrollmentArgs(
     process.argv.slice(2),os.hostname());
-  const dir=path.join(APPDATA,'ChatGPTRemoteCommander','private-pair',
+  const appData=await resolveWindowsNativeOwnerRoamingDirectory();
+  const dir=path.join(appData,'ChatGPTRemoteCommander','private-pair',
     profile==='chatgpt-remote-commander'?'default':profile);
   directory(dir);
-  const y=ownerYaml(profile);
+  const y=ownerYaml(appData,profile);
   const cert=new X509Certificate(regular(path.join(dir,'client.crt')));
   const sha=digest(cert.raw);
   if(cert.ca!==false||Date.parse(cert.validTo)<=Date.now()
@@ -209,13 +212,14 @@ async function main(){
     creationApproved=true;
   }
   const seatAfter=await owner.getOwnerSessionSnapshot();
+  directory(dir);
   const current=currentNativeProcess(profile,y.port);
   const healthNow=await health(y.port,current.startedAtMs);
   if(seatAfter.ownerSidHash!==seat.ownerSidHash
     ||seatAfter.osSessionId!==seat.osSessionId
     ||current.pid!==p.pid||current.startedAtMs!==p.startedAtMs
     ||current.executableSha256!==p.executableSha256
-    ||ownerYaml(profile).yamlSha256!==y.yamlSha256
+    ||ownerYaml(appData,profile).yamlSha256!==y.yamlSha256
     ||digest(new X509Certificate(regular(path.join(dir,'client.crt'))).raw)!==sha
     ||!Number.isSafeInteger(healthNow.lastPollAtMs))
     fail('RC012_WINDOWS_TUNNEL_PIN_CHANGED_DURING_CONSENT');
