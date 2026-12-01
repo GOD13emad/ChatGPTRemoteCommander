@@ -6,7 +6,7 @@
   "main": "main.cjs",
   "scripts": {
     "build:linux": "electron-builder --linux deb --publish never",
-    "build:win": "electron-builder --win nsis --publish never"
+    "build:win": "electron-builder --win --x64 --dir --publish never && electron-builder --win nsis --x64 --prepackaged ../../dist/unified/win-unpacked --publish never"
   },
   "devDependencies": {
     "electron": "45.3.0",

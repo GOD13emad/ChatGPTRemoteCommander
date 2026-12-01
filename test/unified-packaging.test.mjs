@@ -106,6 +106,17 @@ test('Linux native package reuses the verified public Core and hosted path allow
  assert.ok(hosted.includes('python3 - "$OLD" "$NEW"'));
 });
 
+test('Windows native build splits unpacked x64 and NSIS, fails closed, and never publishes',()=>{
+ const gui=JSON.parse(fs.readFileSync(path.join(repo,'packaging/unified/package.json'),'utf8'));
+ const workflow=fs.readFileSync(path.join(repo,'.github/workflows/unified-installer-pilot.yml'),'utf8');
+ const phases=gui.scripts['build:win'].split(' && ');
+ assert.deepEqual(phases,[
+   'electron-builder --win --x64 --dir --publish never',
+   'electron-builder --win nsis --x64 --prepackaged ../../dist/unified/win-unpacked --publish never'
+ ]);
+ assert.match(workflow,/run: npm run build:win/);
+});
+
 test('one installer definition uses Windows NSIS per user and Linux DEB, not old host repairs',()=>{
  const y=fs.readFileSync(path.join(repo,'packaging/unified/electron-builder.yml'),'utf8');
  assert.match(y,/target: nsis/);
