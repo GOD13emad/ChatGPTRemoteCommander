@@ -105,3 +105,21 @@ test('same engine rejects tampered package, false commit, alias and non-QA roots
     assert.equal(fs.existsSync(path.join(target,'active.json')),false);
   } finally {fs.rmSync(temp,{recursive:true,force:true,maxRetries:4,retryDelay:80});}
 });
+
+test('universal QA engine has literal-only option keys and denies ambiguous CLI input',()=>{
+  const contract=run('--contract');
+  assert.equal(contract.code,0,'fixed no-effect contract action still works');
+  const vectors=[
+    [['--contract','--unexpected-key','value'],'ARGUMENT_INVALID'],
+    [['--contract','--__proto__','production'],'ARGUMENT_INVALID'],
+    [['--contract','--bundle','--target'],'ARGUMENT_INVALID'],
+    [['--contract','--target'],'ARGUMENT_INVALID'],
+    [['--contract','--bundle','a','--bundle','b'],'ARGUMENT_DUPLICATE'],
+    [['--contract','--verify-suite'],'ACTION_DUPLICATE'],
+  ];
+  for(const [args,expected] of vectors){
+    const result=run(...args);
+    assert.equal(result.code,2,JSON.stringify({args,result}));
+    assert.equal(result.value.reason,expected,JSON.stringify(args));
+  }
+});
