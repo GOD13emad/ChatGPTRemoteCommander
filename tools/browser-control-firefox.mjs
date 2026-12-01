@@ -7,6 +7,7 @@ import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { resolveBrowserStagedUpload } from '../src/browser-file-transfer-guard.mjs';
 import { downloadSameOriginCdp } from './browser-transfer-native.mjs';
+import { validateWebDriverSessionId } from '../src/browser-local-endpoint-guard.mjs';
 
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const safeCode=e=>/^[A-Z][A-Z0-9_]{1,79}$/.test(e?.browserCode??e?.message??'')?(e.browserCode??e.message):'BROWSER_NATIVE_FAILED';
@@ -144,7 +145,7 @@ async function startBrowser(req){
   if(!snapDriver||!snapLauncher)options.binary=executable;
   const created=await http('POST','/session',{capabilities:{alwaysMatch:{browserName:'firefox','moz:firefoxOptions':options}}},15000);
   if(!created?.sessionId)throw fail('BROWSER_DEVTOOLS_UNAVAILABLE');
-  browser.sessionId=created.sessionId;browser.product='Firefox '+String(created.capabilities?.browserVersion??'').trim();
+  browser.sessionId=validateWebDriverSessionId(created.sessionId);browser.product='Firefox '+String(created.capabilities?.browserVersion??'').trim();
   return {ok:true,background:browser.headless,headless:browser.headless,foreground:!browser.headless,userDesktopTouched:!browser.headless,
     profileMode:browser.isolated?'isolated':'persistent',browserProduct:browser.product,executable,backend:'firefox-webdriver'};
  }catch(e){await closeBrowser({preserveProfile:req.preserveProfileOnFailure===true});throw e;}
