@@ -4,6 +4,7 @@ import {fileURLToPath} from 'node:url';
 import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import catalogContract from './workspace-catalog.cjs';
+import buildIdentity from './native-build-identity.cjs';
 import {dependencyGraph} from '../../tools/universal-install/dependency-plan.mjs';
 
 const dir=path.dirname(fileURLToPath(import.meta.url));
@@ -47,9 +48,11 @@ const touched=runGit(['status','--porcelain=v1','--','src','tools','assets','ven
 if(touched)throw Error('UNIFIED_SOURCE_UNCOMMITTED: '+touched.slice(0,300));
 const versionIdentityDirty=runGit(['status','--porcelain=v1','--',
   'docs/release-train-0.12.json','packaging/unified/package.json',
-  'packaging/unified/package-lock.json',
+  'packaging/unified/package-lock.json','packaging/unified/native-build-identity.cjs',
   'installer/products.json','installer/universal-install-contract.json']);
 if(versionIdentityDirty)throw Error('UNIFIED_VERSION_IDENTITY_UNCOMMITTED');
+// Reject invalid release identity before modifying the derived stage.
+const build=buildIdentity.inspectNativeBuildIdentity(repo);
 if(fs.existsSync(core)){
   const marker=path.join(core,'source-manifest.json');
   if(!fs.existsSync(marker)||![1,2].includes(JSON.parse(fs.readFileSync(marker,'utf8')).schema))
@@ -103,27 +106,18 @@ if(!required.every(p=>entries.includes(p)) ||
    entries.length<10)
   throw Error('UNIFIED_SOURCE_INCOMPLETE');
 const hash=p=>createHash('sha256').update(fs.readFileSync(path.join(core,p))).digest('hex');
+const pkg=JSON.parse(fs.readFileSync(path.join(core,'package.json'),'utf8'));
+const runtimeVersionText=fs.readFileSync(path.join(core,'src/runtime-version.mjs'),'utf8');
+const runtimeVersion=runtimeVersionText.match(/^export const CORE_VERSION='([^'\r\n]+)';$/m)?.[1];
+if(runtimeVersion!==pkg.version||pkg.version!==build.version)
+  throw Error('UNIFIED_RUNTIME_HEALTH_VERSION_MISMATCH');
 const manifest={schema:2,head,tree,count:entries.length,
   files:Object.fromEntries(entries.map(p=>[p,hash(p)])),
-  packaging:'unified-pilot-no-promotion'};
+  packaging:'unified-pilot-no-promotion',
+  ...(build.buildIntent===buildIdentity.STABLE_INTENT?{buildIntent:build.buildIntent}:{})};
 fs.writeFileSync(path.join(core,'source-manifest.json'),JSON.stringify(manifest,null,2)+'\n',{flag:'wx'});
 fs.chmodSync(path.join(core,'source-manifest.json'),0o644);
-const pkg=JSON.parse(fs.readFileSync(path.join(core,'package.json'),'utf8'));
-const guiPkg=JSON.parse(fs.readFileSync(path.join(dir,'package.json'),'utf8'));
-const runtimeVersionText=fs.readFileSync(path.join(core,'src/runtime-version.mjs'),'utf8');
-const runtimeVersion=runtimeVersionText.match(/^export const CORE_VERSION='(0\.12\.0-dev\.[1-9][0-9]*)';$/m)?.[1];
-if(runtimeVersion!==pkg.version)
-  throw Error('UNIFIED_RUNTIME_HEALTH_VERSION_MISMATCH');
-const train=JSON.parse(fs.readFileSync(path.join(repo,'docs/release-train-0.12.json'),'utf8'));
-if(!/^0\.12\.0-dev\.[1-9][0-9]*$/.test(pkg.version)
-   ||pkg.version!==guiPkg.version||train.sourceVersion!==pkg.version
-   ||train.train!=='0.12'||train.channel!=='development'
-   ||train.status!=='INTEGRATION_CANDIDATE_NOT_FINAL'
-   ||train.isStable!==false||train.publishApproved!==false
-   ||train.autoupdateApproved!==false||train.installedPromotionApproved!==false
-   ||train.releaseTag!==null)
-  throw Error('UNIFIED_WRONG_CORE_OR_RELEASE_TRAIN_VERSION');
-console.log('UNIFIED_SOURCE_PREPARED',JSON.stringify({head,tree,count:entries.length,version:pkg.version}));
+console.log('UNIFIED_SOURCE_PREPARED',JSON.stringify({head,tree,count:entries.length,version:pkg.version,buildIntent:build.buildIntent}));
 
 // Same catalog consumed by native Control Centers; stage only committed bytes.
 // This is a GUI resource, not another Core authority or install permission.

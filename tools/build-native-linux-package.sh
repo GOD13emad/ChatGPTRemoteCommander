@@ -49,16 +49,10 @@ HEAD="$(git -C "$ROOT" rev-parse HEAD^{commit})"
 EPOCH="$(git -C "$ROOT" show -s --format=%ct HEAD)"
 VERSION="$(node -p 'require(process.argv[1]).version' "$ROOT/package.json")"
 DEB_VERSION="${VERSION/-dev./~dev.}"
-if [[ ! "$VERSION" =~ ^0\.12\.0-dev\.[1-9][0-9]*$ ]]; then
-  echo 'NATIVE_LINUX_QA_VERSION_NOT_APPROVED' >&2; exit 4
-fi
-node - "$ROOT/docs/release-train-0.12.json" "$VERSION" <<'NODE'
-const fs=require('node:fs'),data=JSON.parse(fs.readFileSync(process.argv[2]));
-if(data.train!=='0.12'||data.sourceVersion!==process.argv[3]
-   ||data.status!=='INTEGRATION_CANDIDATE_NOT_FINAL'||data.channel!=='development'
-   ||data.isStable!==false||data.publishApproved!==false
-   ||data.autoupdateApproved!==false||data.installedPromotionApproved!==false
-   ||data.releaseTag!==null)process.exit(1);
+node - "$ROOT" "$VERSION" <<'NODE'
+const [root,version]=process.argv.slice(2);
+const {inspectNativeBuildIdentity}=require(require('node:path').join(root,'packaging/unified/native-build-identity.cjs'));
+if(inspectNativeBuildIdentity(root).version!==version)process.exit(1);
 NODE
 [[ ! -e "$OUT" && ! -L "$OUT" ]] || {
   echo 'NATIVE_LINUX_PACKAGE_OUTPUT_ALREADY_EXISTS' >&2; exit 5;
@@ -86,7 +80,7 @@ node - "$ROOT" "$PUBLIC_CORE" "$APP" "$HEAD" <<'PUBLIC_CORE_VERIFY'
 const fs=require('node:fs'),path=require('node:path');
 const [repo,stage,installed,head]=process.argv.slice(2);
 const {validateCore}=require(path.join(repo,'packaging/unified/pilot-runtime.cjs'));
-const staged=validateCore(stage),native=validateCore(installed);
+const staged=validateCore(stage,{buildOnly:true}),native=validateCore(installed,{buildOnly:true});
 const expectedTree=require('node:child_process').execFileSync('git',
  ['-C',repo,'rev-parse','HEAD^{tree}'],{encoding:'utf8'}).trim();
 const files=Object.keys(staged.files);

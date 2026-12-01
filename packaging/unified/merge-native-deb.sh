@@ -14,9 +14,14 @@ for tool in node git tar dpkg-deb python3 sha256sum mktemp; do
 done
 VERSION="$(node -p 'require(process.argv[1]).version' "$BASE/packaging/unified/package.json")"
 CORE_VERSION="$(node -p 'require(process.argv[1]).version' "$BASE/package.json")"
-[[ "$VERSION" =~ ^0\.12\.0-dev\.[1-9][0-9]*$ && "$VERSION" == "$CORE_VERSION" ]] || {
+[[ "$VERSION" == "$CORE_VERSION" ]] || {
   echo RC012_MERGE_CORE_GUI_VERSION_MISMATCH >&2; exit 2;
 }
+node - "$BASE" "$VERSION" <<'NODE'
+const [root,version]=process.argv.slice(2);
+const {inspectNativeBuildIdentity}=require(require('node:path').join(root,'packaging/unified/native-build-identity.cjs'));
+if(inspectNativeBuildIdentity(root).version!==version)process.exit(1);
+NODE
 GUI="$BASE/dist/unified/Remote-Commander-Unified-${VERSION}-Linux-amd64.deb"
 [[ "$(uname -s)" == Linux && "$(uname -m)" == x86_64 ]] || { echo RC012_MERGE_LINUX_AMD64_ONLY >&2; exit 2; }
 [[ -f "$NATIVE" && -f "$GUI" && ! -L "$NATIVE" && ! -L "$GUI" ]] || {

@@ -16,6 +16,56 @@ const repo=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const resource=path.join(repo,'packaging/unified/.stage/core');
 const sha=p=>createHash('sha256').update(fs.readFileSync(p)).digest('hex');
 
+test('exact stable-version build intent is separate from all promotion authority',async()=>{
+ const {verifyBuildIdentity,inspectNativeBuildIdentity}=require('../packaging/unified/native-build-identity.cjs');
+ const {verifyV012Publication}=await import('../tools/universal-install/release-admission-0.12.mjs');
+ const train=JSON.parse(fs.readFileSync(path.join(repo,'docs/release-train-0.12.json'),'utf8'));
+ const input=(version,extra={})=>({coreVersion:version,guiVersion:version,lockVersion:version,
+   lockRootVersion:version,runtimeVersion:version,train:{...train,sourceVersion:version,...extra}});
+ assert.equal(inspectNativeBuildIdentity(repo).version,train.sourceVersion);
+ const dev=input('0.12.0-dev.88');
+ assert.deepEqual(verifyBuildIdentity(dev),{version:'0.12.0-dev.88',buildIntent:'development-no-promote',
+   publicationApproved:false,installationApproved:false});
+ const stable=input('0.12.0',{nativeBuildIntent:'stable-version-no-promote'});
+ assert.deepEqual(verifyBuildIdentity(stable),{version:'0.12.0',buildIntent:'stable-version-no-promote',
+   publicationApproved:false,installationApproved:false});
+ assert.throws(()=>verifyV012Publication('0.12.0','v0.12.0',stable.train),/APPROVAL_DENIED/);
+ for(const version of ['0.12.0-dev.01','0.12.0-rc.1','0.12.1','0.13.0','v0.12.0','0.12.0\n'])
+   assert.throws(()=>verifyBuildIdentity(input(version,{nativeBuildIntent:'stable-version-no-promote'})),/IDENTITY_DENIED/);
+ assert.throws(()=>verifyBuildIdentity(input('0.12.0')),/IDENTITY_DENIED/);
+ assert.throws(()=>verifyBuildIdentity(input('0.12.0-dev.88',{nativeBuildIntent:'stable-version-no-promote'})),/IDENTITY_DENIED/);
+ for(const field of ['guiVersion','lockVersion','lockRootVersion','runtimeVersion'])
+   assert.throws(()=>verifyBuildIdentity({...stable,[field]:'0.12.0-dev.88'}),/IDENTITY_DENIED/);
+ for(const patch of [{isStable:true},{publishApproved:true},{autoupdateApproved:true},
+   {installedPromotionApproved:true},{releaseTag:'v0.12.0'},{channel:'stable'},
+   {status:'RELEASE_APPROVED'},{firstStable:'0.12.1'},{schema:null}])
+   assert.throws(()=>verifyBuildIdentity({...stable,train:{...stable.train,...patch}}),/IDENTITY_DENIED/);
+});
+
+test('stable-version staged Core is build-only and cannot enter default preview validation',()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rc-unified-stable-build-'));
+ try{
+   const target=path.join(dir,'source');
+   fs.cpSync(resource,target,{recursive:true,force:false,errorOnExist:true});
+   const marker=path.join(target,'source-manifest.json');
+   const m=JSON.parse(fs.readFileSync(marker,'utf8'));
+   for(const rel of ['package.json','packaging/unified/package.json']){
+     const p=path.join(target,rel),j=JSON.parse(fs.readFileSync(p,'utf8'));
+     j.version='0.12.0';fs.writeFileSync(p,JSON.stringify(j)+'\n');m.files[rel]=sha(p);
+   }
+   const runtime='src/runtime-version.mjs',rp=path.join(target,runtime);
+   fs.writeFileSync(rp,fs.readFileSync(rp,'utf8').replace(/CORE_VERSION='[^']+'/,"CORE_VERSION='0.12.0'"));
+   m.files[runtime]=sha(rp);
+   fs.writeFileSync(marker,JSON.stringify(m));
+   assert.throws(()=>validateCore(target,{buildOnly:true}),/UNIFIED_SOURCE_VERSION_MISMATCH/);
+   m.buildIntent='stable-version-no-promote';
+   fs.writeFileSync(marker,JSON.stringify(m));
+   assert.equal(validateCore(target,{buildOnly:true}).count,m.count);
+   assert.throws(()=>validateCore(target),/UNIFIED_SOURCE_VERSION_MISMATCH/);
+   assert.throws(()=>preparePreviewCore(target,path.join(dir,'preview')),/UNIFIED_SOURCE_VERSION_MISMATCH/);
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
+
 test('pinned minimatch and cross-spawn remediations preserve the builder graph',()=>{
  const gui=JSON.parse(fs.readFileSync(path.join(repo,'packaging/unified/package.json'),'utf8'));
  const lock=JSON.parse(fs.readFileSync(path.join(repo,'packaging/unified/package-lock.json'),'utf8'));
@@ -54,10 +104,10 @@ test('native Linux and Electron builder derive one exact prerelease version from
  const prepare=fs.readFileSync(path.join(repo,'packaging/unified/prepare.mjs'),'utf8');
  const merged=fs.readFileSync(path.join(repo,'packaging/unified/merge-native-deb.sh'),'utf8');
  const upgrade=fs.readFileSync(path.join(repo,'test/unified-native-upgrade-smoke.sh'),'utf8');
- assert.match(native,/data\.sourceVersion!==process\.argv\[3\]/);
- assert.match(native,/VERSION.*=~.*0\\\.12\\\.0-dev/);
- assert.match(prepare,/pkg\.version!==guiPkg\.version/);
- assert.match(prepare,/train\.sourceVersion!==pkg\.version/);
+ assert.match(native,/inspectNativeBuildIdentity\(root\)/);
+ assert.match(prepare,/buildIdentity\.inspectNativeBuildIdentity\(repo\)/);
+ assert.match(prepare,/pkg\.version!==build\.version/);
+ assert.match(merged,/inspectNativeBuildIdentity\(root\)/);
  assert.match(prepare,/UNIFIED_VERSION_IDENTITY_UNCOMMITTED/);
  for(const script of [merged,upgrade]){
    assert.match(script,/Remote-Commander-Unified-\$\{VERSION\}-Linux-amd64\.deb/);
@@ -86,7 +136,7 @@ test('Linux final DEB must match exact public Core manifest in BOTH native and G
  assert.equal(builder.includes('git -C "$ROOT" archive --format=tar "$HEAD"'),false,
    'whole-repository native source archive reintroduces optional extensions');
  assert.ok(builder.includes('node "$ROOT/packaging/unified/prepare.mjs"'));
- assert.ok(builder.includes('validateCore(installed)'));
+ assert.ok(builder.includes('validateCore(installed,{buildOnly:true})'));
  assert.ok(merge.includes('RC012_MERGE_UNMANIFESTED_PUBLIC_CORE_'));
  assert.ok(merge.includes("for label,root in [('native',core),('gui',gui_core)]"));
  assert.ok(merge.includes('observed!=allowed'));
@@ -95,7 +145,7 @@ test('Linux final DEB must match exact public Core manifest in BOTH native and G
 test('Linux native package reuses the verified public Core and hosted path allowlist',()=>{
  const native=fs.readFileSync(path.join(repo,'tools/build-native-linux-package.sh'),'utf8');
   assert.ok(native.includes('node "$ROOT/packaging/unified/prepare.mjs"'));
- assert.ok(native.includes('validateCore(installed)'));
+ assert.ok(native.includes('validateCore(installed,{buildOnly:true})'));
  assert.ok(native.includes('cp -a -- "$PUBLIC_CORE/." "$APP/"'));
  assert.doesNotMatch(native,/git -C "\$ROOT" archive --format=tar "\$HEAD" \|/);
  const prepare=fs.readFileSync(path.join(repo,'packaging/unified/prepare.mjs'),'utf8');

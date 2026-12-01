@@ -124,7 +124,7 @@ test('Linux native and GUI payloads reuse exactly one verified public Core manif
   const stagedPaths=[...staged[1].matchAll(/'([^']+)'/gu)].map(m=>m[1]);
   assert.ok(builder.includes('node "$ROOT/packaging/unified/prepare.mjs"'));
   assert.ok(builder.includes('cp -a -- "$PUBLIC_CORE/." "$APP/"'));
-  assert.ok(builder.includes('validateCore(stage),native=validateCore(installed)'));
+  assert.ok(builder.includes('validateCore(stage,{buildOnly:true}),native=validateCore(installed,{buildOnly:true})'));
   assert.ok(builder.includes('JSON.stringify(staged.files)!==JSON.stringify(native.files)'));
   assert.doesNotMatch(builder,/git -C "\$ROOT" archive --format=tar "\$HEAD"/u,
     'the native builder must not independently archive source roots');
