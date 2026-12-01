@@ -2,9 +2,9 @@
 
 **Project / installer brand:** TandemVector Labs. The first-public distribution candidate is [TandemVector-Labs/ChatGPTRemoteCommander-v012](https://github.com/TandemVector-Labs/ChatGPTRemoteCommander-v012), currently a private GitHub organization repository (ID 1477266283; organization owner ID 334108004). GitHub organization ownership does not establish registration as a legal company. The brand is not a trusted Authenticode Windows publisher identity.
 
-**Principal source maintainer:** Aliakbar Emadoddin, @GOD13emad.
+**Principal source maintainer:** [Aliakbar Emadoddin (@GOD13emad)](https://github.com/GOD13emad).
 
-**Co-maintainer:** MMZ, @mohammadmohammadzadeh19960-code.
+**Co-maintainer:** [MMZ (@mohammadmohammadzadeh19960-code)](https://github.com/mohammadmohammadzadeh19960-code).
 
 **License:** MIT. First integrated Stable target: v0.12.0.
 
