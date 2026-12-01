@@ -41,6 +41,8 @@ test('one product version and original project authority survive source consolid
  const pkg=JSON.parse(file('package.json'));
  assert.match(pkg.version,/^0\.12\.0-dev\.[1-9][0-9]*$/);
  assert.match(pkg.repository,/GOD13emad\/ChatGPTRemoteCommander/);
+ assert.ok(pkg.scripts.test.includes('node --test test/product-repository-identity.test.mjs'));
+ assert.ok(pkg.scripts.check.includes('node --check test/product-repository-identity.test.mjs'));
  const policy=file('docs/RELEASE_AUTHORITY.md');
  assert.match(policy,/one product/);
  assert.ok(policy.includes('v0.12.0'));
