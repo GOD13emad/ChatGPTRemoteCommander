@@ -1636,3 +1636,19 @@ test('Windows updater keeps Git long-path support repository-local and rejects i
   assert.ok(!body.includes('git config --global')&&!body.includes('LongPathsEnabled'),
     'do not mutate global Git or Windows path/security policy');
 });
+
+test('R157 hosted standard user receives exact offline shallow source without GitHub credentials',()=>{
+ const wf=read('.github/workflows/windows-updater-e2e-r157.yml');
+ const child=read('tools/run-r157-standard-user.ps1');
+ assert.match(wf,/Prepare verified offline shallow source for standard-user updater/);
+ assert.match(wf,/offline-shallow-source[.]ps1/);
+ assert.match(wf,/-Mode Create -SourceRoot/);
+ assert.match(wf,/-Mode Import -Archive/);
+ assert.match(wf,/-Mode VerifyRepo -RepoRoot/);
+ assert.match(wf,/R157_OFFLINE_SOURCE_READY/);
+ assert.match(child,/R157_OFFLINE_SOURCE_MISSING/);
+ assert.match(child,/'-SourceSnapshotRepo',\$sourceRepo/);
+ assert.match(child,/'-SourceRef','r157-source'/);
+ assert.doesNotMatch(child,/'-SourceRef',\$ExpectedCommit/);
+ assert.match(wf,/R157_OFFLINE_SOURCE_SOURCE_SHA_MISMATCH/);
+});
