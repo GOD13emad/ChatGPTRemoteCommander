@@ -135,7 +135,12 @@ Filesystem containment is enforced, but command execution is **not an OS sandbox
 
 ## Validation
 
-Run source qualification from a clean, isolated checkout of the same commit on an owner Windows and Linux machine. Use Node 22.13 or newer and keep each checkout and its test logs separate from installed profiles and credentials. Run each command after the previous one succeeds.
+Run source qualification from clean, isolated Windows and Linux checkouts of the same commit. Keep each checkout and its test logs separate from installed profiles and credentials. Use Node 22.13 or newer and make OpenSSL available for the TLS fixtures.
+
+- **Windows**. Verify the pinned Job Object runner before running the suites with `pwsh -NoProfile -File tools/windows-job-runner/verify-windows-job-runner.ps1 -Ensure`. Use a runner matching the checked-in SHA-256 or the exact .NET SDK required by the verifier.
+- **Ubuntu**. Make `python3-gi`, `gir1.2-gdkpixbuf-2.0` and `gnome-shell-common` available in the QA environment for the GNOME fixtures.
+
+Run each command after the previous one succeeds.
 
 ```text
 git rev-parse HEAD
