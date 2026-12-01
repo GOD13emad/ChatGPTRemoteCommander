@@ -1,4 +1,5 @@
 import {readPinnedPowerFile} from './pinned-power-file-read.mjs';
+import { createSearchMatcher } from './bounded-search-regex.mjs';
 import os from 'node:os';
 import {assertAllowedShellCommand} from './blocked-shell-policy.mjs';
 import {boundedCommandTimeout} from './command-timeout-limits.mjs';
@@ -206,17 +207,19 @@ async function walkSearch(root, current, input, results, depth) {
     if (results.length >= input.maxResults) break;
     const full = path.join(current, entry.name);
     const rel = path.relative(root, full);
-    const nameHit = input.matcher.test(entry.name) || input.matcher.test(rel);
+    const nameHit = (await input.matcher.test(entry.name)) || (await input.matcher.test(rel));
     if (nameHit) results.push({ path: full, relativePath: rel, type: entry.isDirectory() ? 'directory' : 'file', match: 'name' });
     if (entry.isFile() && input.searchContent && results.length < input.maxResults) {
       try {
         const buffer = await readPinnedPowerFile(full, Math.floor(input.maxContentBytes));
         if (!buffer.includes(0)) {
           const text = buffer.toString('utf8');
-          input.matcher.lastIndex = 0;
-          if (input.matcher.test(text)) results.push({ path: full, relativePath: rel, type: 'file', match: 'content' });
+          if (await input.matcher.test(text)) results.push({ path: full, relativePath: rel, type: 'file', match: 'content' });
         }
-      } catch { /* unreadable files are skipped */ }
+      } catch (error) {
+        if (typeof error?.code === 'string' && error.code.startsWith('SEARCH_REGEX_')) throw error;
+        // Unreadable files are skipped; matcher timeouts always propagate.
+      }
     }
     if (entry.isDirectory() && depth > 0) await walkSearch(root, full, input, results, depth - 1);
   }
@@ -226,15 +229,20 @@ export async function searchFiles(ctx, input) {
   const root = resolveTarget(ctx, input.path ?? '.');
   const pattern = String(input.pattern ?? '');
   const flags = input.ignoreCase === false ? '' : 'i';
-  const matcher = input.regex === true ? new RegExp(pattern, flags) : new RegExp(pattern.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), flags);
+  const deadline = Date.now() + Math.max(100, Math.min(Number(input.maxDurationMs ?? 5000), 10000));
+  const matcher = createSearchMatcher(pattern, flags, input.regex === true, deadline);
   const options = {
     matcher, searchContent: input.searchContent === true,
     maxResults: Math.max(1, Math.min(Number(input.maxResults ?? 100), 1000)),
     maxContentBytes: Math.max(1024, Math.min(Number(input.maxContentBytes ?? 1048576), 8388608))
   };
   const results = [];
-  await walkSearch(root, root, options, results, Math.max(0, Math.min(Number(input.depth ?? 6), 32)));
-  return { root, count: results.length, truncated: results.length >= options.maxResults, results };
+  try {
+    await walkSearch(root, root, options, results, Math.max(0, Math.min(Number(input.depth ?? 6), 32)));
+    return { root, count: results.length, truncated: results.length >= options.maxResults, results };
+  } finally {
+    await matcher.close();
+  }
 }
 export async function runShell(ctx, input) {
   const command = checkShell(ctx, input.command);
