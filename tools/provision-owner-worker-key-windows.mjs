@@ -9,7 +9,7 @@ import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {createHash,createPrivateKey,createPublicKey,randomBytes,
   sign,verify,X509Certificate} from 'node:crypto';
-import {createWindowsNativeOwnerSessionProvider}
+import {createWindowsNativeOwnerSessionProvider,resolveWindowsNativeOwnerRoamingDirectory}
   from '../src/native-owner-session-provider-windows.mjs';
 import {createWindowsNativeOwnerSidHashResolver,
   createWindowsDpapiWorkerKeyProvider}
@@ -31,11 +31,12 @@ const regular=(file,maxBytes=4096)=>{
     fail('RC012_WINDOWS_OWNER_WORKER_FILE_UNTRUSTED');
   return readPinnedFileSync(file,maxBytes,s,'RC012_WINDOWS_OWNER_WORKER_FILE_UNTRUSTED');
 };
-function trustRecord(directory,profile,seat){
+function trustRecord(appData,profile,seat){
   const pair=profile==='chatgpt-remote-commander'?'default':profile;
-  const root=path.join(directory,'ChatGPTRemoteCommander','private-pair',pair);
+  const root=path.join(appData,'ChatGPTRemoteCommander','private-pair',pair);
   const dir=fs.lstatSync(root);
-  if(!dir.isDirectory()||dir.isSymbolicLink())
+  if(!dir.isDirectory()||dir.isSymbolicLink()
+    ||path.relative(fs.realpathSync.native(root),root)!=='')
     fail('RC012_WINDOWS_OWNER_WORKER_PAIR_INVALID');
   const pin=JSON.parse(regular(path.join(root,
     'owner-tunnel-trust.json')).toString('utf8'));
@@ -47,7 +48,7 @@ function trustRecord(directory,profile,seat){
     ||pin.expectedClientLeafDerSha256!==leaf
     ||Date.parse(cert.validTo)<=Date.now())
     fail('RC012_WINDOWS_OWNER_WORKER_TUNNEL_PIN_INVALID');
-  return Object.freeze({root,hostId:pin.hostId,clientLeafSha256:leaf});
+  return Object.freeze({appData,root,hostId:pin.hostId,clientLeafSha256:leaf});
 }
 // Worker DPAPI receives a private seed over stdin. The interpreter path is
 // therefore a trust boundary: ignore inherited ProgramFiles and PATH, and
@@ -95,7 +96,8 @@ function callPs(executable,mode,profile,seat,pin,key,seed){
     '-HostId',pin.hostId];
   const r=spawnSync(executable,args,{
     input:seed??Buffer.alloc(0),encoding:'utf8',
-    timeout:18000,maxBuffer:2048,windowsHide:true
+    timeout:18000,maxBuffer:2048,windowsHide:true,
+    env:{...process.env,APPDATA:pin.appData}
   });
   const expected=mode==='Verify'
     ?'RC012_WINDOWS_OWNER_DPAPI_WORKER_VERIFY_PASS'
@@ -140,12 +142,12 @@ async function verifyExisting(profile,seat,pin,pwsh){
 }
 const verifySignature=(msg,key,sig)=>verify(null,msg,key,sig)===true;
 async function main(){
-  if(process.platform!=='win32'||!process.env.APPDATA
-    ||!path.isAbsolute(process.env.APPDATA)||process.argv.length!==4
+  if(process.platform!=='win32'||process.argv.length!==4
     ||!['--preflight','--enroll'].includes(process.argv[2])
     ||!PROFILE.test(process.argv[3]))
     fail('RC012_WINDOWS_OWNER_WORKER_ARGS_INVALID');
   const mode=process.argv[2],profile=process.argv[3];
+  const appData=await resolveWindowsNativeOwnerRoamingDirectory();
   const pwsh=powershell();
   const native=createWindowsNativeOwnerSessionProvider();
   const seat=await native.getOwnerSessionSnapshot();
@@ -154,7 +156,7 @@ async function main(){
   });
   if(await resolver()!==seat.ownerSidHash)
     fail('RC012_WINDOWS_OWNER_WORKER_J01_HASH_MISMATCH');
-  const pin=trustRecord(process.env.APPDATA,profile,seat);
+  const pin=trustRecord(appData,profile,seat);
   processProof(profile);
   const capsule=path.join(pin.root,'worker-identity');
   // A real existing capsule, even damaged, must never be overwritten.
@@ -195,7 +197,7 @@ async function main(){
   const next=await native.getOwnerSessionSnapshot();
   if(next.ownerSidHash!==seat.ownerSidHash||next.osSessionId!==seat.osSessionId)
     fail('RC012_WINDOWS_OWNER_WORKER_SEAT_CHANGED');
-  const renewed=trustRecord(process.env.APPDATA,profile,next);
+  const renewed=trustRecord(appData,profile,next);
   processProof(profile);
   if(renewed.clientLeafSha256!==pin.clientLeafSha256
     ||fs.existsSync(capsule))

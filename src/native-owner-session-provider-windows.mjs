@@ -82,6 +82,28 @@ function execute(impl,file,args,timeoutMs,{ownerDialog=false}={}){
     }catch{resolve({ok:false,stdout:'',stderr:''});}
   });
 }
+export async function resolveWindowsNativeOwnerRoamingDirectory(){
+  const code='NATIVE_OWNER_WINDOWS_ROAMING_DIRECTORY_UNTRUSTED';
+  if(process.platform!=='win32')fail(code);
+  const powershell=selectWindowsNativeOwnerPowerShell();
+  trustedFile(powershell);
+  // Look up the current token's Known Folder without inherited APPDATA.
+  const result=await execute(execFileDefault,powershell,[
+    '-NoLogo','-NoProfile','-NonInteractive','-Command',
+    "[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false);"+
+      "[Console]::Write([Environment]::GetFolderPath('ApplicationData'))"
+  ],5000);
+  const folder=result.stdout;
+  if(!result.ok||result.stderr.trim()!==''||folder.length>4096
+    ||/[\u0000-\u001f\u007f]/.test(folder)||!path.isAbsolute(folder))fail(code);
+  try{
+    const stat=fs.lstatSync(folder);
+    const canonical=fs.realpathSync.native(folder);
+    if(stat.isDirectory()&&!stat.isSymbolicLink()
+      &&path.relative(canonical,folder)==='')return canonical;
+  }catch{fail(code);}
+  fail(code);
+}
 function parseSnapshot(result){
   if(!result.ok||result.stderr.trim()!==''||result.stdout.length>4096)
     fail('NATIVE_OWNER_WINDOWS_SNAPSHOT_FAILED');
