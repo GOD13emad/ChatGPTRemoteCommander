@@ -11,7 +11,7 @@ import {nativeV012ReleaseAssetSet} from '../tools/universal-install/release-admi
 const version='0.12.1';
 const names=['Remote-Commander-Unified-'+version+'-Windows-x64.exe','Remote-Commander-Unified-'+version+'-Linux-amd64.deb'];
 const fixture=t=>{
- const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-release-inventory-'));
+ const dir=fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(),'rc012-release-inventory-')));
  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
  for(const [i,n] of names.entries())fs.writeFileSync(path.join(dir,n),Buffer.alloc(1500+i,i+1));
  return dir;
@@ -97,7 +97,7 @@ test('inventory rejects a regular candidate raced to FIFO without blocking', {sk
 });
 
 test('development inventory must be explicitly selected and remain non-promoting',async t=>{
- const directory=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-dev-inventory-'));
+ const directory=fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(),'rc012-dev-inventory-')));
  t.after(()=>fs.rmSync(directory,{recursive:true,force:true}));
  const dev='0.12.0-dev.25';
  const devNames=['Remote-Commander-Unified-'+dev+'-Windows-x64.exe','Remote-Commander-Unified-'+dev+'-Linux-amd64.deb'];
@@ -124,7 +124,7 @@ test('development inventory must be explicitly selected and remain non-promoting
 });
 
 test('CLI requires an explicit development channel and cannot promote a candidate',t=>{
- const directory=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-dev-inventory-cli-'));
+ const directory=fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(),'rc012-dev-inventory-cli-')));
  t.after(()=>fs.rmSync(directory,{recursive:true,force:true}));
  const dev='0.12.0-dev.25';
  for(const suffix of ['Windows-x64.exe','Linux-amd64.deb'])
@@ -171,4 +171,10 @@ test('inventory rejects group-writable staging even when assets and hashes are v
  fs.chmodSync(directory,0o775);
  await assert.rejects(inspectNativeReleaseInventory({version,directory}),
   /RC012_NATIVE_RELEASE_INVENTORY_DENIED/);
+});
+
+
+test('positive release fixtures use canonical native paths without weakening denial',t=>{
+ const directory=fixture(t);
+ assert.equal(directory,fs.realpathSync.native(directory));
 });
