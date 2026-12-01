@@ -32,6 +32,23 @@ test('Release Sync skips stable asset publisher on ordinary main development pus
  assert.doesNotMatch(section[1],/github\.ref\s*!=/);
 });
 
+
+test('Release Sync never interpolates untrusted branch refs into PowerShell',()=>{
+ const first='      - name: Build single-file Windows setup with Browser';
+ const next='      - name: Record final setup Authenticode verification';
+ const begin=workflow.indexOf(first),finish=workflow.indexOf(next,begin);
+ assert.ok(begin>0&&finish>begin,'release bundle step not found');
+ const block=workflow.slice(begin,finish);
+ const [metadata,script]=block.split('        run: |\n');
+ assert.ok(script,'release bundle PowerShell script missing');
+ assert.match(metadata,/^          RC_BUNDLE_SOURCE_REF: \$\{\{ github\.head_ref \|\| github\.ref_name \}\}$/m,
+   'GitHub branch/ref expression must remain data-only in step env');
+ assert.ok(script.includes('$sourceRef=[string]$env:RC_BUNDLE_SOURCE_REF'));
+ assert.doesNotMatch(script,/\$\{\{\s*github\.(?:head_ref|ref_name|event_name)/,
+   'GitHub event input must never become PowerShell source');
+ assert.ok(script.includes('git check-ref-format $bundleRef'));
+});
+
 const git=(cwd,...args)=>execFileSync('git',['-C',cwd,...args],{encoding:'utf8'});
 test('R171 tag-only publication gate skips post-tag main without re-signing or retagging',t=>{
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rc-posttag-r171-'));
