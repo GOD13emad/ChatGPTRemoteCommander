@@ -27,17 +27,53 @@ const platform=process.platform==='win32'?'windows':process.platform==='linux'?'
 const ownHome=fs.realpathSync(os.homedir());
 
 function options(argv){
-  const v={};
-  const val=['--bundle','--target','--source','--output','--expected-commit'];
+  // Exact literal CLI fields only. An argument never becomes a property key.
+  // Non-QA mutation authority is NOT inferred from parsed user-controlled args.
+  const v=Object.create(null);
   for(let i=0;i<argv.length;i++){
     const x=argv[i];
+    const consume=()=>{
+      check(i+1<argv.length && typeof argv[i+1]==='string'
+        && !argv[i+1].startsWith('--'),'ARGUMENT_INVALID');
+      return argv[++i];
+    };
     if(x==='--help')return {action:'help'};
-    if(['--package','--verify-package','--qa-install','--qa-upgrade','--qa-rollback','--qa-verify','--qa-status','--contract','--verify-suite'].includes(x)){
-      check(!v.action,'ACTION_DUPLICATE');v.action=x.slice(2);continue;
+    switch(x){
+      case '--package':
+        check(!v.action,'ACTION_DUPLICATE');v.action='package';break;
+      case '--verify-package':
+        check(!v.action,'ACTION_DUPLICATE');v.action='verify-package';break;
+      case '--qa-install':
+        check(!v.action,'ACTION_DUPLICATE');v.action='qa-install';break;
+      case '--qa-upgrade':
+        check(!v.action,'ACTION_DUPLICATE');v.action='qa-upgrade';break;
+      case '--qa-rollback':
+        check(!v.action,'ACTION_DUPLICATE');v.action='qa-rollback';break;
+      case '--qa-verify':
+        check(!v.action,'ACTION_DUPLICATE');v.action='qa-verify';break;
+      case '--qa-status':
+        check(!v.action,'ACTION_DUPLICATE');v.action='qa-status';break;
+      case '--contract':
+        check(!v.action,'ACTION_DUPLICATE');v.action='contract';break;
+      case '--verify-suite':
+        check(!v.action,'ACTION_DUPLICATE');v.action='verify-suite';break;
+      case '--bundle':
+        check(!Object.hasOwn(v,'--bundle'),'ARGUMENT_DUPLICATE');
+        v['--bundle']=consume();break;
+      case '--target':
+        check(!Object.hasOwn(v,'--target'),'ARGUMENT_DUPLICATE');
+        v['--target']=consume();break;
+      case '--source':
+        check(!Object.hasOwn(v,'--source'),'ARGUMENT_DUPLICATE');
+        v['--source']=consume();break;
+      case '--output':
+        check(!Object.hasOwn(v,'--output'),'ARGUMENT_DUPLICATE');
+        v['--output']=consume();break;
+      case '--expected-commit':
+        check(!Object.hasOwn(v,'--expected-commit'),'ARGUMENT_DUPLICATE');
+        v['--expected-commit']=consume();break;
+      default:error('ARGUMENT_INVALID');
     }
-    check(val.includes(x)&&i+1<argv.length,'ARGUMENT_INVALID');
-    check(!Object.hasOwn(v,x),'ARGUMENT_DUPLICATE');
-    v[x]=argv[++i];
   }
   check(v.action,'ACTION_REQUIRED');
   return v;
