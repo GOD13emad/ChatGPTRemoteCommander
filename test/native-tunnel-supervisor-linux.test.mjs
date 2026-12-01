@@ -265,11 +265,11 @@ test('native recovery full check: WAN proof, fresh Poll recheck, shared lock and
     health.set('owner-b','cold');
     assert.equal(await check('owner-a'),false);
     assert.equal(calls,1);
-    assert.equal(fs.existsSync(stateFile),false,'unverified WAN cannot reserve restart');
+    assert.equal(fs.readdirSync(stateDir).includes(path.basename(stateFile)),false,'unverified WAN cannot reserve restart');
     mode='recover';
     assert.equal(await check('owner-a'),false);
     assert.equal(calls,2);
-    assert.equal(fs.existsSync(stateFile),false,'fresh Poll cancels planned recycle');
+    assert.equal(fs.readdirSync(stateDir).includes(path.basename(stateFile)),false,'fresh Poll cancels planned recycle');
     health.set('owner-a','cold');
     mode='hold';
     const enteredProbe=new Promise(resolve=>{entered=resolve;});
