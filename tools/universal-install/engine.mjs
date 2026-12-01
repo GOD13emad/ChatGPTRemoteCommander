@@ -28,16 +28,27 @@ const ownHome=fs.realpathSync(os.homedir());
 
 function options(argv){
   const v={};
-  const val=['--bundle','--target','--source','--output','--expected-commit'];
   for(let i=0;i<argv.length;i++){
     const x=argv[i];
     if(x==='--help')return {action:'help'};
     if(['--package','--verify-package','--qa-install','--qa-upgrade','--qa-rollback','--qa-verify','--qa-status','--contract','--verify-suite'].includes(x)){
       check(!v.action,'ACTION_DUPLICATE');v.action=x.slice(2);continue;
     }
-    check(val.includes(x)&&i+1<argv.length,'ARGUMENT_INVALID');
-    check(!Object.hasOwn(v,x),'ARGUMENT_DUPLICATE');
-    v[x]=argv[++i];
+    check(i+1<argv.length,'ARGUMENT_INVALID');
+    const value=argv[++i];
+    switch(x){
+      case '--bundle':
+        check(!Object.hasOwn(v,'--bundle'),'ARGUMENT_DUPLICATE');v['--bundle']=value;break;
+      case '--target':
+        check(!Object.hasOwn(v,'--target'),'ARGUMENT_DUPLICATE');v['--target']=value;break;
+      case '--source':
+        check(!Object.hasOwn(v,'--source'),'ARGUMENT_DUPLICATE');v['--source']=value;break;
+      case '--output':
+        check(!Object.hasOwn(v,'--output'),'ARGUMENT_DUPLICATE');v['--output']=value;break;
+      case '--expected-commit':
+        check(!Object.hasOwn(v,'--expected-commit'),'ARGUMENT_DUPLICATE');v['--expected-commit']=value;break;
+      default:error('ARGUMENT_INVALID');
+    }
   }
   check(v.action,'ACTION_REQUIRED');
   return v;
