@@ -19,12 +19,12 @@ const sha=p=>createHash('sha256').update(fs.readFileSync(p)).digest('hex');
 test('pinned minimatch and cross-spawn remediations preserve the builder graph',()=>{
  const gui=JSON.parse(fs.readFileSync(path.join(repo,'packaging/unified/package.json'),'utf8'));
  const lock=JSON.parse(fs.readFileSync(path.join(repo,'packaging/unified/package-lock.json'),'utf8'));
- assert.deepEqual(gui.overrides,{'minimatch@>=7.0.0 <11.0.1':'11.0.9','cross-spawn':'7.1.0'});
+ assert.deepEqual(gui.overrides,{'minimatch@>=7.0.0 <11.0.1':'11.0.9','cross-spawn':'7.1.2'});
  assert.match(gui.version,/^0\.12\.0-dev\.[1-9][0-9]*$/);
  assert.equal(lock.version,gui.version);
  assert.equal(lock.packages[''].version,gui.version);
  assert.equal(lock.packages['node_modules/minimatch'].version,'11.0.9');
- assert.equal(lock.packages['node_modules/cross-spawn'].version,'7.1.0');
+ assert.equal(lock.packages['node_modules/cross-spawn'].version,'7.1.2');
  assert.match(lock.packages['node_modules/cross-spawn'].integrity,/^sha512-/);
  for(const name of [
    'node_modules/glob/node_modules/minimatch',
