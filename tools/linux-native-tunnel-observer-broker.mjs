@@ -1,5 +1,6 @@
 // Read-only owner-native Unix-socket Tunnel witness for hardened v0.12 Core.
 // NOT a Core executor, owner J01 binding, Full Access grant, or Tunnel launcher.
+import { readPinnedFileSync } from '../src/pinned-file-read-sync.mjs';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -16,16 +17,20 @@ import {createLinuxNativeTunnelClaims,signLinuxNativeTunnelProof}
   from '../src/linux-native-tunnel-broker-proof.mjs';
 import {resolveLinuxNativeWitnessEnrollmentMode}
   from '../src/linux-native-witness-enrollment-mode.mjs';
+import {createBoundedNativeWitnessQueue}
+  from '../src/linux-native-witness-bounded-queue.mjs';
+import {createNativeWitnessRotationGuard,isVerifiedPinnedTunnelRotation}
+  from '../src/linux-native-witness-rotation-guard.mjs';
 
 const fail=code=>{throw Object.assign(new Error(code),{code});};
 const ID=/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const sha=b=>createHash('sha256').update(b).digest('hex');
 function privateFile(file,uid,max=8192){
-  const st=fs.lstatSync(file);
-  if(!st.isFile()||st.isSymbolicLink()||st.uid!==uid||st.nlink!==1
-    ||(st.mode&0o077)!==0||st.size<1||st.size>max)
+  const st=fs.lstatSync(file,{bigint:true});
+  if(!st.isFile()||st.isSymbolicLink()||st.uid!==BigInt(uid)||st.nlink!==1n
+    ||(st.mode&0o077n)!==0n||st.size<1n||st.size>BigInt(max))
     fail('RC012_NATIVE_BROKER_OWNER_FILE_INVALID');
-  return fs.readFileSync(file);
+  return readPinnedFileSync(file,max,st,'RC012_NATIVE_BROKER_OWNER_FILE_INVALID');
 }
 function privateDir(dir,uid){
   const st=fs.lstatSync(dir);
@@ -85,7 +90,7 @@ async function main(){
     resolveOwnerSidHash:ownerV2.resolveOwnerSidHash,
     ...v2Observer
   });
-  let busy=false;
+  const witnessQueue=createBoundedNativeWitnessQueue({maxPending:4});
   const respond=(res,status,obj)=>{
     res.writeHead(status,{'content-type':'application/json',
       'cache-control':'no-store','x-content-type-options':'nosniff'});
@@ -96,9 +101,9 @@ async function main(){
       ||req.headers.origin!==undefined
       ||req.headers['content-type']!=='application/json')
       return respond(res,403,{error:'DENIED'});
-    if(busy)return respond(res,429,{error:'BUSY'});
-    busy=true;
-    try{
+    try{return await witnessQueue.run(async()=>{
+      // Admission is bounded, not an identity grant. No nonce is signed
+      // until this caller reaches the head and passes every native check.
       let data='',bytes=0;
       for await(const chunk of req){
         bytes+=chunk.length;
@@ -138,25 +143,51 @@ async function main(){
         claims,privateKeyPem:signingKey
       });
       return respond(res,200,packet);
-    }catch(error){
-      return respond(res,403,{error:'ATTESTATION_REFUSED'});
-    }finally{busy=false;}
+    });}catch(error){
+      // A full bounded queue is the only retryable refusal. All failed
+      // native proofs, signature checks and identities remain hard-denied.
+      // One fully verified, different live Tunnel epoch invalidates the
+      // in-memory signing session. Deny THIS request, then let systemd
+      // restart the Witness and its PartOf-bound Core. No grant is copied.
+      if(isVerifiedPinnedTunnelRotation(error))
+        res.once('finish',()=>rotation.requestRestart(error));
+      const busy=error?.code==='RC012_NATIVE_WITNESS_BUSY';
+      return respond(res,busy?429:403,
+        {error:busy?'BUSY':'ATTESTATION_REFUSED'});
+    }
   });
   server.on('clientError',(_err,socket)=>socket.destroy());
-  process.umask(0o077);
-  server.listen(socketPath,()=>{
-    fs.chmodSync(socketPath,0o600);
-    console.log('RC012_OWNER_NATIVE_WITNESS_LISTENING_READ_ONLY',profile);
-  });
   const stat=()=>{try{return fs.lstatSync(socketPath);}catch{return null;}};
-  process.on('SIGTERM',()=>{
+  let closing=false;
+  function closeServer(rotated=false){
+    if(closing)return;
+    closing=true;
+    rotation.stop();
+    if(rotated){
+      // Non-zero exit delegates recovery to Restart=on-failure and makes
+      // existing J01/Worker state fail closed in the restarted Core.
+      process.exitCode=75;
+      console.error('RC012_NATIVE_BROKER_VERIFIED_TUNNEL_ROTATION');
+    }
     const before=stat();
     server.close(()=>{
       const after=stat();
       if(before&&after&&before.ino===after.ino&&after.isSocket())
         fs.unlinkSync(socketPath);
     });
+    server.closeAllConnections?.();
+  }
+  const rotation=createNativeWitnessRotationGuard({
+    probe:()=>pinned.resolveTransportIdentity(),
+    shutdown:()=>closeServer(true)
   });
+  process.umask(0o077);
+  server.listen(socketPath,()=>{
+    fs.chmodSync(socketPath,0o600);
+    console.log('RC012_OWNER_NATIVE_WITNESS_LISTENING_READ_ONLY',profile);
+    rotation.start();
+  });
+  process.on('SIGTERM',()=>closeServer(false));
 }
 main().catch(error=>{
   console.error(error?.code??'RC012_OWNER_NATIVE_WITNESS_START_FAILED');

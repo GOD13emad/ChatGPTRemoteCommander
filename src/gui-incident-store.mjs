@@ -13,24 +13,71 @@ const INPUT_TOOLS=new Set([
   'gui_mouse_drag','gui_type_text','gui_key_press','gui_focus_window'
 ]);
 const fail=(code)=>Object.assign(new Error(code),{guiCode:code});
-const defaultFile=()=>{
+// The updater's established native-owner model is the authority for private
+// state paths: ambient HOME/LOCALAPPDATA/XDG_STATE_HOME may confirm a default,
+// but cannot choose another file containing an unresolved native input.
+export function nativeGuiIncidentFile(){
+  const home=os.userInfo().homedir;
+  if(typeof home!=='string'||!path.isAbsolute(home)
+    ||path.relative(home,os.homedir())!=='')
+    throw fail('GUI_INCIDENT_OWNER_HOME_MISMATCH');
   const base=process.platform==='win32'
-    ?(process.env.LOCALAPPDATA||path.join(os.homedir(),'AppData','Local'))
-    :(process.env.XDG_STATE_HOME||path.join(os.homedir(),'.local','state'));
+    ?path.join(home,'AppData','Local')
+    :path.join(home,'.local','state');
+  const selected=process.platform==='win32'
+    ?process.env.LOCALAPPDATA:process.env.XDG_STATE_HOME;
+  if(selected!==undefined&&(typeof selected!=='string'
+    ||!path.isAbsolute(selected)||path.relative(base,selected)!==''))
+    throw fail('GUI_INCIDENT_OWNER_STATE_MISMATCH');
   return path.join(base,'chatgpt-remote-commander','gui-pending-native-input-v1.json');
-};
-export function createGuiInputIncidentStore({file=defaultFile(),now=()=>new Date().toISOString(),id=()=>randomUUID()}={}){
-  if(!path.isAbsolute(file))throw fail('GUI_INCIDENT_PATH_INVALID');
+}
+export function createGuiInputIncidentStore({file,now=()=>new Date().toISOString(),id=()=>randomUUID()}={}){
+  if(file===undefined){
+    try{file=nativeGuiIncidentFile();}
+    catch(error){
+      if(!String(error?.guiCode??'').startsWith('GUI_INCIDENT_OWNER_'))throw error;
+      // Reuse the controller's existing incidentStore.pending() fail-closed
+      // branch: deny all native GUI input, but do not prevent Core startup.
+      const unavailable=async()=>{throw fail('GUI_INCIDENT_STORAGE_UNAVAILABLE');};
+      return Object.freeze({pending:unavailable,begin:unavailable,resolve:unavailable});
+    }
+  }
+  if(typeof file!=='string'||!path.isAbsolute(file))throw fail('GUI_INCIDENT_PATH_INVALID');
   const folder=path.dirname(file);
   async function pending(){
-    let st;
-    try{st=await fs.lstat(file);}
-    catch(e){if(e.code==='ENOENT')return null;throw fail('GUI_INCIDENT_STORAGE_UNAVAILABLE');}
-    if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1||st.size<1||st.size>2048)
-      throw fail('GUI_INCIDENT_STORAGE_UNAVAILABLE');
-    let raw,record;
-    try{raw=await fs.readFile(file,'utf8');record=JSON.parse(raw);}
-    catch{throw fail('GUI_INCIDENT_STORAGE_UNAVAILABLE');}
+    let fd,record;
+    const flags=constants.O_RDONLY|(constants.O_NOFOLLOW??0)|(constants.O_NONBLOCK??0);
+    const regular=st=>st.isFile()&&!st.isSymbolicLink()&&st.nlink===1n
+      &&st.size>=1n&&st.size<=2048n;
+    const same=(a,b)=>a.dev===b.dev&&a.ino===b.ino&&a.size===b.size
+      &&a.mode===b.mode&&a.nlink===b.nlink&&a.mtimeNs===b.mtimeNs&&a.ctimeNs===b.ctimeNs;
+    try{
+      // Open first and validate the descriptor against the literal path.
+      // Absence is allowed only before admission, never after an open succeeds.
+      try{fd=await fs.open(file,flags);}
+      catch(e){
+        if(e.code==='ENOENT'){
+          try{await fs.lstat(file);}
+          catch(probe){if(probe.code==='ENOENT')return null;}
+        }
+        throw fail('GUI_INCIDENT_STORAGE_UNAVAILABLE');
+      }
+      const opened=await fd.stat({bigint:true}),before=await fs.lstat(file,{bigint:true});
+      if(!regular(opened)||!regular(before)||!same(opened,before))
+        throw fail('GUI_INCIDENT_STORAGE_UNAVAILABLE');
+      const bytes=Buffer.alloc(Number(opened.size));
+      let count=0;
+      while(count<bytes.length){
+        const {bytesRead}=await fd.read(bytes,count,bytes.length-count,count);
+        if(bytesRead<=0)throw fail('GUI_INCIDENT_STORAGE_UNAVAILABLE');
+        count+=bytesRead;
+      }
+      const after=await fd.stat({bigint:true}),current=await fs.lstat(file,{bigint:true});
+      if(!regular(after)||!regular(current)||!same(opened,after)||!same(after,current))
+        throw fail('GUI_INCIDENT_STORAGE_UNAVAILABLE');
+      record=JSON.parse(bytes.toString('utf8'));
+    }catch{throw fail('GUI_INCIDENT_STORAGE_UNAVAILABLE');}
+    finally{if(fd)await fd.close();}
     if(record?.schema!==SCHEMA||record.status!=='PENDING_NATIVE_EFFECT'||
       !INPUT_TOOLS.has(record.tool)||typeof record.id!=='string'||
       !/^[a-zA-Z0-9-]{8,128}$/.test(record.id)||

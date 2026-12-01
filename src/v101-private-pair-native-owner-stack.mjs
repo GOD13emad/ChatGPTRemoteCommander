@@ -43,7 +43,7 @@ export function deriveV101PrivatePairSessionHandle({
 export function createV101PrivatePairNativeOwnerStack({
   platform=process.platform,directory,profileId,expectedTunnelIdHash,
   expectedOwnerSidHash,attestTransport,resolveOwnerRoute,now=Date.now,
-  ownerSessionOptions={}
+  ownerSessionOptions={},nativeBindingTtlMs=300000
 }={}){
   if(platform!==process.platform||!['win32','linux'].includes(platform)
     ||typeof directory!=='string'||!path.isAbsolute(directory)
@@ -52,7 +52,9 @@ export function createV101PrivatePairNativeOwnerStack({
     ||typeof expectedOwnerSidHash!=='string'||!HASH.test(expectedOwnerSidHash)
     ||typeof attestTransport!=='function'||typeof resolveOwnerRoute!=='function'
     ||typeof now!=='function'||!ownerSessionOptions
-    ||typeof ownerSessionOptions!=='object'||Array.isArray(ownerSessionOptions))
+    ||typeof ownerSessionOptions!=='object'||Array.isArray(ownerSessionOptions)
+    ||!Number.isSafeInteger(nativeBindingTtlMs)
+    ||nativeBindingTtlMs<1000||nativeBindingTtlMs>3600000)
     fail('V101_PRIVATE_OWNER_STACK_BOOTSTRAP_REQUIRED');
   // Stable owner-controlled authorization scope for the ONE exclusive
   // account+host Tunnel. The hash is a non-secret routing label, never a
@@ -73,7 +75,7 @@ export function createV101PrivatePairNativeOwnerStack({
       ?createWindowsV101OwnerSecurityStack
       :createLinuxV101OwnerSecurityStack;
     stack=factory({directory,attestPlatformSession:proof.consume,
-      resolveOwnerRoute,now,ownerSessionOptions});
+      resolveOwnerRoute,now,ownerSessionOptions,nativeBindingTtlMs});
     let closed=false;
     let pendingPairBinding=null;
     const issueBinding=async(request,sessionHandle)=>{

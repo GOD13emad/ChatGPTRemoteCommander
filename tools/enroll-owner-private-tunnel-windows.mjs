@@ -1,13 +1,14 @@
 // Native Windows owner enrollment for ONE existing private Tunnel per account.
 // Only owner-approved, non-secret identity pins; no Tunnel/API-key change,
 // listener, ChatGPT binding, Worker grant, install, elevation or Full Access.
+import { readPinnedFileSync } from '../src/pinned-file-read-sync.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {createHash,X509Certificate} from 'node:crypto';
+import {createHash,randomUUID,X509Certificate} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
-import {createWindowsNativeOwnerSessionProvider}
+import {createWindowsNativeOwnerSessionProvider,resolveWindowsNativeOwnerRoamingDirectory}
   from '../src/native-owner-session-provider-windows.mjs';
 import {verifyLinuxTunnelHealthPayload}
   from '../src/native-tunnel-client-observer-linux.mjs';
@@ -15,25 +16,27 @@ import {verifyLinuxTunnelHealthPayload}
 const fail=code=>{throw Object.assign(new Error(code),{code});};
 const ID=/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const HASH=/^[a-f0-9]{64}$/;
-const APPDATA=process.env.APPDATA;
 const NATIVE_PS='C:\\Program Files\\PowerShell\\7\\pwsh.exe';
 const SCRIPT=path.join(path.dirname(fileURLToPath(import.meta.url)),
   'inspect-owner-tunnel-process-windows.ps1');
 const digest=b=>createHash('sha256').update(b).digest('hex');
 function regular(p,max=65536){
-  const st=fs.lstatSync(p);
-  if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1
-    ||st.size<1||st.size>max)
+  const st=fs.lstatSync(p,{bigint:true});
+  if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1n
+    ||st.size<1n||st.size>BigInt(max))
     fail('RC012_WINDOWS_OWNER_FILE_UNTRUSTED');
-  return fs.readFileSync(p);
+  return readPinnedFileSync(p,max,st,'RC012_WINDOWS_OWNER_FILE_UNTRUSTED');
 }
 function directory(p){
   const st=fs.lstatSync(p);
-  if(!st.isDirectory()||st.isSymbolicLink())
+  if(!st.isDirectory()||st.isSymbolicLink()
+    ||path.relative(fs.realpathSync.native(p),p)!=='')
     fail('RC012_WINDOWS_OWNER_DIRECTORY_UNTRUSTED');
 }
-function ownerYaml(profile){
-  const p=path.join(APPDATA,'tunnel-client',profile+'.yaml');
+function ownerYaml(appData,profile){
+  const root=path.join(appData,'tunnel-client');
+  directory(root);
+  const p=path.join(root,profile+'.yaml');
   const raw=regular(p,16384);
   const yaml=raw.toString('utf8').replace(/\r\n/g,'\n');
   const matches=[...yaml.matchAll(/^health:[ \t]*(?:#.*)?$/gm)];
@@ -85,33 +88,54 @@ async function health(port,startedAtMs){
   });
   return info;
 }
-function recordOwner(dir,record){
+export function writeWindowsOwnerTunnelPin(dir,record,{creationApproved=false}={}){
   const dest=path.join(dir,'owner-tunnel-trust.json');
   const allowed=Object.keys(record).sort().join(',');
-  if(fs.existsSync(dest)){
+  function readExisting(){
     const parsed=JSON.parse(regular(dest,4096).toString('utf8'));
     const keys=Object.keys(parsed).sort().join(',');
     if(keys!==allowed||Object.keys(record)
       .some(k=>k!=='enrolledAtMs'&&parsed[k]!==record[k]))
       fail('RC012_WINDOWS_TUNNEL_OWNER_PIN_DRIFT');
-    return {reused:true,record:parsed};
+    return parsed;
   }
-  const data=JSON.stringify(record)+'\n';
-  if(Buffer.byteLength(data)>4096)fail('RC012_WINDOWS_OWNER_PIN_BOUNDS');
-  let fd,created=false;
+
+  try{return {reused:true,record:readExisting()};}
+  catch(error){if(error?.code!=='ENOENT')throw error;}
+  if(creationApproved!==true)fail('RC012_WINDOWS_TUNNEL_NATIVE_OWNER_CONSENT_REQUIRED');
+
+  const data=Buffer.from(JSON.stringify(record)+'\n','utf8');
+  if(data.length>4096)fail('RC012_WINDOWS_OWNER_PIN_BOUNDS');
+  const stage=path.join(dir,'.owner-tunnel-trust-'+randomUUID()+'.tmp');
+  const fd=fs.openSync(stage,'wx',0o600);
+  let identity;
+  let reused=false;
   try{
-    fd=fs.openSync(dest,fs.constants.O_WRONLY|fs.constants.O_CREAT
-      |fs.constants.O_EXCL,0o600);
-    created=true;fs.writeFileSync(fd,data);fs.fsyncSync(fd);fs.closeSync(fd);fd=null;
-    const check=JSON.parse(regular(dest,4096).toString('utf8'));
-    if(Object.keys(record).some(k=>check[k]!==record[k]))
-      fail('RC012_WINDOWS_TUNNEL_PIN_READBACK_MISMATCH');
-    return {reused:false,record:check};
-  }catch(e){
-    if(fd!==null&&fd!==undefined)fs.closeSync(fd);
-    if(created)fs.unlinkSync(dest);
-    throw e;
+    identity=fs.fstatSync(fd,{bigint:true});
+    fs.writeFileSync(fd,data);
+    fs.fsyncSync(fd);
+    const written=fs.fstatSync(fd,{bigint:true});
+    if(!readPinnedFileSync(stage,4096,written,'RC012_WINDOWS_TUNNEL_OWNER_PIN_READBACK_MISMATCH').equals(data))
+      fail('RC012_WINDOWS_TUNNEL_OWNER_PIN_READBACK_MISMATCH');
+    try{fs.linkSync(stage,dest);}
+    catch(error){if(error?.code!=='EEXIST')throw error;reused=true;}
+    if(!reused){
+      const published=fs.lstatSync(dest,{bigint:true});
+      if(!published.isFile()||published.dev!==written.dev||published.ino!==written.ino)
+        fail('RC012_WINDOWS_TUNNEL_OWNER_PIN_READBACK_MISMATCH');
+    }
+  }finally{
+    fs.closeSync(fd);
+    if(identity){
+      const current=fs.lstatSync(stage,{bigint:true,throwIfNoEntry:false});
+      if(current?.isFile()&&current.dev===identity.dev&&current.ino===identity.ino)
+        fs.unlinkSync(stage);
+    }
   }
+  const check=readExisting();
+  if(!reused&&check.enrolledAtMs!==record.enrolledAtMs)
+    fail('RC012_WINDOWS_TUNNEL_OWNER_PIN_READBACK_MISMATCH');
+  return {reused,record:check};
 }
 // Windows COMPUTERNAME can be truncated to 15 characters while os.hostname()
 // reports the full host identity. For read-only preflight, derive the host
@@ -134,14 +158,15 @@ export function resolveWindowsOwnerEnrollmentArgs(args,localHost){
   return Object.freeze({profile,host,mode});
 }
 async function main(){
-  if(process.platform!=='win32'||!APPDATA||!path.isAbsolute(APPDATA))
+  if(process.platform!=='win32')
     fail('RC012_WINDOWS_OWNER_TUNNEL_ENROLL_ARGS_INVALID');
   const {profile,host,mode}=resolveWindowsOwnerEnrollmentArgs(
     process.argv.slice(2),os.hostname());
-  const dir=path.join(APPDATA,'ChatGPTRemoteCommander','private-pair',
+  const appData=await resolveWindowsNativeOwnerRoamingDirectory();
+  const dir=path.join(appData,'ChatGPTRemoteCommander','private-pair',
     profile==='chatgpt-remote-commander'?'default':profile);
   directory(dir);
-  const y=ownerYaml(profile);
+  const y=ownerYaml(appData,profile);
   const cert=new X509Certificate(regular(path.join(dir,'client.crt')));
   const sha=digest(cert.raw);
   if(cert.ca!==false||Date.parse(cert.validTo)<=Date.now()
@@ -166,6 +191,7 @@ async function main(){
     return;
   }
   const pinPath=path.join(dir,'owner-tunnel-trust.json');
+  let creationApproved=false;
   if(!fs.existsSync(pinPath)){
     const message=[
       'Approve exactly this existing local Windows private Tunnel identity?',
@@ -183,22 +209,24 @@ async function main(){
       expectedOsSessionId:seat.osSessionId
     });
     if(!approved)fail('RC012_WINDOWS_TUNNEL_NATIVE_OWNER_CONSENT_REQUIRED');
+    creationApproved=true;
   }
   const seatAfter=await owner.getOwnerSessionSnapshot();
+  directory(dir);
   const current=currentNativeProcess(profile,y.port);
   const healthNow=await health(y.port,current.startedAtMs);
   if(seatAfter.ownerSidHash!==seat.ownerSidHash
     ||seatAfter.osSessionId!==seat.osSessionId
     ||current.pid!==p.pid||current.startedAtMs!==p.startedAtMs
     ||current.executableSha256!==p.executableSha256
-    ||ownerYaml(profile).yamlSha256!==y.yamlSha256
+    ||ownerYaml(appData,profile).yamlSha256!==y.yamlSha256
     ||digest(new X509Certificate(regular(path.join(dir,'client.crt'))).raw)!==sha
     ||!Number.isSafeInteger(healthNow.lastPollAtMs))
     fail('RC012_WINDOWS_TUNNEL_PIN_CHANGED_DURING_CONSENT');
-  const result=recordOwner(dir,record);
+  const result=writeWindowsOwnerTunnelPin(dir,record,{creationApproved});
   console.log(JSON.stringify({
     result:'RC012_WINDOWS_OWNER_SINGLE_TUNNEL_PIN_ENROLLED_PASS',
-    host,profile,reused:result.reused,ownerConsentRequested:!result.reused,
+    host,profile,reused:result.reused,ownerConsentRequested:creationApproved,
     nativeOwnerVerified:true,processAndSocketVerified:true,
     controlPlanePollVerified:true,noApiKeyRead:true,
     tunnelChanged:false,workerGrantIssued:false,fullAccessActive:false

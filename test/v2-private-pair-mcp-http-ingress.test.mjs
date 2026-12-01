@@ -1,7 +1,8 @@
+import {CORE_VERSION} from '../src/runtime-version.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {Readable} from 'node:stream';
-import {createV2PrivatePairMcpIngress} from '../src/v2-private-pair-mcp-http-ingress.mjs';
+import {createV2PrivatePairMcpIngress,safePrivateIngressErrorCode} from '../src/v2-private-pair-mcp-http-ingress.mjs';
 
 const route=()=>({hostId:'pc1',profileId:'profileA',
   principalId:'accountA',conversationId:'chat1',operationId:'step1',
@@ -84,6 +85,37 @@ test('PRIVATE MCP only explicitly prompts J01 on owner_bind and does not leak th
   assert.equal(f.state.bound,1);
   assert.equal(f.state.operations,0);
   assert.doesNotMatch(JSON.stringify(accepted.data),/bindingId|secret/);
+});
+
+test('remote owner Bind stages are fixed and never logged before trusted mTLS or after invalid parameters',async()=>{
+ const originals=process.stderr.write,events=[];
+ try{
+  process.stderr.write=function(chunk){events.push(String(chunk));return true;};
+  const f=fixture();
+  assert.equal((await f.send(tool('v2_private_owner_bind',{}),{tls:false})).status,403);
+  assert.equal((await f.send(tool('v2_private_owner_bind',{unexpected:true}))).status,200);
+  assert.deepEqual(events,['RC012_PRIVATE_INGRESS_DENIED TLS_CLIENT_CERT_REJECTED\n']);
+  const ok=await f.send(tool('v2_private_owner_bind',{}));
+  assert.equal(ok.status,200);assert.equal(ok.data.result.isError,false);
+  assert.deepEqual(events.slice(-2),[
+   'RC012_OWNER_BIND_STAGE RECEIVED\n','RC012_OWNER_BIND_STAGE APPROVED\n'
+  ]);
+  const denied=createV2PrivatePairMcpIngress({
+   resolveTrustedConversation:async()=>({source:'native-conversation-attested',sessionHandle:'chat1'}),
+   attestTransport:async()=>({authenticated:true,
+    peerType:'owner-pinned-private-tunnel-mtls',sessionSource:'native-owner-private-pair'}),
+   ownerStack:{requestOwnerBinding:async()=>{throw Error('PRIVATE_NATIVE_OWNER_TOKEN');}},
+   operationGate:{execute:async()=>{throw Error('UNEXPECTED_EFFECT');}}
+  });
+  const res=response();await denied.handle(makeRequest(tool('v2_private_owner_bind',{})),res);
+  assert.equal(res.status,503);
+  assert.deepEqual(events.slice(-3),[
+   'RC012_OWNER_BIND_STAGE RECEIVED\n','RC012_OWNER_BIND_STAGE DENIED\n',
+   'RC012_PRIVATE_INGRESS_DENIED UNCLASSIFIED\n'
+  ]);
+  assert.ok(!events.join('').includes('PRIVATE_NATIVE_OWNER_TOKEN'));
+  assert.ok(!events.join('').includes('chat1'));
+ }finally{process.stderr.write=originals;}
 });
 
 test('PRIVATE MCP workflow calls pass exact route and arguments only to native owner gate',async()=>{
@@ -395,7 +427,7 @@ test('PRIVATE MCP supports stateless modern 2026-07-28 discovery, list and exact
   assert.equal(found.data.result.resultType,'complete');
   assert.ok(found.data.result.supportedVersions.includes('2026-07-28'));
   assert.equal(found.data.result.cacheScope,'private');
-  assert.equal(found.data.result._meta['io.modelcontextprotocol/serverInfo'].version,'0.12.0-dev.9');
+  assert.equal(found.data.result._meta['io.modelcontextprotocol/serverInfo'].version,CORE_VERSION);
   assert.equal(f.state.bound,0);
   const list=modernMessage('tools/list');
   const tools=await f.send(list,modernOptions(list));
@@ -734,4 +766,16 @@ test('pair-attested identity still denies an invalid owner-side binding',async()
   await ingress.handle(makeRequest(tool('v2_private_owner_bind',{})),res);
   assert.equal(res.status,403);
   assert.equal(effects,0);
+});
+
+test('private ingress diagnostics reveal only bounded machine error classes',()=>{
+ assert.equal(safePrivateIngressErrorCode({code:'V2_PRIVATE_OPERATION_BINDING_REQUIRED'}),
+  'V2_PRIVATE_OPERATION_BINDING_REQUIRED');
+ assert.equal(safePrivateIngressErrorCode({code:'PRIVATE_MCP_HEADERS_INVALID'}),
+  'PRIVATE_MCP_HEADERS_INVALID');
+ for(const x of [{code:'SECRET_PRIVATE_TOKEN'}, {code:'V2_BOGUS\nTOKEN'},
+     {code:'V2_'+'X'.repeat(100)},{code:123},
+     new Proxy({},{get(){throw Error('SECRET');}})]){
+  assert.equal(safePrivateIngressErrorCode(x),'UNCLASSIFIED');
+ }
 });

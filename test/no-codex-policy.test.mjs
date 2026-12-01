@@ -104,6 +104,61 @@ test('run-project preflight rejects scripts that launch Codex', async t => {
   await assert.doesNotReject(assertNoCodexDelegatingScript(process.platform==='win32'?'python.exe':'python',[good],dir));
 });
 
+test('interpreter scripts that cannot be safely inspected are denied before dispatch',async t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rc-unverified-script-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const tooBig=path.join(dir,'large.py');
+  fs.writeFileSync(tooBig,'# benign synthetic fixture\n'+' '.repeat(2*1024*1024));
+  for(const candidate of [tooBig,path.join(dir,'not-readable.py')]){
+    await assert.rejects(assertNoCodexDelegatingScript('python',[candidate],dir),
+      error=>error?.code===POLICY_CODE,candidate);
+  }
+});
+
+test('ordinary interpreter inline programs remain allowed without file probes',async()=>{
+  const dir=process.cwd();
+  for(const [command,args] of [
+    ['python',['-c','print(1)']],
+    ['node',['-e','console.log(1)']],
+    ['bash',['-lc','printf ok']],
+    ['python',['-m','json.tool']]
+  ])await assert.doesNotReject(assertNoCodexDelegatingScript(command,args,dir));
+});
+
+test('attached inline evaluator values are screened and shell -e does not hide file scripts',async t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rc-inline-options-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const bad=path.join(dir,'bad.sh');
+  fs.writeFileSync(bad,'#!/bin/sh\nnpx @openai/codex exec -\n');
+  const deny=[
+    ['node',['--eval=require("child_process").execSync("codex")']],
+    ['node',['--print=require("child_process").execSync("codex")']],
+    ['node',['-erequire("child_process").execSync("codex")']],
+    ['node',['-prequire("child_process").execSync("codex")']],
+    ['python',['-cimport subprocess;subprocess.run(["codex"])']],
+    ['bash',['-lccodex exec -']],
+    ['sh',['-ccodex exec -']],
+    ['bash',['-e',bad]],
+    ['bash',['-p',bad]]
+  ];
+  for(const [command,args] of deny){
+    await assert.rejects(assertNoCodexDelegatingScript(command,args,dir),
+      error=>error?.code===POLICY_CODE,command+' '+args.join(' '));
+  }
+  for(const [command,args] of [
+    ['node',['--eval=console.log(1)']],
+    ['node',['--print=2']],
+    ['node',['-econsole.log(1)']],
+    ['node',['-p2+2']],
+    ['python',['-cprint(1)']],
+    ['bash',['-lcprintf ok']],
+    ['sh',['-cprintf ok']]
+  ])await assert.doesNotReject(assertNoCodexDelegatingScript(command,args,dir));
+  await assert.rejects(assertNoCodexShellDelegation(
+    'node --eval=require("child_process").execSync("codex")',dir),
+    error=>error?.code===POLICY_CODE);
+});
+
 test('shell preflight rejects script-mediated and package-manager Codex launches', async t => {
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rc-no-codex-shell-'));
   t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
@@ -159,4 +214,26 @@ test('Commander child PATH retains its own portable Linux Node runtime, without 
   assert.equal(fs.realpathSync(child.stdout.trim()), fs.realpathSync(process.execPath));
   const repeated = commanderChildEnv({ PATH: env.PATH });
   assert.equal(repeated.PATH, env.PATH);
+});
+
+test('script alias detection uses bounded literal identifiers without dynamic regex', async t => {
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rc-static-codex-alias-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const script=path.join(dir,'indirect.py');
+  const prefix='import subprocess\nRUNNER="codex.exe"\n';
+  const check=async (line, shouldDeny) => {
+    fs.writeFileSync(script,prefix+line+'\n');
+    const promise=assertNoCodexDelegatingScript(
+      process.platform==='win32'?'python.exe':'python',[script],dir);
+    if (shouldDeny) await assert.rejects(promise,error=>error?.code===POLICY_CODE);
+    else await assert.doesNotReject(promise);
+  };
+  await check('subprocess.Popen([RUNNER,"exec"])',true);
+  await check('subprocess.Popen([runner,"exec"])',true);
+  await check('spawn(other); subprocess.Popen([RUNNER])',true);
+  await check('subprocess.Popen(['+' '.repeat(699)+'RUNNER])',true);
+  await check('subprocess.Popen(['+' '.repeat(700)+'RUNNER])',false);
+  await check('subprocess.Popen(['+' '.repeat(699)+'RUNNER_EXTRA])',false);
+  await check('subprocess.Popen([RUNNER_EXTRA])',false);
+  await check('subprocess.Popen([\nRUNNER])',false);
 });

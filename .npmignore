@@ -12,3 +12,9 @@ test/.tmp-*
 tools/__pycache__/
 **/__pycache__/
 *.pyc
+
+# The first public 0.12 npm distribution must not ship archival release or audit records.
+docs/release-train-0.11.json
+test/release-train-0.11.test.mjs
+test/release-0.10.26-candidate-identity.test.mjs
+docs/AUDIT_R1.md

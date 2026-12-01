@@ -43,7 +43,7 @@ test('MCP Tasks extension maps durable Commander operations without changing fal
   let child;
   let phase='fixture-setup';
   try{
-    await fs.mkdir(dataRoot,{recursive:true});await fs.mkdir(toolsRoot,{recursive:true});
+    await fs.mkdir(dataRoot,{recursive:true,mode:0o700});await fs.mkdir(toolsRoot,{recursive:true});
     const canonical=await fs.realpath(dataRoot);
     await fs.cp(new URL('../src/',import.meta.url),path.join(serverRoot,'src'),{recursive:true});
     await fs.copyFile(new URL('../tools/operation-worker.mjs',import.meta.url),path.join(toolsRoot,'operation-worker.mjs'));

@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 import {isProxy} from 'node:util/types';
 import {normalizeV2Route} from './v2-routing-contract.mjs';
 
@@ -31,12 +32,23 @@ function exact(value,fields,code){
   return out;
 }
 function safeId(value){return typeof value==='string'&&ID.test(value)&&value!=='.'&&value!=='..';}
+function literalMatch(value,pattern){
+  return typeof value==='string'&&pattern.test(value);
+}
+// A reason is explanatory text, not a way to insert new identity/action lines.
+// Allow ordinary Persian/Arabic joining characters while rejecting other
+// formatting controls, line separators and invalid Unicode surrogates.
+function safeReason(value){
+  return typeof value==='string'&&value.trim().length>=5&&value.length<=400
+    &&!/[\p{Cc}\p{Cs}\p{Zl}\p{Zp}]/u.test(value)
+    &&![...value].some(c=>/\p{Cf}/u.test(c)&&c!=='\u200c'&&c!=='\u200d');
+}
 function ownerOf(value){
   const o=exact(value,OWNER_FIELDS,'NATIVE_OWNER_ADMIN_CONTEXT_INVALID');
   if(o.source!=='native-owner-attested'
     ||!safeId(o.hostId)||!safeId(o.profileId)||!safeId(o.principalId)
-    ||!safeId(o.conversationId)||!BINDING.test(o.bindingId)
-    ||!HASH.test(o.ownerSidHash)||!Number.isSafeInteger(o.expiresAtMs))
+    ||!safeId(o.conversationId)||!literalMatch(o.bindingId,BINDING)
+    ||!literalMatch(o.ownerSidHash,HASH)||!Number.isSafeInteger(o.expiresAtMs))
     fail('NATIVE_OWNER_ADMIN_CONTEXT_INVALID');
   return Object.freeze(o);
 }
@@ -44,11 +56,11 @@ function workerOf(value){
   const w=exact(value,WORKER_FIELDS,'NATIVE_OWNER_ADMIN_WORKER_INVALID');
   for(const key of ['hostId','profileId','principalId','conversationId'])
     if(!safeId(w[key]))fail('NATIVE_OWNER_ADMIN_WORKER_INVALID');
-  if(!BINDING.test(w.bindingId)||!WORKER.test(w.workerId)
-    ||!HASH.test(w.keyId)||!HASH.test(w.ownerSidHash)
+  if(!literalMatch(w.bindingId,BINDING)||!literalMatch(w.workerId,WORKER)
+    ||!literalMatch(w.keyId,HASH)||!literalMatch(w.ownerSidHash,HASH)
     ||!['tailscale','native-key-store'].includes(w.deviceProvider)
-    ||!HASH.test(w.deviceIdHash)||w.tunnelProvider!=='openai-secure-mcp-tunnel'
-    ||!HASH.test(w.tunnelIdHash)||!HASH.test(w.capabilityPolicyDigest))
+    ||!literalMatch(w.deviceIdHash,HASH)||w.tunnelProvider!=='openai-secure-mcp-tunnel'
+    ||!literalMatch(w.tunnelIdHash,HASH)||!literalMatch(w.capabilityPolicyDigest,HASH))
     fail('NATIVE_OWNER_ADMIN_WORKER_INVALID');
   return Object.freeze(w);
 }
@@ -63,9 +75,21 @@ function routeMatchesOwner(route,owner){
     &&route.principalId===owner.principalId
     &&route.conversationId===owner.conversationId;
 }
+function policyScopeSummary(scopes){
+  const groups=new Map();
+  for(const scope of scopes){
+    const k=scope.target.kind+'/'+scope.target.id;
+    if(!groups.has(k))groups.set(k,[]);
+    groups.get(k).push(scope.tool);
+  }
+  return [...groups].map(([key,tools])=>key+': '+tools.join(', ')).join('\n');
+}
 function normalizeRequest(value,now){
   if(!value||typeof value!=='object'||Array.isArray(value)||isProxy(value))fail('NATIVE_OWNER_ADMIN_REQUEST_INVALID');
-  if(!Object.hasOwn(value,'kind')){
+  const kind=Object.getOwnPropertyDescriptor(value,'kind');
+  if(kind&&(!Object.hasOwn(kind,'value')||kind.enumerable!==true))
+    fail('NATIVE_OWNER_ADMIN_REQUEST_INVALID');
+  if(!kind){
     const r=exact(value,['actor','route','tool','status'],'NATIVE_OWNER_ADMIN_REQUEST_INVALID');
     const route=normalizeV2Route(r.route);
     if(!safeId(r.actor)||r.actor!==route.principalId||typeof r.tool!=='string'
@@ -74,14 +98,14 @@ function normalizeRequest(value,now){
     return Object.freeze({kind:'base-route-tool-grant',actor:r.actor,route,tool:r.tool,
       status:r.status,reason:null,expiresAtMs:null,workerContext:null});
   }
-  if(value.kind==='worker-enrollment-grant'){
+  if(kind.value==='worker-enrollment-grant'){
     const r=exact(value,[
       'kind','action','status','actor','workerContext','reason','expiresAtMs'
     ],'NATIVE_OWNER_ADMIN_REQUEST_INVALID');
     const workerContext=workerOf(r.workerContext);
     if(r.action!==r.status||!['ACTIVE','REVOKED'].includes(r.status)
       ||!safeId(r.actor)||r.actor!==workerContext.principalId
-      ||typeof r.reason!=='string'||r.reason.trim().length<5||r.reason.length>400
+      ||!safeReason(r.reason)
       ||(r.status==='ACTIVE'
         ?!Number.isSafeInteger(r.expiresAtMs)||r.expiresAtMs<=now
         :r.expiresAtMs!==null))
@@ -89,7 +113,7 @@ function normalizeRequest(value,now){
     return Object.freeze({kind:r.kind,actor:r.actor,status:r.status,
       reason:r.reason.trim(),expiresAtMs:r.expiresAtMs,workerContext,route:null,tool:null});
   }
-  if(value.kind==='worker-tool-grant'){
+  if(kind.value==='worker-tool-grant'){
     const r=exact(value,[
       'kind','action','status','actor','route','tool','workerContext','reason','expiresAtMs'
     ],'NATIVE_OWNER_ADMIN_REQUEST_INVALID');
@@ -97,7 +121,7 @@ function normalizeRequest(value,now){
     if(r.action!==r.status||!['ENABLED','REVOKED'].includes(r.status)
       ||!safeId(r.actor)||r.actor!==workerContext.principalId
       ||!routeMatchesOwner(route,workerContext)||typeof r.tool!=='string'||!TOOL.test(r.tool)
-      ||typeof r.reason!=='string'||r.reason.trim().length<5||r.reason.length>400
+      ||!safeReason(r.reason)
       ||(r.status==='ENABLED'
         ?!Number.isSafeInteger(r.expiresAtMs)||r.expiresAtMs<=now
         :r.expiresAtMs!==null))
@@ -105,39 +129,75 @@ function normalizeRequest(value,now){
     return Object.freeze({kind:r.kind,actor:r.actor,status:r.status,
       reason:r.reason.trim(),expiresAtMs:r.expiresAtMs,workerContext,route,tool:r.tool});
   }
+  if(kind.value==='worker-policy-grant'){
+    const r=exact(value,[
+      'kind','action','status','actor','workerContext','scopes','reason','expiresAtMs'
+    ],'NATIVE_OWNER_ADMIN_REQUEST_INVALID');
+    const workerContext=workerOf(r.workerContext);
+    if(r.action!==r.status||!['ENABLED','REVOKED'].includes(r.status)
+      ||!safeId(r.actor)||r.actor!==workerContext.principalId
+      ||!safeReason(r.reason)
+      ||(r.status==='ENABLED'
+        ?!Number.isSafeInteger(r.expiresAtMs)||r.expiresAtMs<=now
+        :r.expiresAtMs!==null)
+      ||!Array.isArray(r.scopes)||isProxy(r.scopes)
+      ||Object.getPrototypeOf(r.scopes)!==Array.prototype
+      ||r.scopes.length<1||r.scopes.length>128)
+      fail('NATIVE_OWNER_ADMIN_REQUEST_INVALID');
+    const scopes=[],seen=new Set();
+    for(const item of r.scopes){
+      const x=exact(item,['tool','target'],'NATIVE_OWNER_ADMIN_REQUEST_INVALID');
+      if(typeof x.tool!=='string'||!TOOL.test(x.tool)
+        ||['worker.register','v2_private_owner_bind','v2_workflow_step'].includes(x.tool))
+        fail('NATIVE_OWNER_ADMIN_REQUEST_INVALID');
+      const route=normalizeV2Route({
+        hostId:workerContext.hostId,profileId:workerContext.profileId,
+        principalId:workerContext.principalId,
+        conversationId:workerContext.conversationId,
+        operationId:'owner-policy-scope-v1',target:x.target
+      });
+      const key=JSON.stringify([x.tool,route.target.kind,route.target.id]);
+      if(seen.has(key))fail('NATIVE_OWNER_ADMIN_REQUEST_INVALID');
+      seen.add(key);
+      scopes.push(Object.freeze({tool:x.tool,target:route.target}));
+    }
+    const summary=policyScopeSummary(scopes);
+    if(Buffer.byteLength(summary,'utf8')>3100)
+      fail('NATIVE_OWNER_ADMIN_POLICY_TOO_LARGE');
+    return Object.freeze({kind:r.kind,actor:r.actor,status:r.status,
+      reason:r.reason.trim(),expiresAtMs:r.expiresAtMs,
+      workerContext,route:null,tool:null,scopes:Object.freeze(scopes)});
+  }
   fail('NATIVE_OWNER_ADMIN_REQUEST_INVALID');
 }
-function promptFor(request,owner,snapshot){
+// The native approval dialog is intentionally compact. Actual authority still
+// checks the complete exact owner/worker/route/scopes before and after consent.
+// The policy fingerprint commits to every member of the approved scope list.
+export function compactNativeOwnerGrantPrompt(request,owner,snapshot){
   const lines=[
-    'Approve this exact Commander authorization change?',
-    'Kind: '+request.kind,
-    'Action: '+request.status,
-    'Actor: '+request.actor,
-    'Host: '+owner.hostId,
+    'Commander access request',
+    'Action: '+request.status+' / '+request.kind,
+    'Device: '+owner.hostId,
     'Profile: '+owner.profileId,
-    'Principal: '+owner.principalId,
-    'Conversation: '+owner.conversationId,
-    'OS session: '+snapshot.osSessionId+' / '+snapshot.seatId,
-    'Owner binding: '+owner.bindingId.slice(0,12),
-    'Owner identity: '+owner.ownerSidHash.slice(0,12)
+    'OS seat: '+snapshot.seatId,
+    'Owner binding: '+owner.bindingId.slice(0,12)
   ];
-  if(request.route){
-    lines.push('Operation: '+request.route.operationId);
-    lines.push('Target: '+request.route.target.kind+'/'+request.route.target.id);
+  if(request.scopes){
+    lines.push('Exact allowed operations: '+request.scopes.length);
+    // Consistent fingerprint: no truncation of the authorization scope itself.
+    const fingerprint=createHash('sha256').update(
+      JSON.stringify(request.scopes.map(x=>[x.tool,x.target.kind,x.target.id]))
+    ).digest('hex');
+    lines.push('Scope fingerprint: '+fingerprint.slice(0,16));
   }
+  if(request.route)lines.push('Operation: '+request.route.operationId.slice(0,64));
   if(request.tool)lines.push('Tool: '+request.tool);
-  if(request.workerContext){
-    const w=request.workerContext;
-    lines.push('Worker: '+w.workerId);
-    lines.push('Key: '+w.keyId.slice(0,12));
-    lines.push('Device: '+w.deviceProvider+' '+w.deviceIdHash.slice(0,12));
-    lines.push('Tunnel: '+w.tunnelProvider+' '+w.tunnelIdHash.slice(0,12));
-    lines.push('Policy: '+w.capabilityPolicyDigest.slice(0,12));
-  }
-  if(request.expiresAtMs!==null)lines.push('Expires at (UTC ms): '+request.expiresAtMs);
-  if(request.reason)lines.push('Reason: '+request.reason);
-  lines.push('','This is an app-level grant only; it does not elevate OS privileges.',
-    'Deny if you did not initiate this exact change.');
+  if(request.workerContext)
+    lines.push('Signed Worker: '+request.workerContext.workerId.slice(0,15));
+  if(request.expiresAtMs!==null)
+    lines.push('Expires (UTC): '+new Date(request.expiresAtMs).toISOString().slice(0,16));
+  lines.push('This does not grant OS administrator privileges.',
+    'Deny if you did not request this access.');
   return lines.join('\n');
 }
 
@@ -172,14 +232,18 @@ export function createNativeOwnerAdministrationAuthorizer({
       if(request.expiresAtMs!==null&&request.expiresAtMs>before.expiresAtMs)return false;
       const approved=await ownerSessionProvider.requestConsent({
         title:'Commander — Confirm exact access grant',
-        message:promptFor(request,before,snapshot),
+        message:compactNativeOwnerGrantPrompt(request,before,snapshot),
         expectedOwnerSidHash:before.ownerSidHash,
         expectedOsSessionId:snapshot.osSessionId
       });
       if(approved!==true)return false;
       const after=ownerOf(await nativeSessionBindings.resolveNativeOwnerContext(conversationId));
       const afterSnapshot=await ownerSessionProvider.getOwnerSessionSnapshot();
-      return sameOwner(before,after)
+      const afterTime=now();
+      return Number.isSafeInteger(afterTime)&&afterTime>=t
+        &&after.expiresAtMs>afterTime
+        &&(request.expiresAtMs===null||request.expiresAtMs>afterTime)
+        &&sameOwner(before,after)
         &&afterSnapshot.ownerSidHash===snapshot.ownerSidHash
         &&afterSnapshot.osSessionId===snapshot.osSessionId
         &&afterSnapshot.seatId===snapshot.seatId

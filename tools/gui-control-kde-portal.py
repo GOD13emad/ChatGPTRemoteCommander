@@ -25,8 +25,9 @@ PORTAL = "org.freedesktop.portal.Desktop"
 OBJECT = "/org/freedesktop/portal/desktop"
 REMOTE = "org.freedesktop.portal.RemoteDesktop"
 SCREEN = "org.freedesktop.portal.ScreenCast"
-STATE = Path.home() / ".local/state/chatgpt-remote-commander/gui-pending-native-input-v1.json"
-STOP = Path.home() / ".local/state/chatgpt-remote-commander/GUI_STOP"
+from kde_portal_runtime import native_owner_state_directory
+STATE = native_owner_state_directory() / "gui-pending-native-input-v1.json"
+STOP = native_owner_state_directory() / "GUI_STOP"
 
 class PortalError(Exception):
     pass
@@ -187,8 +188,14 @@ class Portal:
             if "response" not in box:
                 raise PortalError("PORTAL_CONSENT_TIMEOUT")
             result, data = box["response"]
+            # XDG Request.Response: 1 is cancellation; 2 is another
+            # failure. Do not misreport an internal failure as user denial.
+            if result == 1:
+                raise PortalError("PORTAL_CONSENT_CANCELLED")
+            if result == 2:
+                raise PortalError("PORTAL_REQUEST_FAILED")
             if result != 0:
-                raise PortalError("PORTAL_PERMISSION_NOT_GRANTED")
+                raise PortalError("PORTAL_RESPONSE_UNKNOWN")
             return {k: v.unpack() if isinstance(v, GLib.Variant) else v
                     for k, v in data.items()}
         finally:

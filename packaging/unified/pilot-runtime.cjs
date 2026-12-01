@@ -16,7 +16,7 @@ const safeTree=p=>{
     else if(!item.isFile())throw Error('UNIFIED_SPECIAL_FILE_REFUSED');
   }
 };
-function validateCore(coreDir){
+function validateCore(coreDir,{buildOnly=false}={}){
   expectDirectory(coreDir);
   const m=JSON.parse(fs.readFileSync(path.join(coreDir,'source-manifest.json'),'utf8'));
   if(m.schema!==2 || !/^[a-f0-9]{40}$/.test(m.head||'') ||
@@ -58,7 +58,10 @@ function validateCore(coreDir){
   checkTree(coreDir);
   if(expected.size)throw Error('UNIFIED_CORE_MISSING_FILES '+[...expected].slice(0,2).join(','));
   const pkg=JSON.parse(fs.readFileSync(path.join(coreDir,'package.json'),'utf8'));
-  if(!/^0\.12\.0-dev\.[1-9][0-9]*$/.test(pkg.version))throw Error('UNIFIED_SOURCE_VERSION_MISMATCH');
+  const stableBuild=buildOnly===true&&pkg.version==='0.12.0'
+    &&m.packaging==='unified-pilot-no-promotion'&&m.buildIntent==='stable-version-no-promote';
+  if(!/^0\.12\.0-dev\.[1-9][0-9]*$/.test(pkg.version)&&!stableBuild)
+    throw Error('UNIFIED_SOURCE_VERSION_MISMATCH');
   return m;
 }
 // Preview runtime data are bounded and isolated from production profiles.
@@ -202,6 +205,7 @@ function previewConfig(coreDir,userData,port){
     guiControl:{enabled:false},browserControl:{enabled:false}};
   base.capabilityProfile={tier:'STANDARD'};
   base.requireTrustedIngress=false;
+  base.browserCompanionMonitor={enabled:false}; // previews never publish live CEF monitor state
   const file=path.join(isolated,'preview-config.json');
   fs.writeFileSync(file,JSON.stringify(base,null,2)+'\n',{mode:0o600});
   return {file,root:isolated};

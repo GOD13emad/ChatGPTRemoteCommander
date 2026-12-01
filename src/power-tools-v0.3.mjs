@@ -1,4 +1,8 @@
+import {readPinnedPowerFile} from './pinned-power-file-read.mjs';
+import { createSearchMatcher } from './bounded-search-regex.mjs';
 import os from 'node:os';
+import {assertAllowedShellCommand} from './blocked-shell-policy.mjs';
+import {boundedCommandTimeout} from './command-timeout-limits.mjs';
 import { synchronousCommandInput } from './retry-guard.mjs';
 import { effectivePowerMode } from './effective-power-mode.mjs';
 import { assertNoCodexCommand, assertNoCodexShellDelegation, codexLaunchAuthorized, commanderChildEnv } from './no-codex-policy.mjs';
@@ -6,10 +10,10 @@ import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import {
-  appendFile, copyFile, cp, lstat, mkdir, opendir, readFile, readdir,
+  appendFile, cp, lstat, mkdir, opendir, readFile, readdir,
   realpath, rename, rm, stat, writeFile
 } from 'node:fs/promises';
-import { isWithin } from './security-v0.3.mjs';
+import { isWithin, isWithinCanonical } from './security-v0.3.mjs';
 import { withPathLocks } from './locks.mjs';
 import { guardFileWrite } from './file-write-guard.mjs';
 import { IS_WINDOWS, defaultBackupRoot, expandPathValue, shellName, shellSpec, spawnShell, terminateProcessTree } from './platform.mjs';
@@ -59,7 +63,7 @@ async function nearestExistingAncestor(candidate) {
 export async function resolveExistingTarget(ctx, userPath, base = ctx.roots[0]) {
   const candidate = lexicalTarget(ctx, userPath, base);
   const resolved = await realpath(candidate);
-  if (power(ctx).fullFilesystem !== true && !isWithin(resolved, ctx.roots)) {
+  if (power(ctx).fullFilesystem !== true && !isWithinCanonical(resolved, ctx.roots)) {
     throw new Error('resolved path escapes allowed roots');
   }
   return resolved;
@@ -71,7 +75,7 @@ export async function resolveWritableTarget(ctx, userPath, base = ctx.roots[0]) 
     const info = await lstat(candidate);
     if (info.isSymbolicLink()) throw new Error('symbolic-link writes are not allowed');
     const resolved = await realpath(candidate);
-    if (power(ctx).fullFilesystem !== true && !isWithin(resolved, ctx.roots)) {
+    if (power(ctx).fullFilesystem !== true && !isWithinCanonical(resolved, ctx.roots)) {
       throw new Error('resolved path escapes allowed roots');
     }
     return resolved;
@@ -81,7 +85,7 @@ export async function resolveWritableTarget(ctx, userPath, base = ctx.roots[0]) 
 
   const parentCandidate = path.dirname(candidate);
   const { ancestor, suffix } = await nearestExistingAncestor(parentCandidate);
-  if (power(ctx).fullFilesystem !== true && !isWithin(ancestor, ctx.roots)) {
+  if (power(ctx).fullFilesystem !== true && !isWithinCanonical(ancestor, ctx.roots)) {
     throw new Error('parent path escapes allowed roots');
   }
 
@@ -174,9 +178,9 @@ async function backupExisting(ctx, target) {
       await cp(target, destination, { recursive: true, force: false });
       return destination;
     }
-    await copyFile(target, destination);
-    const source = await readFile(target);
-    const copy = await readFile(destination);
+    const source = await readPinnedPowerFile(target, info.size, { expectedStat: info });
+    await writeFile(destination, source, { flag: 'wx', mode: info.mode & 0o777 });
+    const copy = await readPinnedPowerFile(destination, source.length);
     if (source.length !== copy.length || digest(source) !== digest(copy)) {
       await rm(path.dirname(destination), { recursive: true, force: true });
       throw new Error('BACKUP_VERIFICATION_FAILED');
@@ -239,11 +243,7 @@ function checkShell(ctx, command) {
   if (cfg.allowShell !== true) throw new Error('shell execution is disabled');
   if (typeof command !== 'string' || command.trim().length === 0) throw new Error('command is required');
   assertNoDirectLinuxGuiMutation(command);
-  for (const raw of cfg.blockedShellPatterns || []) {
-    const pattern = new RegExp(raw, 'i');
-    if (pattern.test(command)) throw new Error(`command blocked by policy: ${raw}`);
-  }
-  return command;
+  return assertAllowedShellCommand(command,cfg.blockedShellPatterns ?? []);
 }
 async function capture(command, cwd, timeoutMs, outputLimit, {
   allowCodex = false, workflowOperation = null, file = null, args = null
@@ -316,11 +316,8 @@ export async function fileInfo(ctx, input) {
 
 export async function readAnyFile(ctx, input) {
   const target = await resolveExistingTarget(ctx, input.path);
-  const info = await stat(target);
-  if (!info.isFile()) throw new Error('path is not a file');
   const configuredMax = Number(power(ctx).maxFileBytes ?? 8 * 1024 * 1024);
-  if (info.size > configuredMax) throw new Error(`file exceeds Power Mode maxFileBytes (${configuredMax})`);
-  const buffer = await readFile(target);
+  const buffer = await readPinnedPowerFile(target,configuredMax);
   const paging = input.offset !== undefined || input.maxBytes !== undefined;
   const inlineMax = 512 * 1024;
   if (!paging && buffer.length > inlineMax) {
@@ -534,20 +531,19 @@ async function walkSearch(root, current, input, results, depth) {
     input.visitedEntries += 1;
     const full = path.join(current, entry.name);
     const rel = path.relative(root, full);
-    const nameHit = input.matcher.test(entry.name) || input.matcher.test(rel);
+    const nameHit = (await input.matcher.test(entry.name)) || (await input.matcher.test(rel));
     if (nameHit) results.push({ path: full, relativePath: rel, type: entry.isDirectory() ? 'directory' : 'file', match: 'name' });
     if (entry.isFile() && input.searchContent && results.length < input.maxResults) {
       try {
-        const info = await stat(full);
-        if (info.size <= input.maxContentBytes) {
-          const buffer = await readFile(full);
-          if (!buffer.includes(0)) {
-            const text = buffer.toString('utf8');
-            input.matcher.lastIndex = 0;
-            if (input.matcher.test(text)) results.push({ path: full, relativePath: rel, type: 'file', match: 'content' });
-          }
+        const buffer = await readPinnedPowerFile(full, Math.floor(input.maxContentBytes));
+        if (!buffer.includes(0)) {
+          const text = buffer.toString('utf8');
+          if (await input.matcher.test(text)) results.push({ path: full, relativePath: rel, type: 'file', match: 'content' });
         }
-      } catch { /* unreadable files are skipped */ }
+      } catch (error) {
+        if (typeof error?.code === 'string' && error.code.startsWith('SEARCH_REGEX_')) throw error;
+        // Unreadable files are skipped; matcher timeouts always propagate.
+      }
     }
     if (entry.isDirectory() && depth > 0) await walkSearch(root, full, input, results, depth - 1);
   }
@@ -558,8 +554,9 @@ export async function searchFiles(ctx, input) {
   const depth = Math.max(0, Math.min(Number(input.depth ?? 6), 32));
   assertEnumerationScope({ target: root, depth, operation: 'search_files' });
   const pattern = String(input.pattern ?? '');
-  const flags = input.ignoreCase === false ? 'g' : 'gi';
-  const matcher = input.regex === true ? new RegExp(pattern, flags) : new RegExp(pattern.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), flags);
+  const flags = input.ignoreCase === false ? '' : 'i';
+  const deadline = Date.now() + Math.max(100, Math.min(Number(input.maxDurationMs ?? 5000), 10000));
+  const matcher = createSearchMatcher(pattern, flags, input.regex === true, deadline);
   const options = {
     matcher, searchContent: input.searchContent === true,
     maxResults: Math.max(1, Math.min(Number(input.maxResults ?? 100), 200)),
@@ -567,16 +564,20 @@ export async function searchFiles(ctx, input) {
     maxVisitedEntries: boundedSearchVisitLimit(input.maxVisitedEntries),
     visitedEntries: 0,
     visitLimitHit: false,
-    deadline: Date.now() + Math.max(100, Math.min(Number(input.maxDurationMs ?? 5000), 10000))
+    deadline
   };
   const results = [];
-  await walkSearch(root, root, options, results, depth);
-  const timedOut = Date.now() >= options.deadline;
-  return {
-    root, count: results.length,
-    truncated: timedOut || options.visitLimitHit || results.length >= options.maxResults,
-    timedOut, visitLimitHit: options.visitLimitHit, visitedEntries: options.visitedEntries, results
-  };
+  try {
+    await walkSearch(root, root, options, results, depth);
+    const timedOut = Date.now() >= options.deadline;
+    return {
+      root, count: results.length,
+      truncated: timedOut || options.visitLimitHit || results.length >= options.maxResults,
+      timedOut, visitLimitHit: options.visitLimitHit, visitedEntries: options.visitedEntries, results
+    };
+  } finally {
+    await matcher.close();
+  }
 }
 export async function prepareShellCommand(ctx, input) {
   const command = checkShell(ctx, input.command);
@@ -587,7 +588,7 @@ export async function prepareShellCommand(ctx, input) {
   const info = await stat(cwd);
   if (!info.isDirectory()) throw new Error('cwd is not a directory');
   const cfg = power(ctx);
-  const timeoutMs = Math.max(1000, Math.min(Number(input.timeoutMs ?? cfg.maxCommandMs ?? 300000), Number(cfg.maxCommandMs ?? 300000)));
+  const timeoutMs = boundedCommandTimeout(input.timeoutMs, cfg.maxCommandMs ?? 300000);
   const outputLimit = Math.max(4096, Math.min(Number(cfg.maxOutputBytes ?? 1048576), 8388608));
   const spec = shellSpec(command);
   return { file: spec.file, args: spec.args, cwd, timeoutMs, outputLimit, allowCodex };

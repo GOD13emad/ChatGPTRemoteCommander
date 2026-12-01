@@ -24,6 +24,14 @@ internal sealed record ProfileRow(
 
 internal sealed class DashboardForm : Form
 {
+    // Match the Core's supported fixed machine executable locations. A
+    // resolved special-folder value is checked for compatibility, never
+    // used to construct a process executable. Nonstandard paths fail closed.
+    private const string TrustedWindowsRoot = @"C:\Windows";
+    private const string TrustedProgramFiles = @"C:\Program Files";
+    private const string TrustedPowerShell = @"C:\Program Files\PowerShell\7\pwsh.exe";
+    private const string TrustedExplorer = @"C:\Windows\explorer.exe";
+
     private readonly string stateRoot =
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "ChatGPTRemoteCommander");
@@ -135,8 +143,8 @@ internal sealed class DashboardForm : Form
             FlowDirection = FlowDirection.LeftToRight
         };
         actions.Controls.Add(Button("Refresh", async (_, _) => await RefreshAsync()));
-        actions.Controls.Add(Button("Open Logs", (_, _) => OpenPath(Path.Combine(stateRoot, "update-logs"))));
-        actions.Controls.Add(Button("Open Data", (_, _) => OpenPath(stateRoot)));
+        actions.Controls.Add(Button("Open Logs", (_, _) => OpenStateDirectory(logs: true)));
+        actions.Controls.Add(Button("Open Data", (_, _) => OpenStateDirectory(logs: false)));
         if (ToolInstalled("profile-enrollment-windows.ps1"))
             actions.Controls.Add(Button("Add Profiles", (_, _) => LaunchPowerShellTool("profile-enrollment-windows.ps1", "Profile Setup")));
         if (ToolInstalled("profile-manager-windows.ps1"))
@@ -257,10 +265,8 @@ internal sealed class DashboardForm : Form
         var file = Path.Combine(stateRoot, "profile-display-names.json");
         try
         {
-            if (!File.Exists(file) ||
-                (File.GetAttributes(file) & FileAttributes.ReparsePoint) != 0 ||
-                new FileInfo(file).Length > 32768) return labels;
-            using var doc = JsonDocument.Parse(File.ReadAllText(file));
+            using var doc = DashboardRoutingFiles.ReadJson(stateRoot, file, 32768);
+            if (doc is null) return labels;
             var root = doc.RootElement;
             if (!root.TryGetProperty("schema", out var schema) || schema.GetInt32() != 1 ||
                 !root.TryGetProperty("profiles", out var profiles) ||
@@ -283,9 +289,9 @@ internal sealed class DashboardForm : Form
 
     private List<ProfileRow> LoadProfiles()
     {
-        var routing = Path.Combine(stateRoot, "routing");
+        var routing = DashboardRoutingFiles.VerifiedRoutingDirectory(stateRoot);
         var result = new List<ProfileRow>();
-        if (Directory.Exists(routing))
+        if (routing is not null)
         foreach (var runtimePath in Directory.EnumerateFiles(routing, "*.runtime.json")
                      .OrderBy(x => x, StringComparer.OrdinalIgnoreCase))
         {
@@ -298,16 +304,15 @@ internal sealed class DashboardForm : Form
                     continue;
 
                 var statePath = Path.Combine(routing, name + ".json");
-                if (!File.Exists(statePath))
-                    continue;
-
-                using var doc = JsonDocument.Parse(File.ReadAllText(statePath));
+                using var doc = DashboardRoutingFiles.ReadJson(routing, statePath);
+                if (doc is null) continue;
                 var root = doc.RootElement;
                 if (!root.TryGetProperty("profile", out var profile) ||
                     !string.Equals(profile.GetString(), name, StringComparison.Ordinal))
                     continue;
 
-                using var runtime = JsonDocument.Parse(File.ReadAllText(runtimePath));
+                using var runtime = DashboardRoutingFiles.ReadJson(routing, runtimePath);
+                if (runtime is null) continue;
                 var rr = runtime.RootElement;
                 if (!rr.TryGetProperty("stateFile", out var stateFile) ||
                     !string.Equals(Path.GetFullPath(stateFile.GetString() ?? ""),
@@ -473,54 +478,129 @@ internal sealed class DashboardForm : Form
     }
 
     private static bool ToolInstalled(string fileName) =>
-        File.Exists(Path.Combine(AppContext.BaseDirectory, fileName));
+        ToolPath(fileName) is { } tool && File.Exists(tool);
+
+    // All tool choices originate in the dashboard's fixed action list. No
+    // profile value, PATH fallback or arbitrary script name may select a tool.
+    private static string? ToolPath(string fileName)
+    {
+        var known = fileName switch
+        {
+            "profile-enrollment-windows.ps1" => "profile-enrollment-windows.ps1",
+            "profile-manager-windows.ps1" => "profile-manager-windows.ps1",
+            "operations-monitor-windows.ps1" => "operations-monitor-windows.ps1",
+            "admin-runtime-windows.ps1" => "admin-runtime-windows.ps1",
+            _ => null
+        };
+        return known is null || !Path.IsPathFullyQualified(AppContext.BaseDirectory)
+            ? null : Path.Combine(AppContext.BaseDirectory, known);
+    }
+
+    private void StartDashboardProcess(ProcessStartInfo start, string displayName)
+    {
+        if (!Path.IsPathFullyQualified(start.FileName) || !File.Exists(start.FileName))
+        {
+            MessageBox.Show(this, $"{displayName} is not installed at its expected path.",
+                "Remote Commander", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
+        try
+        {
+            using var process = Process.Start(start);
+            if (process is null) throw new InvalidOperationException();
+        }
+        catch (System.ComponentModel.Win32Exception)
+        {
+            MessageBox.Show(this, $"{displayName} could not be started. Check the installation and Windows policy.",
+                "Remote Commander", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+        catch (InvalidOperationException)
+        {
+            MessageBox.Show(this, $"{displayName} could not be started.",
+                "Remote Commander", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+    }
 
     private void LaunchPowerShellTool(string fileName, string displayName)
     {
-        var tool = Path.Combine(AppContext.BaseDirectory, fileName);
-        if (!File.Exists(tool))
+        var tool = ToolPath(fileName);
+        if (tool is null || !File.Exists(tool))
         {
             MessageBox.Show(this, $"{displayName} is not installed.", "Remote Commander",
                 MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
 
-        var pwsh = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
-            "PowerShell", "7", "pwsh.exe");
-        if (!File.Exists(pwsh)) pwsh = "pwsh.exe";
-
-        Process.Start(new ProcessStartInfo
+        var programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+        if (!string.Equals(programFiles, TrustedProgramFiles, StringComparison.OrdinalIgnoreCase))
         {
-            FileName = pwsh,
-            UseShellExecute = true,
-            WindowStyle = ProcessWindowStyle.Hidden,
-            Arguments = $"-NoLogo -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File \"{tool}\""
-        });
+            MessageBox.Show(this, "The supported Windows Program Files location could not be verified.", "Remote Commander",
+                MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+        var start = new ProcessStartInfo(TrustedPowerShell) { UseShellExecute = false };
+        start.ArgumentList.Add("-NoLogo");
+        start.ArgumentList.Add("-NoProfile");
+        // Preserve the OS's normal script execution policy; do not force a
+        // policy override. Keep the console visible if script execution fails.
+        start.ArgumentList.Add("-File");
+        start.ArgumentList.Add(tool);
+        StartDashboardProcess(start, displayName);
     }
 
     private void LaunchBrowser()
     {
-        var candidates = new[]
+        var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        if (!Path.IsPathFullyQualified(local))
         {
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "Programs", "Remote Commander Browser", "current", "chatgpt-cef-v2.exe"),
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "Programs", "Remote Commander Browser", "current", "RemoteCommanderBrowser.exe")
-        };
-        var target = candidates.FirstOrDefault(File.Exists);
+            MessageBox.Show(this, "The local application directory could not be resolved.", "Remote Commander",
+                MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+        // The product's "current" junction is valid only when its final
+        // target remains under the browser installation root.
+        var target = BrowserExecutableGate.Select(local);
         if (target is null)
         {
             MessageBox.Show(this, "Remote Commander Browser is not installed yet.", "Remote Commander",
                 MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
-        Process.Start(new ProcessStartInfo(target) { UseShellExecute = true });
+        StartDashboardProcess(new ProcessStartInfo(target) { UseShellExecute = false }, "Remote Commander Browser");
     }
 
-    private void OpenPath(string path)
+    private void OpenStateDirectory(bool logs)
     {
-        if (!Directory.Exists(path)) Directory.CreateDirectory(path);
-        Process.Start(new ProcessStartInfo("explorer.exe", $"\"{path}\"") { UseShellExecute = true });
+        var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        var windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        if (!Path.IsPathFullyQualified(local) ||
+            !string.Equals(windows, TrustedWindowsRoot, StringComparison.OrdinalIgnoreCase))
+        {
+            MessageBox.Show(this, "The supported Windows or local application directory could not be verified.",
+                "Remote Commander", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+        // The dashboard exposes only its own data and log directory.
+        var root = Path.Combine(local, "ChatGPTRemoteCommander");
+        var directory = logs ? Path.Combine(root, "update-logs") : root;
+        try
+        {
+            Directory.CreateDirectory(directory);
+            var start = new ProcessStartInfo(TrustedExplorer) { UseShellExecute = false };
+            start.ArgumentList.Add(directory);
+            StartDashboardProcess(start, "Windows Explorer");
+        }
+        catch (IOException)
+        {
+            MessageBox.Show(this, "The Commander data directory could not be opened.", "Remote Commander",
+                MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            MessageBox.Show(this, "Windows denied access to the Commander data directory.", "Remote Commander",
+                MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
     }
 
     private void CopyDiagnostics()

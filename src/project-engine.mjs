@@ -98,26 +98,34 @@ function readRegularBytes(root,relative,maximum,code='PROJECT_WORKER_ARTIFACT_CH
     if(typeof relative!=='string'||!relative)error(code);
     const actualRoot=fs.realpathSync.native(root),target=path.resolve(actualRoot,relative);
     if(target===actualRoot||!inside(actualRoot,target))error(code);
-    let cursor=actualRoot;
-    for(const bit of path.relative(actualRoot,target).split(path.sep).filter(Boolean)) {
-      cursor=path.join(cursor,bit);
-      const stat=fs.lstatSync(cursor);
-      if(stat.isSymbolicLink())error(code);
-    }
-    const before=fs.lstatSync(target);
-    if(!before.isFile()||before.isSymbolicLink()||before.nlink!==1||before.size<1||before.size>maximum)error(code);
-    const fd=fs.openSync(target,'r');
+    const fd=fs.openSync(target,fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW??0)|(fs.constants.O_NONBLOCK??0));
     try {
-      const opened=fs.fstatSync(fd);
-      if(!opened.isFile()||opened.nlink!==1||opened.dev!==before.dev||opened.ino!==before.ino||opened.size!==before.size)error(code);
-      const buffer=Buffer.alloc(opened.size);
+      const opened=fs.fstatSync(fd,{bigint:true});
+      const regular=st=>st.isFile()&&!st.isSymbolicLink()&&st.nlink===1n
+        &&st.size>=1n&&st.size<=BigInt(maximum);
+      const same=(a,b)=>a.dev===b.dev&&a.ino===b.ino&&a.size===b.size&&a.mode===b.mode
+        &&a.nlink===b.nlink&&a.mtimeNs===b.mtimeNs&&a.ctimeNs===b.ctimeNs;
+      const inspectPath=()=>{
+        let cursor=actualRoot;
+        for(const bit of path.relative(actualRoot,target).split(path.sep).filter(Boolean)){
+          cursor=path.join(cursor,bit);
+          if(fs.lstatSync(cursor).isSymbolicLink())error(code);
+        }
+        const canonical=fs.realpathSync.native(target);
+        if(path.relative(target,canonical)!=='')error(code);
+        return fs.lstatSync(target,{bigint:true});
+      };
+      const before=inspectPath();
+      if(!regular(opened)||!regular(before)||!same(opened,before))error(code);
+      const buffer=Buffer.alloc(Number(opened.size));
       let offset=0;
       while(offset<buffer.length) {
         const count=fs.readSync(fd,buffer,offset,buffer.length-offset,offset);
-        if(count===0)break;offset+=count;
+        if(count<=0)error(code);
+        offset+=count;
       }
-      const after=fs.fstatSync(fd);
-      if(offset!==buffer.length||after.size!==opened.size||after.dev!==opened.dev||after.ino!==opened.ino)error(code);
+      const after=fs.fstatSync(fd,{bigint:true}),current=inspectPath();
+      if(!regular(after)||!regular(current)||!same(opened,after)||!same(after,current))error(code);
       return buffer;
     } finally { fs.closeSync(fd); }
   } catch(cause) {
@@ -132,8 +140,8 @@ function writeWorkerArtifact(engineDirectory,runId,workerId,artifact,content,max
   artifact=artifactName(artifact);safeText(content,maximum);
   const bytes=Buffer.from(content,'utf8');if(bytes.length>maximum)error('PROJECT_WORKER_ARTIFACT_LIMIT');
   const directory=workerDirectory(engineDirectory,runId,workerId),target=path.join(directory,artifact);
-  if(fs.existsSync(target))error('PROJECT_WORKER_ARTIFACT_EXISTS');
-  fs.writeFileSync(target,bytes,{flag:'wx',mode:0o600});
+  try{fs.writeFileSync(target,bytes,{flag:'wx',mode:0o600});}
+  catch(cause){if(cause?.code==='EEXIST')error('PROJECT_WORKER_ARTIFACT_EXISTS');throw cause;}
   const checked=readRegularBytes(directory,artifact,maximum);
   if(!checked.equals(bytes))error('PROJECT_WORKER_ARTIFACT_CHANGED');
   return {sha256:bytesHash(bytes),size:bytes.length};
@@ -168,8 +176,11 @@ export function createProjectEngine({directory,planner,workerPlanner,execute,obs
     provider:planner.describe?.()??{},workerProvider:workerEnabled?(workerPlanner.describe?.()??{}):null});
   const engineDirectory=privateDirectory(directory);
   const location=path.join(engineDirectory,'project-runs.sqlite');
-  for(const suffix of ['','-journal','-wal','-shm']) if(fs.existsSync(location+suffix)) {
-    const stat=fs.lstatSync(location+suffix);
+  // Concurrent SQLite DELETE-mode transactions may delete their journal
+  // between a presence check and lstat. Check once and fail closed if present.
+  for(const suffix of ['','-journal','-wal','-shm']) {
+    const stat=fs.lstatSync(location+suffix,{throwIfNoEntry:false});
+    if(!stat)continue;
     if(!stat.isFile()||stat.isSymbolicLink()||stat.nlink!==1) error('PROJECT_STATE_ALIAS');
   }
   const db=new DatabaseSync(location,{allowExtension:false});

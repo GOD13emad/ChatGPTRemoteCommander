@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import https from 'node:https';
+import tls from 'node:tls';
 import net from 'node:net';
 import {spawnSync} from 'node:child_process';
 import {createV101G1LoopbackRuntime} from '../src/v101-g1-loopback-runtime.mjs';
@@ -89,7 +90,7 @@ test('G1 loopback opens only a client-authenticated TLS listener and never grant
       const req=https.get({
         host:'127.0.0.1',port:live.port,
         path:'/.well-known/oauth-protected-resource/mcp-v2',
-        ca:f.cert,servername:'localhost',timeout:1500
+        secureContext:tls.createSecureContext({ca:f.cert}),servername:'localhost',timeout:1500
       },response=>{
         response.resume();
         response.on('end',()=>resolve({status:response.statusCode}));

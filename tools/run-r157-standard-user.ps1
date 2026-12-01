@@ -6,11 +6,13 @@ param(
   [Parameter(Mandatory)][string]$InstallDir,
   [Parameter(Mandatory)][string]$WindowsJobRunnerPath,
   [switch]$Child,
-  [switch]$RunR173Rollback
+  [switch]$RunR173Rollback,
+  [switch]$SameSchemaRecoveryQA
 )
 
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
+if($SameSchemaRecoveryQA -and -not $RunR173Rollback){throw 'R173_RECOVERY_MODE_REQUIRES_ROLLBACK'}
 
 function Get-CurrentTokenClass {
   $probe='C:\Program Files\PowerShell\7\pwsh.exe'
@@ -112,6 +114,7 @@ function Invoke-R173RollbackScript {
   $env:TMP=$env:TEMP
   Set-Location -LiteralPath $Workspace
   $arguments=@('-NoLogo','-NoProfile','-NonInteractive','-File',$script,'-ExpectedCommit',$ExpectedCommit,'-WindowsJobRunnerPath',$WindowsJobRunnerPath)
+  if($SameSchemaRecoveryQA){$arguments+= '-SameSchemaRecoveryQA'}
   $childOutput=& pwsh.exe @arguments
   $childExit=[int]$LASTEXITCODE
   if($childOutput){[Console]::Out.WriteLine(($childOutput -join [Environment]::NewLine))}
@@ -141,7 +144,12 @@ function Invoke-R157Updater {
   if(-not(Test-Path -LiteralPath $pwsh -PathType Leaf)){throw 'R157_STANDARD_USER_PWSH_MISSING'}
   $stdout=Join-Path $Root 'R157_UPDATER.stdout.log'
   $stderr=Join-Path $Root 'R157_UPDATER.stderr.log'
-  $arguments=@('-NoLogo','-NoProfile','-NonInteractive','-File',(Join-Path $Workspace 'auto-update-windows.ps1'),'-InstallDir',$InstallDir,'-SourceRef',$ExpectedCommit,'-ExpectedCommit',$ExpectedCommit,'-TargetProfile','default','-WindowsJobRunnerPath',$WindowsJobRunnerPath,'-NoPromote')
+  # Hosted private checkout is inaccessible to the disposable STANDARD account.
+  # Consume the exact-SHA, history-bounded native offline source verifier instead
+  # of forwarding the runner's GitHub token across user identities.
+  $sourceRepo=Join-Path (Join-Path $Root 'SOURCE') ('source-'+$ExpectedCommit+'.git')
+  if(-not(Test-Path -LiteralPath $sourceRepo -PathType Container)){throw 'R157_OFFLINE_SOURCE_MISSING'}
+  $arguments=@('-NoLogo','-NoProfile','-NonInteractive','-File',(Join-Path $Workspace 'auto-update-windows.ps1'),'-InstallDir',$InstallDir,'-SourceRef','r157-source','-SourceSnapshotRepo',$sourceRepo,'-ExpectedCommit',$ExpectedCommit,'-TargetProfile','default','-WindowsJobRunnerPath',$WindowsJobRunnerPath,'-NoPromote')
   $process=Start-Process -FilePath $pwsh -ArgumentList $arguments -WorkingDirectory $Workspace -RedirectStandardOutput $stdout -RedirectStandardError $stderr -Wait -PassThru -WindowStyle Hidden
   if(Test-Path -LiteralPath $stdout -PathType Leaf){
     $outText=Get-Content -LiteralPath $stdout -Raw -ErrorAction Stop
@@ -249,6 +257,7 @@ try{
   $credential=[PSCredential]::new($account,$securePassword)
   $arguments=@('-NoLogo','-NoProfile','-NonInteractive','-File',$PSCommandPath,'-Child','-Root',$Root,'-Workspace',$Workspace,'-ExpectedCommit',$ExpectedCommit,'-InstallDir',$InstallDir,'-WindowsJobRunnerPath',$WindowsJobRunnerPath)
   if($RunR173Rollback){$arguments+= '-RunR173Rollback'}
+  if($SameSchemaRecoveryQA){$arguments+= '-SameSchemaRecoveryQA'}
   $childProcess=Start-Process -FilePath $pwsh -ArgumentList $arguments -Credential $credential -LoadUserProfile -WorkingDirectory $Workspace -RedirectStandardOutput $stdout -RedirectStandardError $stderr -Wait -PassThru -WindowStyle Hidden
   if(Test-Path -LiteralPath $stdout -PathType Leaf){
     $outText=Get-Content -LiteralPath $stdout -Raw -ErrorAction Stop

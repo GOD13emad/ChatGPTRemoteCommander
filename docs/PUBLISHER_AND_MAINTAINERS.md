@@ -1,15 +1,13 @@
-# Publisher and maintainers — Remote Commander Core
+# Publisher and maintainers — Remote Commander
 
-**Public project / installer publisher brand:** **TandemVector Labs**, for engineering, software R&D and developer tools. The canonical public repository is [GOD13emad/ChatGPTRemoteCommander](https://github.com/GOD13emad/ChatGPTRemoteCommander), currently owned by GitHub account `GOD13emad` (a user account). A separately verifiable GitHub organization or registered legal company is **not evidenced by that repository ownership**. The brand may be displayed in project and installer metadata, but it is not a trusted Authenticode Windows publisher identity.
+**Project / installer brand:** TandemVector Labs. The first-public distribution candidate is [TandemVector-Labs/ChatGPTRemoteCommander-v012](https://github.com/TandemVector-Labs/ChatGPTRemoteCommander-v012), currently a private GitHub organization repository (ID 1477266283; organization owner ID 334108004). GitHub organization ownership does not establish registration as a legal company. The brand is not a trusted Authenticode Windows publisher identity.
 
-**Main source and release maintainer:** Aliakbar Emadoddin, @GOD13emad; registered Core source repository owner and authenticated release custodian.
+**Principal source maintainer:** [Aliakbar Emadoddin (@GOD13emad)](https://github.com/GOD13emad).
 
-**Supporting contributor and co-maintainer:** MMZ, @mohammadmohammadzadeh19960-code; public organization member.
+**Co-maintainer:** [MMZ (@mohammadmohammadzadeh19960-code)](https://github.com/mohammadmohammadzadeh19960-code).
 
-**Distribution repository:** https://github.com/GOD13emad/ChatGPTRemoteCommander. **License:** MIT.
+**License:** MIT. First integrated Stable target: v0.12.0.
 
-**Owner decisions:** The owner authorized a public unsigned v0.10.24 Preview on 2026-10-16 and an independent public unsigned v0.10.25 Preview on 2026-10-20. On 2026-10-21, the owner explicitly requested continuing public UNSIGNED distribution under the TandemVector Labs project brand before purchasing a signing certificate, beginning with the exact v0.10.26 Preview admission. Each release policy remains version-scoped; these are not blanket permissions for arbitrary future releases, nor proof of product QA acceptance.
+**Windows publisher trust:** UNSIGNED unless an actual trusted Authenticode signature is verified. Any applicable version-specific waiver must satisfy the [release admission](RELEASE_0.12.0.md) policy, checked SHA256SUMS, and independently verified GitHub Sigstore provenance. Windows may display Unknown publisher. Do not disable OS protections.
 
-**Windows publisher trust:** UNSIGNED. The maintainer names and GitHub organization brand are not a trusted Authenticode Windows publisher, which may display Unknown publisher. The release requires checked SHA256SUMS and independently verified GitHub Sigstore build provenance; no Windows protections are disabled.
-
-**Status:** public prerelease, not Stable v0.10.20, until user-native GUI/CEF, same-chat ACK and fleet criteria are accepted.
+**Status:** private integration candidate, not an accepted Stable release. NoPromote until all required release and installed acceptance gates pass.

@@ -3,32 +3,82 @@
 import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs/promises';
+import {constants as fsConstants} from 'node:fs';
 import {createHash,randomUUID} from 'node:crypto';
 const SCHEMA='rc-workspace-target-effect-v1';
 const EFFECTS=new Set(['workspace_window_click','workspace_browser_click','workspace_native_ui_set_value','workspace_native_ui_invoke']);
 const safeTarget=(v)=>typeof v==='string'&&/^(?:(?:browser:)?(?:[ab]:)?|native:)[0-9]{1,12}:[0-9]{1,12}$/.test(v);
 const err=(name)=>Object.assign(new Error(name),{code:name});
 const key=(str)=>createHash('sha256').update(str,'utf8').digest('hex');
-const defaultDir=()=>path.join(process.platform==='win32'
- ?(process.env.LOCALAPPDATA??path.join(os.homedir(),'AppData','Local'))
- :(process.env.XDG_STATE_HOME??path.join(os.homedir(),'.local','state')),
- 'chatgpt-remote-commander','workspace-pending-v1');
-export function createWorkspaceTargetJournal({dir=defaultDir(),id=randomUUID,now=()=>new Date().toISOString()}={}){
- if(!path.isAbsolute(dir))throw err('WORKSPACE_JOURNAL_DIR_INVALID');
+// The native OS account owns the one durable target-effect journal. Never
+// create a second journal from ambient HOME, XDG_STATE_HOME or LOCALAPPDATA;
+// an inconsistent environment denies new native effects until reconciled.
+const defaultDir=()=>{
+ const home=os.userInfo().homedir;
+ if(typeof home!=='string'||!path.isAbsolute(home)||home==='/'
+   ||path.relative(home,os.homedir())!=='')
+   throw err('WORKSPACE_JOURNAL_OWNER_ROOT_MISMATCH');
+ if(process.platform==='win32'){
+  const local=path.win32.join(home,'AppData','Local');
+  if(typeof process.env.LOCALAPPDATA!=='string'
+    ||path.win32.relative(local,process.env.LOCALAPPDATA)!=='')
+    throw err('WORKSPACE_JOURNAL_OWNER_ROOT_MISMATCH');
+  return path.win32.join(local,'ChatGPTRemoteCommander','workspace-pending-v1');
+ }
+ const state=path.posix.join(home,'.local','state');
+ if(process.env.XDG_STATE_HOME!==undefined
+   &&path.posix.relative(state,process.env.XDG_STATE_HOME)!=='')
+   throw err('WORKSPACE_JOURNAL_OWNER_ROOT_MISMATCH');
+ return path.posix.join(state,'chatgpt-remote-commander','workspace-pending-v1');
+};
+export function createWorkspaceTargetJournal({dir,id=randomUUID,now=()=>new Date().toISOString()}={}){
+ if(dir===undefined){
+  try{dir=defaultDir();}
+  catch(e){
+   if(e?.code!=='WORKSPACE_JOURNAL_OWNER_ROOT_MISMATCH')throw e;
+   // A bad native owner root can disable only target mutations, never the
+   // whole Core, even when workspace-tools is imported during startup.
+   // Every journal method rejects; no alternate location is opened/created.
+   const deny=async()=>{throw err('WORKSPACE_JOURNAL_OWNER_ROOT_MISMATCH');};
+   return Object.freeze({pending:deny,begin:deny,resolve:deny});
+  }
+ }
+ if(typeof dir!=='string'||!path.isAbsolute(dir))throw err('WORKSPACE_JOURNAL_DIR_INVALID');
  const file=target=>{
   if(!safeTarget(target))throw err('WORKSPACE_JOURNAL_TARGET_INVALID');
   return path.join(dir,key(target)+'.json');
  };
  async function pending(target){
   const f=file(target);
-  let info;
-  try{info=await fs.lstat(f);}
+  // Open the pending intent first, without a separate pathname stat/read
+  // pair. The descriptor identifies the only bytes accepted by this journal.
+  const same=(a,b)=>a.isFile()&&!a.isSymbolicLink()&&a.nlink===1
+    &&a.dev===b.dev&&a.ino===b.ino&&a.size===b.size
+    &&a.mtimeMs===b.mtimeMs&&a.ctimeMs===b.ctimeMs;
+  let value,handle;
+  try{handle=await fs.open(f,fsConstants.O_RDONLY|
+    (fsConstants.O_NOFOLLOW??0)|(fsConstants.O_NONBLOCK??0));}
   catch(e){if(e?.code==='ENOENT')return null;throw err('WORKSPACE_JOURNAL_UNAVAILABLE');}
-  if(!info.isFile()||info.isSymbolicLink()||info.nlink!==1||info.size<1||info.size>1600)
+  try{
+   const opened=await handle.stat();
+   if(!opened.isFile()||opened.nlink!==1||opened.size<1||opened.size>1600)
     throw err('WORKSPACE_JOURNAL_UNAVAILABLE');
-  let value;
-  try{value=JSON.parse(await fs.readFile(f,'utf8'));}
-  catch{throw err('WORKSPACE_JOURNAL_UNAVAILABLE');}
+   // On Windows NOFOLLOW may be ignored: check the leaf before any read.
+   const first=await fs.lstat(f);
+   if(!same(first,opened))throw err('WORKSPACE_JOURNAL_UNAVAILABLE');
+   const buffer=Buffer.alloc(opened.size+1);
+   let received=0;
+   while(received<buffer.length){
+    const {bytesRead}=await handle.read(buffer,received,buffer.length-received,received);
+    if(!bytesRead)break;
+    received+=bytesRead;
+   }
+   const after=await handle.stat(),current=await fs.lstat(f);
+   if(received!==opened.size||!same(after,opened)||!same(current,opened))
+    throw err('WORKSPACE_JOURNAL_UNAVAILABLE');
+   value=JSON.parse(buffer.toString('utf8',0,received));
+  }catch{throw err('WORKSPACE_JOURNAL_UNAVAILABLE');}
+  finally{await handle?.close().catch(()=>{});}
   if(!value||value.schema!==SCHEMA||value.status!=='PENDING_TARGET_EFFECT'||
       value.targetHash!==key(target)||!EFFECTS.has(value.action)||
       typeof value.id!=='string'||!/^[0-9a-f-]{36}$/.test(value.id)||

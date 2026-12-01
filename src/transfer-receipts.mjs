@@ -126,35 +126,79 @@ function ensureDirectory(directory){
   if(path.relative(resolved,real)!=='')fail('TRANSFER_RECEIPT_LEDGER_UNTRUSTED');
   return real;
 }
-function verifyDirectoryExisting(directory){
+function verifyDirectoryExisting(directory,code='TRANSFER_RECEIPT_LEDGER_UNTRUSTED'){
   const resolved=path.resolve(directory);
-  const st=fs.lstatSync(resolved);
-  if(!st.isDirectory()||st.isSymbolicLink())fail('TRANSFER_RECEIPT_LEDGER_UNTRUSTED');
+  const st=fs.lstatSync(resolved,{bigint:true});
+  if(!st.isDirectory()||st.isSymbolicLink())fail(code);
   const real=fs.realpathSync.native(resolved);
-  if(path.relative(resolved,real)!=='')fail('TRANSFER_RECEIPT_LEDGER_UNTRUSTED');
+  if(path.relative(resolved,real)!==''){
+    // An actual NTFS 8.3 ancestor may resolve to its long spelling.
+    // Accept only this spelling difference, never a reparse-point redirect.
+    if(process.platform!=='win32'||
+      !resolved.split(path.sep).some(part=>/~[1-9]\d*(?:\.|$)/i.test(part)))fail(code);
+    let ancestor=resolved,rootReached=false;
+    for(let depth=0;depth<128;depth++){
+      const part=fs.lstatSync(ancestor,{bigint:true});
+      if(!part.isDirectory()||part.isSymbolicLink())fail(code);
+      const parent=path.dirname(ancestor);
+      if(parent===ancestor){rootReached=true;break;}
+      ancestor=parent;
+    }
+    const canonical=fs.lstatSync(real,{bigint:true});
+    if(!rootReached||!canonical.isDirectory()||canonical.isSymbolicLink()
+      ||canonical.dev!==st.dev||canonical.ino!==st.ino)fail(code);
+  }
   return real;
 }
-function readJson(file){
-  verifyDirectoryExisting(path.dirname(file));
-  const before=fs.lstatSync(file);
-  if(!before.isFile()||before.isSymbolicLink()||before.nlink!==1||before.size>65536)
+// One bounded reader for receipt ledgers, transfer manifests and durable jobs.
+// Open the descriptor before inspecting leaf metadata; never reopen a checked path.
+export function readBoundedTransferJson(file,maxBytes=65536,{parentError='TRANSFER_RECEIPT_LEDGER_UNTRUSTED'}={}){
+  if(typeof file!=='string'||!path.isAbsolute(file)||!Number.isSafeInteger(maxBytes)||maxBytes<1||maxBytes>65536)
     fail('TRANSFER_RECEIPT_RECORD_UNTRUSTED');
-  const fd=fs.openSync(file,fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW||0));
+  const directory=path.dirname(file);
+  const parent=verifyDirectoryExisting(directory,parentError);
+  const parentBefore=fs.lstatSync(parent,{bigint:true});
+  const same=(a,b)=>a.dev===b.dev&&a.ino===b.ino&&a.mode===b.mode&&a.nlink===b.nlink&&
+    a.size===b.size&&a.mtimeNs===b.mtimeNs&&a.ctimeNs===b.ctimeNs;
+  const regular=st=>st.isFile()&&!st.isSymbolicLink()&&st.nlink===1n&&st.size>=0n&&st.size<=BigInt(maxBytes);
+  let fd;
   try{
-    const after=fs.fstatSync(fd);
-    if(!after.isFile()||after.dev!==before.dev||after.ino!==before.ino
-      ||after.size!==before.size||after.nlink!==1)
-      fail('TRANSFER_RECEIPT_RECORD_CHANGED');
-    const bytes=Buffer.alloc(after.size);
+    fd=fs.openSync(file,fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW??0)|(fs.constants.O_NONBLOCK??0));
+  }catch(error){
+    if(error.code==='ELOOP'||error.code==='EISDIR')fail('TRANSFER_RECEIPT_RECORD_UNTRUSTED');
+    if(error.code==='ENOENT'){
+      // A dangling alias is not an absent optional record.
+      try{fs.lstatSync(file);fail('TRANSFER_RECEIPT_RECORD_UNTRUSTED');}
+      catch(probe){if(probe.code!=='ENOENT')throw probe;}
+    }
+    throw error;
+  }
+  try{
+    const opened=fs.fstatSync(fd,{bigint:true});
+    if(!regular(opened))fail('TRANSFER_RECEIPT_RECORD_UNTRUSTED');
+    const before=fs.lstatSync(file,{bigint:true});
+    if(!regular(before)||!same(opened,before))fail('TRANSFER_RECEIPT_RECORD_CHANGED');
+    const bytes=Buffer.alloc(Number(opened.size));
     let offset=0;
     while(offset<bytes.length){
       const n=fs.readSync(fd,bytes,offset,bytes.length-offset,offset);
       if(n<=0)fail('TRANSFER_RECEIPT_RECORD_TRUNCATED');
       offset+=n;
     }
+    const after=fs.fstatSync(fd,{bigint:true}),current=fs.lstatSync(file,{bigint:true});
+    const finalParent=verifyDirectoryExisting(directory,parentError);
+    const parentAfter=fs.lstatSync(finalParent,{bigint:true});
+    if(!regular(after)||!regular(current)||!same(opened,after)||!same(after,current)||
+      finalParent!==parent||!parentAfter.isDirectory()||parentAfter.isSymbolicLink()||
+      parentAfter.dev!==parentBefore.dev||parentAfter.ino!==parentBefore.ino)
+      fail('TRANSFER_RECEIPT_RECORD_CHANGED');
     return JSON.parse(bytes.toString('utf8'));
+  }catch(error){
+    if(error.code==='ENOENT')fail('TRANSFER_RECEIPT_RECORD_CHANGED');
+    throw error;
   }finally{fs.closeSync(fd);}
 }
+function readJson(file){return readBoundedTransferJson(file);}
 function readOptional(file){
   try{return readJson(file);}
   catch(error){if(error.code==='ENOENT')return null;throw error;}

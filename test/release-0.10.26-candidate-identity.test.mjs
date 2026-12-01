@@ -15,7 +15,10 @@ test('candidate source runtime and plugin identity agree without public release 
  const cs=read('desktop/RemoteCommanderDashboard/RemoteCommanderDashboard.csproj');
  for(const p of ['plugin-template/plugin.json','plugin-template/.codex-plugin/plugin.json'])
    assert.equal(json(p).version,current,p);
- assert.ok(server.includes("const VERSION = '"+current+"';"));
+ if(current.startsWith('0.12.')){
+   assert.ok(server.includes("import {CORE_VERSION as VERSION} from './runtime-version.mjs'"));
+   assert.ok(read('src/runtime-version.mjs').includes("export const CORE_VERSION='"+current+"';"));
+ }else assert.ok(server.includes("const VERSION = '"+current+"';"));
  assert.ok(cs.includes('<Version>'+current+'</Version>'));
  if(current===newVersion){
    assert.ok(cs.includes('<FileVersion>0.10.26.0</FileVersion>'));
@@ -31,7 +34,7 @@ test('candidate source runtime and plugin identity agree without public release 
    const fileVersion=current.startsWith('0.12.')?'0.12.0.'+current.split('.').at(-1):'0.11.0.'+current.split('.').at(-1);
    for(const tag of ['FileVersion','AssemblyVersion'])assert.ok(cs.includes('<'+tag+'>'+fileVersion+'</'+tag+'>'));
  }
- assert.match(read('docs/RELEASE_CANDIDATE_0.10.26.md'),/SOURCE CANDIDATE ONLY/);
+ assert.match(read('docs/RELEASE_0.12.0.md'),/NoPromote/);
 });
 
 test('both default qualification suites exercise exact post-tag identity guard',()=>{
@@ -69,27 +72,14 @@ test('current installer defaults use the active release target; historical Previ
   assert.match(read('test/release-assets-contract.test.mjs'),/0\.10\.26/);
 });
 
-test('historical scoped unsigned Preview policy refuses candidate v0.10.26',()=>{
-  const policy=json('docs/UNSIGNED_WINDOWS_RELEASE_POLICY.json');
-  assert.equal(policy.version,previousVersion);
-  assert.equal(policy.tag,previousTag);
-  assert.equal(policy.scope,'only-this-version');
-  assert.equal(policy.stableAutoUpdateAllowed,false);
-  assert.equal(policy.publishedInstallerSignature,'NotSigned');
-  assert.match(policy.riskAcknowledgement,/SmartScreen/);
-  const notes=read('docs/RELEASE_0.10.24.md');
-  assert.throws(()=>evaluateWindowsRelease({
-    signed:'false',version:newVersion,tag:'v'+newVersion,policy,releaseNotes:notes
-  }),/WINDOWS_UNSIGNED_RELEASE_NOT_AUTHORIZED/);
-  assert.match(read('docs/RELEASE_CANDIDATE_0.10.26.md'),/do NOT authorize unsigned v0\.10\.26/);
-  assert.equal(json('docs/UNSIGNED_WINDOWS_RELEASE_POLICY_0.10.26.json').version,newVersion);
-  assert.match(read('docs/RELEASE_0.10.26.md'),/Windows installer: UNSIGNED/);
-  const policy25=json('docs/UNSIGNED_WINDOWS_RELEASE_POLICY_0.10.25.json');
-  const notes25=read('docs/RELEASE_0.10.25.md');
-  assert.throws(()=>evaluateWindowsRelease({
-    signed:'false',version:newVersion,tag:'v'+newVersion,policy:policy25,releaseNotes:notes25
-  }),/WINDOWS_UNSIGNED_RELEASE_NOT_AUTHORIZED/);
-
+test('a synthetic prior-version policy cannot authorize another version or the first public release',()=>{
+ const current=json('docs/UNSIGNED_WINDOWS_RELEASE_POLICY_0.12.0.json');
+ const notes=read('docs/RELEASE_0.12.0.md');
+ for(const version of ['0.10.24','0.10.25','0.10.26']){
+  const old={...current,version,tag:'v'+version};
+  assert.throws(()=>evaluateWindowsRelease({signed:'false',version,tag:'v'+version,policy:old,releaseNotes:notes}),/WINDOWS_UNSIGNED_RELEASE_NOT_AUTHORIZED/);
+  assert.throws(()=>evaluateWindowsRelease({signed:'false',version:'0.12.0',tag:'v0.12.0',policy:old,releaseNotes:notes}),/WINDOWS_UNSIGNED_RELEASE_NOT_AUTHORIZED/);
+ }
 });
 
 test('future tagged release workflow remains guarded and no automatic publisher promotion',()=>{
@@ -97,8 +87,8 @@ test('future tagged release workflow remains guarded and no automatic publisher 
   for(const part of ['--verify-tag','--draft','--source-ref','--source-digest',
                      '--signer-workflow','refs/tags/$tag^{commit}'])
     assert.ok(workflow.includes(part),part);
-  assert.ok(read('test/release-assets-contract.test.mjs').includes('RELEASE_0.10.24.md'));
-  assert.ok(read('docs/RELEASE_0.10.21.md').includes('Core v0.10.21'));
+  assert.ok(read('test/release-assets-contract.test.mjs').includes('RELEASE_0.12.0.md'));
+  assert.ok(read('docs/RELEASE_0.12.0.md').includes('NoPromote'));
 });
 
 test('candidate rollback failure uploads bounded sanitized diagnostics, never raw qualification log',()=>{

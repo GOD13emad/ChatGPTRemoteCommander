@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { readPinnedPowerFile } from './pinned-power-file-read.mjs';
 import { fileURLToPath } from 'node:url';
 import { synchronousCommandInput } from './retry-guard.mjs';
 import { assertNoCodexDelegatingScript, assertNoCodexExecutable, codexLaunchAuthorized, commanderChildEnv } from './no-codex-policy.mjs';
@@ -6,6 +7,7 @@ import { appendFile, copyFile, mkdir, opendir, readFile, rename, rm, stat, write
 import { createHash, randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { terminateProcessTree } from './platform.mjs';
+import { boundedCommandTimeout } from './command-timeout-limits.mjs';
 import { runContainedProjectCommand } from './process-containment.mjs';
 import { withPathLocks } from './locks.mjs';
 import { guardFileWrite } from './file-write-guard.mjs';
@@ -115,7 +117,7 @@ export async function readText(ctx, input) {
     ? (ctx.config.powerMode?.maxFileBytes ?? ctx.config.maxReadBytes ?? 524288)
     : (ctx.config.maxReadBytes ?? 524288));
   if (info.size > configuredMax) throw new Error(`file exceeds maxReadBytes (${configuredMax})`);
-  const buffer = await readFile(target);
+  const buffer = await readPinnedPowerFile(target, Math.floor(configuredMax), { expectedStat: info });
   if (buffer.includes(0)) throw new Error('binary files are not supported by read_text');
   const paging = input.offset !== undefined || input.maxBytes !== undefined;
   const inlineMax = 512 * 1024;
@@ -222,8 +224,7 @@ export async function prepareProjectCommand(ctx, input) {
   if (!info.isDirectory()) throw new Error('cwd is not a directory');
   const args = validateCommandArgs(program, input.args ?? [], cwd, ctx.roots, { fullFilesystem });
   await assertNoCodexDelegatingScript(program, args, cwd, { allowCodex });
-  const requested = Number(input.timeoutMs ?? ctx.config.maxCommandMs);
-  const timeoutMs = Math.max(1000, Math.min(requested, ctx.config.maxCommandMs));
+  const timeoutMs = boundedCommandTimeout(input.timeoutMs, ctx.config.maxCommandMs ?? 300000);
   return { file: program, args, cwd, timeoutMs, outputLimit: 262144, fullFilesystem };
 }
 export function v102WindowsJobReceipt(stderrTail, runnerExitCode) {

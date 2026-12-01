@@ -8,7 +8,8 @@ import {createHash,randomBytes} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import {
   keyIdForSeed,inspectOwnerWorkerKeyCapsule,
-  rebindOwnerWorkerKeyCapsule
+  rebindOwnerWorkerKeyCapsule,resolvePinnedOwnerTunnelDirectory,
+  selectOwnerProvisionedProfile
 } from '../tools/provision-owner-worker-key-linux.mjs';
 
 const dir=path.dirname(fileURLToPath(import.meta.url));
@@ -42,6 +43,62 @@ function capsule(root){
   }
   return {folder,seed,cipher,manifest,keyId,inspect};
 }
+
+test('generic owner pair resolver accepts only the pinned historical default alias, without re-enrollment',{
+  skip:process.platform!=='linux'
+},()=>{
+  const root=make(),uid=process.getuid(),pair=path.join(root,'.config',
+    'chatgpt-remote-commander','private-pair');
+  try{
+    fs.mkdirSync(pair,{recursive:true,mode:0o700});
+    const defaultDir=path.join(pair,'default');
+    fs.mkdirSync(defaultDir,{mode:0o700});
+    const pinned={schema:1,kind:'linux-owner-private-one-tunnel',
+      hostId:'synthetic-host',profileId:'Emad',ownerSidHash:'a'.repeat(64),
+      expectedExecutablePath:'/usr/bin/node',
+      expectedExecutableSha256:'b'.repeat(64),healthPort:43281,
+      expectedClientLeafDerSha256:'c'.repeat(64),enrolledAtMs:Date.now()};
+    const trust=path.join(defaultDir,'owner-tunnel-trust.json');
+    fs.writeFileSync(trust,JSON.stringify(pinned)+'\n',{mode:0o600});
+    const resolve=profile=>resolvePinnedOwnerTunnelDirectory({home:root,profile,ownerUid:uid});
+    assert.equal(resolve('Emad'),defaultDir,'exact profile in trusted default pair');
+    assert.equal(resolve('chatgpt-remote-commander'),defaultDir);
+    assert.throws(()=>resolve('another-account'),
+      {code:'RC012_WORKER_KEY_PINNED_TUNNEL_REQUIRED'});
+    const explicit=path.join(pair,'Emad');
+    fs.mkdirSync(explicit,{mode:0o700});
+    assert.equal(resolve('Emad'),explicit,'explicit directory takes precedence');
+    fs.rmdirSync(explicit);
+    fs.symlinkSync('/nonexistent/owner-pair',explicit);
+    assert.equal(resolve('Emad'),explicit,'dangling alias cannot trigger fallback');
+    assert.throws(()=>resolve('../Emad'),
+      {code:'RC012_WORKER_KEY_OWNER_ARGS_REQUIRED'});
+  }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
+test('worker CLI selects an existing private owner security subtree, never an argv-chosen path', {
+  skip:process.platform!=='linux'
+},()=>{
+  const base=make(),uid=process.getuid();
+  try{
+    fs.chmodSync(base,0o700);
+    for(const name of ['Emad','MMZ'])
+      fs.mkdirSync(path.join(base,'private-pair-security-'+name),{mode:0o700});
+    assert.equal(selectOwnerProvisionedProfile({base,requested:'Emad',ownerUid:uid}),'Emad');
+    assert.equal(selectOwnerProvisionedProfile({base,requested:'MMZ',ownerUid:uid}),'MMZ');
+    assert.throws(()=>selectOwnerProvisionedProfile({base,requested:'unprovisioned',ownerUid:uid}),
+      {code:'RC012_WORKER_KEY_PINNED_SECURITY_REQUIRED'});
+    assert.throws(()=>selectOwnerProvisionedProfile({base,requested:'../Emad',ownerUid:uid}),
+      {code:'RC012_WORKER_KEY_OWNER_ARGS_REQUIRED'});
+    fs.symlinkSync(path.join(base,'private-pair-security-Emad'),
+      path.join(base,'private-pair-security-aliased'));
+    assert.throws(()=>selectOwnerProvisionedProfile({base,requested:'aliased',ownerUid:uid}),
+      {code:'RC012_WORKER_KEY_PINNED_SECURITY_REQUIRED'});
+    fs.chmodSync(base,0o755);
+    assert.throws(()=>selectOwnerProvisionedProfile({base,requested:'Emad',ownerUid:uid}),
+      {code:'RC012_WORKER_KEY_DIRECTORY_NOT_PRIVATE'});
+  }finally{fs.rmSync(base,{recursive:true,force:true});}
+});
 
 test('one owner/pair sealed Worker capsule validates exact hash, Ed25519 key and strict file owner ACL without showing seed',{
   skip:process.platform!=='linux'
@@ -92,6 +149,35 @@ test('sealed Worker capsule refuses unexpected files, aliases and an unrelated k
     assert.throws(()=>f.inspect(),{code:'RC012_WORKER_KEY_IDENTITY_MISMATCH'});
     assert.throws(()=>keyIdForSeed(Buffer.alloc(31)),
       {code:'RC012_WORKER_KEY_SEED_INVALID'});
+  }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
+test('owner capsule denies leaf symlink swap between stat and read without disclosing material',{
+  skip:process.platform!=='linux'
+},()=>{
+  const root=make();
+  try{
+    const f=capsule(root);
+    const manifest=path.join(f.folder,'worker-key-id.json');
+    const external=path.join(root,'outside-owner-data.json');
+    const externalData=Buffer.from('SYNTHETIC_OWNER_PRIVATE_DATA');
+    fs.writeFileSync(external,externalData,{mode:0o600});
+    const original=fs.openSync;
+    let swapped=false;
+    try{
+      fs.openSync=function(file,flags,...extra){
+        if(!swapped&&file===manifest){
+          swapped=true;
+          fs.unlinkSync(manifest);
+          fs.symlinkSync(external,manifest);
+        }
+        return original.call(fs,file,flags,...extra);
+      };
+      assert.throws(()=>f.inspect(),{code:'RC012_WORKER_KEY_FILE_NOT_PRIVATE'});
+    }finally{fs.openSync=original;}
+    assert.equal(swapped,true);
+    assert.deepEqual(fs.readFileSync(external),externalData);
+    assert.equal(fs.lstatSync(manifest).isSymbolicLink(),true);
   }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
 
@@ -176,6 +262,94 @@ test('realistic Tunnel restart leaves old signed worker receipt invalid until na
   }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
 
+test('worker rebind refuses archive publication after private history directory swap',{
+  skip:process.platform!=='linux'
+},async()=>{
+ const root=make(),f=capsule(root),history=path.join(root,'worker-identity-receipt-history');
+ const moved=path.join(root,'owner-history-moved'),outside=path.join(root,'outside');
+ fs.mkdirSync(outside,{mode:0o700});
+ const initial=fs.readFileSync(path.join(f.folder,'worker-key-id.json'));
+ const archiveName='v1-'+hash(initial)+'.json';
+ const original=fs.openSync;
+ let injected=false;
+ try{
+  fs.openSync=function(file,flags,...rest){
+   if(!injected&&typeof file==='string'&&path.basename(file)===archiveName
+      &&typeof flags==='number'&&(flags&fs.constants.O_CREAT)!==0){
+    injected=true;
+    fs.renameSync(history,moved);
+    fs.symlinkSync(outside,history,'dir');
+   }
+   return original.call(this,file,flags,...rest);
+  };
+  const error=await rebindOwnerWorkerKeyCapsule({
+   directory:f.folder,profile:id.profileId,identity:nextIdentity,
+   ownerUid:process.getuid(),unseal:()=>Buffer.from(f.seed),
+   authorizeOwner:async()=>true,verifyCurrent:async()=>true
+  }).then(()=>null,e=>e);
+  assert.equal(injected,true,'synthetic archive-parent replacement executed');
+  assert.equal(fs.existsSync(path.join(outside,archiveName)),false,
+   'rebind must never write an owner receipt into substituted archive parent');
+  assert.ok(error,'replaced public history path must be rejected');
+  assert.deepEqual(fs.readFileSync(path.join(f.folder,'worker-key-id.json')),initial,
+   'a failed rebind may not commit a new owner binding');
+ }finally{
+  fs.openSync=original;
+  fs.rmSync(root,{recursive:true,force:true});
+ }
+});
+
+test('owner rebind accepts identical archive created concurrently but rejects conflicting archive',{
+  skip:process.platform!=='linux'
+},async()=>{
+ for(const conflict of [false,true]){
+  const root=make(),f=capsule(root);
+  const receipt=path.join(f.folder,'worker-key-id.json');
+  const previous=fs.readFileSync(receipt);
+  const expected='v1-'+hash(previous)+'.json';
+  const original=fs.openSync;
+  let injected=false;
+  const conflictData=Buffer.from('SYNTHETIC_CONFLICTING_ARCHIVE');
+  try{
+   fs.openSync=function(file,flags,...rest){
+    if(!injected&&typeof file==='string'&&path.basename(file)===expected
+      &&typeof flags==='number'&&(flags&fs.constants.O_EXCL)!==0
+      &&(flags&fs.constants.O_CREAT)!==0){
+     injected=true;
+     // Synthetic same-owner winner publishes the archive first, between
+     // preflight and atomic exclusive creation by this rebind operation.
+     fs.writeFileSync(file,conflict?conflictData:previous,{mode:0o600,flag:'wx'});
+    }
+    return original.call(this,file,flags,...rest);
+   };
+   const args={
+    directory:f.folder,profile:id.profileId,identity:nextIdentity,
+    ownerUid:process.getuid(),unseal:()=>Buffer.from(f.seed),
+    authorizeOwner:async()=>true,verifyCurrent:async()=>true
+   };
+   const result=await rebindOwnerWorkerKeyCapsule(args).then(
+    value=>({ok:true,value}),error=>({ok:false,code:error?.code||error?.message})
+   );
+   assert.equal(injected,true,'exclusive archive publication was contested');
+   const archive=path.join(root,'worker-identity-receipt-history',expected);
+   assert.deepEqual(fs.readFileSync(archive),conflict?conflictData:previous);
+   if(conflict){
+    assert.deepEqual(result,{ok:false,code:'RC012_WORKER_KEY_REBIND_ARCHIVE_CONFLICT'});
+    assert.deepEqual(fs.readFileSync(receipt),previous);
+   }else{
+    assert.deepEqual(result,{ok:true,value:{rebound:true,receiptSchema:2}});
+    assert.equal(inspectOwnerWorkerKeyCapsule({
+     directory:f.folder,profile:id.profileId,identity:nextIdentity,
+     ownerUid:process.getuid(),unseal:()=>Buffer.from(f.seed)
+    }).receiptSchema,2);
+   }
+  }finally{
+   fs.openSync=original;
+   fs.rmSync(root,{recursive:true,force:true});
+  }
+ }
+});
+
 test('worker rebind rejects stale owner, corrupted ciphertext and mid-approval Tunnel replacement',{skip:process.platform!=='linux'},async()=>{
   const root=make();
   try{
@@ -221,4 +395,67 @@ test('owner rebind refuses a Tunnel change between consent and atomic commit',{s
       ownerUid:process.getuid(),unseal:()=>Buffer.from(f.seed)
     }),{code:'RC012_WORKER_KEY_RECEIPT_INVALID'});
   }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
+test('owner rebind refuses to unlink another transaction lock after pathname replacement',{
+  skip:process.platform!=='linux'
+},async()=>{
+  const root=make();
+  try{
+    const f=capsule(root);
+    const lock=path.join(root,'.worker-key-rebind.lock');
+    const oldLock=path.join(root,'old-worker-rebind-lock');
+    const foreign='SYNTHETIC_FOREIGN_WORKER_LOCK\n';
+    let checks=0;
+    await assert.rejects(rebindOwnerWorkerKeyCapsule({
+      directory:f.folder,profile:id.profileId,identity:nextIdentity,
+      ownerUid:process.getuid(),unseal:()=>Buffer.from(f.seed),
+      authorizeOwner:async()=>true,
+      verifyCurrent:async()=>{
+        checks++;
+        if(checks===2){
+          fs.renameSync(lock,oldLock);
+          fs.writeFileSync(lock,foreign,{mode:0o600});
+          return false;
+        }
+        return true;
+      }
+    }),{code:'RC012_WORKER_KEY_LOCK_OWNER_DRIFT'});
+    assert.equal(checks,2);
+    assert.equal(fs.readFileSync(lock,'utf8'),foreign);
+    assert.equal(fs.readFileSync(oldLock,'utf8'),'RC012_OWNER_KEY_REBIND\n');
+  }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
+test('audit postverify history swap must reject rebind commit', {skip:process.platform!=='linux'}, async()=>{
+  const root=make(),f=capsule(root);
+  const history=path.join(root,'worker-identity-receipt-history');
+  const moved=path.join(root,'swapped-history-original');
+  const foreign=path.join(root,'swapped-history-foreign');
+  fs.mkdirSync(foreign,{mode:0o700});
+  const receiptPath=path.join(f.folder,'worker-key-id.json');
+  const original=fs.readFileSync(receiptPath);
+  let verifies=0;
+  try {
+    const outcome=await rebindOwnerWorkerKeyCapsule({
+      directory:f.folder,profile:id.profileId,identity:nextIdentity,
+      ownerUid:process.getuid(),unseal:()=>Buffer.from(f.seed),
+      authorizeOwner:async()=>true,
+      verifyCurrent:async()=>{
+        verifies+=1;
+        if(verifies===2){
+          fs.renameSync(history,moved);
+          fs.symlinkSync(foreign,history,'dir');
+        }
+        return true;
+      }
+    }).then(value=>({accepted:true,value}),error=>({accepted:false,code:error?.code||error?.message}));
+    assert.equal(verifies,2,'synthetic swap must occur during second verifyCurrent');
+    assert.equal(outcome.accepted,false,
+      'new receipt must be denied when rollback history path swaps during verifyCurrent');
+    assert.deepEqual(fs.readFileSync(receiptPath),original,
+      'failed rebind must preserve previous owner receipt');
+  } finally {
+    fs.rmSync(root,{recursive:true,force:true});
+  }
 });

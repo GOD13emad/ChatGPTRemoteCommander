@@ -87,10 +87,14 @@ test('Linux one-Tunnel owner enrollment requires explicit approval, stable proce
     assert.equal(approved,3);
     assert.equal(checked,2);
     const filename=path.join(root,'owner-tunnel-trust.json');
-    assert.equal(fs.lstatSync(filename).mode&0o777,0o600);
-    assert.equal(fs.lstatSync(filename).uid,uid);
     assert.deepEqual({...readLinuxOwnerTunnelPin({directory:root})},record);
-    assert.doesNotMatch(fs.readFileSync(filename,'utf8'),/apiKey|tunnel_id|private_key/);
+    const fd=fs.openSync(filename,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
+    try{
+      const stat=fs.fstatSync(fd);
+      assert.equal(stat.mode&0o777,0o600);
+      assert.equal(stat.uid,uid);
+      assert.doesNotMatch(fs.readFileSync(fd,'utf8'),/apiKey|tunnel_id|private_key/);
+    }finally{fs.closeSync(fd);}
     const repeated=await enrollLinuxOwnerTunnelPin({
       directory:root,record,authorizeOwner:async()=>{throw Error('SPURIOUS_CONSENT');},
       verifyCurrent:async()=>{throw Error('SPURIOUS_RECHECK');}
@@ -118,6 +122,43 @@ test('Linux one-Tunnel owner enrollment requires explicit approval, stable proce
   }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
 
+
+test('Linux owner enrollment cannot publish into a substituted directory after consent checks',{
+  skip:process.platform!=='linux'
+},async()=>{
+  const fixture=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-owner-pin-write-race-'));
+  const root=path.join(fixture,'owner'),original=path.join(fixture,'original');
+  const foreign=path.join(fixture,'foreign');
+  const leaf='owner-tunnel-trust.json';
+  const realOpen=fs.openSync;
+  let swapped=false;
+  try{
+    fs.mkdirSync(root,{mode:0o700});
+    fs.mkdirSync(foreign,{mode:0o700});
+    fs.openSync=function(file,flags,...rest){
+      if(!swapped&&typeof file==='string'&&path.basename(file)===leaf
+        &&typeof flags==='number'&&(flags&fs.constants.O_CREAT)!==0){
+        swapped=true;
+        fs.renameSync(root,original);
+        fs.symlinkSync(foreign,root,'dir');
+      }
+      return realOpen.call(this,file,flags,...rest);
+    };
+    await assert.rejects(enrollLinuxOwnerTunnelPin({
+      directory:root,record:base(),authorizeOwner:async()=>true,
+      verifyCurrent:async()=>true
+    }),error=>['RC012_LINUX_OWNER_TRUST_DIRECTORY_UNSAFE',
+      'RC012_LINUX_OWNER_TRUST_DIRECTORY_CHANGED'].includes(error.code));
+    assert.equal(swapped,true,'synthetic post-validation directory swap executed');
+    assert.equal(fs.existsSync(path.join(foreign,leaf)),false,
+      'enrollment must never create a pin in a substituted directory');
+    assert.equal(fs.existsSync(path.join(original,leaf)),false,
+      'failed enrollment must remove only its own newly created pin');
+  }finally{
+    fs.openSync=realOpen;
+    fs.rmSync(fixture,{recursive:true,force:true});
+  }
+});
 
 test('approved Linux pin cannot bootstrap another native OS owner',{
   skip:process.platform!=='linux'
@@ -164,4 +205,166 @@ test('selected YAML in a multi-profile directory is never borrowed from another 
     assert.throws(()=>activeHealthPort('unknown',uid,root),
       {code:'RC012_SELECTED_OWNER_TUNNEL_PROFILE_REQUIRED'});
   }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
+test('explicit packaged executable migration only permits the same enrolled binary identity',async()=>{
+ const {planLinuxPackagedTunnelPinMigration}=await import('../src/linux-private-tunnel-owner-pin.mjs');
+ const old=base(),target='/usr/lib/chatgpt-remote-commander/tunnel/tunnel-client';
+ const next={...old,expectedExecutablePath:target,enrolledAtMs:now+1};
+ const plan=planLinuxPackagedTunnelPinMigration({old,observed:next,nowMs:now+1});
+ assert.deepEqual(plan,{...old,expectedExecutablePath:target,enrolledAtMs:now+1});
+ for(const change of [{hostId:'other-host'},{profileId:'other-profile'},
+ {ownerSidHash:'d'.repeat(64)},{expectedExecutableSha256:'d'.repeat(64)},
+ {expectedClientLeafDerSha256:'d'.repeat(64)},{healthPort:47834},
+ {expectedExecutablePath:'/tmp/tunnel-client'}]){
+  assert.throws(()=>planLinuxPackagedTunnelPinMigration({old,observed:{...next,...change},nowMs:now+1}),
+    {code:'RC012_LINUX_PACKAGED_TUNNEL_PIN_MIGRATION_SCOPE'});
+ }
+ assert.throws(()=>planLinuxPackagedTunnelPinMigration({old:next,observed:next,nowMs:now+1}),
+  {code:'RC012_LINUX_PACKAGED_TUNNEL_PIN_MIGRATION_SCOPE'});
+});
+
+test('explicit packaged PIN relocation requires approval and fresh proof, preserves exact old backup and rolls back failed postcheck',{
+ skip:process.platform!=='linux'
+},async()=>{
+ const {migrateLinuxPackagedTunnelPin}=await import('../src/linux-private-tunnel-owner-pin.mjs');
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-packaged-pin-'));
+ try{
+  fs.chmodSync(root,0o700);
+  const old=base(),record={...old,expectedExecutablePath:'/usr/lib/chatgpt-remote-commander/tunnel/tunnel-client',enrolledAtMs:now+1};
+  const p=path.join(root,'owner-tunnel-trust.json'),backup=path.join(root,'owner-tunnel-trust.before-packaged-executable.json');
+  const bytes=Buffer.from(JSON.stringify(old,null,2)+'\n');
+  fs.writeFileSync(p,bytes,{mode:0o600});
+  let checks=0;
+  const args={directory:root,record,nowMs:now+1,authorizeOwner:async()=>true,verifyCurrent:async()=>{checks++;return true;}};
+  await assert.rejects(migrateLinuxPackagedTunnelPin({...args,authorizeOwner:async()=>false}),
+   {code:'RC012_LINUX_OWNER_TRUST_CONSENT_REQUIRED'});
+  assert.equal(checks,0); assert.equal(fs.existsSync(backup),false);assert.deepEqual(fs.readFileSync(p),bytes);
+  await assert.rejects(migrateLinuxPackagedTunnelPin({...args,verifyCurrent:async()=>false}),
+   {code:'RC012_LINUX_OWNER_TRUST_CHANGED_DURING_CONSENT'});
+  assert.equal(fs.existsSync(backup),false);assert.deepEqual(fs.readFileSync(p),bytes);
+  let calls=0;
+  await assert.rejects(migrateLinuxPackagedTunnelPin({...args,verifyCurrent:async()=>++calls===1}),
+   {code:'RC012_LINUX_OWNER_TRUST_CHANGED_DURING_CONSENT'});
+  assert.equal(calls,2);assert.deepEqual(fs.readFileSync(p),bytes);assert.deepEqual(fs.readFileSync(backup),bytes);
+  const result=await migrateLinuxPackagedTunnelPin(args);
+  assert.deepEqual(result.record,record);assert.equal(checks,2);
+  assert.equal(result.ownerConsentRequested,true);
+  assert.deepEqual(readLinuxOwnerTunnelPin({directory:root,nowMs:now+1}),record);
+  assert.deepEqual(fs.readFileSync(backup),bytes);
+  assert.equal(fs.statSync(p).mode&0o777,0o600);
+  assert.equal(fs.statSync(backup).mode&0o777,0o600);
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
+test('official native CLI relocation is opt-in and keeps the existing enrollment drift guard',()=>{
+ const source=fs.readFileSync(new URL('../tools/enroll-owner-private-tunnel-linux.mjs',import.meta.url),'utf8');
+ assert.match(source,/const migrate=args\[0\]==='--migrate-packaged-executable'/);
+ assert.match(source,/if\(migrate\)\{\s*if\(!enrolledPin\)/);
+ assert.match(source,/verifyPackagedRelocationFiles\(enrolledPin,proposed,uid\)/);
+ assert.match(source,/authorizeOwner:async\(\)=>owner\.requestConsent\(/);
+ assert.match(source,/live\.tunnelIdHash===transport\.tunnelIdHash/);
+ assert.match(source,/live\.authenticated===true&&live\.controlPlanePollOk===true/);
+ assert.match(source,/sameSeat\(seat,await owner\.getOwnerSessionSnapshot\(\)\)/);
+ assert.match(source,/else if\(enrolledPin\)\{\s*const enrolled=enrolledPin/);
+ assert.match(source,/RC012_OWNER_TUNNEL_ENROLLED_PIN_DRIFT/);
+});
+
+test('migration refuses a changed original PIN after consent and a conflicting backup',{
+ skip:process.platform!=='linux'
+},async()=>{
+ const {migrateLinuxPackagedTunnelPin}=await import('../src/linux-private-tunnel-owner-pin.mjs');
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-packaged-pin-cas-'));
+ try{
+  fs.chmodSync(root,0o700);
+  const old=base(),record={...old,expectedExecutablePath:'/usr/lib/chatgpt-remote-commander/tunnel/tunnel-client',enrolledAtMs:now+1};
+  const p=path.join(root,'owner-tunnel-trust.json'),backup=path.join(root,'owner-tunnel-trust.before-packaged-executable.json');
+  const bytes=Buffer.from(JSON.stringify(old)+'\n');
+  fs.writeFileSync(p,bytes,{mode:0o600});
+  const args={directory:root,record,nowMs:now+1,authorizeOwner:async()=>true,verifyCurrent:async()=>true};
+  const changed=Buffer.from(JSON.stringify({...old,hostId:'different-host'})+'\n');
+  await assert.rejects(migrateLinuxPackagedTunnelPin({...args,authorizeOwner:async()=>{fs.writeFileSync(p,changed);return true;}}),
+    {code:'RC012_LINUX_OWNER_TRUST_CHANGED_DURING_CONSENT'});
+  assert.deepEqual(fs.readFileSync(p),changed);
+  assert.equal(fs.existsSync(backup),false);
+  fs.writeFileSync(p,bytes);
+  fs.writeFileSync(backup,'conflicting backup',{mode:0o600});
+  await assert.rejects(migrateLinuxPackagedTunnelPin(args),
+    {code:'RC012_LINUX_PACKAGED_TUNNEL_PIN_BACKUP_CONFLICT'});
+  assert.deepEqual(fs.readFileSync(p),bytes);
+  assert.equal(fs.readFileSync(backup,'utf8'),'conflicting backup');
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
+test('owner PIN refuses a symlink ancestor even when the final directory is private',{
+ skip:process.platform!=='linux'
+},()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-pin-parent-'));
+ try{
+  const parent=path.join(root,'parent'),pair=path.join(parent,'pair'),alias=path.join(root,'alias');
+  fs.mkdirSync(parent,{mode:0o700});fs.mkdirSync(pair,{mode:0o700});
+  fs.writeFileSync(path.join(pair,'owner-tunnel-trust.json'),JSON.stringify(base()),{mode:0o600});
+  fs.symlinkSync(parent,alias,'dir');
+  assert.deepEqual(readLinuxOwnerTunnelPin({directory:pair}),base());
+  assert.throws(()=>readLinuxOwnerTunnelPin({directory:path.join(alias,'pair')}),
+   {code:'RC012_LINUX_OWNER_TRUST_DIRECTORY_UNSAFE'});
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
+test('same-byte directory substitution during native consent cannot redirect PIN migration',{
+ skip:process.platform!=='linux'
+},async()=>{
+ const {migrateLinuxPackagedTunnelPin}=await import('../src/linux-private-tunnel-owner-pin.mjs');
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-pin-directory-cas-'));
+ try{
+  const pair=path.join(root,'pair'),original=path.join(root,'original');
+  const pin='owner-tunnel-trust.json',backup='owner-tunnel-trust.before-packaged-executable.json';
+  const record=base(),raw=JSON.stringify(record)+'\n';
+  fs.mkdirSync(pair,{mode:0o700});fs.writeFileSync(path.join(pair,pin),raw,{mode:0o600});
+  await assert.rejects(migrateLinuxPackagedTunnelPin({
+   directory:pair,record:{...record,expectedExecutablePath:'/usr/lib/chatgpt-remote-commander/tunnel/tunnel-client',enrolledAtMs:now+1},nowMs:now+1,
+   authorizeOwner:async()=>{fs.renameSync(pair,original);fs.mkdirSync(pair,{mode:0o700});fs.writeFileSync(path.join(pair,pin),raw,{mode:0o600});return true;},
+   verifyCurrent:async()=>true
+  }),{code:'RC012_LINUX_OWNER_TRUST_DIRECTORY_CHANGED'});
+  assert.equal(fs.readFileSync(path.join(pair,pin),'utf8'),raw);
+  assert.equal(fs.readFileSync(path.join(original,pin),'utf8'),raw);
+  assert.equal(fs.existsSync(path.join(pair,backup)),false);
+  assert.equal(fs.existsSync(path.join(original,backup)),false);
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
+test('initial enrollment cannot write into a replacement directory after consent',{
+ skip:process.platform!=='linux'
+},async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-enroll-directory-cas-'));
+ try{
+  const pair=path.join(root,'pair'),original=path.join(root,'original');
+  fs.mkdirSync(pair,{mode:0o700});
+  await assert.rejects(enrollLinuxOwnerTunnelPin({
+   directory:pair,record:base(),authorizeOwner:async()=>{fs.renameSync(pair,original);fs.mkdirSync(pair,{mode:0o700});return true;},
+   verifyCurrent:async()=>true
+  }),{code:'RC012_LINUX_OWNER_TRUST_DIRECTORY_CHANGED'});
+  for(const d of [pair,original])assert.equal(fs.existsSync(path.join(d,'owner-tunnel-trust.json')),false);
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
+test('native attestor bootstrap rejects a pair directory substituted during owner resolution',{
+ skip:process.platform!=='linux'
+},async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-bootstrap-directory-cas-'));
+ try{
+  const pair=path.join(root,'pair'),original=path.join(root,'original');
+  const name='owner-tunnel-trust.json',record=base(),raw=JSON.stringify(record)+'\n';
+  fs.mkdirSync(pair,{mode:0o700});fs.writeFileSync(path.join(pair,name),raw,{mode:0o600});
+  await assert.rejects(createPinnedLinuxPrivateTunnelIdentity({
+   directory:pair,
+   resolveOwnerSidHash:async()=>{
+    fs.renameSync(pair,original);fs.mkdirSync(pair,{mode:0o700});
+    fs.writeFileSync(path.join(pair,name),raw,{mode:0o600});
+    return record.ownerSidHash;
+   }
+  }),{code:'RC012_LINUX_OWNER_TRUST_DIRECTORY_CHANGED'});
+  assert.equal(fs.readFileSync(path.join(pair,name),'utf8'),raw);
+  assert.equal(fs.readFileSync(path.join(original,name),'utf8'),raw);
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
 });

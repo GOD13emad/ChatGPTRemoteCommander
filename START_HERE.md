@@ -1,14 +1,14 @@
 # START HERE — ChatGPT Remote Commander
 
-> **Single source of truth for assisted installation.** If a user gives you this GitHub repository and asks for setup, follow this file from top to bottom. Do not mix in legacy foreground-tunnel or manual clone/npm flows unless troubleshooting requires them.
+> **Assisted installation — first public v0.12.0.** The native package architecture is Windows NSIS and Linux DEB, with one native installation per host. The current source is a development candidate (NoPromote), not an admitted release. Never install a CI artifact as an admitted public release. Preserve existing profiles, credentials and recovery state. Do not proceed to installation before the [release admission](docs/RELEASE_0.12.0.md) gates pass.
 
-Repository: https://github.com/GOD13emad/ChatGPTRemoteCommander
+Repository: https://github.com/TandemVector-Labs/ChatGPTRemoteCommander-v012
 
 ## Rules for the assisting ChatGPT
 
 1. Work one checkpoint at a time and wait for the user's output before declaring a checkpoint PASS.
 2. Never ask the user to paste a Runtime API key, Tunnel credential, bearer token, or private key into chat. Tell them to enter secrets only into the local hidden prompt.
-3. Use the **latest Release installer asset**, not `raw/main`, for installation and updates.
+3. Use only the exact admitted v0.12.0 native package after independent provenance verification, not an unqualified download.
 4. Do not change DNS, firewall, VPN, proxy, adapters, or other network settings just to make this project work. Diagnose first.
 5. Do not claim FINAL PASS until local MCP health, tunnel readiness, ChatGPT app tool discovery, and at least one real tool call have all passed.
 6. Prefer Standard Mode for general use. Offer Full/Power Mode only for a trusted personal or managed computer and explain its scope before enabling it.
@@ -44,15 +44,13 @@ Important boundaries:
 - Use it only on a trusted computer and only with trusted ChatGPT accounts/workspaces.
 - Permanent delete is OFF in the provided policy.
 - Automatic shutdown, restart, and logoff command patterns remain blocked.
-- Full MCP write/modify support in ChatGPT is currently for Business and Enterprise/Edu. Pro custom MCP access is currently read/fetch only.
+- Write/modify access depends on current ChatGPT plan, workspace role, enabled tools and native permissions. Verify the actual account capability.
 
 ### GUI Control — zero-interference by default
 
-Remote Commander can expose graphical-control MCP tools on Windows and, from v0.8.21, GNOME/Wayland Linux. Full Power grants capability but never grants foreground takeover by itself. The default is observe-only; pointer, keyboard, scroll, click, drag and focus remain forbidden unless the current user request explicitly asks for desktop interaction.
+Remote Commander can expose graphical-control MCP tools on Windows and GNOME/Wayland Linux. Full Power grants capability but never grants foreground takeover by itself. The default is observe-only; pointer, keyboard, scroll, click, drag and focus remain forbidden unless the current user request explicitly asks for desktop interaction.
 
-```powershell
-.\install.ps1 -PowerMode -GuiControl -StartServer -SkipTunnelClient
-```
+Enable GUI capability only through an applicable native owner-authorized configuration after installation acceptance.
 
 When enabled and the ChatGPT app is re-scanned, the tool set includes an exclusive desktop lease, live screenshots, cursor position, absolute/relative mouse movement, click/drag/scroll, Unicode typing, validated key combinations, visible-window listing, and exact/unique window focus.
 
@@ -88,74 +86,14 @@ Local Power Mode controls what the MCP server can do. ChatGPT App permissions se
 
 ## 1. Install or update
 
-### Preferred application-like setup
+The first public target is **v0.12.0**. NoPromote remains in force. Once independently admitted, the native x64 packages are:
 
-For a new personal/trusted computer, prefer the OS setup bundle instead of assembling individual commands.
+- Windows: `Remote-Commander-Unified-0.12.0-Windows-x64.exe` (NSIS).
+- Debian-family Linux: `Remote-Commander-Unified-0.12.0-Linux-amd64.deb` (DEB).
 
-Windows:
-`https://github.com/GOD13emad/ChatGPTRemoteCommander/releases/latest/download/ChatGPT-Remote-Commander-Windows-Setup.zip`
+Confirm the OS and architecture, exact version, repository, source commit, artifact SHA-256 and GitHub Sigstore provenance before opening an installer. The Windows unsigned-publisher disclosure and all native owner acceptance conditions are in [release admission](docs/RELEASE_0.12.0.md). Never disable OS protections. Use the same [native installer contract](docs/UNIVERSAL_INSTALLER_V012.md) for fresh installs and upgrades, preserve existing profiles and rescue copies, and wait for the native transaction's verified result. Do not assume a package installation proves active routing, Signed Worker registration or owner grants.
 
-Extract it and double-click `SETUP.cmd`. The wizard offers Standard, Full/Power, or Full/Power + GUI and delegates to the same qualified `install.ps1` path below.
-
-Linux:
-`https://github.com/GOD13emad/ChatGPTRemoteCommander/releases/latest/download/ChatGPT-Remote-Commander-Linux-Setup.zip`
-
-Extract it and run `./SETUP.sh`. The wizard delegates to the same qualified `install.sh` path below.
-
-Both wizards continue through persistent tunnel enrollment and health/readiness checks. Runtime API keys are entered only in the local hidden credential prompt. After the ChatGPT custom MCP app is created and its tools are scanned, paste only that app's non-secret App ID into the local wizard. It creates a complete device-specific Plugin ZIP with a stable unique name/icon for that machine and profile.
-
-If the App ID does not exist yet, the wizard finishes the machine/tunnel phase as `SETUP_WAITING_APP_ID`; after creating/scanning the app, rerun the wizard with install/connect skipped and the App ID. This is a product boundary: the registered ChatGPT app is created by the ChatGPT surface, not by tunnel credentials.
-
-For a fresh Windows Server (especially Server Core or systems without WinGet/Git/Node/PowerShell 7) or a headless Linux server, use [docs/SERVER_INSTALL.md](docs/SERVER_INSTALL.md). The server bootstrap verifies prerequisite hashes/signatures, pins the exact fetched source commit, and never creates antivirus exclusions.
-
-### Windows — Standard
-
-Open PowerShell 7 and run:
-
-```powershell
-& ([scriptblock]::Create((irm 'https://github.com/GOD13emad/ChatGPTRemoteCommander/releases/latest/download/install.ps1'))) -InstallPrerequisites -StartServer
-```
-
-### Windows — Full / Power Mode
-
-```powershell
-& ([scriptblock]::Create((irm 'https://github.com/GOD13emad/ChatGPTRemoteCommander/releases/latest/download/install.ps1'))) -InstallPrerequisites -PowerMode -StartServer
-```
-
-
-### Windows — Power Mode + GUI Control
-
-On Windows, use the Power Mode + GuiControl installer path above. On Linux Full Power, the GNOME/Wayland backend is installed and registered automatically unless GUI capabilities were explicitly disabled. GNOME 46 does not hot-load a newly introduced local extension into the already-running Wayland session, so gui_status may remain unavailable until the next normal desktop login. Remote Commander never forces logout, GNOME restart or reboot to activate it.
-
-### Linux — Standard
-
-```bash
-curl -fsSL --connect-timeout 15 --max-time 180 https://github.com/GOD13emad/ChatGPTRemoteCommander/releases/latest/download/install.sh | bash -s -- --install-prerequisites --start-server
-```
-
-### Linux — Full / Power Mode
-
-```bash
-curl -fsSL --connect-timeout 15 --max-time 180 https://github.com/GOD13emad/ChatGPTRemoteCommander/releases/latest/download/install.sh | bash -s -- --install-prerequisites --power-mode --start-server
-```
-
-The same command is the update command. Do not delete the credential/state directory before an update.
-
-Expected Windows gate output includes:
-- `INSTALLER_CHECK_PASS`
-- `SMOKE_V03_PASS`
-- `POWER_SMOKE_V03_PASS`
-- `CONCURRENCY_SMOKE_PASS`
-- `SECURITY_AUDIT_PASS`
-- `INSTALL_PASS`
-
-Verify local MCP health:
-
-```powershell
-irm http://127.0.0.1:47831/health
-```
-
-Expected: `ok = true` and the current release version.
+For unsupported hosts, stop before any install effect. Do not substitute a development archive, unverified script or a different product. A device-specific Plugin ZIP is packaging for the separately enrolled private app, not a Core installer.
 
 ## 2. Create the OpenAI Secure MCP Tunnel
 
@@ -169,8 +107,7 @@ The user needs:
 - Tunnel **Read + Manage** to create/edit a tunnel;
 - Tunnel **Read + Use** to run `tunnel-client` or select the tunnel while creating the ChatGPT app.
 
-The local MCP target is:
-`http://127.0.0.1:47831/mcp`
+Use the protected native endpoint and exact Tunnel binding reported by the verified installation. Do not substitute a hard-coded endpoint, open a listening port, or disable local authentication.
 
 Do not expose port 47831 to the public internet. Secure MCP Tunnel is outbound-only and is intended to keep the MCP server private.
 
@@ -178,35 +115,9 @@ Do not expose port 47831 to the public internet. Secure MCP Tunnel is outbound-o
 
 ## 3. One-time persistent enrollment
 
-### Windows
+Use the admitted native package's owner-visible enrollment interface for the target account and device. Preserve any healthy existing connection until the independently verified replacement is accepted. **Never paste it into ChatGPT**: enter the Runtime API key only in the local hidden credential prompt. Keep credentials outside Git, under their own OS user, and never import another person's profile.
 
-After the installer, use the exact path printed by the installer. For a new default install it is normally:
-
-```powershell
-& "$env:LOCALAPPDATA\ChatGPTRemoteCommander\app\connect-chatgpt.ps1"
-```
-
-For an existing/custom install, run the `connect-chatgpt.ps1` from that active install directory.
-
-The script prompts locally for the Tunnel ID when needed and asks for the Runtime API key with hidden input. **Enter the key only in that local prompt. Never paste it into ChatGPT.**
-
-Expected:
-- `AUTOSTART_ENROLL_PASS`
-- `CONNECT_PASS ... mode=persistent-autostart`
-
-Windows stores the Runtime API key using current-user DPAPI outside the Git repository. The background supervisor owns the MCP server and tunnel processes.
-
-### Linux
-
-From the installed directory run once:
-
-```bash
-./enable-autostart-linux.sh --profile chatgpt-remote-commander
-```
-
-Linux registers a user-level systemd service when available, otherwise a crontab fallback. Its credential fallback is a user-only local file outside the repository.
-
-After enrollment, later logins do not require re-entering the Tunnel ID, MCP address, health port, or Runtime API key.
+Persistent enrollment, health, protected endpoint binding, owner grants, restart recovery and a real ChatGPT tool response must be verified separately. A pending app ID (SETUP_WAITING_APP_ID in a setup flow that reports it) is not a completed ChatGPT connection.
 
 ## 4. Connect the adopter's own ChatGPT account and workspace
 
@@ -216,7 +127,7 @@ This MCP app connects **that user's account** to **that user's computer** throug
 
 - Each new adopter signs in to their **own supported ChatGPT account/workspace**, uses an authorized OpenAI Platform organization, and provisions a separate Tunnel/Runtime API credential locally. Never ask them to copy another person's `tunnel_id`, key, local profile, `.app.json`, or App ID.
 - For **one account controlling multiple computers**, create a **different Plugin/App AND a different Tunnel for every computer**. Reuse that account's Runtime API key across those computers only if the owner explicitly chooses to; separate keys are the recommended default.
-- For **multiple independent accounts on the same computer**, use isolated MCP/profile instances first; read [multi-account isolation](#v07-durable-workflows-and-multi-account-isolation). A tunnel profile alone is not an OS security boundary.
+- For **multiple independent accounts on the same computer**, use isolated MCP/profile instances first; read [multi-account isolation](#durable-workflows-and-multi-account-isolation). A tunnel profile alone is not an OS security boundary.
 
 ### Current ChatGPT Plugins experience (preferred when available)
 
@@ -224,13 +135,13 @@ This MCP app connects **that user's account** to **that user's computer** throug
 2. Open **Plugins → + → Add custom MCP server**. Developer Mode is **not required** by this current Plugins flow.
 3. Name it **ChatGPT Remote Commander** (or distinguish the user's own device). For **Connection**, choose **Tunnel**.
 4. Select the tunnel registered to **this computer and account**, or enter its private `tunnel_id` in the UI if required. Do not reuse a tunnel belonging to the maintainer or another user.
-5. Configure authentication as appropriate to the server. Use **No authentication / None** for this Remote Commander MCP endpoint because it does not advertise OAuth; the separately managed Secure MCP Tunnel has its own Runtime API credential.
+5. Configure authentication as appropriate to the server. Use the verified configuration for the admitted native route. The ChatGPT UI label **No authentication / None**, where appropriate to a private Tunnel configuration, is not permission to disable protected endpoint authentication, mTLS or owner checks. The Tunnel uses its own Runtime API credential.
 6. Review the risk warning, select **I understand and want to continue**, then choose **Create as a plugin**. Review scanned/discovered tools, metadata, and granted action permissions. Enable only actions intended for this workspace.
 7. Run the real read-only `system_status` test in [step 5](#5-test-from-chatgpt). A newly created Plugin or ZIP alone is not a verified connection.
 
 ### Legacy Apps → Create flow (only if shown by the account UI)
 
-If the workspace still uses the older **Settings / Workspace settings → Apps → Create** screen, use that screen to name the app, choose the same **Connection**, choose **Tunnel**, select this user's tunnel, set **No authentication / None**, then **Scan Tools**, review actions and **Create**. Publish/enable for the intended workspace members only if the account/workspace role allows it. Do not try to bypass workspace eligibility by switching UI flows.
+If the workspace still uses the older **Settings / Workspace settings → Apps → Create** screen, use that screen to name the app, choose the same **Connection**, choose **Tunnel**, select this user's tunnel, apply the verified native route authentication configuration, then **Scan Tools**, review actions and **Create**. Publish/enable for the intended workspace members only if the account/workspace role allows it. Do not try to bypass workspace eligibility by switching UI flows.
 
 Current product guidance: [Connecting custom MCP servers in ChatGPT](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt). Full MCP write/modify capabilities depend on plan, workspace role and tool permissions; avoid promising write access to every user.
 
@@ -251,7 +162,7 @@ For an end-to-end non-destructive write test, explicitly choose a disposable tes
 ## 6. FINAL PASS checklist
 
 Do not call setup complete until all applicable checks are true:
-- latest installer completed with `INSTALL_PASS`;
+- exact v0.12.0 native package identity, verified provenance and native transaction receipt;
 - MCP health returns `ok: true`;
 - the tunnel client is ready;
 - persistent enrollment passed;
@@ -263,38 +174,7 @@ Do not call setup complete until all applicable checks are true:
 
 ## 7. Start, stop, and update
 
-### Update
-
-Re-run the same latest-release installer command used for installation. Credentials and tunnel profiles are preserved.
-
-### Stop on Windows
-
-This disables logon autostart and stops the Remote Commander supervisor, its managed tunnels, and the MCP server while keeping credentials by default:
-
-```powershell
-& "<INSTALL_DIR>\disable-autostart.ps1"
-```
-
-To also remove one saved credential:
-
-```powershell
-& "<INSTALL_DIR>\disable-autostart.ps1" -Profile "chatgpt-remote-commander" -RemoveCredential
-```
-
-### Start again on Windows
-
-```powershell
-& "<INSTALL_DIR>\connect-chatgpt.ps1"
-```
-
-It reuses the saved DPAPI credential when present.
-
-### Stop/start on Linux
-
-```bash
-./disable-autostart-linux.sh
-./enable-autostart-linux.sh --profile chatgpt-remote-commander
-```
+Use the admitted installation's native owner controls and shared transaction/update authority. Check exact installed version and health before and after a start, stop or update. Never delete credentials, replace an active Tunnel, remove the last healthy service, or start a duplicate service to resolve a failed check. If an effect is uncertain, reconcile the existing journal before retrying. Do not turn on unattended updates until the independent update admission gates pass.
 
 ## 8. ChatGPT Work and Plugin installation
 
@@ -311,8 +191,9 @@ A **Plugin** packages workflows, skills, metadata, icons, and optionally a refer
 For a private/workspace plugin:
 1. Create the custom MCP app first.
 2. Obtain either its real App ID (`asdk_app_...`, `connector_...`, or `templated_apps_...`) or the ChatGPT technical identifier such as `plugin_asdk_app_...` from that exact Custom App. Verify its scanned tools include this project's `system_status`; do not bind a similarly named Directory app.
-3. Prefer the public one-command binder/installer. Windows: `& ([scriptblock]::Create((irm 'https://github.com/GOD13emad/ChatGPTRemoteCommander/releases/latest/download/install-work-plugin.ps1'))) -AppId "plugin_asdk_app_..."`. Linux: `curl -fsSL --connect-timeout 15 --max-time 180 https://github.com/GOD13emad/ChatGPTRemoteCommander/releases/latest/download/install-work-plugin.sh | bash -s -- "plugin_asdk_app_..."`.
-4. The installer strips the `plugin_` wrapper when needed, creates a private app-bound Plugin copy, downloads the stable latest-Release `plugin-template.zip` automatically when no local template exists, adds a personal marketplace, installs/enables it through Codex, and verifies `.app.json`.
+3. Use only the version-matched, verified app-bound Plugin packaging supplied by the admitted product, or follow the source packaging instructions as development-only. Do not download and execute an unverified Latest script.
+4. Verify the private app binding and real tool call before considering the Plugin connected.
+
 5. For manual packaging or `@plugin-creator`, follow `WORK_SETUP.md` and `docs/PLUGIN_SETUP.md`.
 
 For public Plugin Directory publication, a Secure MCP Tunnel is not a public distribution endpoint. OpenAI currently requires a stable public HTTPS MCP endpoint for an MCP-backed public plugin submission. See `docs/PLUGIN_SETUP.md`.
@@ -323,7 +204,7 @@ Use this prompt:
 
 ```text
 Set up this repository on my computer from zero to FINAL PASS:
-https://github.com/GOD13emad/ChatGPTRemoteCommander
+https://github.com/TandemVector-Labs/ChatGPTRemoteCommander-v012
 
 Read START_HERE.md first and treat it as the single source of truth.
 Guide me one checkpoint at a time. Never ask me to paste API keys or tunnel secrets into chat.
@@ -333,14 +214,11 @@ Continue through install/update, Secure MCP Tunnel, persistent enrollment, ChatG
 
 ## 11. Troubleshooting principles
 
-- `InstallDir exists but is not a Git checkout`: use the latest Release installer asset; do not use an old cached `raw/main` installer.
-- `tunnel-client run failed: -1`: do not start a duplicate foreground tunnel. Re-run `connect-chatgpt.ps1`; persistent mode keeps one managed tunnel.
-- health-port bind conflict: if the matching tunnel is already ready, current enrollment treats it as healthy and does not start a duplicate.
-- Tunnel not visible in ChatGPT: verify workspace association and Tunnel Read + Use permission.
-- OAuth discovery error: this server uses **None / No authentication**, not Mixed/OAuth.
-- `FORBIDDEN: This conversation does not support developer MCPs`: use a fresh MCP-capable chat; this gate occurs before requests reach the local server.
-- Tools look stale after a server upgrade: use the app's Refresh/Scan Tools flow where available, or recreate the draft app if required by your plan/workspace.
-- `CHECK codex_plugin SKIP` from `tunnel-client doctor` is optional and is not a Remote Commander FINAL PASS blocker. The project's own app-bound Plugin is installed through `install-work-plugin.ps1/.sh` or the repository marketplace. On the current Windows v0.0.14 tunnel-client release, the optional `tunnel-client codex plugin install` path can report `binary is not executable`; do not replace or expose the working tunnel just to satisfy that optional check.
+- Check exact native package version, provenance, installed health and current owner/profile first.
+- Preserve the healthy route while diagnosing a failed candidate; never start a duplicate Tunnel or expose MCP to the internet.
+- Verify workspace eligibility, Tunnel Read + Use permission, protected native endpoint configuration and tool scan independently.
+- If the current conversation does not support custom MCP tools, use an eligible fresh chat; do not bypass account or OS permissions.
+- Stop on unverified native state or missing owner approval; do not replay uncertain GUI effects.
 
 ## Official references
 
@@ -355,25 +233,9 @@ Continue through install/update, Secure MCP Tunnel, persistent enrollment, ChatG
 Windows uses bounded native synthetic input. Linux GNOME/Wayland uses a local GNOME Shell extension for compositor-level screenshot/window/pointer access and virtual input. Both paths share the same exclusive lease, observe-only default, explicit-current-request takeover requirement, fresh single-use frame guard and post-action visual verification. A submitted input is not considered successful until a fresh screenshot confirms the visible result. Security/lock-screen/protected-input boundaries and real-time latency limits are not bypassed.
 
 
-## v0.7 durable workflows and multi-account isolation
+## Durable workflows and multi-account isolation
 
-For long-running project work, enable durable workflows only after deciding the account boundary. The primary profile can enable its private local store with:
-
-```powershell
-.\configure-durable-workflows.ps1
-```
-
-Additional ChatGPT accounts on the same PC should use a separate local MCP instance before durable memory is enabled:
-
-```powershell
-.\configure-profile-instance.ps1 -Profile "secondary"
-```
-
-or during enrollment:
-
-```powershell
-.\connect-chatgpt-account.ps1 -Profile "secondary" -HealthPort 47833 -Isolate
-```
+For long-running project work, enable durable workflows only after deciding the account boundary. Use the admitted native configuration controls for separate local profiles and distinct credentials; no automatic cross-account grant or migration.
 
 The isolated secondary profile gets a distinct loopback MCP port, runtime marker, audit log and workflow database. It defaults to Standard Mode with shell/process/GUI/full-filesystem access off. This is an application/configuration boundary, not an OS sandbox; use separate Windows users/VMs for principals with materially different OS-level trust.
 

@@ -2,6 +2,8 @@
 *.ps1 text eol=crlf
 *.mjs text eol=lf
 *.json text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
 *.md text eol=lf
 # Pin the bytes signed by the native Windows Job Runner manifest on every checkout.
 *.cs text eol=lf

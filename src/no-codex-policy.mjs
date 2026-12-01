@@ -1,6 +1,6 @@
 import os from 'node:os';
 import path from 'node:path';
-import { readFile, stat } from 'node:fs/promises';
+import { readPinnedPowerFile } from './pinned-power-file-read.mjs';
 
 const POLICY_CODE = 'CODEX_DELEGATION_FORBIDDEN';
 const STATUS_CODE = 'CODEX_DELEGATION_DEFAULT_DENY';
@@ -117,6 +117,33 @@ function interpreterScript(program, args, cwd) {
     }
     return null;
   }
+  // Only actual evaluator options represent inline code. In particular,
+  // bash -e/-p are file-execution flags, not Node's -e/-p evaluators.
+  // Inspect attached options (--eval=CODE, -eCODE, python -cCODE and
+  // bash -lcCODE) as well as their separate-argument forms.
+  const isNode=['node','node.exe'].includes(base);
+  const isPython=['python','python.exe','pythonw','pythonw.exe'].includes(base);
+  const isShell=['bash','bash.exe','sh','sh.exe'].includes(base);
+  for(let i=0;i<list.length;i++){
+    const flag=list[i];
+    let source=null;
+    if(isNode){
+      if(['-e','-p','--eval','--print'].includes(flag)) source=list[i+1]??'';
+      else if(/^(?:--eval=|--print=)/i.test(flag)) source=flag.slice(flag.indexOf('=')+1);
+      else if(/^-[ep].+/i.test(flag)) source=flag.slice(2);
+    }else if(isPython){
+      if(flag==='-c') source=list[i+1]??'';
+      else if(flag.startsWith('-c')&&flag.length>2) source=flag.slice(2);
+    }else if(isShell){
+      const combined=/^-(?:l|i|e)*c(.*)$/i.exec(flag);
+      if(combined) source=combined[1]||list[i+1]||'';
+    }
+    if(source===null)continue;
+    assertNoCodexCommand(source);
+    if(scriptLaunchesCodex(source))throw violation();
+    return null;
+  }
+  if(isPython && list.some(x=>x==='-m'||(x.startsWith('-m')&&x.length>2)))return null;
   const candidate = list.find(x => x && !x.startsWith('-'));
   if (!candidate) return null;
   const resolved = unquote(candidate);
@@ -143,12 +170,29 @@ function scriptLaunchesCodex(text) {
   for (const match of text.matchAll(/(?:^|[;\r\n])\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?:r|u|f|fr|rf)?["'][^"'\r\n]*(?:codex(?:\.exe)?|codex-cli|@openai[\\/]codex)[^"'\r\n]*["']/ig)) {
     variableNames.add(match[1]);
   }
-  for (const name of variableNames) {
-    const pattern = new RegExp(
-      '(?:subprocess\\.(?:Popen|run|call|check_call|check_output)|spawn|spawnSync|exec|execFile|execSync|execFileSync)\\s*\\([^\\r\\n]{0,700}\\b' + name + '\\b',
-      'i'
-    );
-    if (pattern.test(text)) return true;
+  if (variableNames.size === 0) return false;
+  // This is a policy-denial scanner: overlarge indirect-launch inputs fail
+  // closed instead of creating RegExp patterns from script-controlled names.
+  if (variableNames.size > 256) return true;
+  const maxNameLength = Math.max(...Array.from(variableNames, name => name.length));
+  if (maxNameLength > 256) return true;
+  const knownNames = new Set(Array.from(variableNames, name => name.toLowerCase()));
+  const launchPrefix = /(?:subprocess\.(?:Popen|run|call|check_call|check_output)|spawn|spawnSync|exec|execFile|execSync|execFileSync)\s*\(/ig;
+  const identifier = /\b[A-Za-z_][A-Za-z0-9_]*\b/g;
+  let inspected = 0;
+  for (const call of text.matchAll(launchPrefix)) {
+    if (++inspected > 8192) return true;
+    const argsStart = call.index + call[0].length;
+    // Match the old 700-character pre-variable window and include the whole
+    // longest possible name; never inspect tokens on a later script line.
+    const args = text.slice(argsStart, argsStart + 700 + maxNameLength).split(/[\r\n]/, 1)[0];
+    for (const token of args.matchAll(identifier)) {
+      if (token.index > 700) break;
+      const end = argsStart + token.index + token[0].length;
+      // A clipped identifier is not a complete variable name.
+      if (/^[A-Za-z0-9_]$/.test(text[end] ?? '')) continue;
+      if (knownNames.has(token[0].toLowerCase())) return true;
+    }
   }
   return false;
 }
@@ -162,11 +206,12 @@ export async function assertNoCodexDelegatingScript(program, args, cwd, { allowC
 
   const script = interpreterScript(program, args, cwd);
   if (!script) return;
-  let info;
-  try { info = await stat(script); } catch { return; }
-  if (!info.isFile() || info.size > 2 * 1024 * 1024) return;
+  // A missing, oversized, substituted or unreadable interpreter script
+  // cannot be treated as an approved script. Inspect the descriptor-pinned
+  // bytes using the established shared Power Mode file reader.
   let text;
-  try { text = await readFile(script, 'utf8'); } catch { return; }
+  try { text = (await readPinnedPowerFile(script,2*1024*1024)).toString('utf8'); }
+  catch { throw violation(); }
   if (scriptLaunchesCodex(text)) throw violation();
 }
 

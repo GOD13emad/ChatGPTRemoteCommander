@@ -3,7 +3,7 @@ name: Release Sync
 on:
   push:
     branches: [main, integration/v012-unsigned-approval-20261110]
-    tags: ['v*']
+    tags: ['v0.12.0']
   pull_request:
     paths:
       - '.github/workflows/release-sync.yml'
@@ -12,6 +12,12 @@ on:
       - 'docs/release-train-0.11.json'
       - 'docs/release-train-0.12.json'
       - 'tools/verify-v012-publish-readiness.mjs'
+      - 'tools/universal-install/release-admission-0.12.mjs'
+      - 'tools/universal-install/managed-updates.mjs'
+      - 'tools/universal-install/native-release-inventory.mjs'
+      - 'test/native-release-inventory.test.mjs'
+      - 'test/native-release-set-regression.test.mjs'
+      - 'test/managed-updates-policy.test.mjs'
       - 'test/release-sync-posttag-guard.test.mjs'
       - 'installer/**'
       - 'setup-wizard.sh'
@@ -35,7 +41,7 @@ on:
       - 'test/unsigned-windows-release-policy.test.mjs'
       - 'tools/verify-windows-release-policy.mjs'
       - 'docs/UNSIGNED_WINDOWS_RELEASE_POLICY.*'
-      - 'docs/RELEASE_0.10.24.md'
+      - 'docs/RELEASE_0.12.0.md'
 
 permissions:
   contents: read
@@ -72,10 +78,12 @@ jobs:
             -Destination $browser
       - name: Build single-file Windows setup with Browser
         shell: pwsh
+        env:
+          RC_BUNDLE_SOURCE_REF: ${{ github.head_ref || github.ref_name }}
         run: |
           $version = node -p "require('./package.json').version"
           $commit=(git rev-parse HEAD).Trim()
-          $sourceRef=if('${{ github.event_name }}' -eq 'pull_request'){'${{ github.head_ref }}'}else{'${{ github.ref_name }}'}
+          $sourceRef=[string]$env:RC_BUNDLE_SOURCE_REF
           if($sourceRef -notmatch '^[A-Za-z0-9._/-]{1,128}$'){throw 'CORE_BUNDLE_SOURCE_REF_INVALID'}
           $bundle=Join-Path $env:RUNNER_TEMP 'remote-commander-core.bundle'
           $bundleRef='refs/heads/'+$sourceRef
@@ -213,7 +221,7 @@ jobs:
           echo "V012_QA_GITHUB_ATTESTATION_VERIFIED_NO_PROMOTE sha=$GITHUB_SHA"
 
   publish:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push' && github.ref == 'refs/tags/v0.12.0'
     needs: [build-windows-setup, build-linux-bootstrap]
     runs-on: ubuntu-latest
     permissions:
@@ -304,6 +312,8 @@ jobs:
           fi
           if [[ "$version" == 0.12.* ]]; then
             node tools/verify-v012-publish-readiness.mjs "$version" "$tag"
+            echo "::error::RC012_NATIVE_RELEASE_PIPELINE_REQUIRED" >&2
+            exit 1
           fi
           test -f "docs/RELEASE_$version.md"
           (cd dist/release && sha256sum -c SHA256SUMS.txt)
@@ -398,6 +408,8 @@ jobs:
           fi
           if [[ "$version" == 0.12.* ]]; then
             node tools/verify-v012-publish-readiness.mjs "$version" "$tag"
+            echo "::error::RC012_NATIVE_RELEASE_PIPELINE_REQUIRED" >&2
+            exit 1
           fi
           gh release create "$tag" "${assets[@]}" \
             --repo "$GH_REPO" \

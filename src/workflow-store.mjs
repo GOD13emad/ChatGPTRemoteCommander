@@ -22,6 +22,11 @@ const MAX_STATE = 512 * 1024;
 const MAX_EVENTS = 10000;
 const MAX_EXPORT = 4 * 1024 * 1024;
 const MAX_FILE = 16 * 1024 * 1024;
+// Node's native SQLite busy-handler, per connection and before any schema
+// initialization. Windows root-lease CAS can overlap other profile startups;
+// waiting for the OS lock preserves transaction integrity and never retries a
+// committed mutation. The existing journal-mode/owner checks remain intact.
+const SQLITE_LOCK_WAIT_MS = 12_000;
 const WORKER_IDENTITY_ZERO = '0'.repeat(64);
 const WORKER_IDENTITY_MAX_EVENTS = 100_000;
 const WORKER_IDENTITY_MAX_TTL_MS = 86_400_000;
@@ -137,6 +142,26 @@ function workerIdentityEnvelope(value) {
     signature: envelope.signature, expiresAtMs: claims.expiresAtMs
   });
 }
+// Same-binding renewal is allowed ONLY for a recently expiring or expired
+// signed Worker identity that remains byte-for-byte equivalent in every
+// authority-bearing claim. The issuer/signing key/owner/permissions cannot
+// rotate through renewal; those changes require a new native J01 epoch.
+const WORKER_SAME_BINDING_RENEW_WINDOW_MS=75_000;
+function workerSameBindingRenewalAllowed(prior,next,eventAtMs){
+ const a=prior.envelope,b=next.envelope;
+ if(prior.bindingId!==next.bindingId
+   ||prior.signature===next.signature
+   ||a.keyId!==b.keyId||a.publicKey!==b.publicKey
+   ||prior.expiresAtMs>eventAtMs+WORKER_SAME_BINDING_RENEW_WINDOW_MS
+   ||b.claims.issuedAtMs<=a.claims.issuedAtMs
+   ||next.expiresAtMs<=prior.expiresAtMs)return false;
+ for(const key of WORKER_CLAIM_FIELDS){
+   if(['issuedAtMs','expiresAtMs','nonce'].includes(key))continue;
+   if(a.claims[key]!==b.claims[key])return false;
+ }
+ return b.claims.nonce!==a.claims.nonce;
+}
+
 export const fail = code => { throw Object.assign(new Error(code), { workflowCode: code }); };
 export const hash = data => createHash('sha256').update(data).digest('hex');
 
@@ -183,9 +208,13 @@ function noLinks(target, existing = true) {
 }
 function rootWithin(target, roots) {
   if (typeof target !== 'string' || !path.isAbsolute(target)) fail('WORKFLOW_ABSOLUTE_ROOT_REQUIRED');
-  noLinks(target);
-  const actual = fs.realpathSync.native(target);
-  if (!fs.statSync(actual).isDirectory() || !roots.some(r => inside(r, actual))) fail('WORKFLOW_ROOT_OUT_OF_SCOPE');
+  // Reject out-of-scope input before probing the filesystem. The canonical
+  // check below is still required after rejecting symbolic aliases.
+  const resolved = path.resolve(target);
+  if (!roots.some(r => inside(r, resolved))) fail('WORKFLOW_ROOT_OUT_OF_SCOPE');
+  noLinks(resolved);
+  const actual = fs.realpathSync.native(resolved);
+  if (!roots.some(r => inside(r, actual)) || !fs.statSync(actual).isDirectory()) fail('WORKFLOW_ROOT_OUT_OF_SCOPE');
   return actual;
 }
 function clone(value) { return JSON.parse(canonical(value)); }
@@ -354,6 +383,7 @@ export class WorkflowStore {
   #instance = randomUUID();
   #dbPath;
   #leaseDbPath;
+  #physicalRootFence;
   #profileId;
   #closed = false;
   #authority;
@@ -361,7 +391,10 @@ export class WorkflowStore {
   #schedulerPolicy;
   #workerId = randomUUID();
   #startupRecovery = { scanned:0, recovered:0, truncated:false, limit:2000 };
-  constructor({ directory, rootLeaseDirectory = directory, allowedRoots, device = os.hostname(), configSha256 = ZERO, authority = {}, executionProfile = {}, schedulerPolicy = {} }) {
+  constructor({ directory, rootLeaseDirectory = directory, allowedRoots, device = os.hostname(), configSha256 = ZERO, authority = {}, executionProfile = {}, schedulerPolicy = {}, physicalRootFence = null }) {
+    if(physicalRootFence!==null && typeof physicalRootFence?.withWorkflowRootLease!=='function')
+      fail('WORKFLOW_PHYSICAL_ROOT_FENCE_REQUIRED');
+    this.#physicalRootFence=physicalRootFence;
     if (!Array.isArray(allowedRoots) || !allowedRoots.length) fail('WORKFLOW_ROOTS_REQUIRED');
     this.#roots = allowedRoots.map(r => { noLinks(r); return fs.realpathSync.native(r); });
     if (typeof directory !== 'string' || !path.isAbsolute(directory) || /^(?:\\\\|\/\/)/.test(directory)) fail('WORKFLOW_LOCAL_STORE_REQUIRED');
@@ -406,9 +439,9 @@ export class WorkflowStore {
         if (error?.code !== 'ENOENT') throw error;
       }
     }
-    this.#leaseDb = new DatabaseSync(this.#leaseDbPath, { allowExtension: false });
+    this.#leaseDb = new DatabaseSync(this.#leaseDbPath, { allowExtension: false, timeout: SQLITE_LOCK_WAIT_MS });
     fs.chmodSync(this.#leaseDbPath, 0o600);
-    this.#leaseDb.exec('PRAGMA busy_timeout=3000; PRAGMA trusted_schema=OFF;');
+    this.#leaseDb.exec('PRAGMA busy_timeout=12000; PRAGMA trusted_schema=OFF;');
     if (this.#leaseDb.prepare('PRAGMA journal_mode').get().journal_mode !== 'delete') fail('WORKFLOW_ROOT_LEASE_JOURNAL_MODE');
     this.#leaseDb.exec(`PRAGMA synchronous=EXTRA;
       CREATE TABLE IF NOT EXISTS root_leases(
@@ -477,18 +510,20 @@ export class WorkflowStore {
       this.#leaseDb.prepare(
         'INSERT OR IGNORE INTO worker_identity_meta(singleton,schema_version,event_count,head_digest) VALUES(1,1,0,?)'
       ).run(WORKER_IDENTITY_ZERO);
-      this.#leaseDb.exec('COMMIT');
+      // Verify metadata, events and projection under the same initialization
+      // transaction; another writer cannot interleave between these reads.
       this.#verifyWorkerIdentityJournal();
+      this.#leaseDb.exec('COMMIT');
     } catch(error) {
       try { this.#leaseDb.exec('ROLLBACK'); } catch {}
       try { this.#leaseDb.close(); } catch {}
       throw error;
     }
 
-    this.#db = new DatabaseSync(this.#dbPath, { allowExtension: false });
+    this.#db = new DatabaseSync(this.#dbPath, { allowExtension: false, timeout: SQLITE_LOCK_WAIT_MS });
     try {
       fs.chmodSync(this.#dbPath, 0o600);
-      this.#db.exec('PRAGMA busy_timeout=3000; PRAGMA foreign_keys=ON; PRAGMA trusted_schema=OFF;');
+      this.#db.exec('PRAGMA busy_timeout=12000; PRAGMA foreign_keys=ON; PRAGMA trusted_schema=OFF;');
       // Do not silently convert an existing database made by another configuration.
       const mode = this.#db.prepare('PRAGMA journal_mode').get().journal_mode;
       if (mode !== 'delete') fail('WORKFLOW_UNEXPECTED_JOURNAL_MODE');
@@ -557,8 +592,17 @@ export class WorkflowStore {
     const pending = this.#db.prepare("SELECT COUNT(*) AS n FROM scheduler_jobs WHERE enabled=1 AND lifecycle NOT IN ('COMPLETED','FAILED','CANCELLED')").get().n;
     const interrupted = this.#db.prepare("SELECT COUNT(*) AS n FROM scheduler_jobs WHERE lifecycle='INTERRUPTED'").get().n;
     const leaseNow = new Date().toISOString();
-    this.#leaseDb.prepare('DELETE FROM root_leases WHERE expires_at <= ?').run(leaseNow);
-    const leases = this.#leaseDb.prepare('SELECT COUNT(*) AS n FROM root_leases WHERE expires_at > ?').get(leaseNow).n;
+    // A timed-out owner may still have an active external effect. Never let
+    // status/health erase its fencing record: only exact reconciliation or
+    // an independently verified completion may release the machine-global root.
+    // Use a single SQLite snapshot for active and blocking roots;
+    // expiry cannot prove that a native worker has stopped.
+    const leaseCounts = this.#leaseDb.prepare(
+      'SELECT COUNT(*) AS total, COUNT(CASE WHEN expires_at > ? THEN 1 END) AS active FROM root_leases'
+    ).get(leaseNow);
+    const leases = Number(leaseCounts.active);
+    const rootLeasesBlocking = Number(leaseCounts.total);
+    const expiredLeases = rootLeasesBlocking - leases;
     const reconciliationRequired = this.#db.prepare("SELECT COUNT(*) AS n FROM operations WHERE status='UNCERTAIN'").get().n;
     return {
       enabled: this.#schedulerPolicy.enabled,
@@ -572,6 +616,8 @@ export class WorkflowStore {
       interrupted: Number(interrupted),
       reconciliationRequired: Number(reconciliationRequired),
       currentLeases: Number(leases),
+      rootLeasesBlocking: Number(rootLeasesBlocking),
+      expiredLeasesRequiringReconciliation: Number(expiredLeases),
       hasActiveLease: Number(leases) > 0,
       lifecycleCounts: counts,
       workerId: this.#workerId,
@@ -702,8 +748,14 @@ export class WorkflowStore {
         const prior = latest.get(row.workerId);
         if (prior) {
           const expiredAtEvent = prior.expiresAtMs <= eventAtMs;
-          if (prior.bindingId === row.bindingId || (prior.state !== 'REVOKED' && !expiredAtEvent))
+          if (prior.bindingId === row.bindingId) {
+            const prevRecord=workerIdentityEnvelope(JSON.parse(prior.envelope));
+            if(prior.state==='REVOKED'
+              ||!workerSameBindingRenewalAllowed(prevRecord,record,eventAtMs))
+              fail('WORKER_IDENTITY_JOURNAL_CORRUPT');
+          }else if(prior.state !== 'REVOKED' && !expiredAtEvent){
             fail('WORKER_IDENTITY_JOURNAL_CORRUPT');
+          }
         }
         latest.set(row.workerId, {
           bindingId: record.bindingId, signature: record.signature,
@@ -791,7 +843,8 @@ export class WorkflowStore {
     const now=Date.now();
     if (record.expiresAtMs <= now || record.envelope.claims.issuedAtMs > now)
       fail('WORKER_IDENTITY_ENVELOPE_EXPIRED');
-    if (!['EMPTY','REVOKED','EXPIRED'].includes(expectedPreviousState)
+    if (!['EMPTY','REVOKED','EXPIRED',
+          'RENEWABLE','EXPIRED_SAME_BINDING','RENEWABLE_SAME_BINDING'].includes(expectedPreviousState)
       || (expectedPreviousState === 'EMPTY'
         ? expectedPreviousBindingId !== null
         : typeof expectedPreviousBindingId !== 'string' || !WORKER_BINDING_RE.test(expectedPreviousBindingId)))
@@ -807,8 +860,22 @@ export class WorkflowStore {
         const prior = workerIdentityEnvelope(JSON.parse(old.envelope));
         const state = old.state === 'REVOKED' ? 'REVOKED'
           : prior.expiresAtMs <= now ? 'EXPIRED' : 'ACTIVE';
-        if (old.bindingId !== expectedPreviousBindingId || state !== expectedPreviousState
-          || prior.bindingId === record.bindingId) return false;
+        const renewal=['RENEWABLE','EXPIRED_SAME_BINDING',
+          'RENEWABLE_SAME_BINDING'].includes(expectedPreviousState);
+        const expectedState=expectedPreviousState==='RENEWABLE'?'ACTIVE'
+          :expectedPreviousState==='EXPIRED_SAME_BINDING'?'EXPIRED'
+          :expectedPreviousState;
+        // ACTIVE -> EXPIRED is a clock transition, not an identity change.
+        // The signed same-binding renewal path can admit either atomically,
+        // but still cannot renew REVOKED or relax signature/claims rules.
+        const stateMatches=expectedPreviousState==='RENEWABLE_SAME_BINDING'
+          ?state==='ACTIVE'||state==='EXPIRED':state===expectedState;
+        if(old.bindingId!==expectedPreviousBindingId
+          ||!stateMatches
+          ||(renewal
+            ?!workerSameBindingRenewalAllowed(prior,record,now)
+            :prior.bindingId===record.bindingId))
+          return false;
       }
       const eventSeq = this.#appendWorkerIdentityEvent('REGISTERED',record.workerId,record.bindingId,{
         envelope:record.envelope
@@ -1244,7 +1311,28 @@ export class WorkflowStore {
       executionProfile: clone(state.executionProfile), modelProfileRequested: clone(state.executionProfile),
       acceptanceStatus: state.acceptanceStatus ?? 'UNVALIDATED' };
   }
-  async call({ id, stepId, expectedRevision, tool, arguments: args = {} }, { dispatch, validate }) {
+  async call(input,handlers){
+    if(!this.#physicalRootFence)return this.#callWithinStoreLease(input,handlers);
+    // Look up the immutable persisted project root, not a caller-supplied
+    // route/argument. Native host fence remains held until outcome handling.
+    const root=this.get(input?.id).state.root;
+    return this.#physicalRootFence.withWorkflowRootLease(root,async leaseContext=>{
+      let externalEffectEntered=false;
+      try{
+        return await this.#callWithinStoreLease(input,handlers,()=>{
+          // Only trusted WorkflowStore can attest the exact last boundary
+          // before the external effect; denial before it is no-effect.
+          externalEffectEntered=true;
+          leaseContext.markEffectStarted();
+        });
+      }catch(error){
+        if(!externalEffectEntered)
+          leaseContext.markSafePreEffectDenial();
+        throw error;
+      }
+    });
+  }
+  async #callWithinStoreLease({ id, stepId, expectedRevision, tool, arguments: args = {} }, { dispatch, validate }, onExternalEffectStart=null) {
     identifier(stepId); safeText(tool, 128);
     if (typeof dispatch !== 'function' || typeof validate !== 'function') fail('WORKFLOW_HOST_DISPATCH_REQUIRED');
     const argsRaw = canonical(args);
@@ -1343,6 +1431,7 @@ export class WorkflowStore {
           this.#assertRootLease(state.root,id,owner,fencingToken,workflowScope);
         }
         dispatchStarted=true;
+        onExternalEffectStart?.();
         result = await dispatch(tool, args, clone(prepared.state), workflowScope);
         receipt = receiptFields(result);
         failure = badResult(result);

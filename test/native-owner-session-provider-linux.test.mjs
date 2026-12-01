@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {createLinuxNativeOwnerSessionProvider} from '../src/native-owner-session-provider-linux.mjs';
-import {createNativeOwnerAdministrationAuthorizer} from '../src/native-owner-administration-authorizer.mjs';
+import {createNativeOwnerAdministrationAuthorizer,compactNativeOwnerGrantPrompt} from '../src/native-owner-administration-authorizer.mjs';
 import {createLinuxV101OwnerSecurityStack} from '../src/v101-linux-owner-security-bootstrap.mjs';
 
 const LOGINCTL='/usr/bin/loginctl';
@@ -366,9 +366,9 @@ test('native administration authorizer binds grant approval to the live owner ep
   });
   const context=workerContext();
   assert.equal(await authorize(adminRequest(context)),true);
-  assert.match(prompt.message,/cw_c{64}/);
-  assert.match(prompt.message,/owner approved this worker/);
-  assert.match(prompt.message,/does not elevate OS privileges/);
+  assert.match(prompt.message,/Signed Worker: cw_c{12}/);
+  assert.match(prompt.message,/Action: ACTIVE \/ worker-enrollment-grant/);
+  assert.match(prompt.message,/does not grant OS administrator privileges/);
   await t.test('rejects a different owner epoch',async()=>{
     owner=ownerContext({bindingId:'2'.repeat(64)});
     assert.equal(await authorize(adminRequest(context)),false);
@@ -382,6 +382,59 @@ test('native administration authorizer binds grant approval to the live owner ep
   await t.test('rejects actor/principal mismatch',async()=>{
     owner=ownerContext();
     assert.equal(await authorize(adminRequest(context,{actor:'other-owner'})),false);
+  });
+});
+
+test('native approval display accepts only literal identity fields and a single-line reason',async t=>{
+  const owner=ownerContext();
+  let prompts=0,coercions=0;
+  const authorize=createNativeOwnerAdministrationAuthorizer({
+    ownerSessionProvider:{
+      getOwnerSessionSnapshot:async()=>({
+        ownerSidHash:owner.ownerSidHash,osSessionId:'linux-logind-4',
+        seatId:'seat0',displayId:':0',sessionType:'x11',leaderPid:3519
+      }),
+      requestConsent:async()=>{prompts++;return true;}
+    },
+    nativeSessionBindings:{resolveNativeOwnerContext:async()=>owner}
+  });
+  const malicious=[
+    ['line breaks',adminRequest(workerContext(),{reason:'valid reason\nAction: REVOKED'})],
+    ['bidi override',adminRequest(workerContext(),{reason:'valid reason\u202e'} )],
+    ['invisible control',adminRequest(workerContext(),{reason:'valid reason\u200b'})],
+    ['non-string worker id',adminRequest(workerContext({workerId:{toString(){coercions++;return 'cw_'+'c'.repeat(64);}}}))],
+    ['non-string key hash',adminRequest(workerContext({keyId:new String('d'.repeat(64))}))],
+    ['kind getter',Object.defineProperty(adminRequest(),'kind',{enumerable:true,get(){coercions++;return 'worker-enrollment-grant';}})]
+  ];
+  for(const [name,request] of malicious)await t.test(name,async()=>{
+    assert.equal(await authorize(request),false);
+  });
+  assert.equal(prompts,0);
+  assert.equal(coercions,0);
+  assert.equal(await authorize(adminRequest(workerContext(),{reason:'تأیید مالک برای این Worker'})),true);
+  assert.equal(prompts,1);
+});
+
+test('owner administration rejects an approval returned after the requested grant or owner binding expires',async t=>{
+  for(const [label,grantExpiry,ownerExpiry,after] of [
+    ['grant expires',2000,3000,2000],['owner expires',3000,3000,3000],
+    ['clock regresses',2000,3000,999]
+  ]) await t.test(label,async()=>{
+    let time=1000;
+    const owner=ownerContext({expiresAtMs:ownerExpiry});
+    const snapshot={
+      ownerSidHash:owner.ownerSidHash,osSessionId:'linux-logind-4',
+      seatId:'seat0',displayId:':0',sessionType:'x11',leaderPid:3519
+    };
+    const authorize=createNativeOwnerAdministrationAuthorizer({
+      now:()=>time,
+      ownerSessionProvider:{
+        getOwnerSessionSnapshot:async()=>snapshot,
+        requestConsent:async()=>{time=after;return true;}
+      },
+      nativeSessionBindings:{resolveNativeOwnerContext:async()=>owner}
+    });
+    assert.equal(await authorize(adminRequest(workerContext(),{expiresAtMs:grantExpiry})),false);
   });
 });
 
@@ -430,4 +483,135 @@ test('Linux V1-01 bootstrap composes native session binding and async owner-admi
     stack.close();
     fs.rmSync(root,{recursive:true,force:true});
   }
+});
+
+test('native owner consent approves one explicit policy with exact tools and targets, rejects broad mismatches',async()=>{
+ let owner=ownerContext();
+ const prompts=[];
+ let approved=true;
+ const provider={
+  getOwnerSessionSnapshot:async()=>({
+   ownerSidHash:owner.ownerSidHash,osSessionId:'linux-logind-4',
+   seatId:'seat0',displayId:':0',sessionType:'x11',leaderPid:3519
+  }),
+  requestConsent:async request=>{prompts.push(request);return approved;}
+ };
+ const authorize=createNativeOwnerAdministrationAuthorizer({
+  ownerSessionProvider:provider,
+  nativeSessionBindings:{resolveNativeOwnerContext:async()=>owner}
+ });
+ const scopes=[
+  {tool:'system_status',target:{kind:'host-shell',id:'core-direct'}},
+  {tool:'run_shell',target:{kind:'host-shell',id:'core-direct'}}
+ ];
+ const req=()=>({
+  kind:'worker-policy-grant',action:'ENABLED',status:'ENABLED',
+  actor:'owner-1',workerContext:workerContext(),scopes,
+  reason:'Owner explicitly approves scoped tools',expiresAtMs:Date.now()+20000
+ });
+ assert.equal(await authorize(req()),true);
+ assert.equal(prompts.length,1);
+ assert.match(prompts[0].message,/Exact allowed operations: 2/);
+ assert.match(prompts[0].message,/Scope fingerprint: [a-f0-9]{16}/);
+ assert.doesNotMatch(prompts[0].message,/host-shell\/core-direct: system_status, run_shell/);
+ assert.match(prompts[0].message,/does not grant OS administrator privileges/);
+ approved=false;
+ assert.equal(await authorize(req()),false);
+ owner=ownerContext({bindingId:'9'.repeat(64)});
+ assert.equal(await authorize(req()),false);
+ owner=ownerContext();
+ assert.equal(await authorize({...req(),scopes:[...scopes,scopes[0]]}),false);
+ assert.equal(await authorize({...req(),scopes:[{
+  tool:'worker.register',target:{kind:'host-shell',id:'core-direct'}
+ }]}),false);
+ assert.equal(await authorize({...req(),expiresAtMs:owner.expiresAtMs+1}),false);
+});
+
+test('single native consent dialog keeps a broad 125-tool profile readable and bounded',async()=>{
+ const owner=ownerContext();
+ let shown='';
+ const authorize=createNativeOwnerAdministrationAuthorizer({
+  ownerSessionProvider:{
+   getOwnerSessionSnapshot:async()=>({
+    ownerSidHash:owner.ownerSidHash,osSessionId:'linux-logind-4',
+    seatId:'seat0',displayId:':0',sessionType:'x11',leaderPid:3519
+   }),
+   requestConsent:async request=>{shown=request.message;return true;}
+  },
+  nativeSessionBindings:{resolveNativeOwnerContext:async()=>owner}
+ });
+ const scopes=Array.from({length:125},(_,i)=>({
+  tool:'commander_tool_'+String(i).padStart(3,'0'),
+  target:{kind:'host-shell',id:'core-direct'}
+ }));
+ assert.equal(await authorize({
+  kind:'worker-policy-grant',action:'ENABLED',status:'ENABLED',
+  actor:'owner-1',workerContext:workerContext(),
+  scopes,reason:'Owner approves named tool capability profile',
+  expiresAtMs:Date.now()+10000
+ }),true);
+ assert.ok(shown.length<550,shown.length);
+ assert.match(shown,/Exact allowed operations: 125/);
+ assert.doesNotMatch(shown,/commander_tool_124/);
+});
+
+test('native grant dialog remains compact for 125 owner-approved scopes while retaining exact authorization',()=>{
+ const context=ownerContext();
+ const scopes=Array.from({length:125},(_,i)=>({tool:`operation_${i}`,target:{kind:'workflow-root',id:'owner-configured-workflow-roots'}}));
+ const request={kind:'worker-policy-grant',status:'ENABLED',scopes,route:null,tool:null,workerContext:workerContext(),expiresAtMs:Date.now()+300000};
+ const text=compactNativeOwnerGrantPrompt(request,context,{seatId:'seat0'});
+ assert.ok(text.length<550,'native approval must fit a compact screen');
+ assert.match(text,/Exact allowed operations: 125/);
+ assert.match(text,/Scope fingerprint: [a-f0-9]{16}/);
+ assert.doesNotMatch(text,/operation_124/);
+ assert.doesNotMatch(text,/a{64}|b{64}|c{64}/);
+ assert.match(text,/Deny if you did not request/);
+});
+
+test('Zenity approval uses bounded dialog layout and explicit default denial',async()=>{
+ const calls=[];
+ const p=createLinuxNativeOwnerSessionProvider(providerOptions({execFileImpl:(file,args,options,callback)=>{
+   calls.push({file,args});callback(null,file===LOGINCTL?logind():'','');
+ }}));
+ const snapshot=await p.getOwnerSessionSnapshot();
+ assert.equal(await p.requestConsent({title:'Scoped grant',message:'Approve this bounded operation?',expectedOwnerSidHash:snapshot.ownerSidHash,expectedOsSessionId:snapshot.osSessionId}),true);
+ const dialog=calls.find(x=>x.file===ZENITY);
+ assert.ok(dialog.args.includes('--width=480'));
+ assert.ok(dialog.args.includes('--height=300'));
+ assert.ok(dialog.args.includes('--default-cancel'));
+ assert.ok(!dialog.args.includes('--no-wrap'));
+});
+
+test('owner pair binding and revocation fit a bounded native dialog even with long IDs',async()=>{
+  const seen=[];
+  const provider=createLinuxNativeOwnerSessionProvider(providerOptions({
+    execFileImpl:(file,args,options,callback)=>{
+      if(file===LOGINCTL)return callback(null,logind(),'');
+      seen.push(args.at(args.indexOf('--text')+1));
+      callback(null,'','');
+    }
+  }));
+  const snap=await provider.getOwnerSessionSnapshot();
+  const scope='pair-'+'1'.repeat(32);
+  const r={...route(),hostId:'h'.repeat(105),profileId:'p'.repeat(80),
+    principalId:'o'.repeat(105),conversationId:scope};
+  const binding='b'.repeat(64);
+  assert.equal(await provider.authorizeBinding({
+    sessionHandle:scope,tokenSha256:'9'.repeat(64),route:r,
+    osSessionId:snap.osSessionId,ownerSidHash:snap.ownerSidHash,bindingId:binding
+  }),true);
+  assert.equal(await provider.authorizeRevocation({
+    sessionHandle:scope,route:r,osSessionId:snap.osSessionId,
+    ownerSidHash:snap.ownerSidHash,bindingId:binding,adminProof:'authenticated-owner'
+  }),true);
+  assert.equal(seen.length,2);
+  for(const message of seen){
+    assert.ok(message.length<600,`oversized owner message: ${message.length}`);
+    assert.ok(message.split('\n').length<=11);
+    assert.doesNotMatch(message,/h{105}|o{105}|p{80}|b{64}|9{64}/);
+    assert.match(message,/Device: h{25}… #[a-f0-9]{8}/);
+    assert.match(message,/Binding: b{12}/);
+  }
+  assert.match(seen[0],/Individual chats are not independently verified/);
+  assert.match(seen[1],/Revocation is immediate/);
 });

@@ -4,9 +4,9 @@
 set -euo pipefail
 ROOT="$(cd -- "$(dirname -- "$0")/.." && pwd -P)"
 OUT="$ROOT/dist/installer/Remote-Commander-Linux-amd64.deb"
-NODE_VERSION=22.23.4
+NODE_VERSION=26.14.0
 NODE_ASSET="node-v$NODE_VERSION-linux-x64.tar.xz"
-NODE_SHA256=1805bcd35e6815559bd2eb97db438d3fdb0eb3a5e6a977b7c1badca76337e9ce
+NODE_SHA256=9d71dc178e15eb59247e7acfc863b1ad501d0c8feffbec81ff775d43cfb0e8f1
 PACKAGE_DIR=/usr/lib/chatgpt-remote-commander
 for executable in git node curl tar unzip sha256sum dpkg-deb python3; do
   command -v "$executable" >/dev/null || { echo "Missing native package build prerequisite $executable" >&2; exit 2; }
@@ -48,21 +48,19 @@ SOURCE_GUARD
 HEAD="$(git -C "$ROOT" rev-parse HEAD^{commit})"
 EPOCH="$(git -C "$ROOT" show -s --format=%ct HEAD)"
 VERSION="$(node -p 'require(process.argv[1]).version' "$ROOT/package.json")"
-if [[ ! "$VERSION" =~ ^0\.12\.0-dev\.[1-9][0-9]*$ ]]; then
-  echo 'NATIVE_LINUX_QA_VERSION_NOT_APPROVED' >&2; exit 4
-fi
-node - "$ROOT/docs/release-train-0.12.json" "$VERSION" <<'NODE'
-const fs=require('node:fs'),data=JSON.parse(fs.readFileSync(process.argv[2]));
-if(data.train!=='0.12'||data.sourceVersion!==process.argv[3]
-   ||data.status!=='INTEGRATION_CANDIDATE_NOT_FINAL'||data.channel!=='development'
-   ||data.isStable!==false||data.publishApproved!==false
-   ||data.autoupdateApproved!==false||data.installedPromotionApproved!==false
-   ||data.releaseTag!==null)process.exit(1);
+DEB_VERSION="${VERSION/-dev./~dev.}"
+node - "$ROOT" "$VERSION" <<'NODE'
+const [root,version]=process.argv.slice(2);
+const {inspectNativeBuildIdentity}=require(require('node:path').join(root,'packaging/unified/native-build-identity.cjs'));
+if(inspectNativeBuildIdentity(root).version!==version)process.exit(1);
 NODE
 [[ ! -e "$OUT" && ! -L "$OUT" ]] || {
   echo 'NATIVE_LINUX_PACKAGE_OUTPUT_ALREADY_EXISTS' >&2; exit 5;
 }
-STAGE="$(mktemp -d /tmp/commander-v012-dpkg-build-XXXXXX)"
+# Honor the standard owner-selected scratch filesystem. /tmp may be a
+# per-user quota-limited tmpfs even when the source/data volume has capacity.
+# mktemp still creates a private unpredictable directory; never reuse a path.
+STAGE="$(mktemp -d -- "${TMPDIR:-/tmp}/commander-v012-dpkg-build-XXXXXX")"
 cleanup(){ rm -rf -- "$STAGE"; }
 trap cleanup EXIT INT TERM
 DEB="$STAGE/pkg"
@@ -72,14 +70,37 @@ mkdir -p "$APP" "$RUNTIME" "$DEB/DEBIAN" \
   "$DEB/usr/lib/systemd/user" \
   "$DEB/usr/share/doc/chatgpt-remote-commander" \
   "$DEB$PACKAGE_DIR/tunnel"
-# Match the exact committed-Core allowlist used by packaging/unified/prepare.mjs.
-# Do not ship repository governance docs, skill bundles, tests or Git history.
-git -C "$ROOT" archive --format=tar "$HEAD" -- src tools vendor assets config.json package.json | tar -xf - -C "$APP"
+# Reuse the ONE reviewed public-Core allowlist, not a second whole-repository
+# git archive that could restore optional extensions under /usr/lib/.../app.
+# Prepare is source-pinned and rebuilds the derived stage from the exact HEAD.
+node "$ROOT/packaging/unified/prepare.mjs"
+PUBLIC_CORE="$ROOT/packaging/unified/.stage/core"
+cp -a -- "$PUBLIC_CORE/." "$APP/"
+node - "$ROOT" "$PUBLIC_CORE" "$APP" "$HEAD" <<'PUBLIC_CORE_VERIFY'
+const fs=require('node:fs'),path=require('node:path');
+const [repo,stage,installed,head]=process.argv.slice(2);
+const {validateCore}=require(path.join(repo,'packaging/unified/pilot-runtime.cjs'));
+const staged=validateCore(stage,{buildOnly:true}),native=validateCore(installed,{buildOnly:true});
+const expectedTree=require('node:child_process').execFileSync('git',
+ ['-C',repo,'rev-parse','HEAD^{tree}'],{encoding:'utf8'}).trim();
+const files=Object.keys(staged.files);
+if(staged.head!==head||native.head!==head||staged.tree!==expectedTree
+ ||native.tree!==expectedTree||staged.count!==native.count
+ ||files.some(p=>p==='extensions'||p.startsWith('extensions/'))
+ ||JSON.stringify(staged.files)!==JSON.stringify(native.files)
+ ||fs.existsSync(path.join(installed,'extensions')))
+ throw Error('RC012_NATIVE_PUBLIC_CORE_SOURCE_MISMATCH');
+console.log('RC012_NATIVE_PUBLIC_CORE_ALLOWLIST_PASS files='+files.length+
+ ' optionalExtensions=0');
+PUBLIC_CORE_VERIFY
 test "$(node -p 'require(process.argv[1]).version' "$APP/package.json")" = "$VERSION"
 # Every build of the single v0.12 Linux product MUST contain the real protected
 # Core + J01 + signed Worker implementation. Version strings alone are not proof.
 for rel in \
  src/server-v0.3.mjs src/v012-private-core-runtime.mjs \
+ src/v012-owner-native-host-lease-bootstrap.mjs \
+ src/v012-host-global-operation-lease.mjs \
+ src/v012-windows-host-global-lease-acl.mjs \
  src/v2-private-pair-mcp-http-ingress.mjs \
  src/v2-private-tunnel-https-gateway.mjs \
  src/v2-private-pair-operation-gate.mjs \
@@ -114,7 +135,7 @@ test "$("$RUNTIME/node" --version)" = "v$NODE_VERSION"
 # a credential, opens a public listener, or starts a service as part of dpkg installation.
 TUNNEL_VERSION="$(node "$APP/tools/json-field.mjs" --file "$APP/tools/tunnel-client-pin.json" --field version)"
 TUNNEL_UPSTREAM="$(node "$APP/tools/json-field.mjs" --file "$APP/tools/tunnel-client-pin.json" --field upstreamCommit)"
-[[ "$TUNNEL_VERSION" == 0.0.15 && "$TUNNEL_UPSTREAM" =~ ^[0-9a-f]{40}$ ]] || {
+[[ "$TUNNEL_VERSION" == 0.0.21 && "$TUNNEL_UPSTREAM" == 714f2d67844b660af25754f1d19b0360b346b13b ]] || {
   echo 'NATIVE_TUNNEL_UNAPPROVED_PIN' >&2; exit 8;
 }
 /bin/bash "$APP/tools/install-tunnel-client-linux.sh" --install-dir "$STAGE/tunnel-download"
@@ -133,12 +154,13 @@ install -m 0644 "$STAGE/tunnel-download/var/tunnel-client-installed.json" \
   "$DEB/usr/share/doc/chatgpt-remote-commander/tunnel-client-provenance.json"
 cat > "$DEB/DEBIAN/control" <<EOF
 Package: chatgpt-remote-commander
-Version: 0.12.0~dev1-2
+Version: $DEB_VERSION
 Section: utils
 Priority: optional
 Architecture: amd64
 Maintainer: Remote Commander maintainers
 Depends: libc6 (>= 2.31), ca-certificates, curl (>= 7.68)
+Recommends: python3, python3-pil, python3-gi, gir1.2-gdkpixbuf-2.0, xdotool, x11-utils
 Description: Single native Remote Commander application core (V0.12 QA)
  One dpkg-owned immutable code and Node runtime for all local profiles.
  Native owner admission, authenticated G1/J01 and fleet approval are
@@ -215,6 +237,8 @@ TUNNELLAUNCH
 chmod 755 "$DEB$PACKAGE_DIR/tunnel/native-tunnel-launch.sh"
 install -m 0644 "$APP/src/native-tunnel-supervisor-linux.mjs" \
   "$DEB$PACKAGE_DIR/tunnel/native-tunnel-supervisor-linux.mjs"
+install -m 0644 "$APP/src/pinned-file-read-sync.mjs" \
+  "$DEB$PACKAGE_DIR/tunnel/pinned-file-read-sync.mjs"
 cat > "$DEB$PACKAGE_DIR/native-config-preflight.mjs" <<'PREFLIGHT'
 import fs from 'node:fs';
 import os from 'node:os';
@@ -301,7 +325,10 @@ EOF
 find "$DEB" -type d -exec chmod 755 {} +
 find "$DEB" -type f ! -path '*/DEBIAN/*' -exec chmod a+r {} +
 find "$DEB" -type f ! -path '*/DEBIAN/*' -perm /111 -exec chmod a+x {} +
+# dpkg root:root must NEVER install group/world writable Core or resources.
+find "$DEB" -type f -exec chmod go-w {} +
 SOURCE_DATE_EPOCH="$EPOCH" dpkg-deb --root-owner-group --build "$DEB" "$STAGE/Remote-Commander-Linux-amd64.deb" >/dev/null
+python3 "$ROOT/tools/verify-native-package-permissions.py" "$STAGE/Remote-Commander-Linux-amd64.deb"
 dpkg-deb --field "$STAGE/Remote-Commander-Linux-amd64.deb" Package Version Architecture
 dpkg-deb --contents "$STAGE/Remote-Commander-Linux-amd64.deb" |
   grep -E 'native-config-preflight.mjs|systemd/(system|user)/chatgpt-remote-commander.*service|app/src/server-v0.3.mjs|runtime/node$|tunnel/tunnel-client$|tunnel/LICENSE$'

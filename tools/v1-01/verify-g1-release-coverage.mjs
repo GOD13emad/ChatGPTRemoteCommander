@@ -1,13 +1,14 @@
 #!/usr/bin/env node
 // V1-01 release-source composition gate. No install, listener or grant changes.
 // SOURCE_COVERAGE_PASS is NEVER an authenticated G1 or FULL_ACCESS verdict.
+import {readPinnedFileSync} from '../../src/pinned-file-read-sync.mjs';
 import {createHash} from 'node:crypto';
 import {lstatSync,readFileSync,realpathSync} from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {isVersionAtLeast} from './run-pinned-v2-interop.mjs';
 
-export const V101_ACCEPTED_ADAPTER_SHA256='2b9793250e4a537f19890a3865d05238d6ccb46cb735c88677cb4daba6f00445';
+export const V101_ACCEPTED_ADAPTER_SHA256='ba44ce2bb6bb32d8187144a0baf542678e5bec163d7ebe0cb8464cc194e0e7a6';
 export const V102_ACCEPTED_WIN_JOB_SHA256='57b50598798c328ee6fb06c926e8eb16b4da71dc83ac76344e41952383a848d4';
 // Independently tested V1-03/J01 verifier modules, NOT a protected signer or enrolled credential.
 export const J01_VERIFIER_SHA256=Object.freeze({
@@ -67,10 +68,10 @@ const BASE=Object.freeze({
 function safeFile(root,relative,maxBytes=1024*1024){
   const abs=path.join(root,relative);
   try{
-    const st=lstatSync(abs);
-    if(!st.isFile()||st.isSymbolicLink()||st.size<1||st.size>maxBytes)return null;
+    const st=lstatSync(abs,{bigint:true});
+    if(!st.isFile()||st.isSymbolicLink()||st.size<1n||st.size>BigInt(maxBytes))return null;
     if(realpathSync.native(abs).toLowerCase()!==path.resolve(abs).toLowerCase())return null;
-    return readFileSync(abs);
+    return readPinnedFileSync(abs,maxBytes,st);
   }catch{return null;}
 }
 function digest(bytes){return createHash('sha256').update(bytes).digest('hex');}

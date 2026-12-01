@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Read-only retained-backend triage. This tool NEVER retires process/state.
+import { readPinnedFileSync } from '../src/pinned-file-read-sync.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import {probeOwnedRetainedReferences} from './retained-owned-process-probe.mjs';
@@ -24,10 +25,10 @@ const contained=(name,folder)=>{
   return absolute;
 };
 function read(file) {
-  const stat=fs.lstatSync(file);
-  if(!stat.isFile()||stat.isSymbolicLink()||stat.nlink!==1||stat.size<2||stat.size>1048576)
+  const stat=fs.lstatSync(file,{bigint:true});
+  if(!stat.isFile()||stat.isSymbolicLink()||stat.nlink!==1n||stat.size<2n||stat.size>1048576n)
     fail('AUDIT_FILE_INVALID');
-  return JSON.parse(fs.readFileSync(file,'utf8'));
+  return JSON.parse(readPinnedFileSync(file,1048576,stat,'AUDIT_FILE_INVALID').toString('utf8'));
 }
 function existsEntry(name) {
   try {fs.lstatSync(name);return true;}

@@ -66,6 +66,8 @@ test('blocked, uncertain, healthy-primary and missing native owner status cannot
 });
 test('transport, credential, RPC and response errors fail closed',async()=>{
  await assert.rejects(fixture({secret:'not-a-secret'}).broker.execute('workspace_target_list',{}),/AUTH_INVALID/);
+ await assert.rejects(fixture({secret:'a'.repeat(100000)}).broker.execute('workspace_target_list',{}),/AUTH_INVALID/);
+ await assert.rejects(fixture({secret:Buffer.alloc(64)}).broker.execute('workspace_target_list',{}),/AUTH_INVALID/);
  await assert.rejects(fixture({status:403}).broker.execute('workspace_target_list',{}),/TRANSPORT_REJECTED/);
  await assert.rejects(fixture({extra:{error:{code:-32601,message:'denied'}}}).broker.execute('workspace_target_list',{}),/RPC_REJECTED/);
  await assert.rejects(fixture({rows:[{pid:3,window_id:9,app_name:undefined}]}).broker.execute('workspace_target_list',{}),/WINDOW_ID_INVALID/);

@@ -296,14 +296,22 @@ test('owner-pair J01 binding does not enable signed Worker, native lease or Core
   for(const sink of [
     'resolveTrustedToolRoute:denied','resolveCurrentOwnerRoute:denied',
     'resolveCurrentWorkerId:denied','workerAuthority:{authorizeWorker:denied}',
-    'workerRegistry:{get:denied}','withLease:denied'
+    'workerRegistry:{get:denied,isRevoked:denied}','withLease:denied'
   ])assert.ok(fsText.includes(sink),sink);
   assert.ok(fsText.includes('resolveOwnerRoute:pairBinding.resolveOwnerRoute'));
+  // The exact original owner binding remains scoped to the device and pair.
+  // Human-readable copy is now shared across Windows and Linux, but this
+  // display helper must never replace the owner or capability authorization.
+  const summary=fs.readFileSync(new URL(
+    '../src/native-owner-consent-summary.mjs',import.meta.url),'utf8');
+  assert.ok(summary.includes('Individual chats are not independently verified.'));
+  assert.ok(summary.includes("(pairScope?'Pair: ':'Conversation: ')"));
   for(const file of ['src/native-owner-session-provider-windows.mjs',
     'src/native-owner-session-provider-linux.mjs']){
     const source=fs.readFileSync(new URL('../'+file,import.meta.url),'utf8');
-    assert.ok(source.includes('Individual ChatGPT chats')||
-      source.includes('individual ChatGPT chats'));
-    assert.ok(source.includes('Pair session:'));
+    assert.match(source,/compactNativeOwnerBindingMessage/);
+    assert.match(source,/authorizeBinding/);
+    assert.match(source,/authorizeRevocation/);
+    assert.match(source,/sameSnapshot|after\.ownerSidHash|snapshot\.ownerSidHash/);
   }
 });

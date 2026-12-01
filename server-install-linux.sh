@@ -6,7 +6,7 @@ EXPECTED_COMMIT="${REMOTE_COMMANDER_EXPECTED_COMMIT:-}"
 INSTALL_DIR=""
 ENABLE_GUI=0
 START_SERVER=1
-REPO_URL="${REMOTE_COMMANDER_REPO_URL:-https://github.com/GOD13emad/ChatGPTRemoteCommander.git}"
+REPO_URL="${REMOTE_COMMANDER_REPO_URL:-https://github.com/TandemVector-Labs/ChatGPTRemoteCommander-v012.git}"
 
 usage() {
   cat <<'USAGE'
@@ -48,23 +48,46 @@ as_root() {
 
 install_bootstrap_packages() {
   if need apt-get; then
-    # Ubuntu archive/security mirrors can publish a newer package index while a
-    # runner is fetching packages. Retry the complete update+install transaction
-    # so a transient index/package 404 cannot strand a fresh server bootstrap.
+    # APT owns dependency resolution and effects. Retry only catalog refresh,
+    # never a possibly partial package transaction. Native sudo is retained.
+    local native_arch
+    native_arch="$(dpkg --print-architecture)" || return 1
+    [[ "$native_arch" =~ ^[a-z0-9][a-z0-9-]{0,31}$ && "$native_arch" != all ]] || return 1
     local attempt=1
-    while (( attempt <= 3 )); do
-      if as_root apt-get -o Acquire::Retries=3 update &&
-         as_root apt-get -o Acquire::Retries=3 install -y git curl unzip tar xz-utils ca-certificates python3; then
-        return 0
-      fi
+    local -a packages=(git curl unzip tar xz-utils ca-certificates python3 gpgv libx11-6 libxi6 libxkbcommon0)
+    while ! as_root apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update; do
       if (( attempt == 3 )); then
-        echo 'APT_BOOTSTRAP_PREREQUISITES_FAILED_AFTER_3_ATTEMPTS' >&2
+        echo 'APT_BOOTSTRAP_CATALOG_REFRESH_FAILED' >&2
         return 1
       fi
-      echo "APT_BOOTSTRAP_RETRY attempt=$attempt/3" >&2
-      sleep "$((attempt * 4))"
+      sleep "$((attempt * 4))" || return 1
       attempt=$((attempt + 1))
     done
+    local plan
+    plan="$(as_root env LC_ALL=C apt-get --simulate --no-remove --no-install-recommends install -- "${packages[@]}")" || return 1
+    if grep -Eq '^(Remv|Purg)[[:space:]]' <<< "$plan"; then
+      echo 'APT_BOOTSTRAP_REMOVAL_REJECTED' >&2
+      return 1
+    fi
+    if ! as_root apt-get -o Acquire::Retries=3 --no-remove --no-install-recommends install -y -- "${packages[@]}"; then
+      echo 'APT_BOOTSTRAP_EFFECT_RECONCILIATION_REQUIRED' >&2
+      return 1
+    fi
+    local pkg rows
+    for pkg in "${packages[@]}"; do
+      rows="$(dpkg-query -W -f='${Package}|${Architecture}|${Status}|${Version}\n' -- "$pkg")" || return 1
+      # Select exactly one native or architecture-independent record; foreign
+      # instances cannot satisfy readiness. Reject malformed or ambiguous rows.
+      if ! awk -F '|' -v name="$pkg" -v native="$native_arch" '
+        NF != 4 || $1 != name || $2 !~ /^[a-z0-9][a-z0-9-]*$/ || length($2) > 32 || seen[$2]++ || $3 == "" { bad=1; next }
+        $2 == native || $2 == "all" { count++; if ($3 != "install ok installed" || $4 !~ /^[A-Za-z0-9.+:~_-]+$/ || length($4) > 128) bad=1 }
+        END { exit (bad || count != 1) }
+      ' <<< "$rows"; then
+        echo "APT_BOOTSTRAP_POSTCONDITION_FAILED: $pkg" >&2
+        return 1
+      fi
+    done
+    return 0
   elif need dnf; then
     as_root dnf install -y git curl unzip tar xz ca-certificates python3
   elif need yum; then

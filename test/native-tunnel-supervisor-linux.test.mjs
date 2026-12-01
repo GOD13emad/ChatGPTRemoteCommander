@@ -2,7 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import {parseNativeHealthPort,parseNativeLastPoll,parseNativeControlPlaneOrigin,chooseNativeRecovery}
+import http from 'node:http';
+import os from 'node:os';
+import childProcess from 'node:child_process';
+import {syncBuiltinESMExports} from 'node:module';
+import {parseNativeHealthPort,parseNativeLastPoll,parseNativeControlPlaneOrigin,chooseNativeRecovery,parseNativePollObservation,nativePollObservation,nativeRecoveryCheck}
   from '../src/native-tunnel-supervisor-linux.mjs';
 
 const now=1_800_000_000_000;
@@ -116,7 +120,7 @@ test('native package wires owner-pinned watchdog without side-channel secrets',(
   assert.match(builder,/exec \/usr\/lib\/chatgpt-remote-commander\/runtime\/node/);
   assert.doesNotMatch(builder,/export CONTROL_PLANE_API_KEY/);
   assert.match(src,/delete env\.OPENAI_API_KEY/);
-  assert.match(src,/if\(!last\)return false/);
+  assert.match(src,/if\(!observation\)return false/);
   assert.match(src,/verifiedNetwork\(parseNativeControlPlaneOrigin\(config\)\)/);
   assert.match(src,/child\.kill\('SIGTERM'\)/);
   assert.match(src,/return stopping\?0:75/);
@@ -135,4 +139,201 @@ test('native recovery validates the enrolled HTTPS Control Plane origin',()=>{
     'control_plane:\n  base_url: javascript:alert(1)',
     'bad'
   ])assert.equal(parseNativeControlPlaneOrigin(input),null,input);
+});
+
+test('cold start with no successful Poll requires repeated recent real failures',()=>{
+  const payload={component:'control-plane',status:'degraded',
+    details:{last_success:'0001-01-01T00:00:00Z',consecutive_failures:3,
+      last_attempt:new Date(now-1000).toISOString()}};
+  assert.deepEqual(parseNativePollObservation(payload,now),{last:null,never:true});
+  for(const d of [
+    {...payload.details,consecutive_failures:1},
+    {...payload.details,last_attempt:new Date(now-121000).toISOString()},
+    {...payload.details,last_attempt:new Date(now+1000).toISOString()},
+    {...payload.details,last_success:'malformed'}
+  ])assert.equal(parseNativePollObservation({...payload,details:d},now),null);
+  assert.equal(parseNativePollObservation({...payload,status:'ok'},now),null);
+  assert.equal(parseNativePollObservation(null,now),null);
+  const c={...baseline(),profile:'mmz-linux',ownLast:null,ownNever:true,
+    peers:[{profile:'emad-mmz',last:null,never:true},{profile:'saeid-mmz',last:null,never:true}]};
+  assert.equal(chooseNativeRecovery(c),true);
+  assert.equal(chooseNativeRecovery({...c,ownNever:false}),false);
+  assert.equal(chooseNativeRecovery({...c,startedAt:now-179999}),false);
+  assert.equal(chooseNativeRecovery({...c,peers:[{profile:'emad-mmz',last:null}]}),false);
+  assert.equal(chooseNativeRecovery({...c,peers:[{profile:'mmz-linux',last:null,never:true}]}),false);
+});
+
+test('failed elected recovery can retry same owner after cooldown without cascading',()=>{
+  const at=now-960000;
+  const c={...baseline(),profile:'mmz-linux',ownLast:null,ownNever:true,
+    marker:{profile:'mmz-linux',at},previous:at,
+    peers:[{profile:'emad-mmz',last:null,never:true},{profile:'saeid-mmz',last:null,never:true}]};
+  assert.equal(chooseNativeRecovery(c),true);
+  assert.equal(chooseNativeRecovery({...c,marker:{profile:'emad-mmz',at}}),false);
+  assert.equal(chooseNativeRecovery({...c,previous:null}),false);
+  assert.equal(chooseNativeRecovery({...c,marker:{profile:'mmz-linux',at:now-899999},previous:now-899999}),false);
+  assert.equal(chooseNativeRecovery({...c,peers:[{profile:'emad-mmz',last:null}]}),false);
+  assert.equal(chooseNativeRecovery({...c,ownLast:now-1000,ownNever:false}),false);
+});
+
+test('degraded local HTTP 503 supplies bounded failed Poll evidence, other statuses do not',async()=>{
+  let status=503;
+  const server=http.createServer((req,res)=>{
+    res.writeHead(status,{'Content-Type':'application/json'});
+    res.end(JSON.stringify({component:'control-plane',status:'degraded',
+      details:{last_success:null,consecutive_failures:2,last_attempt:new Date().toISOString()}}));
+  });
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  try{
+    const port=server.address().port;
+    assert.deepEqual(await nativePollObservation(port),{last:null,never:true});
+    status=401;
+    assert.equal(await nativePollObservation(port),null);
+  }finally{await new Promise(resolve=>server.close(resolve));}
+});
+
+test('a proven new outage after restart does not inherit failed-recovery cooldown',()=>{
+  const previous=now-300000;
+  const b={...baseline(),profile:'mmz-linux',startedAt:now-290000,ownLast:now-190000,previous,marker:{profile:'mmz-linux',at:previous}};
+  for(const peers of [b.peers,[fresh('emad-mmz'),stale('saeid-mmz')],[fresh('emad-mmz'),fresh('saeid-mmz')]])
+    assert.equal(chooseNativeRecovery({...b,peers}),true);
+  for(const variant of [{ownLast:previous-1},{ownLast:null,ownNever:true},{ownLast:now-179999},{profile:'other-owner'},{peers:[{profile:'emad-mmz',last:null}]}])
+    assert.equal(chooseNativeRecovery({...b,...variant}),false);
+});
+
+test('native recovery full check: WAN proof, fresh Poll recheck, shared lock and same-owner retry', {skip:process.platform!=='linux'},async(t)=>{
+  const home=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-recovery-test-'));
+  const originalHome=process.env.HOME;
+  const profiles=['owner-a','owner-b','owner-c'];
+  const servers=[];
+  const health=new Map(profiles.map(id=>[id,'cold']));
+  const ports=new Map();
+  const configDir=path.join(home,'profiles');
+  const stateDir=path.join(home,'.local','state','chatgpt-remote-commander','native-tunnel-watchdog');
+  const stateFile=path.join(stateDir,'state.json');
+  const guard=path.join(stateDir,'guard.lock');
+  const state=()=>JSON.parse(fs.readFileSync(stateFile,'utf8'));
+  const staleState=()=>{
+    const old=Date.now()-960000;
+    fs.writeFileSync(stateFile,JSON.stringify({schema:1,marker:{profile:'owner-a',at:old},restarts:{'owner-a':old}}),{mode:0o600});
+  };
+  let mode='deny',calls=0,release,entered,newIncidentStamp;
+  try{
+    process.env.HOME=home;
+    assert.equal(os.homedir(),home);
+    fs.mkdirSync(configDir,{mode:0o700});
+    for(const id of profiles){
+      const server=http.createServer(async(req,res)=>{
+        if(req.url!=='/health/control-plane'){res.writeHead(404);res.end();return;}
+        const kind=health.get(id);
+        if(kind==='fresh-now')await new Promise(resolve=>setTimeout(resolve,20));
+        const healthy=kind==='fresh'||kind==='fresh-now';
+        const stamp=kind==='new-incident'?newIncidentStamp:healthy?new Date(Date.now()-(kind==='fresh'?1000:0)).toISOString():kind==='stale'?new Date(Date.now()-420000).toISOString():'0001-01-01T00:00:00Z';
+        const details={last_success:stamp,last_attempt:new Date(Date.now()-1000).toISOString(),
+          consecutive_failures:healthy?0:kind==='weak'?1:3};
+        res.writeHead(healthy?200:503,{'Content-Type':'application/json'});
+        res.end(JSON.stringify({component:'control-plane',status:healthy?'ok':'degraded',details}));
+      });
+      servers.push(server);
+      await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+      const port=server.address().port;
+      ports.set(id,port);
+      fs.writeFileSync(path.join(configDir,id+'.yaml'),
+        'control_plane:\n  base_url: https://example.invalid\nhealth:\n  listen_addr: 127.0.0.1:'+port+'\n',{mode:0o600});
+    }
+    t.mock.method(childProcess,'execFile',(exe,args,options,callback)=>{
+      calls++;
+      // The TLS probe is mocked at the process boundary; no external request.
+      assert.equal(exe,'/usr/bin/curl');
+      assert.equal(args.at(-1),'https://example.invalid/v1/models');
+      assert.ok(args.includes('--tlsv1.2'));
+      assert.ok(!args.some(a=>/authorization|bearer|api.key/i.test(a)));
+      if(mode==='hold'){
+        release=()=>callback(null,'401 0','');
+        entered();
+      }else if(mode==='recover'){
+        health.set('owner-a','fresh');
+        callback(null,'401 0','');
+      }else callback(null,mode==='deny'?'403 0':'401 0','');
+    });
+    syncBuiltinESMExports();
+    const check=id=>nativeRecoveryCheck({profile:id,configDir,ownPort:ports.get(id),startedAt:Date.now()-600000});
+    health.set('owner-b','weak');
+    assert.equal(await check('owner-a'),false);
+    assert.equal(calls,0,'incomplete peer proof must not reach WAN probe');
+    assert.equal(fs.existsSync(guard),false);
+    health.set('owner-b','cold');
+    assert.equal(await check('owner-a'),false);
+    assert.equal(calls,1);
+    assert.equal(fs.existsSync(stateFile),false,'unverified WAN cannot reserve restart');
+    mode='recover';
+    assert.equal(await check('owner-a'),false);
+    assert.equal(calls,2);
+    assert.equal(fs.existsSync(stateFile),false,'fresh Poll cancels planned recycle');
+    health.set('owner-a','cold');
+    mode='hold';
+    const enteredProbe=new Promise(resolve=>{entered=resolve;});
+    const elected=check('owner-a');
+    await Promise.race([enteredProbe,elected.then(()=>{throw Error('EXPECTED_WAN_PROBE_MISSING');})]);
+    try{
+      assert.equal(fs.existsSync(guard),true);
+      assert.equal(await check('owner-b'),false);
+      assert.equal(calls,3,'second owner cannot acquire shared guard');
+    }finally{release();}
+    assert.equal(await elected,true);
+    assert.equal(fs.existsSync(guard),false);
+    const first=state();
+    assert.equal(first.marker.profile,'owner-a');
+    assert.equal(first.restarts['owner-a'],first.marker.at);
+    assert.equal(Object.keys(first.restarts).length,1);
+    assert.equal(fs.statSync(stateFile).mode&0o777,0o600);
+    mode='allow';
+    assert.equal(await check('owner-b'),false,'no cascade');
+    assert.equal(await check('owner-a'),false,'cooldown enforced');
+    assert.equal(calls,3);
+    staleState();
+    assert.equal(await check('owner-b'),false,'elapsed cooldown cannot transfer failed election');
+    assert.equal(calls,3);
+    assert.equal(await check('owner-a'),true,'same elected owner can retry after cooldown');
+    assert.equal(state().marker.profile,'owner-a');
+    assert.equal(calls,4);
+    // Previous owner successfully polled after its election: stage may advance.
+    staleState();
+    health.set('owner-a','fresh');
+    assert.equal(await check('owner-b'),true);
+    assert.equal(state().marker.profile,'owner-b');
+    assert.equal(calls,5);
+    assert.equal(fs.existsSync(guard),false);
+    // Two healthy peers finish their actual polls during the asynchronous read.
+    // Their success timestamps are later than check entry, not future data.
+    fs.unlinkSync(stateFile);
+    health.set('owner-a','stale');
+    health.set('owner-b','fresh-now');
+    health.set('owner-c','fresh-now');
+    // Keep own stale timestamp fixed across both own reads: use cold evidence
+    // instead, which also matches the first-start outage scenario.
+    health.set('owner-a','cold');
+    assert.equal(await check('owner-a'),true,'fresh peer polls during sampling must not be rejected');
+    assert.equal(state().marker.profile,'owner-a');
+    assert.equal(calls,6);
+    // Repeat outage within the cooldown, but a real successful Poll occurred
+    // after the prior recovery. The full recovery check may re-elect owner-a.
+    const prior=Date.now()-300000;
+    newIncidentStamp=new Date(Date.now()-190000).toISOString();
+    fs.writeFileSync(stateFile,JSON.stringify({schema:1,marker:{profile:'owner-a',at:prior},restarts:{'owner-a':prior}}));
+    health.set('owner-a','new-incident');
+    health.set('owner-b','cold');
+    health.set('owner-c','cold');
+    assert.equal(await check('owner-b'),false,'new incident cannot transfer election');
+    assert.equal(calls,6);
+    assert.equal(await check('owner-a'),true,'post-restart successful Poll proves a separate outage');
+    assert.equal(state().marker.profile,'owner-a');
+    assert.equal(calls,7);
+  }finally{
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+    if(originalHome===undefined)delete process.env.HOME;else process.env.HOME=originalHome;
+    for(const server of servers)await new Promise(resolve=>server.close(resolve));
+    fs.rmSync(home,{recursive:true,force:true});
+  }
 });

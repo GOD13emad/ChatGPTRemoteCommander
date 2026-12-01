@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createV2NativeOwnerSessionBindings } from '../src/v2-native-owner-session-bindings.mjs';
+import { createV2NativeOwnerSessionBindings,safeNativeOwnerBindingLossCode } from '../src/v2-native-owner-session-bindings.mjs';
 
 const OWNER='a'.repeat(64),OTHER='b'.repeat(64),TOKEN_SHA='c'.repeat(64);
 const route={
@@ -24,6 +24,17 @@ function fixture(overrides={}){
   });
   return{state,bindings,close:()=>bindings.close()};
 }
+
+test('native binding loss diagnostics only emit safe fixed codes',()=>{
+ assert.equal(safeNativeOwnerBindingLossCode({code:'NATIVE_OWNER_SESSION_NOT_ACTIVE'}),
+  'NATIVE_OWNER_SESSION_NOT_ACTIVE');
+ assert.equal(safeNativeOwnerBindingLossCode(new Error('V2_SESSION_OWNER_CHANGED')),
+  'V2_SESSION_OWNER_CHANGED');
+ assert.equal(safeNativeOwnerBindingLossCode(new Error('credential /private/key')),
+  'UNKNOWN_CAUSE');
+ assert.equal(safeNativeOwnerBindingLossCode({get code(){throw Error('secret')}}),
+  'UNKNOWN_CAUSE');
+});
 
 test('native owner binding projects a fresh binding epoch and OS owner SID hash',async()=>{
   const f=fixture();
@@ -161,6 +172,45 @@ test('owner identity change while native consent awaits prevents binding creatio
     assert.notEqual(state.ownerSidHash,original);
     changed.close();
   }finally{f.close();}
+});
+
+test('transient logind observation denies the call without erasing current approved native epoch',async()=>{
+ const f=fixture();
+ const state=f.state;
+ let unavailable=false,invalidCode='NATIVE_OWNER_LOGIND_UNAVAILABLE';
+ f.bindings.close();
+ const b=createV2NativeOwnerSessionBindings({
+  attestPlatformSession:async()=>({
+   source:'native-platform-session',sessionHandle:'qa-chat',tokenSha256:TOKEN_SHA
+  }),
+  resolveOwnerRoute:async()=>route,
+  observedNativeSession:async()=>{
+   if(unavailable)throw Object.assign(new Error('temporary native probe issue'),
+    {code:invalidCode});
+   return state.seat;
+  },
+  resolveOwnerSidHash:async()=>state.ownerSidHash,
+  authorizeBinding:async()=>true,authorizeRevocation:async()=>true,
+  now:()=>state.now,ttlMs:60_000
+ });
+ try{
+  const initial=await b.bindTrusted('platform-proof');
+  for(const code of ['NATIVE_OWNER_LOGIND_UNAVAILABLE',
+     'NATIVE_OWNER_LOGIND_RESPONSE_INCOMPLETE',
+     'NATIVE_OWNER_LOGIND_RESPONSE_INVALID']){
+    invalidCode=code;unavailable=true;
+    await assert.rejects(b.resolveNativeOwnerContext('qa-chat'),
+      {code:'V2_SESSION_TRUST_OBSERVATION_UNAVAILABLE'});
+    assert.equal(b.size,1,
+      'malformed/incomplete logind output cannot prove a native seat switch');
+  }
+  unavailable=false;
+  const recovered=await b.resolveNativeOwnerContext('qa-chat');
+  assert.equal(recovered.bindingId,initial.bindingId);
+  state.seat='different-local-seat';
+  await assert.rejects(b.resolveNativeOwnerContext('qa-chat'),{code:'V2_SESSION_TRUST_LOST'});
+  assert.equal(b.size,0,'confirmed native seat switch still revokes');
+ }finally{b.close();}
 });
 
 test('owner SID rotation after admission revokes native owner context and route',async()=>{

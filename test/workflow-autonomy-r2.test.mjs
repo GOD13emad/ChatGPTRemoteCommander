@@ -34,12 +34,20 @@ function create(store,root,id='sample',steps=[{id:'first',title:'First'}]){
 }
 function child(mode,root){
   return new Promise((resolve,reject)=>{
-    const p=spawn(process.execPath,[worker,mode,root],{stdio:['ignore','pipe','pipe']});
+    const p=spawn(process.execPath,[worker,mode],{cwd:root,stdio:['ignore','pipe','pipe']});
     let out='',err='';p.stdout.on('data',d=>out+=d);p.stderr.on('data',d=>err+=d);
     const timer=setTimeout(()=>{p.kill();reject(new Error('worker timeout'));},15000);
     p.once('error',reject);p.once('close',code=>{clearTimeout(timer);resolve({code,out,err});});
   });
 }
+test('cross-process workflow worker rejects a non-private native cwd',()=>{
+ const denied=spawnSync(process.execPath,[worker,'race'],{
+  cwd:os.tmpdir(),encoding:'utf8',timeout:10000,windowsHide:true
+ });
+ assert.notEqual(denied.status,0);
+ assert.match(denied.stderr,/WORKFLOW_PRIVATE_TEST_FIXTURE_REQUIRED/);
+});
+
 const host=dispatch=>({validate:async()=>{},dispatch});
 
 test('A process crash is recovered as uncertain and never duplicated',async()=>{

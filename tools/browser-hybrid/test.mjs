@@ -22,6 +22,27 @@ test('doctor reports usable managed backend candidates without personal-session 
  assert.ok(out.backends.some(e=>e.requested==='stagehand'&&e.selected==='stagehand-chromium'));
 
 });
+test('Windows native browser discovery never treats a parent chrome.exe substring as Chrome',{
+ skip:process.platform!=='win32'
+},()=>{
+ const fs=fsModule,os=osModule;
+ const base=fs.mkdtempSync(path.join(os.tmpdir(),'rc-hybrid-chrome-parent-'));
+ const root=path.join(base,'parent-chrome.exe-marker');
+ const candidate=path.join(root,'Mozilla Firefox','firefox.exe');
+ try{
+  fs.mkdirSync(path.dirname(candidate),{recursive:true});
+  fs.writeFileSync(candidate,'not-an-executable', {flag:'wx'});
+  const spawned=spawnSync(process.execPath,[path.join(dir,'cli.mjs'),'doctor'],{
+   cwd:dir,encoding:'utf8',timeout:15000,windowsHide:true,maxBuffer:1024*1024,
+   env:{SystemRoot:process.env.SystemRoot,TEMP:process.env.TEMP,TMP:process.env.TMP,USERPROFILE:process.env.USERPROFILE,PATH:'',RC_BROWSER_EXECUTABLE:'',ProgramFiles:root,
+     ['ProgramFiles(x86)']:root,LOCALAPPDATA:path.join(base,'local-app-data')}
+  });
+  assert.equal(spawned.status,0,spawned.stderr);
+  const result=JSON.parse(spawned.stdout.trim());
+  assert.equal(result.nativeFirefox,true);
+  assert.equal(result.nativeChromium,false,'Firefox in a chrome.exe-containing parent is not Chrome');
+ }finally{fs.rmSync(base,{recursive:true,force:true});}
+});
 test('invalid requested engine fails without opening a browser',()=>{
  const {status,out}=call(['run','--engine=personal-profile','--url=https://example.com']);
  assert.equal(status,1);assert.equal(out.status,'FAIL');assert.match(out.reason,/ENGINE_INVALID/);

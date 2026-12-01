@@ -6,7 +6,7 @@ import path from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {createGuiController} from '../src/gui-tools-windows.mjs';
-import {createGuiInputIncidentStore} from '../src/gui-incident-store.mjs';
+import {createGuiInputIncidentStore,nativeGuiIncidentFile} from '../src/gui-incident-store.mjs';
 
 const ownFile=async(run)=>{
  const root=await fs.mkdtemp(path.join(os.tmpdir(),'rc-gui-incident-j01-'));
@@ -128,6 +128,48 @@ test('corrupt incident fails closed; GUI helper is never invoked',()=>ownFile(as
  await assert.rejects(c.run('gui_session_begin',{mode:'observe'}),/GUI_INCIDENT_STORAGE_UNAVAILABLE/);
  assert.equal(c.calls,0);
 }));
+test('incident lstat-to-read symlink substitution fails closed',{skip:process.platform==='win32'},()=>ownFile(async file=>{
+ const store=createGuiInputIncidentStore({file});
+ await store.begin('gui_key_press');
+ const nativeLstat=fs.lstat;
+ let switched=false;
+ try{
+  fs.lstat=async function(...args){
+   const stat=await nativeLstat(...args);
+   if(!switched&&args[0]===file){
+    switched=true;
+    await fs.rename(file,file+'.original');
+    await fs.symlink(file+'.original',file);
+   }
+   return stat;
+  };
+  await assert.rejects(store.pending(),error=>
+   error.guiCode==='GUI_INCIDENT_STORAGE_UNAVAILABLE');
+  assert.equal(switched,true);
+ }finally{fs.lstat=nativeLstat;}
+}));
+test('incident lstat-to-read regular-file replacement fails closed',()=>ownFile(async file=>{
+ const store=createGuiInputIncidentStore({file});
+ await store.begin('gui_mouse_click');
+ const nativeLstat=fs.lstat;
+ let switched=false;
+ try{
+  fs.lstat=async function(...args){
+   const stat=await nativeLstat(...args);
+   if(!switched&&args[0]===file){
+    switched=true;
+    await fs.rename(file,file+'.original');
+    const forged=JSON.parse(await fs.readFile(file+'.original','utf8'));
+    forged.id+='-forged-owner-state-replacement';
+    await fs.writeFile(file,JSON.stringify(forged)+'\n');
+   }
+   return stat;
+  };
+  await assert.rejects(store.pending(),error=>
+   error.guiCode==='GUI_INCIDENT_STORAGE_UNAVAILABLE');
+  assert.equal(switched,true);
+ }finally{fs.lstat=nativeLstat;}
+}));
 test('wrong incident resolution identifier cannot erase a pending record',()=>ownFile(async file=>{
  const s=createGuiInputIncidentStore({file});
  const a=await s.begin('gui_mouse_click');
@@ -136,6 +178,61 @@ test('wrong incident resolution identifier cannot erase a pending record',()=>ow
  await s.resolve(a);
  assert.equal(await s.pending(),null);
 }));
+test('default GUI incident root uses OS owner and rejects ambient relocation',()=>{
+ const home=os.userInfo().homedir;
+ const base=path.join(home,
+  ...(process.platform==='win32'?['AppData','Local']:['.local','state']));
+ const expected=path.join(base,'chatgpt-remote-commander','gui-pending-native-input-v1.json');
+ const ambient=process.platform==='win32'?process.env.LOCALAPPDATA:process.env.XDG_STATE_HOME;
+ const redirected=ambient!==undefined&&(!path.isAbsolute(ambient)
+   ||path.relative(base,ambient)!=='');
+ const ownerMismatch=path.relative(home,os.homedir())!=='';
+ if(redirected||ownerMismatch){
+  // R157 intentionally isolates LOCALAPPDATA under an independent owner-test
+  // root; it must exercise rejection without declaring normal install broken.
+  assert.throws(()=>nativeGuiIncidentFile(),error=>
+   error.guiCode===(ownerMismatch?'GUI_INCIDENT_OWNER_HOME_MISMATCH':
+     'GUI_INCIDENT_OWNER_STATE_MISMATCH'));
+ }else{
+  assert.equal(nativeGuiIncidentFile(),expected);
+ }
+ const script=[
+  'import {nativeGuiIncidentFile} from '+JSON.stringify(
+   new URL('../src/gui-incident-store.mjs',import.meta.url).href)+';',
+  'try{nativeGuiIncidentFile();process.exitCode=91;}',
+  "catch(e){if(!String(e.guiCode).startsWith('GUI_INCIDENT_OWNER_'))process.exitCode=92;}"
+ ].join('\n');
+ const env={...process.env};
+ if(process.platform==='win32')env.LOCALAPPDATA='Z:\\forged\\local';
+ else env.XDG_STATE_HOME='/tmp/forged-state-elsewhere';
+ const result=spawnSync(process.execPath,['--input-type=module','-e',script],{
+  env,encoding:'utf8',timeout:10000,windowsHide:true
+ });
+ assert.equal(result.status,0,result.stderr);
+ if(process.platform!=='win32'){
+  const injected=spawnSync(process.execPath,['--input-type=module','-e',script],{
+   env:{...process.env,HOME:'/tmp/forged-home-elsewhere'},
+   encoding:'utf8',timeout:10000,windowsHide:true
+  });
+  assert.equal(injected.status,0,injected.stderr);
+ }
+});
+test('unsafe ambient state disables native GUI without preventing optional controller creation',()=>{
+ const script=[
+  'import {createGuiInputIncidentStore} from '+JSON.stringify(
+   new URL('../src/gui-incident-store.mjs',import.meta.url).href)+';',
+  'const journal=createGuiInputIncidentStore();',
+  'try{await journal.pending();process.exitCode=91;}',
+  "catch(e){if(e.guiCode!=='GUI_INCIDENT_STORAGE_UNAVAILABLE')process.exitCode=92;}"
+ ].join('\n');
+ const env={...process.env};
+ if(process.platform==='win32')env.LOCALAPPDATA='Z:\\forged\\local';
+ else env.XDG_STATE_HOME='/tmp/forged-state-elsewhere';
+ const checked=spawnSync(process.execPath,['--input-type=module','-e',script],{
+  env,encoding:'utf8',timeout:10000,windowsHide:true
+ });
+ assert.equal(checked.status,0,checked.stderr);
+});
 test('two processes cannot begin the same desktop input concurrently',()=>ownFile(async file=>{
  const x=createGuiInputIncidentStore({file}),y=createGuiInputIncidentStore({file});
  const [a,b]=await Promise.allSettled([x.begin('gui_mouse_click'),y.begin('gui_mouse_click')]);
@@ -183,4 +280,27 @@ test('incident file mode is private on POSIX hosts',()=>ownFile(async file=>{
  const mode=(await fs.stat(file)).mode;
  if(process.platform!=='win32')assert.equal(mode&0o077,0);
  await s.resolve(receipt);
+}));
+
+test('same-inode incident mutation during read fails closed',()=>ownFile(async file=>{
+ const store=createGuiInputIncidentStore({file});
+ await store.begin('gui_key_press');
+ const originalOpen=fs.open;
+ let modified=false;
+ try{
+  fs.open=async function(candidate,...args){
+   const fd=await originalOpen(candidate,...args);
+   if(candidate===file){
+    const originalRead=fd.read.bind(fd);
+    fd.read=async (...opts)=>{
+     const out=await originalRead(...opts);
+     if(!modified){modified=true;await fs.appendFile(file,' ');}
+     return out;
+    };
+   }
+   return fd;
+  };
+  await assert.rejects(store.pending(),/GUI_INCIDENT_STORAGE_UNAVAILABLE/);
+  assert.equal(modified,true);
+ }finally{fs.open=originalOpen;}
 }));

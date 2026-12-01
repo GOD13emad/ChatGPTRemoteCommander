@@ -76,6 +76,108 @@ function run(args, options = {}) {
   });
 }
 
+test('tunnel child fixture rejects oversized allocation inputs before creating PID file',async t=>{
+  const dir=await mkdtemp(path.join(os.tmpdir(),'rc-tunnel-fixture-limit-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const pidFile=path.join(dir,'pid');
+  for(const [chunks,chunkBytes] of [
+    ['999999999','1'],['1','999999999'],['128','1048576']
+  ]){
+    const result=await run([fixture,pidFile,chunks,chunkBytes]);
+    assert.equal(result.code,2,result.stderr);
+    assert.match(result.stderr,/TUNNEL_FIXTURE_UNBOUNDED_INPUT/);
+    assert.equal(fs.existsSync(pidFile),false);
+  }
+});
+test('logger refuses a symlinked output ancestor before any log or child effect',async t=>{
+ const base=await mkdtemp(path.join(os.tmpdir(),'rc-tunnel-log-ancestor-'));
+ t.after(()=>rm(base,{recursive:true,force:true}));
+ const outside=path.join(base,'outside'),alias=path.join(base,'alias');
+ fs.mkdirSync(outside,{mode:0o700});
+ try{fs.symlinkSync(outside,alias,process.platform==='win32'?'junction':'dir');}
+ catch(error){if(error?.code==='EPERM'){t.skip('Windows junction creation requires privilege');return;}throw error;}
+ const result=await run([runner,'--log-file',path.join(alias,'tunnel.log'),
+  '--status-file',path.join(alias,'status.json'),'--',
+  process.execPath,fixture,path.join(base,'child.pid'),'1','1024']);
+ assert.equal(result.code,2,result.stderr);
+ assert.match(result.stderr,/LOG_OUTPUT_ALIAS_DENIED/);
+ assert.deepEqual(await readdir(outside),[]);
+ assert.equal(fs.existsSync(path.join(base,'child.pid')),false);
+});
+test('logger refuses a symlinked existing log file without modifying its external target',async t=>{
+ const base=await mkdtemp(path.join(os.tmpdir(),'rc-tunnel-log-leaf-'));
+ t.after(()=>rm(base,{recursive:true,force:true}));
+ const outside=path.join(base,'outside-valuable.txt');
+ const log=path.join(base,'tunnel.log'),status=path.join(base,'status.json');
+ fs.writeFileSync(outside,'external-unchanged',{mode:0o600});
+ try{fs.symlinkSync(outside,log);}
+ catch(error){if(error?.code==='EPERM'){t.skip('Windows symlink creation requires privilege');return;}throw error;}
+ const result=await run([runner,'--log-file',log,
+  '--status-file',status,'--',process.execPath,fixture,
+  path.join(base,'child.pid'),'1','1024']);
+ assert.equal(result.code,2,result.stderr);
+ assert.match(result.stderr,/LOG_OUTPUT_FILE_UNSAFE/);
+ assert.equal(fs.readFileSync(outside,'utf8'),'external-unchanged');
+ assert.equal(fs.existsSync(status),false);
+ assert.equal(fs.existsSync(path.join(base,'child.pid')),false);
+});
+test('Linux log output cannot follow a swapped parent after private-directory admission',async t=>{
+ if(process.platform!=='linux'){t.skip('Linux inode-pinned directory test');return;}
+ const base=await mkdtemp(path.join(os.tmpdir(),'rc-tunnel-postcheck-race-'));
+ t.after(()=>rm(base,{recursive:true,force:true}));
+ const owner=path.join(base,'owner'),moved=path.join(base,'original');
+ const foreign=path.join(base,'foreign'),marker=path.join(base,'race-triggered');
+ fs.mkdirSync(owner,{mode:0o700});
+ fs.mkdirSync(foreign,{mode:0o700});
+ const preload=path.join(base,'simulate-swap.cjs');
+ fs.writeFileSync(preload,[
+  'const fs=require("node:fs");',
+  'const path=require("node:path");',
+  'const original=fs.openSync;',
+  'let injected=false;',
+  'fs.openSync=function(file,flags,...args){',
+  '  if(!injected && typeof file==="string"',
+  '   && path.basename(file)==="tunnel.log"',
+  '   && typeof flags==="number"',
+  '   && (flags & fs.constants.O_CREAT)!==0){',
+  '    injected=true;',
+  '    fs.renameSync(process.env.RC_QA_OWNER_DIR,process.env.RC_QA_MOVED_DIR);',
+  '    fs.symlinkSync(process.env.RC_QA_FOREIGN_DIR,process.env.RC_QA_OWNER_DIR,"dir");',
+  '    fs.writeFileSync(process.env.RC_QA_SWAP_MARKER,"injected");',
+  '  }',
+  '  return original.call(this,file,flags,...args);',
+  '};'
+ ].join('\n'));
+ const r=await run([runner,'--log-file',path.join(owner,'tunnel.log'),
+  '--status-file',path.join(owner,'status.json'),'--',
+  process.execPath,fixture,path.join(base,'child.pid'),'1','1024'],{
+   env:{...process.env,NODE_OPTIONS:'--require='+preload,
+    RC_QA_OWNER_DIR:owner,RC_QA_MOVED_DIR:moved,
+    RC_QA_FOREIGN_DIR:foreign,RC_QA_SWAP_MARKER:marker}
+ });
+ assert.equal(fs.existsSync(marker),true,'race occurred at the log creation syscall');
+ assert.equal(fs.existsSync(path.join(foreign,'tunnel.log')),false,
+  'foreign directory must never receive owner log content');
+ assert.equal(r.code,2,'swapped public parent should fail closed');
+ assert.match(r.stderr,/LOG_OUTPUT_ALIAS_DENIED|LOG_OUTPUT_FILE_UNSAFE/);
+ assert.equal(fs.existsSync(path.join(base,'child.pid')),false);
+});
+
+test('tunnel log runner rejects nonabsolute or nonfile executable before log mutation', async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'rc-tunnel-launch-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  for (const exe of [path.basename(process.execPath), dir, path.join(dir, 'missing-executable')]) {
+    const log = path.join(dir, 'tunnel.log');
+    const status = path.join(dir, 'status.json');
+    const pidFile = path.join(dir, 'child.pid');
+    const result = await run([runner, '--log-file', log, '--status-file', status,
+      '--', exe, fixture, pidFile, '1', '1024']);
+    assert.equal(result.code, 2, result.stderr);
+    assert.match(result.stderr, /child executable must be an absolute executable file/);
+    for (const target of [log, status, pidFile]) assert.equal(fs.existsSync(target), false);
+  }
+});
+
 test('tunnel log runner rotates without restarting child and preserves the complete stream', async t => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'rc-tunnel-log-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -164,4 +266,24 @@ test('binary failure diagnostics stay bounded while rejecting a one-byte mutatio
   const expected=Buffer.alloc(1048576,65),actual=Buffer.from(expected);actual[524288]=66;
   assert.throws(()=>assertBytesEqual(actual,expected,'injected mismatch'),error=>error.code==='ERR_ASSERTION'&&error.message.length<512&&JSON.parse(error.message).firstMismatch===524288);
   assertBytesEqual(expected,Buffer.from(expected),'identical');
+});
+
+test('tunnel logger preserves required control-plane credential but excludes unrelated OpenAI credential before child spawn', async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'rc-tunnel-env-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const log = path.join(dir, 'tunnel.log');
+  const status = path.join(dir, 'status.json');
+  // Synthetic values only. Report presence booleans, never credential bytes.
+  const env = Object.fromEntries(Object.entries(process.env).filter(
+    ([key]) => !['CONTROL_PLANE_API_KEY', 'OPENAI_API_KEY'].includes(key.toUpperCase())
+  ));
+  env.CONTROL_PLANE_API_KEY = 'fixture-control-only';
+  env.OpenAI_Api_Key = 'fixture-unrelated';
+  const result = await run([
+    runner, '--log-file', log, '--status-file', status, '--',
+    process.execPath, '-e',
+    "console.log(JSON.stringify({control:process.env.CONTROL_PLANE_API_KEY==='fixture-control-only',unrelated:Object.keys(process.env).some(k=>k.toUpperCase()==='OPENAI_API_KEY')}))"
+  ], { env });
+  assert.equal(result.code, 0, result.stderr);
+  assert.deepEqual(JSON.parse(await readFile(log, 'utf8')), { control: true, unrelated: false });
 });

@@ -3,15 +3,11 @@ import { readFileSync } from 'node:fs';
 const pkg = JSON.parse(readFileSync('package.json','utf8'));
 const builder = readFileSync('tools/build-release-assets.sh','utf8');
 const workflow = readFileSync('.github/workflows/release-sync.yml','utf8');
-// A v0.10.26 Preview has 19 base files (including the manifest) plus two
-// verified single-file installers. Count the manifest separately from payloads.
-if (pkg.version === '0.10.26') {
-  const releaseNotes = readFileSync('docs/RELEASE_0.10.26.md','utf8');
-  if (!/20 payload files/.test(releaseNotes) || !/21 assets/.test(releaseNotes) ||
-      !releaseNotes.includes('Remote-Commander-Linux-Setup.run') ||
-      !workflow.includes('expected_count=21'))
-    throw new Error('R177_RELEASE_026_ASSET_COUNT_DISCLOSURE_MISMATCH');
-}
+// The first public tree must never masquerade as an older published build.
+if (!/^0\.12\.0(?:-dev\.[1-9][0-9]*)?$/.test(pkg.version))
+  throw new Error('RC012_FIRST_RELEASE_VERSION_REQUIRED');
+if (!readFileSync('docs/RELEASE_0.12.0.md','utf8').includes('NoPromote'))
+  throw new Error('RC012_RELEASE_ADMISSION_DISCLOSURE_REQUIRED');
 
 const releaseSyncPathSection = workflow.replace(/\r\n/g, '\n').split('  pull_request:\n')[1]?.split('\npermissions:')[0] || '';
 if (!releaseSyncPathSection.includes("      - 'install.sh'"))
@@ -94,7 +90,7 @@ for (const required of [
   '.\\installer\\build-setup.ps1',
   'actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a',
   'actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c',
-  "if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')",
+  "if: github.event_name == 'push' && github.ref == 'refs/tags/v0.12.0'",
   'Remote-Commander-Setup-v${version}.exe',
   'bash tools/build-release-assets.sh dist/release',
   'sha256sum -c SHA256SUMS.txt',
@@ -180,6 +176,16 @@ for (const required of ['OWNER_WORKSPACE_RELEASE_PATH_ESCAPE','OWNER_WORKSPACE_B
 }
 
 
+// A provenance-aware launcher must authenticate the pinned executable before any version probe.
+const cuaVersionProbeAt=ownerLauncher.indexOf('& $cua --version');
+if (cuaVersionProbeAt !== -1) {
+  const cuaManifestHashGuardAt=ownerLauncher.indexOf("throw 'OWNER_WORKSPACE_CUA_HASH_MISMATCH'");
+  const cuaPinnedProvenanceGuardAt=ownerLauncher.indexOf("throw 'OWNER_WORKSPACE_CUA_PROVENANCE_INVALID'");
+  if (!(cuaManifestHashGuardAt >= 0 && cuaPinnedProvenanceGuardAt > cuaManifestHashGuardAt &&
+        cuaVersionProbeAt > cuaPinnedProvenanceGuardAt))
+    throw new Error('OWNER_LAUNCHER_CUA_VERIFICATION_MUST_PRECEDE_EXECUTION');
+}
+
 // R11: unsigned Windows distribution requires exact version opt-in, source provenance
 // and release notes. Authenticode status remains visible; no false signing claims.
 for (const m of [
@@ -206,7 +212,7 @@ if (!(releaseIdentityAt>0 && policyAt>releaseIdentityAt && attestAt>policyAt &&
 if (workflow.includes('name: Block unsigned setup before production release'))
  throw new Error('LEGACY_UNSATISFIABLE_SIGNATURE_GATE_PRESENT');
 if (!workflow.includes('docs/UNSIGNED_WINDOWS_RELEASE_POLICY.*') ||
- !workflow.includes('docs/RELEASE_0.10.24.md') ||
+ !workflow.includes('docs/RELEASE_0.12.0.md') ||
  !workflow.includes('test/unsigned-windows-release-policy.test.mjs'))
  throw new Error('UNSIGNED_RELEASE_POLICY_TRIGGER_MISSING');
 console.log('R11_SCOPED_UNSIGNED_ATTESTED_RELEASE_GUARD_PASS');

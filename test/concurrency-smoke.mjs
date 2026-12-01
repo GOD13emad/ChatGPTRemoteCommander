@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { cp, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
-import { rmSync } from 'node:fs';
+import { realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { createHash, randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
@@ -10,7 +10,9 @@ import { requireNonElevatedLegacyHttp } from './fixtures/legacy-http-token-admis
 
 // Per-run fixture paths avoid collisions between independent qualification invocations.
 const instanceId = randomUUID();
-const tempRoot = await mkdtemp(path.join(tmpdir(), 'rc-concurrency-smoke-'));
+// Windows TEMP can use a DOS short name. Supply the same canonical path to
+// the fixture config and clients so the production write guard stays strict.
+const tempRoot = realpathSync.native(await mkdtemp(path.join(tmpdir(), 'rc-concurrency-smoke-')));
 const root = path.join(tempRoot, 'root-' + instanceId);
 const isolatedApp = path.join(tempRoot, 'app-' + instanceId);
 const isolatedSrc = path.join(isolatedApp, 'src');
@@ -106,7 +108,7 @@ async function callTool(name, args = {}) {
   assert.equal(response.status, 200);
   const body = await response.json();
   if (body.error) throw new Error(body.error.message);
-  assert.equal(body.result.isError, false);
+  assert.equal(body.result.isError, false, `${name}: ${body.result.content?.[0]?.text ?? 'tool error'}`);
   return body.result.structuredContent;
 }
 

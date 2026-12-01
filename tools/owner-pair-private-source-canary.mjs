@@ -1,3 +1,4 @@
+import {CORE_VERSION} from '../src/runtime-version.mjs';
 // Real owner-local v0.12 HTTPS/mTLS canary, never a live Tunnel rebind.
 // The candidate boots the actual Core with the installed owner's staged certs.
 // Crucially, it intentionally has NO signed Worker or J01 grant; tool admission
@@ -9,6 +10,7 @@ import {mkdtemp,readFile,writeFile,rm} from 'node:fs/promises';
 import {spawn} from 'node:child_process';
 import net from 'node:net';
 import https from 'node:https';
+import tls from 'node:tls';
 import {X509Certificate,createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
 import {createWindowsNativeOwnerSessionProvider}
@@ -70,7 +72,7 @@ export async function createOwnerPrivatePairBootstrap({profileId}={}){
       resolveCurrentOwnerRoute:denied,
       resolveCurrentWorkerId:denied,
       workerAuthority:{authorizeWorker:async()=>null},
-      workerRegistry:{get:async()=>null},
+      workerRegistry:{get:async()=>null,isRevoked:async()=>true},
       withLease:denied
     }
   };
@@ -94,7 +96,7 @@ async function probeTls(port,ownerCertDir,withClient=true){
   return new Promise(resolve=>{
     const req=https.request({
       host:'127.0.0.1',port,path:'/mcp',method:'POST',minVersion:'TLSv1.3',
-      ca,...credentials,
+      secureContext:tls.createSecureContext({ca,...credentials}),
       headers:{'content-type':'application/json'}
     },res=>{
       const tlsAuthorized=res.socket?.authorized===true;
@@ -107,6 +109,38 @@ async function probeTls(port,ownerCertDir,withClient=true){
     req.on('error',()=>resolve({connected:false,tlsAuthorized:false}));
     req.end(JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/list',params:{}}));
   });
+}
+// Wait for an OBSERVED Core health response, rather than assuming that a
+// shared hosted Windows runner starts a full-catalog Core in 100 iterations.
+// Keep one bounded deadline, but return early on a confirmed terminal
+// native-owner snapshot denial. Never convert missing readiness into PASS.
+export async function awaitPrivateCanaryHealth({
+  probe,hasExited,now=()=>performance.now(),
+  sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms)),timeoutMs=25000
+}={}){
+  if(typeof probe!=='function'||typeof hasExited!=='function'
+    ||typeof now!=='function'||typeof sleep!=='function'
+    ||!Number.isSafeInteger(timeoutMs)||timeoutMs<1000||timeoutMs>30000)
+    fail('RC012_PROTECTED_CANARY_READINESS_ARGUMENT_INVALID');
+  const deadline=now()+timeoutMs;
+  let health=null;
+  while(now()<deadline){
+    if(hasExited())fail('RC012_PROTECTED_CORE_CHILD_EXITED');
+    try{
+      const res=await probe();
+      if(res?.ok===true){
+        health=await res.json();
+        const ingress=health?.protectedIngress;
+        if(ingress?.wired===true
+          ||ingress?.code==='NATIVE_OWNER_WINDOWS_SNAPSHOT_FAILED')
+          return health;
+      }
+    }catch{}
+    const remaining=deadline-now();
+    if(remaining<=0)break;
+    await sleep(Math.min(100,remaining));
+  }
+  return health;
 }
 async function main(){
   if(process.argv.length!==3||!validPath(process.argv[2]))
@@ -153,19 +187,14 @@ async function main(){
         RC012_PROTECTED_CANARY_STATE:state}
     });
     child.stderr.on('data',c=>stderr=(stderr+c.toString()).slice(-700));
-    let health=null;
-    for(let i=0;i<100;i++){
-      if(child.exitCode!==null)fail('RC012_PROTECTED_CORE_CHILD_EXITED');
-      try{
-        const res=await fetch('http://127.0.0.1:'+plainPort+'/health',
-          {signal:AbortSignal.timeout(300)});
-        if(res.ok){health=await res.json();if(health.protectedIngress?.wired)break;}
-      }catch{}
-      await new Promise(resolve=>setTimeout(resolve,100));
-    }
+    const health=await awaitPrivateCanaryHealth({
+      probe:()=>fetch('http://127.0.0.1:'+plainPort+'/health',
+        {signal:AbortSignal.timeout(400)}),
+      hasExited:()=>child.exitCode!==null||child.signalCode!==null
+    });
     if(!health?.protectedIngress?.wired)
       fail('RC012_PROTECTED_INGRESS_FAILED_'+String(health?.protectedIngress?.code??'UNAVAILABLE'));
-    assert.equal(health.version,'0.12.0-dev.9');
+    assert.equal(health.version,CORE_VERSION);
     assert.equal(health.protectedIngress.ready,false);
     assert.equal(health.privilegedLegacyHttpQuarantined,true);
     const old=await fetch('http://127.0.0.1:'+plainPort+'/mcp',{
