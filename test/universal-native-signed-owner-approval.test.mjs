@@ -37,6 +37,64 @@ function verifiedJson(name,sha=candidateSha){
     }
   }]);
 }
+test('stable publication requires exact tagged Sigstore source even for identical commit and bytes',()=>{
+ const name='Remote-Commander-Unified-0.12.0-Linux-amd64.deb';
+ const branch=JSON.parse(verifiedJson(name));
+ const tagged=JSON.parse(verifiedJson(name));
+ const ref='refs/tags/v0.12.0';
+ const cert=tagged[0].verificationResult.signature.certificate;
+ const san=workflowSan.replace(sourceRef,ref);
+ Object.assign(cert,{sourceRepositoryRef:ref,githubWorkflowRef:ref,buildSignerURI:san,
+   buildConfigURI:san,subjectAlternativeName:san});
+ const args={name,sha256:candidateSha,expectedCommit:head,expectedReleaseTag:'v0.12.0'};
+ assert.equal(verifiedAttestationSubject(JSON.stringify(branch),{name,sha256:candidateSha,expectedCommit:head}),true);
+ assert.equal(verifiedAttestationSubject(JSON.stringify(tagged),args),true);
+ assert.throws(()=>verifiedAttestationSubject(JSON.stringify(branch),args),/SIGSTORE_SUBJECT_MISMATCH/);
+ assert.throws(()=>verifiedAttestationSubject(JSON.stringify(tagged),{...args,expectedReleaseTag:'v0.12.1'}),/SIGSTORE_SUBJECT_MISMATCH/);
+ for(const tag of ['v0.12.0-dev.1','refs/tags/v0.12.0','v0.12.01','v0.12.0\n','v0.13.0','',null])
+   assert.throws(()=>verifiedAttestationSubject(JSON.stringify(tagged),{...args,expectedReleaseTag:tag}),/SIGSTORE_ARGUMENT_INVALID/);
+});
+
+test('tag-bound native verification pins gh source ref and independently rejects branch certificate',()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-tag-bound-native-'));
+ const candidate=path.join(dir,'Remote-Commander-Unified-0.12.0-Linux-amd64.deb');
+ const manifest=path.join(dir,'provenance.json');
+ try{
+  const bytes=Buffer.alloc(4096,97);
+  const digest=createHash('sha256').update(bytes).digest('hex');
+  fs.writeFileSync(candidate,bytes,{flag:'wx'});
+  fs.writeFileSync(manifest,JSON.stringify({schema:1,sourceHead:head,platform:'linux',
+   candidate:{sha256:digest,bytes:bytes.length}}),{flag:'wx'});
+  const branch=JSON.parse(verifiedJson(path.basename(candidate),digest));
+  const tagged=JSON.parse(verifiedJson(path.basename(candidate),digest));
+  const ref='refs/tags/v0.12.0',san=workflowSan.replace(sourceRef,ref);
+  Object.assign(tagged[0].verificationResult.signature.certificate,{
+   sourceRepositoryRef:ref,githubWorkflowRef:ref,buildSignerURI:san,buildConfigURI:san,
+   subjectAlternativeName:san});
+  let argv;
+  const input={manifestPath:manifest,candidatePath:candidate,expectedCommit:head,
+   platform:'linux',expectedReleaseTag:'v0.12.0'};
+  const runWith=proof=>(_cmd,args)=>{
+   if(args[0]==='--version')return ghOk;
+   argv=args;return {status:0,stdout:JSON.stringify(proof)};
+  };
+  const receipt=verifySignedNativeRelease(input,{run:runWith(tagged)});
+  assert.equal(receipt.signedCandidateVerified,true);
+  assert.equal(receipt.sourceRef,ref);
+  assert.equal(argv[argv.indexOf('--source-ref')+1],ref);
+  assert.equal(argv[argv.indexOf('--source-digest')+1],head);
+  assert.throws(()=>verifySignedNativeRelease({...input,platform:'windows'},{run:runWith(tagged)}),/SIGSTORE_SUBJECT_MISMATCH/);
+  assert.throws(()=>verifySignedNativeRelease({...input,expectedCommit:undefined},{run:runWith(tagged)}),/SIGSTORE_ARGUMENT_INVALID/);
+  assert.throws(()=>verifySignedNativeRelease(input,{run:runWith(branch)}),/SIGSTORE_SUBJECT_MISMATCH/);
+  assert.throws(()=>verifySignedNativeRelease({...input,expectedReleaseTag:'v0.12.1'},
+   {run:runWith(tagged)}),/SIGSTORE_SUBJECT_MISMATCH/);
+  const development=verifySignedNativeRelease({...input,expectedReleaseTag:undefined},{run:runWith(branch)});
+  assert.equal(development.signedCandidateVerified,true);
+  assert.equal(development.sourceRef,undefined);
+  assert.equal(argv.includes('--source-ref'),false);
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
+
 test('Windows package-owner approval is a fully visible bounded Form with No default',()=>{
   const plan={installedVersion:'0.12.0-dev.9',
     candidate:{version:'0.12.0-dev.10'},
