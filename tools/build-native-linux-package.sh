@@ -4,9 +4,9 @@
 set -euo pipefail
 ROOT="$(cd -- "$(dirname -- "$0")/.." && pwd -P)"
 OUT="$ROOT/dist/installer/Remote-Commander-Linux-amd64.deb"
-NODE_VERSION=22.23.4
+NODE_VERSION=26.14.0
 NODE_ASSET="node-v$NODE_VERSION-linux-x64.tar.xz"
-NODE_SHA256=1805bcd35e6815559bd2eb97db438d3fdb0eb3a5e6a977b7c1badca76337e9ce
+NODE_SHA256=9d71dc178e15eb59247e7acfc863b1ad501d0c8feffbec81ff775d43cfb0e8f1
 PACKAGE_DIR=/usr/lib/chatgpt-remote-commander
 for executable in git node curl tar unzip sha256sum dpkg-deb python3; do
   command -v "$executable" >/dev/null || { echo "Missing native package build prerequisite $executable" >&2; exit 2; }

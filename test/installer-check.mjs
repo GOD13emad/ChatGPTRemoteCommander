@@ -54,12 +54,13 @@ for (const required of [
   "PowerShell-$version-win-x64.msi",
   '958838FF55091E1C8705D89EFED0CC7E8245A3A6EF6C0CCFAE20015227108AD8',
   'Get-NodeMsiTarget',
+  'Test-NodeBootstrapTarget $version $target.version',
   'SHASUMS256.txt.asc',
   'NODE_MSI_VERSION_SMOKE_FAILED',
   'NODE_MSI_ARCH_SMOKE_FAILED',
   'NODE_MSI_TOOL_SMOKE_FAILED',
-  '963a110509eca7e0d6cc009095ccb4117e26d59287876a056b79293ae3fef238',
-  'e01778455a929fa3b88ba102cca9527a9b39ca1c9fad1426c216e5e6d81b1a5a',
+  '15733229f9d24a1f152926ec7fe0ecde91060df53f260eef24ddcb24767237c5',
+  'b555638f744df9764d11973ea674ed3781605f89b3bed54c4e043af841af25b4',
   'Get-AuthenticodeSignature',
   'Get-FileHash',
   "Join-Path $env:ProgramFiles 'nodejs\\node.exe'",
@@ -368,8 +369,8 @@ for (const file of ['install.ps1','server-install-windows.ps1']) {
     throw new Error('Unsafe major-only Node runtime gate in '+file);
   }
 }
-if (!readFileSync('server-install-windows.ps1','utf8').includes("$version = '22.23.5'")) {
-  throw new Error('Windows server bootstrap must download patched Node 22');
+if (!readFileSync('server-install-windows.ps1','utf8').includes("$version = '26.14.0'")) {
+  throw new Error('Windows server bootstrap must use the qualified Node 26.14.0 pin');
 }
 const linuxNodePolicy=readFileSync('install.sh','utf8');
 for (const required of ['node_version_patched() {','node_version_patched ||','node_version_patched "$version"']) {
@@ -414,7 +415,7 @@ const nodeSignature=serverNodeSection.indexOf('$signer = Assert-Authenticode $ms
 const nodeInstall=serverNodeSection.indexOf('Invoke-Msi $msiPath');
 const nodeSmoke=serverNodeSection.indexOf('NODE_MSI_VERSION_SMOKE_FAILED');
 if(!(nodeProof>=0&&nodeSignature>nodeProof&&nodeInstall>nodeSignature&&nodeSmoke>nodeInstall))throw new Error('Node MSI verification/install/smoke sequence invalid');
-if(process.platform==='win32'){
+if(process.platform==='win32'||process.platform==='linux'){
  const ps=[
   "$ErrorActionPreference='Stop'",
   "$errors=$null;$tokens=$null;$ast=[Management.Automation.Language.Parser]::ParseFile('server-install-windows.ps1',[ref]$tokens,[ref]$errors)",
@@ -422,12 +423,18 @@ if(process.platform==='win32'){
   "$fn=@($ast.FindAll({param($n)$n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Get-NodeMsiTarget'},$true))",
   "if($fn.Count -ne 1){exit 72}",
   ". ([scriptblock]::Create($fn[0].Extent.Text))",
+  "foreach($name in @('Test-PatchedNodeVersion','Test-NodeBootstrapTarget')){$f=@($ast.FindAll({param($n)$n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name},$true));if($f.Count -ne 1){exit 76};. ([scriptblock]::Create($f[0].Extent.Text))}",
   "$x=Get-NodeMsiTarget x64;$a=Get-NodeMsiTarget arm64",
-  "if($x.asset -cne 'node-v22.23.5-x64.msi' -or $a.asset -cne 'node-v22.23.5-arm64.msi'){exit 73}",
-  "if($x.sha256 -cne '963a110509eca7e0d6cc009095ccb4117e26d59287876a056b79293ae3fef238' -or $a.sha256 -cne 'e01778455a929fa3b88ba102cca9527a9b39ca1c9fad1426c216e5e6d81b1a5a'){exit 74}",
+  "if($x.npmVersion -cne '11.21.3' -or $a.npmVersion -cne '11.21.3'){exit 77}",
+  "foreach($v in @('v22.23.5','v24.22.1','v26.13.1','v26.14.0-rc.1','v27.0.0','invalid')){if(Test-NodeBootstrapTarget $v $x.version){exit 78}}",
+  "foreach($v in @('v26.14.0','v26.14.1','v26.15.0')){if(-not(Test-NodeBootstrapTarget $v $x.version)){exit 79}}",
+  "if($x.asset -cne 'node-v26.14.0-x64.msi' -or $a.asset -cne 'node-v26.14.0-arm64.msi'){exit 73}",
+  "if($x.sha256 -cne '15733229f9d24a1f152926ec7fe0ecde91060df53f260eef24ddcb24767237c5' -or $a.sha256 -cne 'b555638f744df9764d11973ea674ed3781605f89b3bed54c4e043af841af25b4'){exit 74}",
   "$rejected=$false;try{Get-NodeMsiTarget x86|Out-Null}catch{$rejected=$true};if(-not $rejected){exit 75}"
  ].join('; ');
- const result=spawnSync('pwsh.exe',['-NoProfile','-NonInteractive','-Command',ps],{encoding:'utf8',timeout:12000,windowsHide:true});
- if(result.status!==0)throw new Error('Windows Node MSI target predicate failed: '+result.stderr);
+ const result=spawnSync(process.platform==='win32'?'pwsh.exe':'pwsh',['-NoProfile','-NonInteractive','-Command',ps],{encoding:'utf8',timeout:12000,windowsHide:true});
+ if(result.error?.code==='ENOENT'&&process.platform==='linux')console.log('WINDOWS_NODE_MSI_PREDICATE_SKIP_NO_PWSH');
+ else if(result.status!==0)throw new Error('Windows Node MSI target predicate failed: '+result.stderr);
+ else console.log('WINDOWS_NODE_MSI_PREDICATE_PASS');
 }
 console.log('WINDOWS_NODE_MSI_PIN_POLICY_PASS');

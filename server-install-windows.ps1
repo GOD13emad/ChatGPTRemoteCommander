@@ -123,25 +123,31 @@ function Test-PatchedNodeVersion([string]$Version) {
   }
 }
 
-# SHA256 pins taken from the official Node.js v22.23.5 signed SHASUMS256.txt.asc,
+# SHA256 pins taken from the official Node.js v26.14.0 signed SHASUMS256.txt.asc,
 # verified against nodejs/release-keys 481637f813e912c4aa3622d7964ab426c97b8e8d.
 # This standalone pre-Node bootstrap cannot depend on a downloaded verifier.
 function Get-NodeMsiTarget([string]$Arch) {
-  $version = '22.23.5'
+  $version = '26.14.0'
   switch ($Arch) {
-    'x64' { $expected = '963a110509eca7e0d6cc009095ccb4117e26d59287876a056b79293ae3fef238' }
-    'arm64' { $expected = 'e01778455a929fa3b88ba102cca9527a9b39ca1c9fad1426c216e5e6d81b1a5a' }
+    'x64' { $expected = '15733229f9d24a1f152926ec7fe0ecde91060df53f260eef24ddcb24767237c5' }
+    'arm64' { $expected = 'b555638f744df9764d11973ea674ed3781605f89b3bed54c4e043af841af25b4' }
     default { throw 'NODE_MSI_ARCH_UNSUPPORTED' }
   }
-  return [ordered]@{version=$version;asset="node-v$version-$Arch.msi";sha256=$expected;npmVersion='10.9.9'}
+  return [ordered]@{version=$version;asset="node-v$version-$Arch.msi";sha256=$expected;npmVersion='11.21.3'}
+}
+
+function Test-NodeBootstrapTarget([string]$Version, [string]$TargetVersion) {
+  if (-not (Test-PatchedNodeVersion $Version)) { return $false }
+  return ([version]$Version.Substring(1) -ge [version]$TargetVersion)
 }
 
 function Ensure-Node([string]$Arch) {
+  $target = Get-NodeMsiTarget $Arch
   $cmd = Get-Command node.exe -ErrorAction SilentlyContinue
   if ($cmd) {
     try {
       $version = (& $cmd.Source --version).Trim()
-      if (Test-PatchedNodeVersion $version) { return $cmd.Source }
+      if (Test-NodeBootstrapTarget $version $target.version) { return $cmd.Source }
     } catch {}
   }
 
@@ -149,7 +155,7 @@ function Ensure-Node([string]$Arch) {
   if (Test-Path -LiteralPath $existing -PathType Leaf) {
     try {
       $version = (& $existing --version).Trim()
-      if (Test-PatchedNodeVersion $version) {
+      if (Test-NodeBootstrapTarget $version $target.version) {
         $sha = (Get-FileHash -LiteralPath $existing -Algorithm SHA256).Hash.ToLowerInvariant()
         $signer = Assert-Authenticode $existing
         Add-ArtifactEvidence 'Node.js' $existing 'existing-installation' $sha $signer
@@ -161,7 +167,6 @@ function Ensure-Node([string]$Arch) {
     }
   }
 
-  $target = Get-NodeMsiTarget $Arch
   $version = $target.version
   $asset = $target.asset
   $expected = $target.sha256
