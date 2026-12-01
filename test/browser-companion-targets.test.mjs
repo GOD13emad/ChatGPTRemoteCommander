@@ -232,3 +232,22 @@ test('catalog receipt binds the exact source and rejects tampering',async t=>{
   fs.appendFileSync(catalog,' ');
   assert.throws(()=>readCatalog(root,source,'linux'),/WORKSPACE_CATALOG_INVALID/);
 });
+
+
+test('Workspace target navigation remains distinct, responsive and motion-accessible',()=>{
+  const css=file('packaging/unified/workspace.css');
+  const html=file('packaging/unified/index.html');
+  const ids=['overview','migration-panel','preview-panel','browser-panel',
+   'monitor-panel','workflows-panel','companion-panel','addons-panel'];
+  for(const id of ids){
+   assert.ok(html.includes('href="#'+id+'"'),'navigation link missing: '+id);
+   assert.ok(css.includes('.shell:has(#'+id+':target) nav a[href="#'+id+'"]'),
+    'active target visual state missing: '+id);
+  }
+  assert.match(css,/\.shell:not\(:has\(section:target\)\) nav a\[href="#overview"\]/);
+  assert.match(css,/nav a:focus-visible/);
+  assert.match(css,/prefers-reduced-motion:\s*reduce/);
+  assert.match(css,/aside\s*\{[^}]*max-height:\s*100vh/s);
+  assert.match(css,/@media\s*\(max-width:\s*740px\)/);
+  assert.doesNotMatch(css,/@import|url\s*\(/i);
+});
