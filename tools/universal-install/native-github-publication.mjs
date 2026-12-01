@@ -7,7 +7,7 @@ import {spawnSync} from 'node:child_process';
 import {officialNativeVerifierBinary,assertTrustedGhVerifierExecutable,
   assertSafeGhAttestationVersion} from './signed-native-provenance.mjs';
 
-export const PUBLICATION_REPO='TandemVector-Labs/ChatGPTRemoteCommander-v012';
+export const PUBLICATION_REPO='TandemVector-Labs/ChatGPTRemoteCommander';
 const ID=1477266283,OWNER=334108004;
 const COMMIT=/^[a-f0-9]{40}$/;
 // Same release-family floor as the universal Production activation contract;

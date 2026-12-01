@@ -153,7 +153,7 @@ separate acceptance gates. The job does not install or promote on owner hosts.
 The same shared CLI supports the **opt-in** `--attested-gui-approval`
 for `--apply`, on **Windows and Linux**. It calls the official GitHub CLI
 `gh attestation verify` against the *actual local package bytes*, pinned
-repository `TandemVector-Labs/ChatGPTRemoteCommander-v012`, source commit from the
+repository `TandemVector-Labs/ChatGPTRemoteCommander`, source commit from the
 declarative manifest and the fixed signed
 `.github/workflows/unified-installer-pilot.yml` workflow identity.
 Self-hosted runners are rejected. For a clean first install, successful Sigstore

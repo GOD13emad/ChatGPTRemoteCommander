@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-REPO_URL="${REMOTE_COMMANDER_REPO_URL:-https://github.com/TandemVector-Labs/ChatGPTRemoteCommander-v012.git}"
+REPO_URL="${REMOTE_COMMANDER_REPO_URL:-https://github.com/TandemVector-Labs/ChatGPTRemoteCommander.git}"
 INSTALL_DIR="${HOME}/.local/share/ChatGPTRemoteCommander"
 POWER_MODE=0
 STANDARD_MODE=0

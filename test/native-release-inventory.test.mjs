@@ -262,7 +262,7 @@ test('tagged pair evidence requires two exact proofs and remains non-authorizing
  const lin='Remote-Commander-Unified-0.12.0-Linux-amd64.deb';
  for(const [i,name] of [win,lin].entries())fs.writeFileSync(path.join(directory,name),Buffer.alloc(1500+i,i+1));
  const args={version,tag,expectedCommit,directory};
- const repo='TandemVector-Labs/ChatGPTRemoteCommander-v012';
+ const repo='TandemVector-Labs/ChatGPTRemoteCommander';
  const calls=[];
  // Mock only the fixed trusted-gh identity inside this non-promoting fixture.
  // Production selection, file ownership and Authenticode checks remain intact.

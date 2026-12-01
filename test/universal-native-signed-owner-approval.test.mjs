@@ -14,7 +14,7 @@ import {windowsGuiApprovalScript}
 
 const candidateSha='b'.repeat(64),head='a'.repeat(40);
 const sourceRef='refs/heads/review';
-const workflowSan='https://github.com/TandemVector-Labs/ChatGPTRemoteCommander-v012/.github/workflows/unified-installer-pilot.yml@'+sourceRef;
+const workflowSan='https://github.com/TandemVector-Labs/ChatGPTRemoteCommander/.github/workflows/unified-installer-pilot.yml@'+sourceRef;
 const ghOk={status:0,stdout:'gh version 2.103.2 (2026-10-23)\n'};
 function verifiedJson(name,sha=candidateSha){
   return JSON.stringify([{
@@ -24,11 +24,11 @@ function verifiedJson(name,sha=candidateSha){
       signature:{certificate:{
         sourceRepositoryIdentifier:'1477266283',
         sourceRepositoryOwnerIdentifier:'334108004',
-        sourceRepositoryURI:'https://github.com/TandemVector-Labs/ChatGPTRemoteCommander-v012',
+        sourceRepositoryURI:'https://github.com/TandemVector-Labs/ChatGPTRemoteCommander',
         sourceRepositoryDigest:head,runnerEnvironment:'github-hosted',
         issuer:'https://token.actions.githubusercontent.com',
         sourceRepositoryRef:sourceRef,githubWorkflowRef:sourceRef,
-        githubWorkflowRepository:'TandemVector-Labs/ChatGPTRemoteCommander-v012',
+        githubWorkflowRepository:'TandemVector-Labs/ChatGPTRemoteCommander',
         githubWorkflowSHA:head,buildSignerDigest:head,
         buildSignerURI:workflowSan,buildConfigURI:workflowSan,
         subjectAlternativeName:workflowSan
