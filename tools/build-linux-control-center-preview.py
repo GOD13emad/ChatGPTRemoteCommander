@@ -38,6 +38,26 @@ def checked_git(*args):
     return result.stdout.strip()
 
 
+def checked_native_preview_output(output: Path) -> tuple[Path, int]:
+    # The caller selects an output name, never an ambient filesystem alias.
+    # Hold the exact canonical directory inode throughout creation.
+    if not output.is_absolute() or output.name in ("", ".", ".."):
+        raise ValueError("OUTPUT_PATH_UNTRUSTED")
+    parent = output.parent
+    try:
+        if parent.resolve(strict=True) != parent or not parent.is_dir() or parent.is_symlink():
+            raise ValueError("OUTPUT_DIRECTORY_ALIAS")
+        dir_fd = os.open(parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        opened = os.fstat(dir_fd)
+        current = parent.lstat()
+        if (opened.st_dev, opened.st_ino) != (current.st_dev, current.st_ino):
+            os.close(dir_fd)
+            raise ValueError("OUTPUT_DIRECTORY_CHANGED")
+        return output, dir_fd
+    except OSError as exc:
+        raise ValueError("OUTPUT_DIRECTORY_MISSING_OR_SYMLINK") from exc
+
+
 def pack(output: Path):
     version = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))["version"]
     stable_semver = re.fullmatch(r"\d+\.\d+\.\d+", version)
@@ -115,20 +135,44 @@ def pack(output: Path):
         f"{hashlib.sha256(raw).hexdigest()}  {name}\n"
         for name, raw in sorted(entries.items())
     ).encode("utf-8")
-    if output.is_symlink() or output.exists():
-        raise ValueError("OUTPUT_EXISTS_OR_IS_SYMLINK")
-    if not output.parent.is_dir() or output.parent.is_symlink():
-        raise ValueError("OUTPUT_DIRECTORY_MISSING_OR_SYMLINK")
-    with zipfile.ZipFile(output, "x", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as dest:
-        for name, raw in sorted(entries.items()):
-            info = zipfile.ZipInfo(prefix + name, date_time=timestamp)
-            info.compress_type = zipfile.ZIP_DEFLATED
-            info.external_attr = (0o755 if name.endswith(".sh") else 0o644) << 16
-            info.create_system = 3
-            dest.writestr(info, raw, compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
+    output, directory_fd = checked_native_preview_output(output)
+    try:
+        # Open the leaf relative to the already pinned directory, not the
+        # caller's path. Exclusive creation forbids replacement or overwrite.
+        try:
+            fd = os.open(output.name, os.O_RDWR | os.O_CREAT | os.O_EXCL
+                         | os.O_NOFOLLOW | os.O_CLOEXEC,
+                         0o600, dir_fd=directory_fd)
+        except FileExistsError as exc:
+            raise ValueError("OUTPUT_EXISTS_OR_IS_SYMLINK") from exc
+        with os.fdopen(fd, "w+b") as stream:
+            with zipfile.ZipFile(stream, "w", compression=zipfile.ZIP_DEFLATED,
+                                 compresslevel=9) as dest:
+                for name, raw in sorted(entries.items()):
+                    info = zipfile.ZipInfo(prefix + name, date_time=timestamp)
+                    info.compress_type = zipfile.ZIP_DEFLATED
+                    info.external_attr = (0o755 if name.endswith(".sh") else 0o644) << 16
+                    info.create_system = 3
+                    dest.writestr(info, raw, compress_type=zipfile.ZIP_DEFLATED,
+                                  compresslevel=9)
+            stream.flush()
+            os.fsync(stream.fileno())
+            stream.seek(0)
+            digest = hashlib.sha256(stream.read()).hexdigest()
+            actual = os.fstat(stream.fileno())
+            current = os.stat(output.name, dir_fd=directory_fd, follow_symlinks=False)
+            if (actual.st_dev, actual.st_ino) != (current.st_dev, current.st_ino):
+                raise ValueError("OUTPUT_FILE_CHANGED")
+        parent_now = os.fstat(directory_fd)
+        parent_actual = output.parent.lstat()
+        if (parent_now.st_dev, parent_now.st_ino) != (parent_actual.st_dev,
+                                                     parent_actual.st_ino):
+            raise ValueError("OUTPUT_DIRECTORY_CHANGED")
+    finally:
+        os.close(directory_fd)
     print(
         f"LINUX_CONTROL_CENTER_QA_BUNDLE_PASS version={version} commit={commit}"
-        f" members={len(entries)} sha256={hashlib.sha256(output.read_bytes()).hexdigest()}"
+        f" members={len(entries)} sha256={digest}"
     )
 
 
