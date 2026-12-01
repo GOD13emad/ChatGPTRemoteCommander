@@ -65,11 +65,15 @@ linuxOnlyTest('native DEB permission inspector rejects alias ancestry without re
     const contents=path.join(base,'usr','share','rc012');
     fs.mkdirSync(control,{recursive:true});
     fs.mkdirSync(contents,{recursive:true});
+    // A CI runner can have umask 077; dpkg-deb requires its fixture's
+    // DEBIAN control directory to be at least 0755, without making it writable.
+    fs.chmodSync(control,0o755);
     fs.writeFileSync(path.join(control,'control'),[
       'Package: rc012-package-permission-fixture','Version: 0.1.0',
       'Architecture: all','Maintainer: QA <qa@example.invalid>',
       'Description: read-only permission fixture',''
     ].join('\n'));
+    fs.chmodSync(path.join(control,'control'),0o644);
     for(let i=0;i<101;i++)fs.writeFileSync(
       path.join(contents,'file-'+i),randomBytes(128),{mode:0o644});
     const deb=path.join(tmp,'valid.deb');
