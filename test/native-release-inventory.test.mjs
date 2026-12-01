@@ -5,9 +5,13 @@ import os from 'node:os';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {spawnSync,execFileSync} from 'node:child_process';
+import childProcess from 'node:child_process';
+import {syncBuiltinESMExports} from 'node:module';
 import {fileURLToPath} from 'node:url';
 import {inspectNativeReleaseInventory} from '../tools/universal-install/native-release-inventory.mjs';
 import {verifyTaggedNativePair} from '../tools/universal-install/native-release-provenance-pair.mjs';
+import {officialNativeVerifierBinary,windowsNativePowerShell}
+  from '../tools/universal-install/signed-native-provenance.mjs';
 import {nativeV012ReleaseAssetSet} from '../tools/universal-install/release-admission-0.12.mjs';
 const version='0.12.1';
 const names=['Remote-Commander-Unified-'+version+'-Windows-x64.exe','Remote-Commander-Unified-'+version+'-Linux-amd64.deb'];
@@ -260,6 +264,38 @@ test('tagged pair evidence requires two exact proofs and remains non-authorizing
  const args={version,tag,expectedCommit,directory};
  const repo='TandemVector-Labs/ChatGPTRemoteCommander-v012';
  const calls=[];
+ // Mock only the fixed trusted-gh identity inside this non-promoting fixture.
+ // Production selection, file ownership and Authenticode checks remain intact.
+ // Respect any already-qualified fixed candidate (including WinGet-only hosts).
+ // Without an installed trusted binary, supply a synthetic fixed-path fixture.
+ const availableGh=(()=>{try{return officialNativeVerifierBinary();}catch{return null;}})();
+ const ghPath=availableGh??(process.platform==='win32'
+   ?'C:\\Program Files\\GitHub CLI\\gh.exe':'/usr/bin/gh');
+ const originalExists=fs.existsSync.bind(fs);
+ const originalLstat=fs.lstatSync.bind(fs);
+ const originalAccess=fs.accessSync.bind(fs);
+ const fakeStat={isFile:()=>true,isSymbolicLink:()=>false,nlink:1,
+   size:5*1024*1024,mode:0o100755,uid:process.getuid?.()??0};
+ let ghIdentityProbes=0,nativeAuthChecks=0;
+ t.mock.method(fs,'existsSync',p=>p===ghPath?true:originalExists(p));
+ t.mock.method(fs,'lstatSync',(p,...args)=>{
+   if(p===ghPath){ghIdentityProbes++;return fakeStat;}
+   return originalLstat(p,...args);
+ });
+ t.mock.method(fs,'accessSync',(p,...args)=>p===ghPath?undefined:originalAccess(p,...args));
+ // The production Windows trust check invokes the imported spawnSync directly.
+ // Mock that actual subprocess boundary only for the scope of this test.
+ const actualSpawn=childProcess.spawnSync.bind(childProcess);
+ t.mock.method(childProcess,'spawnSync',(exe,argv,options)=>{
+   if(process.platform==='win32'&&exe===windowsNativePowerShell()
+     &&argv.includes('-EncodedCommand')){
+     nativeAuthChecks++;
+     return {status:0,stdout:'RC012_GH_SIGNER_VALID',stderr:''};
+   }
+   return actualSpawn(exe,argv,options);
+ });
+ syncBuiltinESMExports();
+ t.after(()=>{t.mock.restoreAll();syncBuiltinESMExports();});
  const makeRun=({wrongRef=false,failLinux=false,mutateFirst=false}={})=>(_exe,argv)=>{
   if(argv[0]==='--version')return {status:0,stdout:'gh version 2.103.2 (2026-10-23)\n'};
   assert.deepEqual(argv.slice(0,2),['attestation','verify']);
@@ -284,6 +320,9 @@ test('tagged pair evidence requires two exact proofs and remains non-authorizing
   }}])};
  };
  const receipt=await verifyTaggedNativePair(args,{run:makeRun()});
+ assert.ok(ghIdentityProbes>=2,'fixture must exercise the trusted verifier boundary');
+ assert.equal(nativeAuthChecks,process.platform==='win32'?2:0,
+   'fixture must intercept the actual Windows Authenticode subprocess');
  assert.deepEqual(calls,[win,lin]);
  assert.equal(receipt.provenanceVerified,true);
  assert.equal(receipt.publicationApproved,false);
