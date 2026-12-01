@@ -214,3 +214,36 @@ test('development candidates cannot produce stable checksum output',t=>{
  assert.equal(result.status,2);
  assert.equal(result.stdout,'');
 });
+
+test('native QA uses one exact same-run two-package inventory before provenance and keeps evidence outside asset root',()=>{
+ const y=fs.readFileSync(new URL('../.github/workflows/unified-installer-pilot.yml',import.meta.url),'utf8');
+ const job=y.split('\n  qa-provenance:\n')[1]?.split('\n  native-windows-same-family-cycle:\n')[0];
+ assert.ok(job);
+ assert.equal((job.match(/path: dist\/qa-provenance\n/g)||[]).length,2);
+ assert.ok(job.includes('if: github.event_name == \'workflow_dispatch\''));
+ assert.ok(job.includes('native-release-inventory.mjs "$version" "$GITHUB_WORKSPACE/dist/qa-provenance" --development > "$RUNNER_TEMP/rc012-native-inventory.json"'));
+ assert.ok(job.indexOf('native-release-inventory.mjs')<job.indexOf('uses: actions/attest@'));
+ assert.ok(job.includes("subject-path: 'dist/qa-provenance/*'"));
+ assert.ok(job.includes('--deny-self-hosted-runners'));
+ assert.ok(job.includes('path: ${{ runner.temp }}/rc012-native-inventory.json'));
+ assert.ok(!job.includes('contents: write'));
+ assert.ok(!job.includes('gh release'));
+});
+test('historical Windows rollback fetch and attestation share the actual public repository, run, branch and commit',()=>{
+ const y=fs.readFileSync(new URL('../.github/workflows/unified-installer-pilot.yml',import.meta.url),'utf8');
+ const job=y.split('\n  native-windows-same-family-cycle:\n')[1];
+ assert.ok(job);
+ for(const literal of [
+  "$run=46139963234",
+  "$oldRepo='GOD13emad/ChatGPTRemoteCommander'",
+  "$oldRef='refs/heads/fix/rc012-https-private-tunnel-supervisor-20261128'",
+  "$oldCommit='d9a847da34c1488959182676d386e20b308cc15a'",
+  'gh run view $run --repo $oldRepo --json headSha,headBranch,conclusion,event',
+  "('refs/heads/'+$record.headBranch) -cne $oldRef",
+  "$record.event -cne 'workflow_dispatch'",
+  'gh run download $run --repo $oldRepo --name rc-unified-windows-nsis-qa',
+  'd7f1bd0fe25b64912927f55df0b283bce2eff21bcd3d9f02a515275ac25bf319',
+  'gh attestation verify $old --repo $oldRepo --source-ref $oldRef --source-digest $oldCommit --signer-workflow "$oldRepo/.github/workflows/unified-installer-pilot.yml" --deny-self-hosted-runners'
+ ])assert.ok(job.includes(literal),literal);
+ assert.ok(!job.includes('--repo $env:GITHUB_REPOSITORY'));
+});
