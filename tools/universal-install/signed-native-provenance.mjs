@@ -199,7 +199,19 @@ export function assertSafeGhAttestationVersion(binary,{run=spawnSync}={}){
     fail('UNIVERSAL_NATIVE_GH_VERSION_UNSAFE');
   return numbers.join('.');
 }
-export function verifiedAttestationSubject(stdout,{name,sha256,expectedCommit}={}){
+// Stable publication may require the exact tag, not merely an attested
+// branch at the same commit. Development/installed candidate QA retains
+// its existing commit and signer checks when no release tag is requested.
+function requiredReleaseRef(expectedReleaseTag,expectedCommit){
+  if(expectedReleaseTag===undefined)return null;
+  if(typeof expectedReleaseTag!=='string'||expectedReleaseTag.trim()!==expectedReleaseTag
+    ||!/^v0\.12\.(?:0|[1-9][0-9]*)$/.test(expectedReleaseTag)
+    ||typeof expectedCommit!=='string'||!HEAD.test(expectedCommit)||expectedCommit.length!==40)
+    fail('UNIVERSAL_NATIVE_SIGSTORE_ARGUMENT_INVALID');
+  return 'refs/tags/'+expectedReleaseTag;
+}
+export function verifiedAttestationSubject(stdout,{name,sha256,expectedCommit,expectedReleaseTag}={}){
+  const requiredRef=requiredReleaseRef(expectedReleaseTag,expectedCommit);
   let results;
   try{results=JSON.parse(stdout);}catch{fail('UNIVERSAL_NATIVE_SIGSTORE_JSON_INVALID');}
   if(!Array.isArray(results)||results.length<1||results.length>30)
@@ -227,6 +239,10 @@ export function verifiedAttestationSubject(stdout,{name,sha256,expectedCommit}={
       &&typeof source==='string'&&HEAD.test(source)
       &&(!expectedCommit||source===expectedCommit)
       &&cert?.githubWorkflowSHA===source&&cert?.buildSignerDigest===source
+      &&(!requiredRef||(ref===requiredRef&&[
+        'Remote-Commander-Unified-'+expectedReleaseTag.slice(1)+'-Windows-x64.exe',
+        'Remote-Commander-Unified-'+expectedReleaseTag.slice(1)+'-Linux-amd64.deb'
+      ].includes(name)))
       &&signer!==null&&sanUri===signer
       &&cert?.buildSignerURI===signer&&cert?.buildConfigURI===signer
       &&cert?.githubWorkflowRepository===REPO&&cert?.githubWorkflowRef===ref
@@ -240,12 +256,17 @@ export function verifySignedNativeRelease(args={}, {run=spawnSync}={}){
   return verifyNativeRelease(args,{run});
 }
 function verifyNativeRelease({
-  manifestPath,candidatePath,expectedCommit,platform
+  manifestPath,candidatePath,expectedCommit,platform,expectedReleaseTag
 }={}, {run,previousCandidate}={}){
+  const requiredRef=requiredReleaseRef(expectedReleaseTag,expectedCommit);
   if(typeof expectedCommit!=='string'||!HEAD.test(expectedCommit)
     ||!['linux','windows'].includes(platform)
     ||[manifestPath,candidatePath].some(s=>typeof s!=='string'||!path.isAbsolute(s)))
     fail('UNIVERSAL_NATIVE_SIGSTORE_ARGUMENT_INVALID');
+  if(requiredRef&&path.basename(candidatePath)!==
+    'Remote-Commander-Unified-'+expectedReleaseTag.slice(1)+
+      (platform==='windows'?'-Windows-x64.exe':'-Linux-amd64.deb'))
+    fail('UNIVERSAL_NATIVE_SIGSTORE_SUBJECT_MISMATCH');
   const manifestStat=fs.lstatSync(manifestPath,{bigint:true});
   if(!manifestStat.isFile()||manifestStat.isSymbolicLink()
     ||manifestStat.nlink!==1n||manifestStat.size<90n||manifestStat.size>4096n)
@@ -270,6 +291,7 @@ function verifyNativeRelease({
     fail('UNIVERSAL_NATIVE_SIGSTORE_CANDIDATE_HASH_MISMATCH');
   const args=['attestation','verify',candidatePath,'--repo',REPO,
     '--source-digest',expectedCommit,'--signer-workflow',WORKFLOW,
+    ...(requiredRef?['--source-ref',requiredRef]:[]),
     '--deny-self-hosted-runners','--format','json'];
   const ghBinary=officialNativeVerifierBinary();
   assertTrustedGhVerifierExecutable(ghBinary);
@@ -281,7 +303,7 @@ function verifyNativeRelease({
     fail('UNIVERSAL_NATIVE_SIGSTORE_VERIFICATION_FAILED');
   verifiedAttestationSubject(result.stdout,{
     name:path.basename(candidatePath),sha256:digest,
-    expectedCommit
+    expectedCommit,expectedReleaseTag
   });
   // The verifier's result is about the candidate, not an arbitrary later
   // file at the same path. Bind the receipt to unchanged local bytes.
@@ -296,6 +318,7 @@ function verifyNativeRelease({
     manifestSha256:createHash('sha256').update(buf).digest('hex'),
     sourceHead:expectedCommit,candidateSha256:digest,
     signer:WORKFLOW,signedCandidateVerified:true,
+    ...(requiredRef?{sourceRef:requiredRef}:{}),
     rollbackSignatureVerified:false,liveCoreChanged:false
   });
 }
