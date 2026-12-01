@@ -286,7 +286,9 @@ test('native recovery full check: WAN proof, fresh Poll recheck, shared lock and
     assert.equal(first.marker.profile,'owner-a');
     assert.equal(first.restarts['owner-a'],first.marker.at);
     assert.equal(Object.keys(first.restarts).length,1);
-    assert.equal(fs.statSync(stateFile).mode&0o777,0o600);
+    const stateFd=fs.openSync(stateFile,'r');
+    try{assert.equal(fs.fstatSync(stateFd).mode&0o777,0o600);}
+    finally{fs.closeSync(stateFd);}
     mode='allow';
     assert.equal(await check('owner-b'),false,'no cascade');
     assert.equal(await check('owner-a'),false,'cooldown enforced');

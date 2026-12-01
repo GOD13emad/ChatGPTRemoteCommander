@@ -552,7 +552,10 @@ test('artifact drift is denied even when file metadata has coarse resolution',as
       expectedCommit:head,platform:'linux'};
     const originalLstat=fs.lstatSync;
     const originalFstat=fs.fstatSync;
-    const initial=originalLstat(candidate,{bigint:true});
+    const fixtureFd=fs.openSync(candidate,'r');
+    let initial;
+    try{initial=originalFstat(fixtureFd,{bigint:true});}
+    finally{fs.closeSync(fixtureFd);}
     const sameFixture=st=>st.dev===initial.dev&&st.ino===initial.ino;
     // Freeze only timestamps of this disposable fixture. Real bytes and all
     // other identity/size checks remain active.

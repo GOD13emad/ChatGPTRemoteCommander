@@ -134,7 +134,8 @@ test('Linux filesystem isolation hides synthetic owner state while preserving wo
     fs.mkdirSync(work,{mode:0o700});
     fs.mkdirSync(owner,{mode:0o700});
     fs.writeFileSync(marker,original,{mode:0o600,flag:'wx'});
-    fs.accessSync(marker,fs.constants.R_OK|fs.constants.W_OK);
+    const markerFd=fs.openSync(marker,'r+');
+    fs.closeSync(markerFd);
     const script=[
       'import pathlib,sys',
       'private=pathlib.Path(sys.argv[1])',
