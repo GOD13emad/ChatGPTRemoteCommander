@@ -144,7 +144,12 @@ function Invoke-R157Updater {
   if(-not(Test-Path -LiteralPath $pwsh -PathType Leaf)){throw 'R157_STANDARD_USER_PWSH_MISSING'}
   $stdout=Join-Path $Root 'R157_UPDATER.stdout.log'
   $stderr=Join-Path $Root 'R157_UPDATER.stderr.log'
-  $arguments=@('-NoLogo','-NoProfile','-NonInteractive','-File',(Join-Path $Workspace 'auto-update-windows.ps1'),'-InstallDir',$InstallDir,'-SourceRef',$ExpectedCommit,'-ExpectedCommit',$ExpectedCommit,'-TargetProfile','default','-WindowsJobRunnerPath',$WindowsJobRunnerPath,'-NoPromote')
+  # Hosted private checkout is inaccessible to the disposable STANDARD account.
+  # Consume the exact-SHA, history-bounded native offline source verifier instead
+  # of forwarding the runner's GitHub token across user identities.
+  $sourceRepo=Join-Path (Join-Path $Root 'SOURCE') ('source-'+$ExpectedCommit+'.git')
+  if(-not(Test-Path -LiteralPath $sourceRepo -PathType Container)){throw 'R157_OFFLINE_SOURCE_MISSING'}
+  $arguments=@('-NoLogo','-NoProfile','-NonInteractive','-File',(Join-Path $Workspace 'auto-update-windows.ps1'),'-InstallDir',$InstallDir,'-SourceRef','r157-source','-SourceSnapshotRepo',$sourceRepo,'-ExpectedCommit',$ExpectedCommit,'-TargetProfile','default','-WindowsJobRunnerPath',$WindowsJobRunnerPath,'-NoPromote')
   $process=Start-Process -FilePath $pwsh -ArgumentList $arguments -WorkingDirectory $Workspace -RedirectStandardOutput $stdout -RedirectStandardError $stderr -Wait -PassThru -WindowStyle Hidden
   if(Test-Path -LiteralPath $stdout -PathType Leaf){
     $outText=Get-Content -LiteralPath $stdout -Raw -ErrorAction Stop
