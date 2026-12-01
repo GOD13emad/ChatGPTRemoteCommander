@@ -17,10 +17,10 @@ test('one required CI job per feature PR while retaining canonical main and tag 
  assert.ok(!events.includes('branches-ignore:'),'do not smuggle a hidden PR scope exemption');
 });
 
-test('required Windows and Ubuntu check identities, pinned actions and read-only token remain unchanged',()=>{
+test('Windows and pinned Ubuntu 24.04 matrix identities, action pins and read-only token remain explicit',()=>{
  assert.match(text,/permissions:\n  contents: read/);
  assert.match(text,/jobs:\n  test:\n/);
- assert.match(text,/os: \[windows-latest, ubuntu-latest\]/);
+ assert.match(text,/os: \[windows-latest, ubuntu-24\.04\]/);
  assert.match(text,/runs-on: \$\{\{ matrix\.os \}\}/);
  assert.match(text,/actions\/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1/);
  assert.match(text,/actions\/setup-node@820762786026740c76f36085b0efc47a31fe5020/);
