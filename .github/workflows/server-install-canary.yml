@@ -33,6 +33,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 1
+          persist-credentials: false
       # The bootstrap must build a pinned native Job Object binary when
       # no installed runner exists; Node/Git are the tools intentionally hidden.
       - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
@@ -52,6 +53,15 @@ jobs:
           $oldMachine=[Environment]::GetEnvironmentVariable('Path','Machine')
           $oldUser=[Environment]::GetEnvironmentVariable('Path','User')
           try {
+            # Source already checked out with the job's read-only token. Keep
+            # nested Git fetches local without passing credentials to either installer.
+            $checkedOut=(& git.exe -C $env:GITHUB_WORKSPACE rev-parse HEAD).Trim()
+            if($LASTEXITCODE -ne 0 -or $checkedOut -cne $env:RC_EXPECTED_COMMIT){throw 'SERVER_CANARY_SOURCE_SHA_MISMATCH'}
+            $sourceUri=[uri]::new($env:GITHUB_WORKSPACE).AbsoluteUri
+            $env:GIT_CONFIG_COUNT='1'
+            $env:GIT_CONFIG_KEY_0='url.'+$sourceUri+'.insteadOf'
+            $env:GIT_CONFIG_VALUE_0='https://github.com/TandemVector-Labs/ChatGPTRemoteCommander-v012.git'
+            $env:GIT_TERMINAL_PROMPT='0'
             $minimal="$env:ProgramFiles\PowerShell\7;$env:ProgramFiles\dotnet;$env:windir\System32;$env:windir;$env:windir\System32\Wbem"
             [Environment]::SetEnvironmentVariable('Path',$minimal,'Machine')
             [Environment]::SetEnvironmentVariable('Path',$null,'User')
@@ -106,10 +116,13 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 1
+          persist-credentials: false
       - name: Exercise Linux bootstrap in clean Ubuntu container
         shell: bash
         run: |
           set -euo pipefail
+          # Pin the credential-free, read-only checkout before mounting it.
+          test "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)" = "$RC_EXPECTED_COMMIT"
           dns_args=()
           if ! docker run --rm ubuntu:24.04 bash -lc 'timeout 8s getent ahostsv4 archive.ubuntu.com >/dev/null && timeout 8s getent ahostsv4 security.ubuntu.com >/dev/null'; then
             # Only GitHub-hosted ephemeral Ubuntu. HTTPS DNS bootstraps the
@@ -131,6 +144,11 @@ jobs:
           docker run --rm "${dns_args[@]}" "${ca_args[@]}" \
             -e RC_SOURCE_REF="$RC_SOURCE_REF" \
             -e RC_EXPECTED_COMMIT="$RC_EXPECTED_COMMIT" \
+            -e GIT_CONFIG_COUNT=2 \
+            -e GIT_CONFIG_KEY_0=url.file:///src.insteadOf \
+            -e GIT_CONFIG_VALUE_0=https://github.com/TandemVector-Labs/ChatGPTRemoteCommander-v012.git \
+            -e GIT_CONFIG_KEY_1=safe.directory -e GIT_CONFIG_VALUE_1=/src \
+            -e GIT_TERMINAL_PROMPT=0 \
             -v "$GITHUB_WORKSPACE:/src:ro" \
             ubuntu:24.04 bash -lc '
               set -euo pipefail

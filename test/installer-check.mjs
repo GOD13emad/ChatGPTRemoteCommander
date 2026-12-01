@@ -86,6 +86,24 @@ for (const required of [
   "$guiEnabled = $false # Server installer defaults headless regardless of Windows SKU or RDP."
 ]) if (!windowsServerInstaller.includes(required)) throw new Error('Server install must select headless by default even on Client-SKU hosts: '+required);
 const serverCanaryWorkflow = readFileSync('.github/workflows/server-install-canary.yml','utf8');
+if ((serverCanaryWorkflow.match(/persist-credentials: false/g)||[]).length!==2)
+  throw new Error('SERVER_CANARY_CHECKOUT_CREDENTIAL_PERSISTENCE_DENIED');
+for(const required of [
+  "$checkedOut -cne $env:RC_EXPECTED_COMMIT",
+  "$env:GIT_CONFIG_COUNT='1'",
+  "$env:GIT_CONFIG_KEY_0='url.'+$sourceUri+'.insteadOf'",
+  "$env:GIT_CONFIG_VALUE_0='https://github.com/TandemVector-Labs/ChatGPTRemoteCommander-v012.git'",
+  'test "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)" = "$RC_EXPECTED_COMMIT"',
+  '-e GIT_CONFIG_COUNT=2',
+  '-e GIT_CONFIG_KEY_0=url.file:///src.insteadOf',
+  '-e GIT_CONFIG_VALUE_0=https://github.com/TandemVector-Labs/ChatGPTRemoteCommander-v012.git',
+  '-e GIT_CONFIG_KEY_1=safe.directory -e GIT_CONFIG_VALUE_1=/src',
+  '-v "$GITHUB_WORKSPACE:/src:ro"'
+]) if(!serverCanaryWorkflow.includes(required)) throw new Error('SERVER_CANARY_PINNED_LOCAL_SOURCE_REQUIRED '+required);
+if (serverCanaryWorkflow.includes('-e RC_GITHUB_API_TOKEN') ||
+    serverCanaryWorkflow.includes('GIT_CONFIG_VALUE_1=*') ||
+    serverCanaryWorkflow.includes('GIT_SSL_NO_VERIFY'))
+  throw new Error('SERVER_CANARY_CREDENTIAL_OR_SECURITY_BYPASS_DENIED');
 for (const required of [
   "$script:BootstrapGitHubToken = [Environment]::GetEnvironmentVariable('RC_GITHUB_API_TOKEN','Process')",
   "[Environment]::SetEnvironmentVariable('RC_GITHUB_API_TOKEN',$null,'Process')",
