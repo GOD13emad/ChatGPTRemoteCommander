@@ -70,9 +70,16 @@ export async function inspectNativeReleaseInventory({version,directory,channel='
 if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url)){
  try{
   const dev=process.argv.length===5&&process.argv[4]==='--development';
-  if(process.argv.length!==4&&!dev)deny();
+  const checksums=process.argv.length===5&&process.argv[4]==='--checksums';
+  if(process.argv.length!==4&&!dev&&!checksums)deny();
   const result=await inspectNativeReleaseInventory({version:process.argv[2],directory:process.argv[3],
     channel:dev?'development':'stable'});
-  process.stdout.write(JSON.stringify(result)+'\n');
+  // Inventory and checksums are evidence only, not provenance or publication approval.
+  // Emit the manifest to stdout so it need not enter the strict two-package staging root.
+  if(checksums){
+   const lines=result.assets.slice().sort((a,b)=>a.name<b.name?-1:a.name>b.name?1:0)
+     .map(asset=>asset.digest.slice('sha256:'.length)+'  '+asset.name+'\n');
+   process.stdout.write(lines.join(''));
+  }else process.stdout.write(JSON.stringify(result)+'\n');
  }catch(e){console.error('RC012_NATIVE_RELEASE_INVENTORY_DENIED');process.exitCode=2;}
 }

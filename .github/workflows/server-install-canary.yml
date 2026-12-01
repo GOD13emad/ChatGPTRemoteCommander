@@ -40,6 +40,42 @@ jobs:
       - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
         with:
           dotnet-version: '8.0.427'
+      # The checked-out SHA is authenticated by actions/checkout. Nested bootstrap
+      # must not fetch a private repository from a new unauthenticated Git context.
+      # Use a private, SHA-pinned, single-commit bare snapshot instead of secrets.
+      - name: Prepare exact offline source for private Windows server canary
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $sha=[string]$env:RC_EXPECTED_COMMIT
+          $workspace=[string]$env:GITHUB_WORKSPACE
+          if($sha -notmatch '^[0-9a-f]{40}$' -or
+             (git -C $workspace rev-parse HEAD).Trim() -cne $sha){throw 'SERVER_CI_PRIVATE_SOURCE_SHA_MISMATCH'}
+          $bare=Join-Path $env:RUNNER_TEMP 'rc012-server-canary-source.git'
+          $config=Join-Path $env:RUNNER_TEMP 'rc012-server-canary-git-rewrite.config'
+          if((Test-Path -LiteralPath $bare) -or (Test-Path -LiteralPath $config)){
+            throw 'SERVER_CI_PRIVATE_SOURCE_STAGE_PREEXISTS'
+          }
+          & git -C $workspace branch rc012-ci-source $sha
+          if($LASTEXITCODE -ne 0){throw 'SERVER_CI_SOURCE_BRANCH_FAILED'}
+          & git clone --quiet --bare --no-tags --no-hardlinks $workspace $bare
+          if($LASTEXITCODE -ne 0){throw 'SERVER_CI_BARE_SOURCE_CREATE_FAILED'}
+          & git --git-dir=$bare symbolic-ref HEAD refs/heads/rc012-ci-source
+          if($LASTEXITCODE -ne 0){throw 'SERVER_CI_BARE_HEAD_SET_FAILED'}
+          if((git --git-dir=$bare rev-parse HEAD).Trim() -cne $sha -or
+             (git --git-dir=$bare rev-list --count --all).Trim() -ne '1' -or
+             (Test-Path -LiteralPath (Join-Path $bare 'objects/info/alternates'))){
+            throw 'SERVER_CI_BARE_SOURCE_PROVENANCE_INVALID'
+          }
+          & git --git-dir=$bare fsck --strict --no-reflogs --no-progress
+          if($LASTEXITCODE -ne 0){throw 'SERVER_CI_BARE_SOURCE_FSCK_FAILED'}
+          $localUri=([uri]::new([IO.Path]::GetFullPath($bare))).AbsoluteUri
+          if(-not $localUri.StartsWith('file:///')){throw 'SERVER_CI_LOCAL_SOURCE_URI_INVALID'}
+          & git config --file $config ('url.'+$localUri+'.insteadOf') 'https://github.com/TandemVector-Labs/ChatGPTRemoteCommander-v012.git'
+          if($LASTEXITCODE -ne 0){throw 'SERVER_CI_REWRITE_CONFIG_FAILED'}
+          Add-Content -LiteralPath $env:GITHUB_ENV -Value ('GIT_CONFIG_GLOBAL='+$config)
+          Write-Output ('SERVER_CI_WINDOWS_PRIVATE_SOURCE_READY='+$sha)
+
       - name: Exercise Windows Server bootstrap with Node/Git absent from PATH
         shell: pwsh
         env:
@@ -54,15 +90,6 @@ jobs:
           $oldMachine=[Environment]::GetEnvironmentVariable('Path','Machine')
           $oldUser=[Environment]::GetEnvironmentVariable('Path','User')
           try {
-            # Source already checked out with the job's read-only token. Keep
-            # nested Git fetches local without passing credentials to either installer.
-            $checkedOut=(& git.exe -C $env:GITHUB_WORKSPACE rev-parse HEAD).Trim()
-            if($LASTEXITCODE -ne 0 -or $checkedOut -cne $env:RC_EXPECTED_COMMIT){throw 'SERVER_CANARY_SOURCE_SHA_MISMATCH'}
-            $sourceUri=[uri]::new($env:GITHUB_WORKSPACE).AbsoluteUri
-            $env:GIT_CONFIG_COUNT='1'
-            $env:GIT_CONFIG_KEY_0='url.'+$sourceUri+'.insteadOf'
-            $env:GIT_CONFIG_VALUE_0='https://github.com/TandemVector-Labs/ChatGPTRemoteCommander-v012.git'
-            $env:GIT_TERMINAL_PROMPT='0'
             $minimal="$env:ProgramFiles\PowerShell\7;$env:ProgramFiles\dotnet;$env:windir\System32;$env:windir;$env:windir\System32\Wbem"
             [Environment]::SetEnvironmentVariable('Path',$minimal,'Machine')
             [Environment]::SetEnvironmentVariable('Path',$null,'User')
@@ -118,12 +145,28 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 1
           persist-credentials: false
+      - name: Prepare exact offline source for private Linux server canary
+        shell: bash
+        run: |
+          set -euo pipefail
+          sha="$RC_EXPECTED_COMMIT"
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)" = "$sha"
+          bare="$RUNNER_TEMP/rc012-server-canary-source.git"
+          test ! -e "$bare" && test ! -L "$bare"
+          git -C "$GITHUB_WORKSPACE" branch rc012-ci-source "$sha"
+          git clone --quiet --bare --no-tags --no-hardlinks "$GITHUB_WORKSPACE" "$bare"
+          git --git-dir="$bare" symbolic-ref HEAD refs/heads/rc012-ci-source
+          test "$(git --git-dir="$bare" rev-parse HEAD)" = "$sha"
+          test "$(git --git-dir="$bare" rev-list --count --all)" = 1
+          test ! -e "$bare/objects/info/alternates"
+          git --git-dir="$bare" fsck --strict --no-reflogs --no-progress
+          printf 'RC_CI_BARE_SOURCE=%s\n' "$bare" >> "$GITHUB_ENV"
+          echo "SERVER_CI_LINUX_PRIVATE_SOURCE_READY=$sha"
       - name: Exercise Linux bootstrap in clean Ubuntu container
         shell: bash
         run: |
           set -euo pipefail
-          # Pin the credential-free, read-only checkout before mounting it.
-          test "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)" = "$RC_EXPECTED_COMMIT"
           dns_args=()
           if ! docker run --rm ubuntu:24.04 bash -lc 'timeout 8s getent ahostsv4 archive.ubuntu.com >/dev/null && timeout 8s getent ahostsv4 security.ubuntu.com >/dev/null'; then
             # Only GitHub-hosted ephemeral Ubuntu. HTTPS DNS bootstraps the
@@ -145,12 +188,8 @@ jobs:
           docker run --rm "${dns_args[@]}" "${ca_args[@]}" \
             -e RC_SOURCE_REF="$RC_SOURCE_REF" \
             -e RC_EXPECTED_COMMIT="$RC_EXPECTED_COMMIT" \
-            -e GIT_CONFIG_COUNT=2 \
-            -e GIT_CONFIG_KEY_0=url.file:///src.insteadOf \
-            -e GIT_CONFIG_VALUE_0=https://github.com/TandemVector-Labs/ChatGPTRemoteCommander-v012.git \
-            -e GIT_CONFIG_KEY_1=safe.directory -e GIT_CONFIG_VALUE_1=/src \
-            -e GIT_TERMINAL_PROMPT=0 \
             -v "$GITHUB_WORKSPACE:/src:ro" \
+            -v "$RC_CI_BARE_SOURCE:/rc012-ci-source.git:ro" \
             ubuntu:24.04 bash -lc '
               set -euo pipefail
               # Mirror the Linux CI helper dependency used by the D-Bus/Portal
@@ -171,7 +210,14 @@ jobs:
               apt-get -o Acquire::Retries=3 -o Acquire::https::Timeout=45 -o Acquire::https::CaInfo=/run/rc012-ci-host-ca.crt -o APT::Update::Error-Mode=any update
               DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 install --yes --no-install-recommends python3-gi gir1.2-glib-2.0 gir1.2-gdkpixbuf-2.0
               python3 -c "import gi; gi.require_version(\"GdkPixbuf\",\"2.0\"); from gi.repository import Gio, GLib, GdkPixbuf; print(\"LINUX_PORTAL_GI_QA_PREREQUISITE_PASS\")"
-              bash /src/server-install-linux.sh                 --source-ref "$RC_SOURCE_REF"                 --expected-commit "$RC_EXPECTED_COMMIT"                 --install-dir /opt/chatgpt-remote-commander/app                 --no-start
+              # Trust only the SHA-verified, read-only host snapshot. The
+              # private checkout token is never forwarded to Docker.
+              REMOTE_COMMANDER_REPO_URL=file:///rc012-ci-source.git \
+              GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory \
+              GIT_CONFIG_VALUE_0=/rc012-ci-source.git \
+              bash /src/server-install-linux.sh \
+                --source-ref "$RC_SOURCE_REF" --expected-commit "$RC_EXPECTED_COMMIT" \
+                --install-dir /opt/chatgpt-remote-commander/app --no-start
               test "$(git -C /opt/chatgpt-remote-commander/app rev-parse HEAD)" = "$RC_EXPECTED_COMMIT"
               command -v python3 >/dev/null
               expected_version="$(sed -nE '"'"'s/.*"version"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p'"'"' /src/package.json | head -n1)"

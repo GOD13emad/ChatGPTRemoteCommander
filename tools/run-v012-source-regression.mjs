@@ -136,6 +136,41 @@ const slowWorkflowTests = [
   'WorkflowStore accepts only the contained runner proof bound to its acquired root lease',
   'trusted process-cessation receipt reconciles and releases only the expired matching root lease'
 ];
+// Hosted Windows batch 6 complement exceeded its 30s process budget after
+// successful assertions. Isolate measured expensive top-level fixtures; the
+// exact complement still runs, including dynamic non-success result cases.
+// This changes only Windows scheduling, not deadlines or test assertions.
+const windowsWorkflowGroups = [
+  [
+    'status and health never erase an expired un-reconciled root lease',
+    'host-declared read-only inspection tools have safe-retry receipts and verified workflow status',
+    'startup recovery scans beyond the legacy first 25 stale workflow candidates',
+    'workflow call binds canonical root lease and step identity to Host dispatch and durable receipts',
+    'exact duplicate returns receipt and never executes twice',
+    'tool exception remains uncertain; no blind retry'
+  ],
+  [
+    'raw arguments and output never reach exported memory',
+    'process-capable operation without a native cessation proof remains uncertain and cannot release its root lease',
+    'second live process cannot reconcile another process in-flight',
+    'process crash after external effect preserves uncertain intent and never repeats it',
+    'two processes contend for same revision: exactly one records intent/action',
+    'crash inside an uncommitted transaction is rolled back on reopen'
+  ]
+];
+function workflowPartitions(platform,source){
+  const groups = [...slowWorkflowTests.map(name => [name]),
+    ...(platform === 'win32' ? windowsWorkflowGroups : [])];
+  const names = groups.flat();
+  // Literal unique top-level fixture names, not caller-controlled patterns.
+  if(new Set(names).size !== names.length || names.some(name =>
+    !/^[a-zA-Z0-9 ,:;_/-]+$/.test(name) ||
+    source.split("test('" + name + "'").length !== 2))
+    throw new Error('V012_SOURCE_REGRESSION_WORKFLOW_FIXTURE_INVALID');
+  const pattern = group => '^(?:' + group.join('|') + ')$';
+  return [...groups.map(group => ['--test-name-pattern=' + pattern(group)]),
+    ['--test-skip-pattern=' + pattern(names)]];
+}
 const linuxOwnerRecoveryTests = [
   'Linux native owner credential recovery stages idempotently, verifies isolated restore and rejects tampering',
   'profile-specific owner recovery capsules never share a Tunnel or private TLS pair'
@@ -151,7 +186,6 @@ for (let index = range.first-1; index < range.last; index++) {
   if (!batch.length) continue;
   // The two disjoint name filters and their complement execute every test
   // exactly once; no tool behavior, assertions, or deadlines are skipped.
-  const slowPattern = '^(?:' + slowWorkflowTests.join('|') + ')$';
   // Hosted Windows twice hit the 30s aggregate limit in the Gateway file,
   // even after separating it from the attestor. Run each measured slow
   // top-level Gateway fixture separately, plus the exact complement.
@@ -167,10 +201,7 @@ for (let index = range.first-1; index < range.last; index++) {
     if (slowWindowsGatewayTests.some(name => gatewaySource.split("test('" + name + "'").length !== 2))
       throw new Error('V012_SOURCE_REGRESSION_GATEWAY_FIXTURE_INVALID');
   }
-  const partitions = index === 5 ? [
-    ...slowWorkflowTests.map(name => ['--test-name-pattern=^' + name + '$']),
-    ['--test-skip-pattern=' + slowPattern]
-  ] : isolatedWindowsTunnel ? [[], ...gatewayPatterns.map(name => ['--test-name-pattern=^' + name + '$']), ['--test-skip-pattern=' + gatewaySlowPattern]]
+  const partitions = index === 5 ? workflowPartitions(process.platform, readFileSync(batch[0], 'utf8')) : isolatedWindowsTunnel ? [[], ...gatewayPatterns.map(name => ['--test-name-pattern=^' + name + '$']), ['--test-skip-pattern=' + gatewaySlowPattern]]
     : index === 14 ? linuxOwnerRecoveryTests.map(name =>
     ['--test-name-pattern=^' + name + '$']) : [[]];
   for (let part = 0; part < partitions.length; part++) {
