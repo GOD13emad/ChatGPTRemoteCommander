@@ -126,17 +126,44 @@ export function normalizeCapabilityProfile(profile, config, { id = 'default', le
 export function mergeConfigDefaults(defaultConfig, existingConfig) {
   const next = clone(defaultConfig);
   const existing = clone(existingConfig);
-  const merge = (target, source) => {
-    for (const [key, value] of Object.entries(source ?? {})) {
-      if (value && typeof value === 'object' && !Array.isArray(value) && target[key] && typeof target[key] === 'object' && !Array.isArray(target[key])) {
-        merge(target[key], value);
-      } else {
-        target[key] = clone(value);
+  // JSON values may introduce entirely new object branches or arrays. Inspect
+  // every descendant before copying any imported data, including branches
+  // that would otherwise be retained unchanged by the recursive merge.
+  const assertSafeTree = root => {
+    const pending = [root];
+    while (pending.length) {
+      const current = pending.pop();
+      if (!current || typeof current !== 'object') continue;
+      for (const [key, value] of Object.entries(current)) {
+        if (key === '__proto__' || key === 'constructor' || key === 'prototype') {
+          throw new Error('CAPABILITY_CONFIG_UNSAFE_KEY');
+        }
+        if (value && typeof value === 'object') pending.push(value);
       }
     }
   };
-  merge(next, existing);
-  return next;
+  assertSafeTree(next);
+  assertSafeTree(existing);
+  const merge = (target, source) => {
+    // A Map never follows inherited object properties and does not expose an
+    // attacker-controlled JavaScript object setter during the merge.
+    const fields = new Map(Object.entries(target));
+    for (const [key, value] of Object.entries(source ?? {})) {
+      // Persisted JSON is data, never a route through Object.prototype or
+      // constructor.prototype. Reject at every nested merge boundary.
+      if (key === '__proto__' || key === 'constructor' || key === 'prototype') {
+        throw new Error('CAPABILITY_CONFIG_UNSAFE_KEY');
+      }
+      const previous = fields.get(key);
+      const merged = value && typeof value === 'object' && !Array.isArray(value)
+        && previous && typeof previous === 'object' && !Array.isArray(previous)
+        ? merge(previous, value) : clone(value);
+      fields.set(key, merged);
+    }
+    // Object.fromEntries defines own data properties without invoking setters.
+    return Object.fromEntries(fields);
+  };
+  return merge(next, existing);
 }
 
 export function migrateCapabilityConfig({
