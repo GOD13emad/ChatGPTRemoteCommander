@@ -210,8 +210,11 @@ test('Linux offline-source preflight works before Git installation and rejects w
  assert.ok(begin>=0&&end>begin&&bootstrap>end);
  const protectedGit=docker.slice(end,bootstrap);
  assert.match(protectedGit,/test ! -e \/root\/\.gitconfig/);
- assert.match(protectedGit,/git config --file \/root\/\.gitconfig --replace-all safe\.directory \/rc012-ci-source\.git/);
- assert.match(protectedGit,/test "\$\(git config --global --get-all safe\.directory\)" = \/rc012-ci-source\.git/);
+ assert.match(protectedGit,/echo "\[safe\]" > \/root\/\.gitconfig/);
+ assert.match(protectedGit,/echo "    directory = \/rc012-ci-source\.git" >> \/root\/\.gitconfig/);
+ assert.match(protectedGit,/chmod 600 \/root\/\.gitconfig/);
+ assert.doesNotMatch(protectedGit,/(?:^|\n)\s*git\s+/m,
+   'the disposable source mount must be trusted BEFORE Git is installed');
  assert.doesNotMatch(protectedGit,/safe\.directory\s*[:=]\s*\*/);
  const preflight=docker.slice(begin,end).replaceAll('/rc012-ci-source.git/HEAD','"$RC_TEST_HEAD"');
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-no-git-'));
