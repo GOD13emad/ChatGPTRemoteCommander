@@ -126,5 +126,29 @@ class LinuxGtkPreviewArchiveTests(unittest.TestCase):
             self.assertFalse((root / "no-file.zip").exists())
 
 
+    def test_refuse_symlinked_parent_and_hold_exact_output_directory(self):
+        with tempfile.TemporaryDirectory(prefix="rc-gtk-dir-alias-") as t:
+            root = pathlib.Path(t)
+            trusted = root / "trusted"
+            trusted.mkdir(mode=0o700)
+            owner_data = trusted / "owner-work.txt"
+            owner_data.write_bytes(b"DO_NOT_CHANGE")
+            alias = root / "alias"
+            alias.symlink_to(trusted, target_is_directory=True)
+            denied = build(alias / "archive.zip")
+            self.assertEqual(denied.returncode, 2, denied.stdout)
+            self.assertIn("OUTPUT_DIRECTORY_ALIAS", denied.stderr)
+            self.assertFalse((trusted / "archive.zip").exists())
+            self.assertEqual(owner_data.read_bytes(), b"DO_NOT_CHANGE")
+            # A canonical owner-selected directory remains valid. The output
+            # is created with conservative file mode and never overwritten.
+            created = build(trusted / "archive.zip")
+            self.assertEqual(created.returncode, 0, created.stderr)
+            self.assertEqual((trusted / "archive.zip").stat().st_mode & 0o077, 0)
+            again = build(trusted / "archive.zip")
+            self.assertEqual(again.returncode, 2)
+            self.assertEqual(owner_data.read_bytes(), b"DO_NOT_CHANGE")
+
+
 if __name__ == "__main__":
     unittest.main()
