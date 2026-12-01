@@ -234,7 +234,28 @@ test('all staged Core, Companion, packaging and qualification inputs trigger bot
  assert.ok(y.includes('os: [ubuntu-24.04, windows-latest]'));
  assert.match(y,/Build package \(Linux\)/);
  assert.match(y,/Build package \(Windows\)/);
- assert.match(y,/upload-artifact@v4/);
+ // The upload action must be immutable, not a mutable @v4 tag.
+ const packageJob=y.match(/^  package:\s*\n([\s\S]*?)(?=^  exact-source-parity:)/m)?.[1];
+ assert.ok(packageJob,'missing native package matrix');
+ const uploads=packageJob.split(/^      - /m).filter(step=>
+   /^(?: {8})?uses: actions\/upload-artifact@/m.test(step));
+ assert.equal(uploads.length,3,'exact Core inventory and two native package uploads');
+ for(const step of uploads){
+   assert.match(step,/^(?: {8})?uses: actions\/upload-artifact@[0-9a-f]{40}(?: #[^\r\n]*)?\s*$/m);
+   assert.ok(step.includes('if-no-files-found: error'),'missing artifact must fail closed');
+ }
+ for(const [name,artifact,os] of [
+   ['rc012-native-core-${{ runner.os }}','packaging/unified/.stage/core/source-manifest.json',null],
+   ['rc-unified-linux-deb-qa','dist/unified/*.deb','Linux'],
+   ['rc-unified-windows-nsis-qa','dist/unified/*.exe','Windows']
+ ]){
+   const matches=uploads.filter(step=>step.split(/\r?\n/).some(line=>line.trim()===('name: '+name)));
+   assert.equal(matches.length,1,'missing or duplicate upload: '+name);
+   const step=matches[0];
+   assert.ok(step.split(/\r?\n/).some(line=>line.trim()===('path: '+artifact)),'wrong artifact path: '+name);
+   if(os)assert.ok(step.includes("if: runner.os == '"+os+"'"),'wrong artifact OS: '+name);
+   else assert.ok(step.includes('include-hidden-files: true'),'hidden staged manifest must be included');
+ }
 });
 
 test('staged exact-head public Core manifest excludes ALL optional extension files',()=>{
