@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { migrateCapabilityConfig, compareCapabilityState, deriveCapabilitySet } from '../src/capability-profile.mjs';
+import { mergeConfigDefaults, migrateCapabilityConfig, compareCapabilityState, deriveCapabilitySet } from '../src/capability-profile.mjs';
 
 const defaults = () => ({
   host:'127.0.0.1',port:47831,allowedRoots:['X'],allowedPrograms:['git'],
@@ -220,4 +220,35 @@ test('background browser safety invariant survives Full Power migration',()=>{
   assert.equal(b.workflowBrowserAllowed,false);
   assert.equal(b.userBrowserProfileReuse,false);
   assert.equal(b.savedPasswordExtraction,false);
+});
+
+// Security regression: JSON import must never traverse inherited prototypes
+// or treat inherited Object keys as capability configuration.
+test('capability config merge refuses prototype-sensitive keys before any effect',()=>{
+  const marker='__rc012_private_prototype_probe__';
+  assert.equal(Object.hasOwn(Object.prototype,marker),false);
+  const candidates=[
+    JSON.parse('{"__proto__":{"'+marker+'":true}}'),
+    JSON.parse('{"powerMode":{"__proto__":{"'+marker+'":true}}}'),
+    JSON.parse('{"constructor":{"prototype":{"'+marker+'":true}}}'),
+    JSON.parse('{"prototype":{"'+marker+'":true}}')
+  ];
+  try{
+    for(const existing of candidates){
+      assert.throws(
+        ()=>mergeConfigDefaults({powerMode:{enabled:false}},existing),
+        /CAPABILITY_CONFIG_UNSAFE_KEY/
+      );
+      assert.equal(Object.hasOwn(Object.prototype,marker),false);
+    }
+  }finally{
+    delete Object.prototype[marker];
+  }
+});
+test('safe capability config merge preserves explicit nested preferences and custom fields',()=>{
+  const original={powerMode:{enabled:false,allowShell:false},settings:{theme:'light'}};
+  const existing={powerMode:{allowShell:true},settings:{theme:'dark'},custom:{key:'yes'}};
+  const merged=mergeConfigDefaults(original,existing);
+  assert.deepEqual(merged,{powerMode:{enabled:false,allowShell:true},settings:{theme:'dark'},custom:{key:'yes'}});
+  assert.equal(original.powerMode.allowShell,false);
 });
