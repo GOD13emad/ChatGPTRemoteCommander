@@ -65,17 +65,22 @@ linuxOnlyTest('native DEB permission inspector rejects alias ancestry without re
     const contents=path.join(base,'usr','share','rc012');
     fs.mkdirSync(control,{recursive:true});
     fs.mkdirSync(contents,{recursive:true});
-    // A CI runner can have umask 077; dpkg-deb requires its fixture's
-    // DEBIAN control directory to be at least 0755, without making it writable.
-    fs.chmodSync(control,0o755);
+    // The test must not inherit host umask (0002/0077): Debian rejects
+    // group-writable archive parents and a non-readable control directory.
+    // These are synthetic fixture paths, not installed product permissions.
+    for(const dir of [base,path.join(base,'usr'),path.join(base,'usr','share'),
+      contents,control])fs.chmodSync(dir,0o755);
     fs.writeFileSync(path.join(control,'control'),[
       'Package: rc012-package-permission-fixture','Version: 0.1.0',
       'Architecture: all','Maintainer: QA <qa@example.invalid>',
       'Description: read-only permission fixture',''
     ].join('\n'));
     fs.chmodSync(path.join(control,'control'),0o644);
-    for(let i=0;i<101;i++)fs.writeFileSync(
-      path.join(contents,'file-'+i),randomBytes(128),{mode:0o644});
+    for(let i=0;i<101;i++){
+      const fixture=path.join(contents,'file-'+i);
+      fs.writeFileSync(fixture,randomBytes(128),{mode:0o644});
+      fs.chmodSync(fixture,0o644);
+    }
     const deb=path.join(tmp,'valid.deb');
     const build=spawnSync('/usr/bin/dpkg-deb',['--build',base,deb],{
       encoding:'utf8',timeout:15000});
