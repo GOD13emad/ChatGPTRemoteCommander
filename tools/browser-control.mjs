@@ -8,6 +8,7 @@ import { terminateProcessesUsingBrowserProfile, waitForBrowserDevToolsPort } fro
 import { createInterface } from 'node:readline';
 import { BrowserChatTargetObserver } from '../src/browser-native-chat-observer.mjs';
 import { uploadStagedFileCdp, downloadSameOriginCdp } from './browser-transfer-native.mjs';
+import { pinCdpLoopbackEndpoint } from '../src/browser-local-endpoint-guard.mjs';
 
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const safeCode=e=>/^[A-Z][A-Z0-9_]{1,79}$/.test(e?.browserCode??e?.message??'')?(e.browserCode??e.message):'BROWSER_NATIVE_FAILED';
@@ -190,7 +191,7 @@ async function startBrowser(req){
   let version;try{version=await (await fetch('http://127.0.0.1:'+port+'/json/version')).json();}catch{throw fail('BROWSER_DEVTOOLS_UNAVAILABLE');}
   if(typeof version.webSocketDebuggerUrl!=='string')throw fail('BROWSER_DEVTOOLS_UNAVAILABLE');
   browser.product=version.Browser??null;
-  const cdp=new Cdp(version.webSocketDebuggerUrl);browser.cdp=cdp;await cdp.open();
+  const cdp=new Cdp(pinCdpLoopbackEndpoint(version.webSocketDebuggerUrl,port));browser.cdp=cdp;await cdp.open();
   const observer=new BrowserChatTargetObserver();
   browser.chatObserver=observer;
   cdp.on('Target.targetCreated',p=>observer.ingest(p.targetInfo));
