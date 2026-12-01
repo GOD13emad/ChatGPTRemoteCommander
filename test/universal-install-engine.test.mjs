@@ -49,7 +49,25 @@ test('one shared contract declares immutable technical identity and unsupported 
   assert.equal(c.value.presentation.crossOsVisualParityAccepted,false);
   assert.deepEqual(c.value.commonActions,['package','verify','install','upgrade','rollback','status']);
   assert.deepEqual(Object.keys(c.value.platforms),['windows','linux']);
+});test('QA options preserve fixed names and reject duplicate or unexpected keys',()=>{
+  const valid=['--bundle','--target','--source','--output','--expected-commit'];
+  for(const key of valid){
+    const denied=run('--contract',key,'one',key,'two');
+    assert.equal(denied.code,2,key);
+    assert.equal(denied.value.reason,'ARGUMENT_DUPLICATE');
+    assert.equal(run('--contract',key).value.reason,'ARGUMENT_INVALID');
+  }
+  for(const key of ['--unknown','--__proto__','--constructor','--prototype']){
+    const denied=run('--contract',key,'value');
+    assert.equal(denied.code,2,key);
+    assert.equal(denied.value.reason,'ARGUMENT_INVALID');
+  }
+  const duplicate=run('--contract','--qa-status');
+  assert.equal(duplicate.code,2);
+  assert.equal(duplicate.value.reason,'ACTION_DUPLICATE');
+  assert.equal(run('--contract',...valid.flatMap(x=>[x,'fixture'])).value.productionInstallEnabled,false);
 });
+
 test('identical engine installs, upgrades and rolls back verified artifacts without touching Core',()=>{
   const temp=fs.mkdtempSync(path.join(os.homedir(),'rc-universal-engine-test-'));
   const target=path.join(temp,'rc-universal-qa-candidate');
