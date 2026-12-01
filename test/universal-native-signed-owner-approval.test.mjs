@@ -271,10 +271,21 @@ test('public offline bundle verifier demands official gh success and pinned subj
   assert.equal(result.signedCandidateVerified,true);
   assert.ok(url.endsWith('sha256:'+sha));
   assert.equal(fs.existsSync(verifiedBundlePath),false,'temp bundle must be removed');
+  let rejectedBundle;
   await assert.rejects(verifyPublicSignedNativeRelease({
    manifestPath:manifest,candidatePath:artifact,
    expectedCommit:head,platform:'linux'
-  },{fetcher,run:(_exe,args)=>args[0]==='--version'?ghOk:{status:1,stdout:''}}),/SIGSTORE_VERIFICATION_FAILED/);
+  },{fetcher,run:(_exe,args)=>{
+    if(args[0]==='--version')return ghOk;
+    rejectedBundle=args[args.indexOf('--bundle')+1];
+    const fd=fs.openSync(rejectedBundle,'r');
+    try{if(process.platform!=='win32')assert.equal(fs.fstatSync(fd).mode&0o777,0o600);}
+    finally{fs.closeSync(fd);}
+    return {status:1,stdout:''};
+  }}),/SIGSTORE_VERIFICATION_FAILED/);
+  assert.ok(rejectedBundle,'official verifier received quarantined bundle');
+  assert.throws(()=>fs.openSync(rejectedBundle,'r'),{code:'ENOENT'});
+  assert.throws(()=>fs.readdirSync(path.dirname(rejectedBundle)),{code:'ENOENT'});
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
 
@@ -552,7 +563,10 @@ test('artifact drift is denied even when file metadata has coarse resolution',as
       expectedCommit:head,platform:'linux'};
     const originalLstat=fs.lstatSync;
     const originalFstat=fs.fstatSync;
-    const initial=originalLstat(candidate,{bigint:true});
+    const fixtureFd=fs.openSync(candidate,'r');
+    let initial;
+    try{initial=originalFstat(fixtureFd,{bigint:true});}
+    finally{fs.closeSync(fixtureFd);}
     const sameFixture=st=>st.dev===initial.dev&&st.ino===initial.ino;
     // Freeze only timestamps of this disposable fixture. Real bytes and all
     // other identity/size checks remain active.

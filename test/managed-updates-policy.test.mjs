@@ -183,6 +183,23 @@ test('stable asset downloader pins exact host, size, digest and cleans partial f
      })}),/HASH_MISMATCH/);
    assert.equal(fs.existsSync(falseDest),false);
    assert.deepEqual(fs.readdirSync(path.dirname(falseDest)),[]);
+   const oversized=path.join(dir,'oversized');
+   fs.mkdirSync(oversized,{mode:0o700});
+   const oversizedDest=path.join(oversized,name);
+   await assert.rejects(downloadPublicReleaseAsset({tag:'v0.12.0',name,
+     destination:oversizedDest,expectedSha256:digest,expectedBytes:1500,
+     fetcher:async()=>({status:200,url:'https://release-assets.githubusercontent.com/fixture',
+       body:(async function*(){
+         yield bytes.subarray(0,800);
+         assert.throws(()=>fs.openSync(oversizedDest,'r'),{code:'ENOENT'});
+         const [partial,...others]=fs.readdirSync(oversized);
+         assert.match(partial,/\.partial-/);assert.deepEqual(others,[]);
+         const fd=fs.openSync(path.join(oversized,partial),'r');
+         try{if(process.platform!=='win32')assert.equal(fs.fstatSync(fd).mode&0o777,0o600);}
+         finally{fs.closeSync(fd);}
+         yield Buffer.alloc(800);
+       })()})}),/SIZE_MISMATCH/);
+   assert.deepEqual(fs.readdirSync(oversized),[],'oversized remote bytes leave no candidate or partial');
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
 
