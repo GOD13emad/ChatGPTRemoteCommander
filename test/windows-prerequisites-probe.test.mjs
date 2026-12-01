@@ -35,14 +35,21 @@ test('read-only probe is before Administrator and ProgramData mutation guards',(
   assert.match(server,/exit 42/);
 });
 
-function withProgramData(value) {
-  // Windows env variables are case-insensitive. Avoid duplicate PROGRAMDATA /
-  // ProgramData keys because the child process may retain the original.
-  const env={...process.env};
-  for(const k of Object.keys(env)) if(k.toLowerCase()==='programdata') delete env[k];
-  env.PROGRAMDATA=value;
-  return env;
+function withProgramData(value, original=process.env) {
+  // Windows env variables are case-insensitive. Reconstruct the fixture env
+  // without any spelling of PROGRAMDATA, then add exactly one fixed key.
+  const entries=Object.entries(original).filter(([key])=>key.toLowerCase()!=='programdata');
+  return {...Object.fromEntries(entries),PROGRAMDATA:value};
 }
+
+test('fixture replaces all ProgramData spellings without modifying the input',()=>{
+  const original=Object.freeze({PROGRAMDATA:'old-a',ProgramData:'old-b',programdata:'old-c',PATH:'fixture-path'});
+  const result=withProgramData('fixture-only',original);
+  assert.deepEqual(result,{PATH:'fixture-path',PROGRAMDATA:'fixture-only'});
+  assert.equal(original.PROGRAMDATA,'old-a');
+  assert.equal(original.ProgramData,'old-b');
+  assert.equal(original.programdata,'old-c');
+});
 
 const winOnly=process.platform==='win32'?test:test.skip;
 winOnly('native read-only probe rejects missing machine receipt without creating files',()=>{
