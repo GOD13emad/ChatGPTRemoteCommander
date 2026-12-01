@@ -137,7 +137,10 @@ class LinuxGtkPreviewArchiveTests(unittest.TestCase):
             alias.symlink_to(trusted, target_is_directory=True)
             denied = build(alias / "archive.zip")
             self.assertEqual(denied.returncode, 2, denied.stdout)
-            self.assertIn("OUTPUT_DIRECTORY_ALIAS", denied.stderr)
+            # Descriptor-relative O_NOFOLLOW opens deliberately report one
+            # fail-closed diagnostic for missing or symlinked ancestors.
+            self.assertIn("OUTPUT_DIRECTORY_MISSING_OR_SYMLINK", denied.stderr)
+            self.assertTrue(alias.is_symlink())
             self.assertFalse((trusted / "archive.zip").exists())
             self.assertEqual(owner_data.read_bytes(), b"DO_NOT_CHANGE")
             # A canonical owner-selected directory remains valid. The output
