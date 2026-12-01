@@ -2,7 +2,7 @@
 
 > **0.12 — development candidate (NoPromote).** The first integrated Stable target is `0.12.0`. No integrated Stable is accepted yet. Historical GitHub releases and CI build artifacts are not interchangeable with an admitted public installer. See the [release admission record](docs/RELEASE_0.12.0.md) and [candidate manifest](docs/release-train-0.12.json).
 
-**TandemVector Labs** · [Maintainers and publisher information](docs/PUBLISHER_AND_MAINTAINERS.md)
+**[TandemVector Labs](https://github.com/TandemVector-Labs)** · [Maintainers and publisher information](docs/PUBLISHER_AND_MAINTAINERS.md)
 
 ![ChatGPT Remote Commander icon](assets/plugin-icon.png)
 
@@ -135,7 +135,24 @@ Filesystem containment is enforced, but command execution is **not an OS sandbox
 
 ## Validation
 
-Source qualification includes `npm run check`, `npm test` and `npm run audit`. Source tests, hosted CI, signed build provenance, and actual installed behavior are distinct evidence. Verify the candidate version, account-specific tunnel, owner-approved permissions, GUI positive and negative checks, tool discovery and real tool calls. Do not infer acceptance from a tag, test or tool catalog alone. The [0.12 admission record](docs/RELEASE_0.12.0.md) controls public release.
+Run source qualification from clean, isolated Windows and Linux checkouts of the same commit. Keep each checkout and its test logs separate from installed profiles and credentials. Use a patched Node release for the installer fixtures (22.23.4+, 24.22.1+, or 26.12.1+ within those major versions). Make OpenSSL available for the TLS fixtures.
+
+- **Windows**. Verify the pinned Job Object runner before running the suites with `pwsh -NoProfile -File tools/windows-job-runner/verify-windows-job-runner.ps1 -Ensure`. Use a runner matching the checked-in SHA-256 or the exact .NET SDK required by the verifier.
+- **Ubuntu**. Make `python3-gi`, `gir1.2-gdkpixbuf-2.0` and `gnome-shell-common` available in the QA environment for the GNOME fixtures.
+
+Run each command after the previous one succeeds.
+
+```text
+git rev-parse HEAD
+node --version
+node tools/run-bounded-test-script.mjs --script check --concurrency 1
+node tools/run-bounded-test-script.mjs --script test --concurrency 1
+node test/security-audit.mjs
+```
+
+Record the commit, OS, Node version, exit codes, skipped tests and SHA-256 of the retained logs in the pull request. For owner-admission changes, also run `npm run test:v012-owner-worker-admission`.
+
+The [0.12 admission record](docs/RELEASE_0.12.0.md) specifies the hosted CI, provenance and installed acceptance required for Stable. Installed verification covers the account-specific Tunnel, owner-approved permissions, GUI checks, tool discovery and real tool calls.
 
 ## License
 
