@@ -96,6 +96,38 @@ jobs:
           Add-Content -LiteralPath $env:GITHUB_ENV -Value "RC_E2E_SHA=$expected"
           Write-Output ('R157_PREFLIGHT_PASS_HEAD='+$head)
 
+      - name: Prepare verified offline shallow source for standard-user updater
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          Set-StrictMode -Version Latest
+          $root=[string]$env:RC_E2E_ROOT
+          $sha=[string]$env:RC_E2E_SHA
+          $workspace=[string]$env:GITHUB_WORKSPACE
+          if(-not $root -or $sha -notmatch '^[0-9a-f]{40}$' -or
+             (git -C $workspace rev-parse HEAD).Trim() -cne $sha){
+            throw 'R157_OFFLINE_SOURCE_SOURCE_SHA_MISMATCH'
+          }
+          $sourceRef='r157-source'
+          $store=Join-Path $root 'SOURCE'
+          if(Test-Path -LiteralPath $store){throw 'R157_OFFLINE_SOURCE_ROOT_EXISTS'}
+          New-Item -ItemType Directory -Path $store -ErrorAction Stop|Out-Null
+          $archive=Join-Path $store 'shallow-source.zip'
+          $tool=Join-Path $workspace 'tools/offline-shallow-source.ps1'
+          if(-not(Test-Path -LiteralPath $tool -PathType Leaf)){throw 'R157_OFFLINE_SOURCE_HELPER_MISSING'}
+          & git -C $workspace branch $sourceRef $sha
+          if($LASTEXITCODE -ne 0){throw 'R157_OFFLINE_SOURCE_REF_FAILED'}
+          & pwsh.exe -NoLogo -NoProfile -NonInteractive -File $tool -Mode Create -SourceRoot $workspace -SourceRef $sourceRef -ExpectedCommit $sha -Archive $archive
+          if($LASTEXITCODE -ne 0){throw 'R157_OFFLINE_SOURCE_CREATE_FAILED'}
+          $digest=(Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
+          & pwsh.exe -NoLogo -NoProfile -NonInteractive -File $tool -Mode Import -Archive $archive -ArchiveSha256 $digest -StoreRoot $store -SourceRef $sourceRef -ExpectedCommit $sha
+          if($LASTEXITCODE -ne 0){throw 'R157_OFFLINE_SOURCE_IMPORT_FAILED'}
+          $repo=Join-Path $store ('source-'+$sha+'.git')
+          & pwsh.exe -NoLogo -NoProfile -NonInteractive -File $tool -Mode VerifyRepo -RepoRoot $repo -SourceRef $sourceRef -ExpectedCommit $sha
+          if($LASTEXITCODE -ne 0){throw 'R157_OFFLINE_SOURCE_VERIFY_FAILED'}
+          Remove-Item -LiteralPath $archive -Force -ErrorAction Stop
+          Write-Output 'R157_OFFLINE_SOURCE_READY'
+
       - name: Actual candidate-first updater in isolated state (NoPromote)
         shell: pwsh
         timeout-minutes: 42

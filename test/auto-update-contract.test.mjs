@@ -1636,3 +1636,26 @@ test('Windows updater keeps Git long-path support repository-local and rejects i
   assert.ok(!body.includes('git config --global')&&!body.includes('LongPathsEnabled'),
     'do not mutate global Git or Windows path/security policy');
 });
+
+test('R157 hosted standard user receives exact offline shallow source without GitHub credentials',()=>{
+ const wf=read('.github/workflows/windows-updater-e2e-r157.yml');
+ const child=read('tools/run-r157-standard-user.ps1');
+ assert.match(wf,/Prepare verified offline shallow source for standard-user updater/);
+ assert.match(wf,/offline-shallow-source[.]ps1/);
+ assert.match(wf,/-Mode Create -SourceRoot/);
+ assert.match(wf,/-Mode Import -Archive/);
+ assert.match(wf,/-Mode VerifyRepo -RepoRoot/);
+ assert.match(wf,/R157_OFFLINE_SOURCE_READY/);
+ assert.match(child,/R157_OFFLINE_SOURCE_MISSING/);
+ assert.match(child,/'-SourceSnapshotRepo',\$sourceRepo/);
+ assert.match(child,/'-SourceRef','r157-source'/);
+ assert.doesNotMatch(child,/'-SourceRef',\$ExpectedCommit/);
+ assert.match(wf,/R157_OFFLINE_SOURCE_SOURCE_SHA_MISMATCH/);
+ const sourceStep='      - name: Prepare verified offline shallow source for standard-user updater';
+ const updaterStep='      - name: Actual candidate-first updater in isolated state (NoPromote)';
+ assert.equal(wf.split(sourceStep).length,2,'exactly one offline source step');
+ assert.equal(wf.split(updaterStep).length,2,'exactly one updater step');
+ assert.ok(wf.indexOf(sourceStep)<wf.indexOf(updaterStep),'source must be prepared before updater');
+ assert.ok(wf.includes("'^[0-9a-f]{40}$' -or\n             (git -C $workspace rev-parse HEAD).Trim() -cne $sha)"),'SHA preflight must be complete');
+ assert.ok(wf.includes("          Write-Output 'R157_OFFLINE_SOURCE_READY'\n\n"+updaterStep),'no workflow instructions may be duplicated into the source step');
+});
