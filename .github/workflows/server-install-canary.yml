@@ -80,8 +80,15 @@ jobs:
         shell: pwsh
         env:
           RC_GITHUB_API_TOKEN: ${{ github.token }}
+          GIT_CONFIG_GLOBAL: ${{ runner.temp }}/rc012-server-canary-git-rewrite.config
         run: |
           $ErrorActionPreference='Stop'
+          $offlineConfig=Join-Path $env:RUNNER_TEMP 'rc012-server-canary-git-rewrite.config'
+          if(-not $env:GIT_CONFIG_GLOBAL -or
+             [IO.Path]::GetFullPath($env:GIT_CONFIG_GLOBAL) -ne [IO.Path]::GetFullPath($offlineConfig) -or
+             -not(Test-Path -LiteralPath $offlineConfig -PathType Leaf)){
+            throw 'SERVER_CI_PRIVATE_GIT_REWRITE_MISSING'
+          }
           $script=Join-Path $env:GITHUB_WORKSPACE 'server-install-windows.ps1'
           $expectedVersion=(Get-Content -LiteralPath (Join-Path $env:GITHUB_WORKSPACE 'package.json') -Raw | ConvertFrom-Json).version
           $identity=[Security.Principal.WindowsIdentity]::GetCurrent()
@@ -188,6 +195,7 @@ jobs:
           docker run --rm "${dns_args[@]}" "${ca_args[@]}" \
             -e RC_SOURCE_REF="$RC_SOURCE_REF" \
             -e RC_EXPECTED_COMMIT="$RC_EXPECTED_COMMIT" \
+            -e REMOTE_COMMANDER_REPO_URL=file:///rc012-ci-source.git \
             -v "$GITHUB_WORKSPACE:/src:ro" \
             -v "$RC_CI_BARE_SOURCE:/rc012-ci-source.git:ro" \
             ubuntu:24.04 bash -lc '
@@ -212,7 +220,13 @@ jobs:
               python3 -c "import gi; gi.require_version(\"GdkPixbuf\",\"2.0\"); from gi.repository import Gio, GLib, GdkPixbuf; print(\"LINUX_PORTAL_GI_QA_PREREQUISITE_PASS\")"
               # Trust only the SHA-verified, read-only host snapshot. The
               # private checkout token is never forwarded to Docker.
-              REMOTE_COMMANDER_REPO_URL=file:///rc012-ci-source.git \
+              # Resolve the exact private snapshot before any installer side effects.
+              # A missing container env must fail here, never fall back to GitHub.
+              test "$REMOTE_COMMANDER_REPO_URL" = file:///rc012-ci-source.git
+              GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory \
+              GIT_CONFIG_VALUE_0=/rc012-ci-source.git \
+              git ls-remote "$REMOTE_COMMANDER_REPO_URL" refs/heads/rc012-ci-source | \
+                grep -Fx "$RC_EXPECTED_COMMIT$(printf "\t")refs/heads/rc012-ci-source"
               GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory \
               GIT_CONFIG_VALUE_0=/rc012-ci-source.git \
               bash /src/server-install-linux.sh \

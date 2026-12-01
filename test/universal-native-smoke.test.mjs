@@ -173,3 +173,20 @@ test('Linux server canary Docker script is syntactically valid and retains exact
  });
  assert.equal(result.status,0,result.stderr);
 });
+
+test('server canary pins offline source in each executed native bootstrap',()=>{
+ const workflow=fs.readFileSync(path.join(root,'.github/workflows/server-install-canary.yml'),'utf8');
+ const step=workflow.slice(workflow.indexOf('      - name: Exercise Windows Server bootstrap with Node/Git absent from PATH'));
+ assert.ok(step.startsWith('      - name: Exercise Windows Server bootstrap with Node/Git absent from PATH'));
+ assert.ok(step.includes('GIT_CONFIG_GLOBAL: ${{ runner.temp }}/rc012-server-canary-git-rewrite.config'));
+ assert.ok(step.includes('[IO.Path]::GetFullPath($env:GIT_CONFIG_GLOBAL) -ne [IO.Path]::GetFullPath($offlineConfig)'));
+ assert.ok(step.includes("SERVER_CI_PRIVATE_GIT_REWRITE_MISSING"));
+ assert.ok(step.indexOf('SERVER_CI_PRIVATE_GIT_REWRITE_MISSING')<step.indexOf('& $script -SourceRef'));
+ const docker=workflow.slice(workflow.indexOf('      - name: Exercise Linux bootstrap in clean Ubuntu container'));
+ assert.ok(docker.startsWith('      - name: Exercise Linux bootstrap in clean Ubuntu container'));
+ assert.ok(docker.includes('-e REMOTE_COMMANDER_REPO_URL=file:///rc012-ci-source.git'));
+ assert.ok(docker.includes('git ls-remote "$REMOTE_COMMANDER_REPO_URL" refs/heads/rc012-ci-source'));
+ assert.ok(docker.includes(String.raw`$(printf "\t")`),'tab separator must survive outer Docker bash quoting');
+ assert.ok(docker.indexOf('git ls-remote "$REMOTE_COMMANDER_REPO_URL"')<docker.indexOf('bash /src/server-install-linux.sh'));
+ assert.ok(!docker.includes('-e RC_GITHUB_API_TOKEN'),'GitHub auth must not enter Docker');
+});
