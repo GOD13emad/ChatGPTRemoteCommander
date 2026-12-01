@@ -9,6 +9,7 @@ on:
       - 'server-install-windows.ps1'
       - 'server-install-linux.sh'
       - 'test/installer-check.mjs'
+      - 'test/server-install-linux-apt-retry.test.mjs'
       - 'package.json'
       - 'docs/release-train-0.11.json'
       - 'docs/release-train-0.12.json'
