@@ -178,3 +178,39 @@ test('positive release fixtures use canonical native paths without weakening den
  const directory=fixture(t);
  assert.equal(directory,fs.realpathSync.native(directory));
 });
+
+test('stable checksum output is exact, deterministic and separate from the two native assets',t=>{
+ const directory=fixture(t);
+ const cli=fileURLToPath(new URL('../tools/universal-install/native-release-inventory.mjs',import.meta.url));
+ const run=(...args)=>spawnSync(process.execPath,[cli,version,directory,...args],{
+  encoding:'utf8',timeout:10000,windowsHide:true
+ });
+ const expected=names.slice().sort().map(n=>createHash('sha256')
+  .update(fs.readFileSync(path.join(directory,n))).digest('hex')+'  '+n+'\n').join('');
+ const result=run('--checksums');
+ assert.equal(result.status,0,result.stderr);
+ assert.equal(result.stdout,expected);
+ assert.deepEqual(fs.readdirSync(directory).sort(),names.slice().sort());
+ assert.equal(run('--checksums').stdout,expected);
+ const invalid=run('--checksums','--development');
+ assert.equal(invalid.status,2);
+ assert.equal(invalid.stdout,'');
+ fs.writeFileSync(path.join(directory,'SHA256SUMS.txt'),expected);
+ const extra=run('--checksums');
+ assert.equal(extra.status,2);
+ assert.equal(extra.stdout,'');
+});
+
+test('development candidates cannot produce stable checksum output',t=>{
+ const directory=fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(),'rc012-dev-sums-')));
+ t.after(()=>fs.rmSync(directory,{recursive:true,force:true}));
+ const dev='0.12.0-dev.88';
+ for(const suffix of ['Windows-x64.exe','Linux-amd64.deb'])
+  fs.writeFileSync(path.join(directory,'Remote-Commander-Unified-'+dev+'-'+suffix),Buffer.alloc(1500,7));
+ const cli=fileURLToPath(new URL('../tools/universal-install/native-release-inventory.mjs',import.meta.url));
+ const result=spawnSync(process.execPath,[cli,dev,directory,'--checksums'],{
+  encoding:'utf8',timeout:10000,windowsHide:true
+ });
+ assert.equal(result.status,2);
+ assert.equal(result.stdout,'');
+});

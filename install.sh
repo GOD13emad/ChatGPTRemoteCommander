@@ -22,7 +22,7 @@ usage() {
   cat <<'USAGE'
 Usage: install.sh [options]
   --install-dir PATH        Install/update directory
-  --install-prerequisites   Install basic OS packages and portable Node 22+ if needed
+  --install-prerequisites   Refresh OS packages and signed latest compatible Node LTS (native sudo consent)
   --power-mode              Enable Full Power: all current/future capabilities unless explicitly disabled
   --standard-mode           Explicitly select Standard mode
   --disable-capability CAP  Explicit capability opt-out (repeatable)
@@ -245,11 +245,23 @@ node_version_patched() {
   esac
 }
 
+node_lts_latest_compatible() {
+  python3 -c 'import json,re,sys
+rows=json.load(sys.stdin); arch=sys.argv[1]; candidates=[]
+for row in rows:
+ m=re.fullmatch(r"v(22|24|26)\.([0-9]{1,3})\.([0-9]{1,3})",row.get("version",""))
+ if m and isinstance(row.get("lts"),str) and arch in row.get("files",[]):
+  candidates.append((tuple(map(int,m.groups())),row["version"]))
+if not candidates: raise SystemExit("NODE_BOOTSTRAP_NO_QUALIFIED_LTS")
+print(max(candidates)[1])' "$1"
+}
+
 install_portable_node() {
   # The previous owner-local portable release must be checked BEFORE inherited
   # PATH. An incomplete, replaced or cross-arch node-current is never reused.
   local local_runtime="$INSTALL_DIR/.runtime" current="$INSTALL_DIR/.runtime/node-current"
   local force_upgrade=0
+  local prior_local_version=''
   if [[ -e "$current" || -L "$current" ]]; then
     local local_stem local_version local_arch current_arch actual_version
     [[ -d "$local_runtime" && ! -L "$local_runtime" && -L "$current" ]] || {
@@ -279,17 +291,53 @@ install_portable_node() {
       echo 'NODE_BOOTSTRAP_CURRENT_VERSION_MISMATCH' >&2; return 1;
     }
     if node_version_patched "$actual_version"; then
-      export PATH="$local_runtime/node-current/bin:$PATH"
-      echo "Reused owner-local portable Node: $actual_version"
-      return 0
+      prior_local_version="$actual_version"
+      if [[ "$INSTALL_PREREQS" != 1 ]]; then
+        export PATH="$local_runtime/node-current/bin:$PATH"
+        echo "Reused owner-local portable Node: $actual_version"
+        return 0
+      fi
+    else
+      force_upgrade=1
     fi
-    force_upgrade=1
     # An old, healthy layout is preserved for an independently verified
     # candidate replacement below; never delete or overwrite the old release.
   fi
-  # ensure_node_path will prefer node-current over inherited PATH, so an old
-  # local runtime must be replaced, not masked by a new system Node.
-  if [[ "$force_upgrade" == 0 ]] && need node && node_version_patched; then return 0; fi
+  # An explicitly requested prerequisite refresh must consult the upstream
+  # current supported LTS catalog even if an old Node is still patched.
+  # Without that flag the existing offline / no-upgrade behavior is preserved.
+  local latest_version='' node_arch='' index=''
+  if [[ "$INSTALL_PREREQS" == 1 ]]; then
+    case "$(uname -m)" in
+      x86_64|amd64) node_arch=x64 ;;
+      aarch64|arm64) node_arch=arm64 ;;
+      *) echo 'NODE_BOOTSTRAP_PLATFORM_INVALID' >&2; return 1 ;;
+    esac
+    index="$(curl_fetch https://nodejs.org/dist/index.json)" || return 1
+    latest_version="$(printf '%s' "$index" | node_lts_latest_compatible "linux-$node_arch")" || return 1
+    node_version_patched "$latest_version" || {
+      echo 'NODE_BOOTSTRAP_UPSTREAM_BELOW_SECURITY_MINIMUM' >&2; return 1;
+    }
+  fi
+  if [[ -n "$prior_local_version" ]]; then
+    if [[ "$prior_local_version" == "$latest_version" ]]; then
+      export PATH="$local_runtime/node-current/bin:$PATH"
+      echo "Reused latest qualified owner-local Node: $prior_local_version"
+      return 0
+    fi
+    if [[ "$(printf '%s\n' "$latest_version" "$prior_local_version" | sort -V | tail -1)" == "$prior_local_version" ]]; then
+      echo 'NODE_BOOTSTRAP_UPSTREAM_CATALOG_STALE' >&2; return 1
+    fi
+    force_upgrade=1
+  fi
+  # ensure_node_path prefers node-current over inherited PATH; the candidate
+  # is accepted only when the installed version is at least the fresh catalog.
+  if [[ "$force_upgrade" == 0 ]] && need node && node_version_patched; then
+    if [[ "$INSTALL_PREREQS" != 1 || "$(node --version)" == "$latest_version" ]]; then return 0; fi
+    if [[ "$(printf '%s\n' "$latest_version" "$(node --version)" | sort -V | tail -1)" == "$(node --version)" ]]; then
+      echo 'NODE_BOOTSTRAP_UPSTREAM_CATALOG_STALE' >&2; return 1
+    fi
+  fi
   [[ "$INSTALL_PREREQS" == "1" ]] || {
     echo "Patched supported Node.js LTS is required (22.23.4+, 24.22.1+, 26.12.1+). Re-run with --install-prerequisites or update Node." >&2
     exit 1
@@ -301,10 +349,9 @@ install_portable_node() {
     aarch64|arm64) node_arch="arm64" ;;
     *) echo "Unsupported Linux architecture for portable Node: $machine" >&2; exit 1 ;;
   esac
-  local index version
-  index="$(curl_fetch https://nodejs.org/dist/index.json)" || return 1
-  version="$(printf '%s' "$index" | python3 -c 'import json, re, sys; rows=json.load(sys.stdin); print(next(r["version"] for r in rows if re.fullmatch(r"v22\.\d+\.\d+", r.get("version","")) and isinstance(r.get("lts"),str) and sys.argv[1] in r.get("files",[])))' "linux-$node_arch")" || return 1
-  node_version_patched "$version" || { echo "Upstream Node 22 release is below the minimum security patch" >&2; exit 1; }
+  local version="$latest_version"
+  [[ -n "$version" ]] || { echo 'NODE_BOOTSTRAP_LATEST_MISSING' >&2; return 1; }
+  node_version_patched "$version" || { echo 'NODE_BOOTSTRAP_UNSAFE_UPSTREAM_VERSION' >&2; return 1; }
   # Reuse the same official Node keyring pin as the post-bootstrap CLI.
   # A private stage plus a same-filesystem atomic link switch preserves the
   # prior runtime if download, signature verification or smoke checks fail.

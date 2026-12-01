@@ -86,6 +86,14 @@ for (const required of [
   "$guiEnabled = $false # Server installer defaults headless regardless of Windows SKU or RDP."
 ]) if (!windowsServerInstaller.includes(required)) throw new Error('Server install must select headless by default even on Client-SKU hosts: '+required);
 const serverCanaryWorkflow = readFileSync('.github/workflows/server-install-canary.yml','utf8');
+if ((serverCanaryWorkflow.match(/persist-credentials: false/g)||[]).length!==2)
+  throw new Error('SERVER_CANARY_CHECKOUT_CREDENTIAL_PERSISTENCE_DENIED');
+if (!serverCanaryWorkflow.includes("'test/server-install-linux-apt-retry.test.mjs'") ||
+    serverCanaryWorkflow.includes('-e RC_GITHUB_API_TOKEN') ||
+    serverCanaryWorkflow.includes('GIT_CONFIG_VALUE_0=*') ||
+    serverCanaryWorkflow.includes('GIT_SSL_NO_VERIFY'))
+  throw new Error('SERVER_CANARY_SOURCE_OR_SECURITY_POLICY_INVALID');
+
 for (const required of [
   "$script:BootstrapGitHubToken = [Environment]::GetEnvironmentVariable('RC_GITHUB_API_TOKEN','Process')",
   "[Environment]::SetEnvironmentVariable('RC_GITHUB_API_TOKEN',$null,'Process')",
@@ -101,6 +109,34 @@ for (const required of [
   "RC_GITHUB_API_TOKEN: ${{ github.token }}",
   "RC_SOURCE_REF: ${{ github.event.pull_request.head.sha || github.sha }}",
 ]) if (!serverCanaryWorkflow.includes(required)) throw new Error('server canary missing least-privilege same-repo token guard: '+required);
+
+
+// Private-repository canary must reuse the checkout's exact signed-off source
+// without sending the GitHub token into a nested Windows/Ubuntu Git context.
+for (const required of [
+  'SERVER_CI_PRIVATE_SOURCE_SHA_MISMATCH',
+  'SERVER_CI_LINUX_PRIVATE_SOURCE_READY',
+  'SERVER_CI_WINDOWS_PRIVATE_SOURCE_READY',
+  'git clone --quiet --bare --no-tags --no-hardlinks',
+  'fsck --strict --no-reflogs --no-progress',
+  'objects/info/alternates',
+  'RC_CI_BARE_SOURCE',
+  'GIT_CONFIG_GLOBAL',
+  'GIT_CONFIG_KEY_0=safe.directory',
+  'GIT_CONFIG_VALUE_0=/rc012-ci-source.git',
+  'REMOTE_COMMANDER_REPO_URL=file:///rc012-ci-source.git',
+  '/rc012-ci-source.git:ro',
+  'SERVER_CI_BARE_SOURCE_PROVENANCE_INVALID',
+  "github.event.pull_request.head.repo.full_name == github.repository"
+]) if (!serverCanaryWorkflow.includes(required)) {
+  throw new Error('Private Server Install Canary missing isolated exact-SHA source guard: '+required);
+}
+if (serverCanaryWorkflow.indexOf('Prepare exact offline source for private Windows server canary') >
+    serverCanaryWorkflow.indexOf('Exercise Windows Server bootstrap with Node/Git absent from PATH') ||
+    serverCanaryWorkflow.indexOf('Prepare exact offline source for private Linux server canary') >
+    serverCanaryWorkflow.indexOf('Exercise Linux bootstrap in clean Ubuntu container')) {
+  throw new Error('Private Server Install Canary source snapshot must precede the nested installer');
+}
 
 if (!linuxServerInstaller.includes('SOURCE_REF="${REMOTE_COMMANDER_SOURCE_REF:-v0.12.0}"')) throw new Error('server-install-linux.sh default SourceRef must match current release');
 if (!linuxServerInstaller.includes('default: v0.12.0')) throw new Error('server-install-linux.sh usage default must match current release');
