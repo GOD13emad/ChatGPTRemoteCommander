@@ -47,6 +47,18 @@ test('real packaged GUI: sandboxed renderer and preview Start/Stop, isolated fro
       await page.getByRole('navigation',{name:'Workspace navigation'}).getByRole('link',{name:'CEF monitor'}).click();
       await page.waitForFunction(()=>location.hash==='#monitor-panel');
       await page.locator('#monitor-panel').waitFor({state:'visible'});
+
+      // Verify actual rendered navigation state, not merely static CSS text.
+      const activeNav=await page.evaluate(()=>{
+        const selected=document.querySelector('nav a[href="#monitor-panel"]');
+        const previous=document.querySelector('nav a[href="#overview"]');
+        return {active:getComputedStyle(selected).backgroundColor,
+          inactive:getComputedStyle(previous).backgroundColor,
+          sideRail:getComputedStyle(document.querySelector('aside')).borderRightStyle};
+      });
+      assert.notEqual(activeNav.active,activeNav.inactive,'selected section must remain visually distinguishable');
+      assert.equal(activeNav.sideRail,'solid');
+
       await page.getByRole('navigation',{name:'Workspace navigation'}).getByRole('link',{name:'Add-ons'}).click();
       await page.waitForFunction(()=>document.querySelector('#addons-status')?.textContent?.includes('planned add-ons'),null,{timeout:8000});
       const addons=await page.evaluate(()=>window.commander.catalogAddons());
