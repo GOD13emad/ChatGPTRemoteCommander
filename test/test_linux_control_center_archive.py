@@ -150,5 +150,33 @@ class LinuxGtkPreviewArchiveTests(unittest.TestCase):
             self.assertEqual(owner_data.read_bytes(), b"DO_NOT_CHANGE")
 
 
+    def test_pinned_output_directory_rejects_intermediate_alias_without_leaking_fd(self):
+        spec = importlib.util.spec_from_file_location("rc012_descriptor_ancestor_guard", BUILDER)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        with tempfile.TemporaryDirectory(prefix="rc-gtk-dirfd-") as t:
+            root = pathlib.Path(t)
+            trusted = root / "trusted"
+            deep = trusted / "deep"
+            deep.mkdir(parents=True)
+            owner_data = deep / "owner-evidence.txt"
+            owner_data.write_bytes(b"OWNER_UNCHANGED")
+            intermediate_alias = root / "alias"
+            intermediate_alias.symlink_to(trusted, target_is_directory=True)
+            with self.assertRaisesRegex(ValueError, "OUTPUT_DIRECTORY_"):
+                module.checked_native_preview_output(intermediate_alias / "deep" / "preview.zip")
+            with self.assertRaisesRegex(ValueError, "OUTPUT_DIRECTORY_"):
+                module.checked_native_preview_output(trusted / "not-present" / "preview.zip")
+            self.assertFalse((deep / "preview.zip").exists())
+            selected, directory_fd = module.checked_native_preview_output(deep / "preview.zip")
+            try:
+                self.assertEqual(selected, deep / "preview.zip")
+                self.assertEqual(os.fstat(directory_fd).st_ino, deep.stat().st_ino)
+            finally:
+                os.close(directory_fd)
+            self.assertEqual(owner_data.read_bytes(), b"OWNER_UNCHANGED")
+            self.assertFalse((deep / "preview.zip").exists())
+
+
 if __name__ == "__main__":
     unittest.main()

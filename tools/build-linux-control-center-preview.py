@@ -39,23 +39,35 @@ def checked_git(*args):
 
 
 def checked_native_preview_output(output: Path) -> tuple[Path, int]:
-    # The caller selects an output name, never an ambient filesystem alias.
-    # Hold the exact canonical directory inode throughout creation.
-    if not output.is_absolute() or output.name in ("", ".", ".."):
+    # Bind every ancestor from the fixed root through descriptor-relative opens.
+    # Reject symlinks in any path component (including intermediate parents),
+    # and keep the exact final directory open throughout creation and fsync.
+    if (not output.is_absolute() or output.name in ("", ".", "..")
+            or ".." in output.parts or chr(0) in str(output)):
         raise ValueError("OUTPUT_PATH_UNTRUSTED")
     parent = output.parent
+    dir_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+    directory_fd = None
     try:
-        if parent.resolve(strict=True) != parent or not parent.is_dir() or parent.is_symlink():
-            raise ValueError("OUTPUT_DIRECTORY_ALIAS")
-        dir_fd = os.open(parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
-        opened = os.fstat(dir_fd)
-        current = parent.lstat()
-        if (opened.st_dev, opened.st_ino) != (current.st_dev, current.st_ino):
-            os.close(dir_fd)
+        directory_fd = os.open("/", dir_flags)
+        for component in parent.parts[1:]:
+            child_fd = os.open(component, dir_flags, dir_fd=directory_fd)
+            os.close(directory_fd)
+            directory_fd = child_fd
+        opened = os.fstat(directory_fd)
+        current = os.stat(parent, follow_symlinks=False)
+        if (not stat.S_ISDIR(opened.st_mode)
+                or (opened.st_dev, opened.st_ino) != (current.st_dev, current.st_ino)
+                or os.path.realpath(f"/proc/self/fd/{directory_fd}") != str(parent)):
             raise ValueError("OUTPUT_DIRECTORY_CHANGED")
-        return output, dir_fd
+        pinned = directory_fd
+        directory_fd = None
+        return output, pinned
     except OSError as exc:
         raise ValueError("OUTPUT_DIRECTORY_MISSING_OR_SYMLINK") from exc
+    finally:
+        if directory_fd is not None:
+            os.close(directory_fd)
 
 
 def pack(output: Path):
