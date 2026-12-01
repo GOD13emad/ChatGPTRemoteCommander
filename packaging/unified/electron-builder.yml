@@ -16,17 +16,17 @@ files:
   - workspace.css
   - workspace-catalog.cjs
   - renderer.js
-  - from: .stage/catalog
-    to: catalog
-    filter:
-      - products.json
-      - source.json
 asar: true
 extraResources:
   - from: .stage/core
     to: core
   - from: .stage/companion
     to: companion
+  - from: .stage/catalog
+    to: catalog
+    filter:
+      - products.json
+      - source.json
 win:
   target: nsis
   requestedExecutionLevel: asInvoker

@@ -274,7 +274,8 @@ else{
     ipcMain.handle('commander:catalog:addons',event=>{
       if(event.sender!==window?.webContents)throw Error('WORKSPACE_OWNER_WINDOW_REQUIRED');
       const source=validateCore(packagedCore());
-      const root=path.join(__dirname,app.isPackaged?'catalog':'.stage/catalog');
+      const root=app.isPackaged?path.join(process.resourcesPath,'catalog')
+        :path.join(__dirname,'.stage/catalog');
       return readCatalog(root,source,process.platform);
     });
     ipcMain.handle('commander:monitor:list',async event=>{
