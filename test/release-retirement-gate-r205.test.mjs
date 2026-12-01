@@ -37,7 +37,20 @@ function fixture(){
     ownerUser:os.userInfo().username,rollbackVerified:true,browserLoginPreserved:true,soakAccepted:true,
     explicitRetirementAccepted:true,acceptedUtc:'2026-10-12T11:00:00Z',expiresUtc:'2026-10-12T14:00:00Z'
   };
-  const read=(o={})=>inspectRetirement({stateRoot,releaseRoot,candidate,installDir,now:time,...o});
+  const read=(o={})=>{
+    // An isolated server-install canary redirects only Git network fetches
+    // through GIT_CONFIG_GLOBAL to its SHA-pinned offline mirror. Keep that
+    // CI transport rewrite out of this synthetic origin-identity fixture:
+    // production inspectRetirement still checks the effective Git origin.
+    const globalConfig=process.env.GIT_CONFIG_GLOBAL;
+    try {
+      delete process.env.GIT_CONFIG_GLOBAL;
+      return inspectRetirement({stateRoot,releaseRoot,candidate,installDir,now:time,...o});
+    } finally {
+      if(globalConfig===undefined)delete process.env.GIT_CONFIG_GLOBAL;
+      else process.env.GIT_CONFIG_GLOBAL=globalConfig;
+    }
+  };
   const cleanup=()=>{const prefix=path.join(os.tmpdir(),'rc-r205-retire-');assert.ok(stateRoot.startsWith(prefix));fs.rmSync(stateRoot,{recursive:true,force:true});};
   return {stateRoot,releaseRoot,candidate,installDir,activeHead,candidateHead,routePath,route,approve,approvalPath,read,cleanup};
 }
@@ -51,6 +64,27 @@ function check(title,change,expected){
     assert.ok(fs.existsSync(path.join(f.candidate,'package.json')),'read-only guard must not remove any release');
   });
 }
+test('R205 synthetic origin is not rewritten by the CI-only offline source mirror',t=>{
+  const f=fixture();t.after(f.cleanup);
+  const config=path.join(f.stateRoot,'ci-offline-git-rewrite.config');
+  fs.writeFileSync(config,
+    '[url "file:///synthetic-offline-source.git"]\n\tinsteadOf = https://github.com/GOD13emad/ChatGPTRemoteCommander.git\n');
+  fs.writeFileSync(f.approvalPath,JSON.stringify(f.approve));
+  const inherited=process.env.GIT_CONFIG_GLOBAL;
+  try {
+    process.env.GIT_CONFIG_GLOBAL=config;
+    assert.equal(f.read().status,'ALLOW','fixture must validate recorded canonical origin without CI fetch rewrite');
+    assert.equal(process.env.GIT_CONFIG_GLOBAL,config,'CI mirror setting must be restored after verification');
+    git(f.candidate,'remote','set-url','origin','https://example.invalid/other.git');
+    const denied=f.read();
+    assert.equal(denied.status,'DEFER');
+    assert.ok(denied.reason.includes('UNKNOWN_GIT_ORIGIN'),'noncanonical origin still denied');
+  } finally {
+    if(inherited===undefined)delete process.env.GIT_CONFIG_GLOBAL;
+    else process.env.GIT_CONFIG_GLOBAL=inherited;
+  }
+});
+
 check('refuses missing post-acceptance proof',()=>{},'POST_ACCEPTANCE_APPROVAL_MISSING');
 test('R205 refuses active git SHA even if an approval exists',t=>{
  const f=fixture();t.after(f.cleanup);fs.writeFileSync(f.approvalPath,JSON.stringify(f.approve));
