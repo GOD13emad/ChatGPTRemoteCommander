@@ -82,6 +82,8 @@ export function createV101CanonicalWorkflowDispatcherFactory({
 export function createV101G1CanonicalWorkflowRuntime({
   port,platform=process.platform,transport,hostOptions,workflow
 }={}){
+  if(typeof transport!=='string'||!Object.hasOwn(TRANSPORTS,transport))
+    fail('V101_G1_CANONICAL_RUNTIME_BOOTSTRAP_REQUIRED');
   const makeRuntime=TRANSPORTS[transport];
   const workflowKeys=new Set(['assertionTrust','observedNativeSession',
     'resolveTrustedInvocation','workflowStore','grantRegistry','authorizeTool',
