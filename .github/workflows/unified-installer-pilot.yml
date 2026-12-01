@@ -362,11 +362,11 @@ jobs:
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
           name: rc-unified-windows-nsis-qa
-          path: dist/qa-provenance/windows
+          path: dist/qa-provenance
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
           name: rc-unified-linux-deb-qa
-          path: dist/qa-provenance/linux
+          path: dist/qa-provenance
       - name: Verify exactly two same-run native QA assets and immutable source
         shell: bash
         run: |
@@ -375,16 +375,21 @@ jobs:
           version="$(node -p "require('./package.json').version")"
           test "$version" = "$(node -p "require('./docs/release-train-0.12.json').sourceVersion")"
           [[ "$version" =~ ^0\.12\.0-dev\.[1-9][0-9]*$ ]]
-          win="dist/qa-provenance/windows/Remote-Commander-Unified-$version-Windows-x64.exe"
-          linux="dist/qa-provenance/linux/Remote-Commander-Unified-$version-Linux-amd64.deb"
+          win="dist/qa-provenance/Remote-Commander-Unified-$version-Windows-x64.exe"
+          linux="dist/qa-provenance/Remote-Commander-Unified-$version-Linux-amd64.deb"
           test -s "$win" && test -s "$linux"
           test "$(find dist/qa-provenance -type f | wc -l)" -eq 2
+          # Use the same exact asset-set policy as the updater. Keep the receipt
+          # outside the package root; it is evidence, not a third release asset.
+          chmod 700 dist/qa-provenance
+          node tools/universal-install/native-release-inventory.mjs "$version" "$GITHUB_WORKSPACE/dist/qa-provenance" --development > "$RUNNER_TEMP/rc012-native-inventory.json"
+          cat "$RUNNER_TEMP/rc012-native-inventory.json"
           sha256sum "$win" "$linux"
           echo "RC012_NATIVE_QA_PROVENANCE_INPUTS_VERIFIED sha=$GITHUB_SHA"
       - name: Attest immutable native QA package bytes (not Stable or installed)
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # official v4
         with:
-          subject-path: 'dist/qa-provenance/*/*'
+          subject-path: 'dist/qa-provenance/*'
           create-storage-record: false
       - name: Verify GitHub Sigstore provenance for both exact QA assets
         shell: bash
@@ -394,13 +399,19 @@ jobs:
         run: |
           set -euo pipefail
           version="$(node -p "require('./package.json').version")"
-          for asset in "dist/qa-provenance/windows/Remote-Commander-Unified-$version-Windows-x64.exe" \
-                       "dist/qa-provenance/linux/Remote-Commander-Unified-$version-Linux-amd64.deb"; do
+          for asset in "dist/qa-provenance/Remote-Commander-Unified-$version-Windows-x64.exe" \
+                       "dist/qa-provenance/Remote-Commander-Unified-$version-Linux-amd64.deb"; do
             gh attestation verify "$asset" --repo "$GH_REPO" \
               --source-ref "$GITHUB_REF" --source-digest "$GITHUB_SHA" \
-              --signer-workflow "$GH_REPO/.github/workflows/unified-installer-pilot.yml" >/dev/null
+              --signer-workflow "$GH_REPO/.github/workflows/unified-installer-pilot.yml" --deny-self-hosted-runners >/dev/null
           done
           echo "RC012_NATIVE_QA_PROVENANCE_VERIFIED_NO_PROMOTE sha=$GITHUB_SHA"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: rc012-native-inventory-evidence
+          path: ${{ runner.temp }}/rc012-native-inventory.json
+          if-no-files-found: error
+          retention-days: 7
 
 
   native-windows-same-family-cycle:
@@ -433,12 +444,14 @@ jobs:
         run: |
           $ErrorActionPreference='Stop'
           $run=46139963234
+          $oldRepo='GOD13emad/ChatGPTRemoteCommander'
+          $oldRef='refs/heads/fix/rc012-https-private-tunnel-supervisor-20261128'
           $oldCommit='d9a847da34c1488959182676d386e20b308cc15a'
-          $record=gh run view $run --repo $env:GITHUB_REPOSITORY --json headSha,conclusion | ConvertFrom-Json
-          if($LASTEXITCODE -ne 0 -or $record.headSha -cne $oldCommit -or $record.conclusion -ne 'success'){
+          $record=gh run view $run --repo $oldRepo --json headSha,headBranch,conclusion,event | ConvertFrom-Json
+          if($LASTEXITCODE -ne 0 -or $record.headSha -cne $oldCommit -or ('refs/heads/'+$record.headBranch) -cne $oldRef -or $record.conclusion -cne 'success' -or $record.event -cne 'workflow_dispatch'){
             throw 'RC012_NSIS_OLD_NATIVE_SOURCE_UNVERIFIED'
           }
-          gh run download $run --repo $env:GITHUB_REPOSITORY --name rc-unified-windows-nsis-qa --dir (Join-Path $env:RUNNER_TEMP 'rc012-old-nsis')
+          gh run download $run --repo $oldRepo --name rc-unified-windows-nsis-qa --dir (Join-Path $env:RUNNER_TEMP 'rc012-old-nsis')
           if($LASTEXITCODE -ne 0){throw 'RC012_NSIS_OLD_ASSET_UNAVAILABLE'}
           $old=Join-Path $env:RUNNER_TEMP 'rc012-old-nsis/Remote-Commander-Unified-0.12.0-dev.45-Windows-x64.exe'
           if(-not (Test-Path -LiteralPath $old -PathType Leaf)){throw 'RC012_NSIS_OLD_ASSET_NOT_FOUND'}
@@ -446,7 +459,7 @@ jobs:
           if($actual -cne 'd7f1bd0fe25b64912927f55df0b283bce2eff21bcd3d9f02a515275ac25bf319'){
             throw 'RC012_NSIS_OLD_ASSET_DIGEST_MISMATCH'
           }
-          gh attestation verify $old --repo $env:GITHUB_REPOSITORY --source-ref 'refs/heads/fix/rc012-https-private-tunnel-supervisor-20261128' --source-digest $oldCommit --signer-workflow "$env:GITHUB_REPOSITORY/.github/workflows/unified-installer-pilot.yml" | Out-Null
+          gh attestation verify $old --repo $oldRepo --source-ref $oldRef --source-digest $oldCommit --signer-workflow "$oldRepo/.github/workflows/unified-installer-pilot.yml" --deny-self-hosted-runners | Out-Null
           if($LASTEXITCODE -ne 0){throw 'RC012_NSIS_OLD_ATTESTATION_UNVERIFIED'}
       - name: Prove actual same-family NSIS upgrade and rollback without live owner effects
         shell: pwsh
