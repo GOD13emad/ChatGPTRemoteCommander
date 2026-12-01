@@ -17,19 +17,19 @@ test('release discovery calls use one exact, canonical HTTPS GitHub repository e
 
 test('release discovery rejects deceptive origin, path, URL decorations and credentials',()=>{
   const bad = [
-    'http://github.com/TandemVector-Labs/ChatGPTRemoteCommander-v012/releases/latest',
-    'https://github.com.evil.invalid/TandemVector-Labs/ChatGPTRemoteCommander-v012/releases/latest',
-    'https://github.com@evil.invalid/TandemVector-Labs/ChatGPTRemoteCommander-v012/releases/latest',
-    'https://evil.invalid/https://github.com/TandemVector-Labs/ChatGPTRemoteCommander-v012/releases/latest',
-    'https://github.com:444/TandemVector-Labs/ChatGPTRemoteCommander-v012/releases/latest',
-    'https://github.com/TandemVector-Labs/ChatGPTRemoteCommander-v012/releases/latest?redirect=https://evil.invalid',
-    'https://github.com/TandemVector-Labs/ChatGPTRemoteCommander-v012/releases/latest#anything',
-    'https://github.com/TandemVector-Labs/ChatGPTRemoteCommander-v012/releases/latest/extra',
-    'https://github.com/TandemVector-Labs/ChatGPTRemoteCommander-v012/releases/latest/../latest',
-    'https://github.com/TandemVector-Labs/ChatGPTRemoteCommander-v012/releases/LATEST',
-    'https://github.com/tandemvector-labs/ChatGPTRemoteCommander-v012/releases/latest',
-    'https://GITHUB.COM/TandemVector-Labs/ChatGPTRemoteCommander-v012/releases/latest',
-    'https://login:password@github.com/TandemVector-Labs/ChatGPTRemoteCommander-v012/releases/latest',
+    'http://github.com/TandemVector-Labs/ChatGPTRemoteCommander/releases/latest',
+    'https://github.com.evil.invalid/TandemVector-Labs/ChatGPTRemoteCommander/releases/latest',
+    'https://github.com@evil.invalid/TandemVector-Labs/ChatGPTRemoteCommander/releases/latest',
+    'https://evil.invalid/https://github.com/TandemVector-Labs/ChatGPTRemoteCommander/releases/latest',
+    'https://github.com:444/TandemVector-Labs/ChatGPTRemoteCommander/releases/latest',
+    'https://github.com/TandemVector-Labs/ChatGPTRemoteCommander/releases/latest?redirect=https://evil.invalid',
+    'https://github.com/TandemVector-Labs/ChatGPTRemoteCommander/releases/latest#anything',
+    'https://github.com/TandemVector-Labs/ChatGPTRemoteCommander/releases/latest/extra',
+    'https://github.com/TandemVector-Labs/ChatGPTRemoteCommander/releases/latest/../latest',
+    'https://github.com/TandemVector-Labs/ChatGPTRemoteCommander/releases/LATEST',
+    'https://github.com/tandemvector-labs/ChatGPTRemoteCommander/releases/latest',
+    'https://GITHUB.COM/TandemVector-Labs/ChatGPTRemoteCommander/releases/latest',
+    'https://login:password@github.com/TandemVector-Labs/ChatGPTRemoteCommander/releases/latest',
     'javascript:location.href',
     'not-a-url',
   ];
@@ -39,11 +39,11 @@ test('release discovery rejects deceptive origin, path, URL decorations and cred
 
 test('release discovery contract rejects a forged or missing network call, even if trusted URL appears elsewhere',()=>{
   for (const [platform,source] of Object.entries(fixture)){
-    const malicious='https://github.com.evil.invalid/TandemVector-Labs/ChatGPTRemoteCommander-v012/releases/latest';
+    const malicious='https://github.com.evil.invalid/TandemVector-Labs/ChatGPTRemoteCommander/releases/latest';
     const replaced=source.replace(PINNED_RELEASE_ENDPOINT,malicious);
     assert.notEqual(replaced,source,'test must mutate actual source');
     assert.throws(()=>assertPinnedReleaseDiscovery(replaced,platform),/RELEASE_DISCOVERY_UNTRUSTED_ENDPOINT/);
-    assert.throws(()=>assertPinnedReleaseDiscovery(source.replace(PINNED_RELEASE_ENDPOINT, 'https://evil.invalid/https://github.com/TandemVector-Labs/ChatGPTRemoteCommander-v012/releases/latest'),platform),/RELEASE_DISCOVERY_UNTRUSTED_ENDPOINT/);
+    assert.throws(()=>assertPinnedReleaseDiscovery(source.replace(PINNED_RELEASE_ENDPOINT, 'https://evil.invalid/https://github.com/TandemVector-Labs/ChatGPTRemoteCommander/releases/latest'),platform),/RELEASE_DISCOVERY_UNTRUSTED_ENDPOINT/);
     assert.throws(()=>assertPinnedReleaseDiscovery(source.replace(PINNED_RELEASE_ENDPOINT,''),platform),/RELEASE_DISCOVERY_CALL_CARDINALITY|RELEASE_DISCOVERY_UNTRUSTED_ENDPOINT/);
     assert.throws(()=>assertPinnedReleaseDiscovery(source+('\n'+(platform==='windows'
       ? "$latest=Invoke-WebRequest -Method Head -Uri '"+PINNED_RELEASE_ENDPOINT+"' -MaximumRedirection 5 -TimeoutSec 20"
@@ -63,7 +63,7 @@ test('release redirects must remain anchored to the same HTTPS GitHub owner and 
 });
 
 test('one distribution authority binds updater, installer, plugin and signed native publication',()=>{
-  const repo='TandemVector-Labs/ChatGPTRemoteCommander-v012';
+  const repo='TandemVector-Labs/ChatGPTRemoteCommander';
   const read=p=>fs.readFileSync(p,'utf8');
   for(const p of ['install.sh','install.ps1','server-install-linux.sh','server-install-windows.ps1',
     'auto-update-linux.sh','auto-update-windows.ps1','install-work-plugin.sh','install-work-plugin.ps1',

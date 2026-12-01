@@ -1,6 +1,6 @@
 # Publisher and maintainers — Remote Commander
 
-**Project / installer brand:** TandemVector Labs. The first-public distribution candidate is [TandemVector-Labs/ChatGPTRemoteCommander-v012](https://github.com/TandemVector-Labs/ChatGPTRemoteCommander-v012), currently a public GitHub organization repository (ID 1477266283; organization owner ID 334108004). GitHub organization ownership does not establish registration as a legal company. The brand is not a trusted Authenticode Windows publisher identity.
+**Project / installer brand:** TandemVector Labs. The first-public distribution candidate is [TandemVector-Labs/ChatGPTRemoteCommander](https://github.com/TandemVector-Labs/ChatGPTRemoteCommander), currently a public GitHub organization repository (ID 1477266283; organization owner ID 334108004). GitHub organization ownership does not establish registration as a legal company. The brand is not a trusted Authenticode Windows publisher identity.
 
 **Principal source maintainer:** [Aliakbar Emadoddin (@GOD13emad)](https://github.com/GOD13emad).
 

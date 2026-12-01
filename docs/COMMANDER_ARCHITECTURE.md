@@ -6,7 +6,7 @@ This is a technical architecture specification, **not** another Project Brain, r
 
 ## 0. Unified 0.12 product and release policy
 
-**Owner decision / target:** one Commander product, one installed version and upgrade authority per host. The first-public source staging repository is `TandemVector-Labs/ChatGPTRemoteCommander-v012`; the active development integration must be imported only after exact-source verification. The components share one release identity, not independent product releases. NoPromote remains until every release and installed gate passes.
+**Owner decision / target:** one Commander product, one installed version and upgrade authority per host. The first-public source staging repository is `TandemVector-Labs/ChatGPTRemoteCommander`; the active development integration must be imported only after exact-source verification. The components share one release identity, not independent product releases. NoPromote remains until every release and installed gate passes.
 
 **Development train `0.12.0-dev.N`:** use forward-only exact-SHA candidate qualification after Core/Browser/Control tests and native Windows/Linux install/upgrade acceptance. Diagnose candidate failures in the next numbered development build without weakening crash recovery, data/schema compatibility, atomic replacement, receipts, OS/user permission, audit, secure profile isolation, signed/hashed artifacts, safe working-copy preservation or idempotent retries. Keep required recovery copies inaccessible to active runtime until owner-authorized retirement. Never destructively remove the only working service before its verified replacement can start.
 
@@ -132,7 +132,7 @@ Every absent capability must be returned as **UNSUPPORTED with a reason**, not s
 
 ## 6. External repositories and upgrade policy
 
-**First-public distribution candidate:** [TandemVector-Labs/ChatGPTRemoteCommander-v012](https://github.com/TandemVector-Labs/ChatGPTRemoteCommander-v012). Import the verified unified source and qualify the complete installer before publication. Retain private component provenance and recovery evidence until consolidation is measured; do not imply that source staging proves a working installer.
+**First-public distribution candidate:** [TandemVector-Labs/ChatGPTRemoteCommander](https://github.com/TandemVector-Labs/ChatGPTRemoteCommander). Import the verified unified source and qualify the complete installer before publication. Retain private component provenance and recovery evidence until consolidation is measured; do not imply that source staging proves a working installer.
 
 **Candidate integrations:** `miuuyy/codex-chatgpt-web` (Codex-Web bridge), `totec448-spec/chat-on-steroids` (ChatGPT-led workflow UX), `trycua/cua` (GUI), `microsoft/playwright` (browser automation), `chromiumembedded/cef` (browser UI), `openai/tunnel-client` (MCP connection); evaluate `temporalio/temporal` only when distributed orchestration requires it. These are **not a declaration of installed dependencies**.
 
