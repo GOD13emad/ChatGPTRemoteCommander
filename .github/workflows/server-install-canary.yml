@@ -226,7 +226,7 @@ jobs:
               GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory \
               GIT_CONFIG_VALUE_0=/rc012-ci-source.git \
               git ls-remote "$REMOTE_COMMANDER_REPO_URL" refs/heads/rc012-ci-source | \
-                grep -Fx "$RC_EXPECTED_COMMIT$(printf '\t')refs/heads/rc012-ci-source"
+                grep -Fx "$RC_EXPECTED_COMMIT$(printf "\t")refs/heads/rc012-ci-source"
               GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory \
               GIT_CONFIG_VALUE_0=/rc012-ci-source.git \
               bash /src/server-install-linux.sh \

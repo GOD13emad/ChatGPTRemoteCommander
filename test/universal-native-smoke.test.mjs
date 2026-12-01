@@ -186,6 +186,7 @@ test('server canary pins offline source in each executed native bootstrap',()=>{
  assert.ok(docker.startsWith('      - name: Exercise Linux bootstrap in clean Ubuntu container'));
  assert.ok(docker.includes('-e REMOTE_COMMANDER_REPO_URL=file:///rc012-ci-source.git'));
  assert.ok(docker.includes('git ls-remote "$REMOTE_COMMANDER_REPO_URL" refs/heads/rc012-ci-source'));
+ assert.ok(docker.includes(String.raw`$(printf "\t")`),'tab separator must survive outer Docker bash quoting');
  assert.ok(docker.indexOf('git ls-remote "$REMOTE_COMMANDER_REPO_URL"')<docker.indexOf('bash /src/server-install-linux.sh'));
  assert.ok(!docker.includes('-e RC_GITHUB_API_TOKEN'),'GitHub auth must not enter Docker');
 });
