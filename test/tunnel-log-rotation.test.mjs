@@ -93,7 +93,7 @@ test('logger forwards only the verified credential and explicit profile environm
   HTTP_PROXY:'http://ambient-proxy.example:8080',MCP_RUNTIME_HEADER_VALUE:'synthetic-profile-header'
  };
  const result=await run([runner,'--log-file',log,'--status-file',status,
-  '--profile-file',profile,'--',process.execPath,envFixture,envFile],{env});
+  '--profile-file',profile,'--',process.execPath,envFixture],{env,cwd:dir});
  assert.equal(result.code,0,result.stderr);
  const received=JSON.parse(await readFile(envFile,'utf8'));
  assert.equal(received.CONTROL_PLANE_API_KEY,'synthetic-verified-control-key');
