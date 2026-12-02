@@ -50,13 +50,19 @@ function ownerPath(value,roots,code){
       ((!base.isDirectory()||base.isSymbolicLink()||!same(canonicalRoot,root))
         &&!osTempRoot))fail(code);
     const parts=path.relative(root,resolved).split(path.sep).filter(Boolean);
-    let cursor=root,physical=canonicalRoot;
+    let cursor=root;
     for(let i=0;i<parts.length;i++){
       cursor=path.join(cursor,parts[i]);
-      physical=path.join(physical,parts[i]);
       const st=lstatSync(cursor,{bigint:true});
+      // Hosted Windows may return an OS-native name (8.3, drive alias or
+      // junction-normalized root) that differs from the joined spelling.
+      // Verify physical containment, not byte-identical path spelling; the
+      // lstat on EVERY descendant still rejects symlink/junction traversal.
+      const physical=realpathSync.native(cursor);
+      const remainder=path.relative(canonicalRoot,physical);
       if(st.isSymbolicLink()||(i<parts.length-1&&!st.isDirectory())
-        ||!same(realpathSync.native(cursor),physical))fail(code);
+        ||remainder==='..'||remainder.startsWith('..'+path.sep)
+        ||path.isAbsolute(remainder))fail(code);
       // /tmp is intentionally shared, but every selected descendant must be
       // owned and non-writable by another POSIX principal.
       if(process.platform!=='win32'&&
