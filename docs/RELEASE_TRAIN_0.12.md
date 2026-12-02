@@ -1,7 +1,9 @@
-# Release Train 0.12 — 0.12.0-dev.88 source candidate (NoPromote)
+# Release Train 0.12 — 0.12.0-dev.89 source candidate (NoPromote)
+
+> **Owner decision 2026-12-02 — PERSONAL-FIRST, NoPromote:** Public-facing development build `0.12.0.89` maps to npm/Electron-compatible `0.12.0-dev.89`; the **first planned Stable is `v0.12.1`**, not `v0.12.0`. All work/release acceptance occurs in `GOD13emad/ChatGPTRemoteCommander` first. The organization is README-only until personal Stable has been published and independently accepted. The prior 0.12.0 release admission/unsigned waiver is historical and does not authorize `v0.12.1`. See personal governance PR #798 and `docs/RELEASE_AUTHORITY.md`.
 
 This is the planned first public Remote Commander release, not an admitted
-or published Stable package. The current source is 0.12.0-dev.88.
+or published Stable package. The current source is 0.12.0-dev.89.
 
 ## Authoritative release state
 
