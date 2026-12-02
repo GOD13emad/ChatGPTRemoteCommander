@@ -157,9 +157,23 @@ export function runPreview(){
     git('archive','--format=tar','--output='+archive,'HEAD');
     const size=fs.statSync(archive).size;
     if(size>1500*1024*1024)fail('SOURCE_ARCHIVE_EXCEEDS_BUDGET');
+    // Transfer only new merge objects; all parent SHA pins are validated
+    // and separately fetched by the downstream source-proof consumer.
+    // Avoid a full-history bundle and unnecessary artifact egress.
+    let deltaBundle=null;
+    if(report.prs.some(p=>p.action==='MERGE')){
+      const bundle=path.join(output,'candidate-delta.bundle');
+      git('bundle','create',bundle,'HEAD','^'+base,...pins.map(p=>'^'+p.sha));
+      const bundleBytes=fs.statSync(bundle).size;
+      if(bundleBytes<=0||bundleBytes>32*1024*1024)
+        fail('SOURCE_DELTA_BUNDLE_BUDGET_EXCEEDED');
+      invoke('git',['bundle','verify',bundle]);
+      deltaBundle={name:'candidate-delta.bundle',bytes:bundleBytes,
+        sha256:sha256File(bundle)};
+    }
     report.candidate={commit,tree,archiveBytes:size,
       archiveSha256:sha256File(archive),name:'candidate-source.tar',
-      acceptance:'SOURCE_PREVIEW_ONLY'};
+      deltaBundle,acceptance:'SOURCE_PREVIEW_ONLY'};
     report.state='CANDIDATE_PREPARED';
     writeReport(report,output);
     process.stdout.write('RC012_ONE_RUN_CANDIDATE_PREPARED sha='+commit+' tree='+tree+'\n');
