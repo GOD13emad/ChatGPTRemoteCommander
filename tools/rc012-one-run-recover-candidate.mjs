@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
+import {createHash} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 
 const SHA=/^[a-f0-9]{40}$/;
@@ -45,12 +46,12 @@ export function recoverCurrentDirectory(){
   git(target,'config','core.autocrlf','false');
   git(target,'remote','add','origin',
     'https://github.com/GOD13emad/ChatGPTRemoteCommander.git');
-  git(target,'fetch','--no-tags','origin',proof.baseSha);
+  git(target,'fetch','--no-tags','--filter=blob:none','origin',proof.baseSha);
   if(git(target,'rev-parse','FETCH_HEAD')!==proof.baseSha)
     deny('RECOVERY_BASE_REF_CHANGED');
   for(const pin of proof.prPins){
     const ref='refs/pull/'+pin.number+'/head';
-    git(target,'fetch','--no-tags','origin',ref);
+    git(target,'fetch','--no-tags','--filter=blob:none','origin',ref);
     if(git(target,'rev-parse','FETCH_HEAD')!==pin.sha)
       deny('RECOVERY_PINNED_PR_CHANGED_'+pin.number);
   }
@@ -65,6 +66,27 @@ export function recoverCurrentDirectory(){
   if(tree!==proof.sourceTree)deny('RECOVERY_CANDIDATE_TREE_MISMATCH');
   if(git(target,'status','--porcelain','--untracked-files=normal'))
     deny('RECOVERY_WORKTREE_NOT_CLEAN');
+  // Hydrate only blobs in the EXACT candidate source tree (not the whole
+  // historical repository) and compare the reproducible Git archive to the
+  // pinned source TAR. Native packaging can then disable lazy object fetch.
+  const reconstructed=path.join(input,'candidate-reconstructed-verify.tar');
+  try{
+    git(target,'archive','--format=tar','--output='+reconstructed,'HEAD');
+    const info=fs.statSync(reconstructed);
+    if(info.size!==proof.bytes)deny('RECOVERY_ARCHIVE_BYTE_COUNT_MISMATCH');
+    const hash=createHash('sha256');
+    const fd=fs.openSync(reconstructed,'r');
+    try{
+      const block=Buffer.allocUnsafe(1024*1024);
+      let count=0;
+      while((count=fs.readSync(fd,block,0,block.length,null))>0)
+        hash.update(block.subarray(0,count));
+    }finally{fs.closeSync(fd);}
+    if(hash.digest('hex')!==proof.sha256)
+      deny('RECOVERY_ARCHIVE_TREE_BYTES_MISMATCH');
+  }finally{
+    if(fs.existsSync(reconstructed))fs.rmSync(reconstructed);
+  }
   const result={schema:'rc012-crossos-source-proof/v1',state:'EXACT_TREE_RESTORED',
     candidateCommit:proof.sourceCommit,candidateTree:tree,
     sourceArchiveSha256:proof.sha256,sourceDeltaSha256:proof.deltaBundle?.sha256??null,
