@@ -64,6 +64,8 @@ export function inspectGitTar(archive){
     const payload=archive.subarray(offset+512,offset+512+size);
     if(type==='g'){
       const records=pax(payload);
+      if([...records.keys()].some(key=>key!=='comment'))
+        die('TAR_GLOBAL_OVERRIDE_FORBIDDEN');
       if(records.has('comment')){
         const value=records.get('comment');
         if(!SHA.test(value)||comment)die('TAR_COMMIT_AMBIGUOUS');
@@ -72,13 +74,16 @@ export function inspectGitTar(archive){
     }else if(type==='x'){
       if(local||size>1024*1024)die('TAR_PAX_INVALID');
       local=pax(payload);
+      if([...local.keys()].some(key=>key!=='path'))
+        die('TAR_PAX_OVERRIDE_FORBIDDEN');
     }else if(type==='0'||type==='5'){
       const prefix=text(h,345,155);
       let name=(prefix?prefix+'/':'')+text(h,0,100);
       if(local?.has('path'))name=local.get('path');
       local=null;
       const normalized=name.replace(/\/$/,'');
-      if(!normalized||name.startsWith('/')||name.includes('\\')||
+      if(!normalized||/[\\u0000-\\u001f\\u007f]/.test(normalized)||
+        name.startsWith('/')||name.includes('\\')||
         /^[a-zA-Z]:/.test(name)||normalized.split('/').some(s=>!s||s==='.'||s==='..')||
         normalized.split('/').includes('.git'))die('TAR_UNSAFE_MEMBER_PATH');
       if(seen.has(normalized))die('TAR_DUPLICATE_MEMBER');
