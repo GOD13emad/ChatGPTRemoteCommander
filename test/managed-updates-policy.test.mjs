@@ -42,38 +42,43 @@ test('stable semver strictly advances and never downgrades native dev.9',()=>{
  assert.throws(()=>compareReleaseVersions('latest','0.12.0'),/VERSION_INVALID/);
 });
 test('unsigned/prerelease/draft and unapproved train never trigger an auto update',()=>{
- const releases=[r('v0.12.0'),{...r('v0.13.0'),draft:true},
+ const releases=[r('v0.12.1'),{...r('v0.13.0'),draft:true},
    {...r('v0.14.0'),prerelease:true}];
  for(const unset of ['autoupdateApproved','publishApproved',
    'installedPromotionApproved','isStable']){
-   const train=valid('v0.12.0',{[unset]:false});
+   const train=valid('v0.12.1',{[unset]:false});
    assert.equal(approvedRelease({current:'0.12.0-dev.9',releases,
      trainFor:()=>train}),null);
  }
  assert.equal(approvedRelease({current:'0.12.0-dev.9',releases,
-   trainFor:()=>valid('v0.12.0',{releaseTag:'v0.12.1'})}),null);
+   trainFor:()=>valid('v0.12.1',{releaseTag:'v0.12.1'})}),null);
  assert.equal(approvedRelease({current:'0.12.0',releases,
+   trainFor:()=>valid('v0.12.1')}),null);
+});
+test('historical 0.12.0 release cannot be approved under the owner first-Stable policy',()=>{
+ const old=r('v0.12.0');
+ assert.equal(approvedRelease({current:'0.12.0-dev.98',releases:[old],
    trainFor:()=>valid('v0.12.0')}),null);
 });
 test('only a consistent independently approved stable release may advance',()=>{
  let queried=0;
  const selected=approvedRelease({current:'0.12.0-dev.9',
-   releases:[r('v0.10.20'),r('v0.12.0')],
+   releases:[r('v0.10.20'),r('v0.12.1')],
    trainFor:(tag,minor)=>{
      queried++;
-     assert.equal(tag,'v0.12.0');
+     assert.equal(tag,'v0.12.1');
      assert.equal(minor,'0.12');
      return valid(tag);
    }});
- assert.equal(selected.tag,'v0.12.0');
+ assert.equal(selected.tag,'v0.12.1');
  assert.equal(queried,1);
 });
 
 test('auto-stage enforces exact signed asset version and OS architecture',()=>{
-  const released={tag_name:'v0.12.0',assets:[
-    {name:'Remote-Commander-Unified-0.12.0-dev.10-Linux-amd64.deb',
+  const released={tag_name:'v0.12.1',assets:[
+    {name:'Remote-Commander-Unified-0.12.1-dev.10-Linux-amd64.deb',
       state:'uploaded',size:1000000,digest:'sha256:'+'a'.repeat(64)},
-    {name:'Remote-Commander-Unified-0.12.0-Linux-amd64.deb',
+    {name:'Remote-Commander-Unified-0.12.1-Linux-amd64.deb',
       state:'uploaded',size:1000000,digest:'sha256:'+'b'.repeat(64)},
     {name:'Remote-Commander-Unified-0.11.0-Windows-x64.exe',
       state:'uploaded',size:1000000,digest:'sha256:'+'c'.repeat(64)}
@@ -81,11 +86,11 @@ test('auto-stage enforces exact signed asset version and OS architecture',()=>{
   assert.equal(expectedArtifact(released,'linux'),null,
     'incomplete or mixed release inventory must not stage on either platform');
   assert.equal(expectedArtifact(released,'win32'),null);
-  const complete=r('v0.12.0');
+  const complete=r('v0.12.1');
   assert.equal(expectedArtifact(complete,'linux')?.name,
-    'Remote-Commander-Unified-0.12.0-Linux-amd64.deb');
+    'Remote-Commander-Unified-0.12.1-Linux-amd64.deb');
   assert.equal(expectedArtifact(complete,'win32')?.name,
-    'Remote-Commander-Unified-0.12.0-Windows-x64.exe');
+    'Remote-Commander-Unified-0.12.1-Windows-x64.exe');
   assert.equal(expectedArtifact(released,'linux','arm64'),null,
     'Unsupported CPU must fail closed');
   assert.equal(expectedArtifact({...released,assets:released.assets.slice(0,1)},'linux'),null,
@@ -104,18 +109,18 @@ test('public GitHub discovery uses immutable source digest with no gh account',a
    readInstalled:()=> '0.12.0-dev.9',
    api:async endpoint=>{
      calls.push(endpoint);
-     if(endpoint==='releases?per_page=30')return [r('v0.12.0')];
-     if(endpoint==='commits/v0.12.0')return {sha:head};
+     if(endpoint==='releases?per_page=30')return [r('v0.12.1')];
+     if(endpoint==='commits/v0.12.1')return {sha:head};
      if(endpoint==='contents/docs/release-train-0.12.json?ref='+head)
        return {type:'file',encoding:'base64',
-         content:Buffer.from(JSON.stringify(valid('v0.12.0'))).toString('base64')};
+         content:Buffer.from(JSON.stringify(valid('v0.12.1'))).toString('base64')};
      throw Error('Unexpected lookup '+endpoint);
    }
  });
  assert.equal(result.selected.sourceHead,head);
- assert.deepEqual(calls,['releases?per_page=30','commits/v0.12.0',
+ assert.deepEqual(calls,['releases?per_page=30','commits/v0.12.1',
    'contents/docs/release-train-0.12.json?ref='+head]);
- assert.equal(result.selected.tag,'v0.12.0');
+ assert.equal(result.selected.tag,'v0.12.1');
 });
 test('public updater never queries train from mutable tag or unsupported API',async()=>{
  const head='e'.repeat(40),seen=[];
@@ -123,8 +128,8 @@ test('public updater never queries train from mutable tag or unsupported API',as
    readInstalled:()=> '0.12.0-dev.9',
    api:async endpoint=>{
      seen.push(endpoint);
-     if(endpoint==='releases?per_page=30')return [r('v0.12.0')];
-     if(endpoint==='commits/v0.12.0')return {sha:head};
+     if(endpoint==='releases?per_page=30')return [r('v0.12.1')];
+     if(endpoint==='commits/v0.12.1')return {sha:head};
      if(endpoint==='contents/docs/release-train-0.12.json?ref='+head)return null;
      throw Error('Unexpected');
    }
@@ -151,7 +156,7 @@ test('stable asset downloader pins exact host, size, digest and cleans partial f
  const path=await import('node:path');
  const crypto=await import('node:crypto');
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-public-asset-'));
- const name='Remote-Commander-Unified-0.12.0-Linux-amd64.deb';
+ const name='Remote-Commander-Unified-0.12.1-Linux-amd64.deb';
  const dest=path.join(dir,name);
  const bytes=Buffer.alloc(1500,42);
  const digest=crypto.createHash('sha256').update(bytes).digest('hex');
@@ -160,14 +165,14 @@ test('stable asset downloader pins exact host, size, digest and cleans partial f
    body:(async function*(){yield bytes.subarray(0,800);yield bytes.subarray(800)})()
  };
  try{
-   await downloadPublicReleaseAsset({tag:'v0.12.0',name,
+   await downloadPublicReleaseAsset({tag:'v0.12.1',name,
      destination:dest,expectedSha256:digest,expectedBytes:1500,
      fetcher:async url=>{
-       assert.equal(url,'https://github.com/GOD13emad/ChatGPTRemoteCommander/releases/download/v0.12.0/'+name);
+       assert.equal(url,'https://github.com/GOD13emad/ChatGPTRemoteCommander/releases/download/v0.12.1/'+name);
        return response;
      }});
    assert.equal(fs.readFileSync(dest).length,1500);
-   await assert.rejects(downloadPublicReleaseAsset({tag:'v0.12.0',name,
+   await assert.rejects(downloadPublicReleaseAsset({tag:'v0.12.1',name,
      destination:path.join(dir,'bad',name),expectedSha256:digest,
      expectedBytes:1500,fetcher:async()=>({
        status:200,url:'https://example.invalid/file',
@@ -175,10 +180,10 @@ test('stable asset downloader pins exact host, size, digest and cleans partial f
      })}),/REDIRECT_DENIED/);
    const falseDest=path.join(dir,'false',name);
    fs.mkdirSync(path.dirname(falseDest),{mode:0o700});
-   await assert.rejects(downloadPublicReleaseAsset({tag:'v0.12.0',name,
+   await assert.rejects(downloadPublicReleaseAsset({tag:'v0.12.1',name,
      destination:falseDest,expectedSha256:'0'.repeat(64),
      expectedBytes:1500,fetcher:async()=>({
-       status:200,url:'https://github.com/GOD13emad/ChatGPTRemoteCommander/releases/download/v0.12.0/'+name,
+       status:200,url:'https://github.com/GOD13emad/ChatGPTRemoteCommander/releases/download/v0.12.1/'+name,
        body:(async function*(){yield bytes})()
      })}),/HASH_MISMATCH/);
    assert.equal(fs.existsSync(falseDest),false);
@@ -186,7 +191,7 @@ test('stable asset downloader pins exact host, size, digest and cleans partial f
    const oversized=path.join(dir,'oversized');
    fs.mkdirSync(oversized,{mode:0o700});
    const oversizedDest=path.join(oversized,name);
-   await assert.rejects(downloadPublicReleaseAsset({tag:'v0.12.0',name,
+   await assert.rejects(downloadPublicReleaseAsset({tag:'v0.12.1',name,
      destination:oversizedDest,expectedSha256:digest,expectedBytes:1500,
      fetcher:async()=>({status:200,url:'https://release-assets.githubusercontent.com/fixture',
        body:(async function*(){
@@ -224,7 +229,7 @@ test('asset download persists every byte under short writes and rejects zero pro
  const path=await import('node:path');
  const crypto=await import('node:crypto');
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-short-write-'));
- const name='Remote-Commander-Unified-0.12.0-Linux-amd64.deb';
+ const name='Remote-Commander-Unified-0.12.1-Linux-amd64.deb';
  const dest=path.join(root,name),partialPrefix=dest+'.partial-';
  let partial=null;
  const bytes=Buffer.alloc(1537,42);
@@ -246,7 +251,7 @@ test('asset download persists every byte under short writes and rejects zero pro
    const length=typeof args[1]==='number'?args[1]:buffer.length-offset;
    return original.call(fs,fd,buffer,offset,Math.min(length,37),null);
  });
- const download=()=>downloadPublicReleaseAsset({tag:'v0.12.0',name,
+ const download=()=>downloadPublicReleaseAsset({tag:'v0.12.1',name,
    destination:dest,expectedSha256:digest,expectedBytes:bytes.length,
    fetcher:async()=>({status:200,url:'https://release-assets.githubusercontent.com/fixture',
      body:(async function*(){yield bytes.subarray(0,800);yield bytes.subarray(800)})()})});
@@ -364,7 +369,7 @@ test('stable updater uses atomic no-clobber publication when destination appears
  const os=await import('node:os'),path=await import('node:path');
  const {createHash}=await import('node:crypto');
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-atomic-asset-'));
- const name='Remote-Commander-Unified-0.12.0-Linux-amd64.deb';
+ const name='Remote-Commander-Unified-0.12.1-Linux-amd64.deb';
  const dest=path.join(root,name);
  const bytes=Buffer.alloc(1536,23), intruder=Buffer.from('already-published');
  const digest=createHash('sha256').update(bytes).digest('hex');
@@ -375,7 +380,7 @@ test('stable updater uses atomic no-clobber publication when destination appears
    return link.call(fs,source,target);
  });
  try{
-   await assert.rejects(downloadPublicReleaseAsset({tag:'v0.12.0',name,
+   await assert.rejects(downloadPublicReleaseAsset({tag:'v0.12.1',name,
      destination:dest,expectedSha256:digest,expectedBytes:bytes.length,
      fetcher:async()=>({status:200,url:'https://release-assets.githubusercontent.com/fixture',
        body:(async function*(){yield bytes;})()})
@@ -391,10 +396,10 @@ test('stable updater refuses a group-readable download staging directory before 
  const fs=(await import('node:fs')).default;
  const os=await import('node:os'),path=await import('node:path');
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-unsafe-asset-'));
- const name='Remote-Commander-Unified-0.12.0-Linux-amd64.deb';
+ const name='Remote-Commander-Unified-0.12.1-Linux-amd64.deb';
  fs.chmodSync(root,0o750);
  try{
-  await assert.rejects(downloadPublicReleaseAsset({tag:'v0.12.0',name,
+  await assert.rejects(downloadPublicReleaseAsset({tag:'v0.12.1',name,
     destination:path.join(root,name),expectedSha256:'0'.repeat(64),expectedBytes:1500,
     fetcher:async()=>({status:200,url:'https://release-assets.githubusercontent.com/fixture',
       body:(async function*(){yield Buffer.alloc(1500);})()})
