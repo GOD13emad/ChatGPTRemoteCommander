@@ -99,7 +99,7 @@ test('tracked Windows router PowerShell blob uses LF internally while checkout s
 test('first-publication changelog excludes internal historical entries and does not claim Stable',()=>{
  const changelog=read('CHANGELOG.md');
  const headings=changelog.split(/\r?\n/).filter(line=>/^#{1,6}\s/.test(line));
- assert.deepEqual(headings,['# Changelog','## v0.12.0 — planned first public release']);
+ assert.deepEqual(headings,['# Changelog','## v0.12.1 — planned first public Stable release']);
  assert.match(changelog,/not yet released \(NoPromote\)/);
  assert.equal(JSON.parse(read('docs/release-train-0.12.json')).publishApproved,false);
  assert.equal(JSON.parse(read('docs/release-train-0.12.json')).isStable,false);
