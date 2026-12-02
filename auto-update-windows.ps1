@@ -1508,7 +1508,27 @@ try{
       if($LASTEXITCODE-ne 0){throw "WORKFLOW_SHADOW_COPY_FAIL profile=$($t.Profile)"}
     }
 
-    $cfg=Join-Path $stateDir 'diagnostic-config.json'
+    # R157 hosted Standard User: Host config must be in an OS-derived, owner-
+    # private home directory. STATE is deliberately a sibling of TEMP, not an
+    # authorized caller-selected Host config path. Do not loosen runtime guards.
+    $r157PrivateConfigRoot=$null
+    if($NoPromote -and $env:CI -eq 'true' -and $env:GITHUB_ACTIONS -eq 'true' -and
+       $env:RUNNER_ENVIRONMENT -eq 'github-hosted' -and $env:RUNNER_OS -eq 'Windows' -and
+       $env:RUNNER_TEMP){
+      $expectedR157State=[IO.Path]::GetFullPath((Join-Path $env:RUNNER_TEMP 'remote-commander-updater-r157\STATE\ChatGPTRemoteCommander'))
+      if($StateRoot.Equals($expectedR157State,[StringComparison]::OrdinalIgnoreCase)){
+        $privateHelper=Join-Path $stage.Dir 'tools\r157-private-config-path.mjs'
+        if(-not(Test-Path -LiteralPath $privateHelper -PathType Leaf)){throw 'R157_PRIVATE_CONFIG_HELPER_MISSING'}
+        $privateRoot=(& node.exe $privateHelper)
+        if($LASTEXITCODE -ne 0 -or @($privateRoot).Count -ne 1 -or
+           -not([IO.Path]::IsPathFullyQualified([string]$privateRoot)) -or
+           -not(Test-Path -LiteralPath ([string]$privateRoot) -PathType Container)){
+          throw 'R157_PRIVATE_CONFIG_ROOT_UNVERIFIED'
+        }
+        $r157PrivateConfigRoot=[string]$privateRoot
+      }
+    }
+    $cfg=if($r157PrivateConfigRoot){Join-Path $r157PrivateConfigRoot 'diagnostic-config.json'}else{Join-Path $stateDir 'diagnostic-config.json'}
     $buildArgs=@((Join-Path $stage.Dir 'tools\build-candidate-config.mjs'),'--default',(Join-Path $stage.Dir 'config.json'),'--existing',$t.ExistingConfig,'--output',$cfg,'--profile-id',$t.Profile,'--port',[string]$port,'--state-dir',$stateDir,'--workflow-dir',$shadowWorkflowDir,'--provider-root',$StateRoot)
     if($PowerMode){$buildArgs+=@('--mode','full')}elseif($StandardMode){$buildArgs+=@('--mode','standard')}else{$buildArgs+=@('--mode','preserve')}
     if($GuiControl){$buildArgs+=@('--gui','on')}elseif($DisableGuiControl){$buildArgs+=@('--gui','off')}
@@ -1558,7 +1578,7 @@ try{
     Stop-OwnedCandidate $currentCandidate -Strict
     $currentCandidate=$null
     foreach($i in 1..40){Start-Sleep -Milliseconds 100;if(-not(Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue)){break}}
-    $finalCfg=Join-Path $stateDir 'config.json'
+    $finalCfg=if($r157PrivateConfigRoot){Join-Path $r157PrivateConfigRoot 'config.json'}else{Join-Path $stateDir 'config.json'}
     $finalArgs=@((Join-Path $stage.Dir 'tools\build-candidate-config.mjs'),'--default',(Join-Path $stage.Dir 'config.json'),'--existing',$t.ExistingConfig,'--output',$finalCfg,'--profile-id',$t.Profile,'--port',[string]$port,'--state-dir',$stateDir,'--provider-root',$StateRoot)
     if($liveWorkflowDir){$finalArgs+=@('--workflow-dir',$liveWorkflowDir)}
     if($PowerMode){$finalArgs+=@('--mode','full')}elseif($StandardMode){$finalArgs+=@('--mode','standard')}else{$finalArgs+=@('--mode','preserve')}
