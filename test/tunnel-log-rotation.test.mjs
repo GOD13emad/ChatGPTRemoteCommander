@@ -100,7 +100,7 @@ test('logger forwards only the verified credential and explicit profile environm
  await import('node:fs/promises').then(({writeFile})=>writeFile(profile,
   'control_plane:\n  api_key: env:CONTROL_PLANE_API_KEY\n'+
   'mcp:\n  extra_headers:\n    X-Internal-Auth: env:MCP_RUNTIME_HEADER_VALUE\n'+
-  '  http_proxy: env:HTTPS_PROXY\n  # env:GITHUB_TOKEN is only a comment\n'));
+  '  http_proxy: env:HTTPS_PROXY\n  # env:GITHUB_TOKEN is only a comment\n',{mode:0o600}));
  const env={...process.env,HOME:home,USERPROFILE:home,
   XDG_CONFIG_HOME:process.platform==='win32'?process.env.XDG_CONFIG_HOME:configRoot,
   APPDATA:configRoot,LOCALAPPDATA:path.join(home,'AppData','Local'),
@@ -358,7 +358,7 @@ test('tunnel logger preserves required control-plane credential but excludes unr
   const profileDir = path.join(configRoot, 'tunnel-client');
   fs.mkdirSync(profileDir, {recursive:true, mode:0o700});
   await import('node:fs/promises').then(({writeFile}) => writeFile(path.join(profileDir, 'owner.yaml'),
-    'control_plane:\n  api_key: env:CONTROL_PLANE_API_KEY\n'));
+    'control_plane:\n  api_key: env:CONTROL_PLANE_API_KEY\n',{mode:0o600}));
   // Synthetic values only. Report presence booleans, never credential bytes.
   const env = Object.fromEntries(Object.entries(process.env).filter(
     ([key]) => !['CONTROL_PLANE_API_KEY', 'OPENAI_API_KEY'].includes(key.toUpperCase())
