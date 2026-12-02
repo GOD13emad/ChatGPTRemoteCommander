@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { execFileSync } from 'node:child_process';
+import {randomUUID} from 'node:crypto';
 import {ensureWindowsMonitorDirectories} from '../src/browser-companion-windows-private.mjs';
 import {WINDOWS_SYSTEM_ROOT} from '../src/platform.mjs';
 import {guardFileWrite,readBoundHostConfiguration,readBoundOwnerTunnelProfile} from '../src/file-write-guard.mjs';
@@ -15,6 +16,18 @@ function fixture(t) {
   const parent=fs.realpathSync.native(os.tmpdir());
   const root=fs.realpathSync.native(fs.mkdtempSync(path.join(parent,'rc-write-guard-')));
   t.after(()=>{assert.equal(path.dirname(root),parent);fs.rmSync(root,{recursive:true,force:true});});
+  return root;
+}
+// Windows positive fixtures must be private at creation; the native
+// validator deliberately never repairs an existing inherited DACL.
+async function privateFixture(t) {
+  if(process.platform!=='win32')return fixture(t);
+  const parent=fs.realpathSync.native(os.tmpdir());
+  const root=path.join(parent,'rc-write-guard-private-'+randomUUID());
+  assert.equal(fs.existsSync(root),false);
+  await ensureWindowsMonitorDirectories([root],{create:true});
+  t.after(()=>{assert.equal(path.dirname(root),parent);fs.rmSync(root,{recursive:true,force:true});});
+  await ensureWindowsMonitorDirectories([root],{create:false});
   return root;
 }
 test('resolved authorization does not treat a stale configured root alias as a canonical root',async t=>{
@@ -148,13 +161,13 @@ test('an existing nonregular, hardlinked, or aliased local Host config must not 
   assert.equal(fs.readFileSync(defaultConfigPath,'utf8'),'{"source":"default"}');
 });
 test('explicit host config is limited to real owner-scoped JSON paths, not aliases or outside roots',async t=>{
-  const root=fixture(t),local=path.join(root,'config.local.json'),fallback=path.join(root,'config.json');
-  if(process.platform==='win32')
-    await ensureWindowsMonitorDirectories([root],{create:true});
+  const root=await privateFixture(t),local=path.join(root,'config.local.json'),fallback=path.join(root,'config.json');
   fs.writeFileSync(fallback,'{"source":"approved"}');
-  const sibling=root+'-sibling';fs.mkdirSync(sibling,{mode:0o700});
-  if(process.platform==='win32')
+  const sibling=root+'-sibling';
+  if(process.platform==='win32'){
+    assert.equal(fs.existsSync(sibling),false);
     await ensureWindowsMonitorDirectories([sibling],{create:true});
+  }else fs.mkdirSync(sibling,{mode:0o700});
   t.after(()=>fs.rmSync(sibling,{recursive:true,force:true}));
   const chosen=path.join(sibling,'config.json');
   fs.writeFileSync(chosen,'{"source":"owner-selected"}',{mode:0o600});
@@ -174,9 +187,7 @@ test('explicit host config is limited to real owner-scoped JSON paths, not alias
 });
 
 test('Tunnel YAML profile is independently owner-scoped, bounded and never follows aliases',async t=>{
-  const root=fixture(t),file=path.join(root,'owner.yaml'),text='control_plane:\n  api_key: env:CONTROL_PLANE_API_KEY\n';
-  if(process.platform==='win32')
-    await ensureWindowsMonitorDirectories([root],{create:true});
+  const root=await privateFixture(t),file=path.join(root,'owner.yaml'),text='control_plane:\n  api_key: env:CONTROL_PLANE_API_KEY\n';
   fs.writeFileSync(file,text,{mode:0o600});
   const read=await readBoundOwnerTunnelProfile({explicitProfilePath:file});
   assert.equal(read.configPath,file);

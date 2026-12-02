@@ -7,7 +7,8 @@ import path from 'node:path';
 import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { gunzipSync } from 'node:zlib';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import {ensureWindowsMonitorDirectories} from '../src/browser-companion-windows-private.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const runner = path.join(root, 'tools', 'tunnel-log-runner.mjs');
@@ -67,6 +68,15 @@ function assertMergedPipeBytes(actual, { chunks, chunkBytes, marker = Buffer.fro
   assert.ok(lastFinalStdout >= 0 && lastFinalStdout < markerIndex, 'completion marker must follow the final stdout chunk');
 }
 
+async function privateTemp(prefix) {
+  const parent=fs.realpathSync.native(os.tmpdir());
+  if(process.platform!=='win32')return mkdtemp(path.join(parent,prefix));
+  const dir=path.join(parent,prefix+randomUUID());
+  assert.equal(fs.existsSync(dir),false);
+  await ensureWindowsMonitorDirectories([dir],{create:true});
+  return dir;
+}
+
 function run(args, options = {}) {
   return new Promise((resolve, reject) => {
     const { testNativeOwnerHome, ...childOptions } = options;
@@ -97,13 +107,14 @@ function run(args, options = {}) {
 }
 
 test('logger forwards only the verified credential and explicit profile environment references',async t=>{
- const dir=await mkdtemp(path.join(fs.realpathSync.native(os.tmpdir()),'rc-tunnel-child-env-'));
+ const dir=await privateTemp('rc-tunnel-child-env-');
  t.after(()=>rm(dir,{recursive:true,force:true}));
  const home=path.join(dir,'home');
  const configRoot=process.platform==='win32'
   ? path.join(home,'AppData','Roaming') : path.join(home,'custom-xdg');
  const profileDir=path.join(configRoot,'tunnel-client');
- fs.mkdirSync(profileDir,{recursive:true,mode:0o700});
+ if(process.platform==='win32')await ensureWindowsMonitorDirectories([profileDir],{create:true});
+ else fs.mkdirSync(profileDir,{recursive:true,mode:0o700});
  const profile=path.join(profileDir,'owner.yaml');
  const log=path.join(dir,'tunnel.log'),status=path.join(dir,'status.json');
  await import('node:fs/promises').then(({writeFile})=>writeFile(profile,
@@ -377,7 +388,7 @@ test('binary failure diagnostics stay bounded while rejecting a one-byte mutatio
 });
 
 test('tunnel logger preserves required control-plane credential but excludes unrelated OpenAI credential before child spawn', async t => {
-  const dir = await mkdtemp(path.join(fs.realpathSync.native(os.tmpdir()), 'rc-tunnel-env-'));
+  const dir = await privateTemp('rc-tunnel-env-');
   t.after(() => rm(dir, { recursive: true, force: true }));
   const log = path.join(dir, 'tunnel.log');
   const status = path.join(dir, 'status.json');
@@ -385,7 +396,8 @@ test('tunnel logger preserves required control-plane credential but excludes unr
   const configRoot = process.platform === 'win32'
     ? path.join(home, 'AppData', 'Roaming') : path.join(home, 'custom-xdg');
   const profileDir = path.join(configRoot, 'tunnel-client');
-  fs.mkdirSync(profileDir, {recursive:true, mode:0o700});
+  if(process.platform==='win32')await ensureWindowsMonitorDirectories([profileDir],{create:true});
+  else fs.mkdirSync(profileDir, {recursive:true, mode:0o700});
   await import('node:fs/promises').then(({writeFile}) => writeFile(path.join(profileDir, 'owner.yaml'),
     'control_plane:\n  api_key: env:CONTROL_PLANE_API_KEY\n',{mode:0o600}));
   // Synthetic values only. Report presence booleans, never credential bytes.
