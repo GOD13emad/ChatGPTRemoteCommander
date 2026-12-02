@@ -8,7 +8,7 @@ const corePkg=JSON.parse(readFileSync(new URL('../package.json',import.meta.url)
 const guiPkg=JSON.parse(readFileSync(new URL('../packaging/unified/package.json',import.meta.url),'utf8'));
 test('0.12 development train has one valid NoPromote identity and a pinned source base',()=>{
  assert.equal(manifest.train,'0.12');
- assert.equal(manifest.firstStable,'0.12.0','0.12 is the first target operational stable baseline');
+ assert.equal(manifest.firstStable,'0.12.1','the first target stable follows the dev.98 candidate');
  assert.equal(manifest.majorTarget,'1.0.0','major product maturity remains a later milestone');
  assert.equal(manifest.fleetCoverage.scope,'all-known-commander1-connectors');
  assert.equal(manifest.fleetCoverage.expectedHostIds.length,8);
@@ -21,7 +21,7 @@ test('0.12 development train has one valid NoPromote identity and a pinned sourc
  assert.equal(compareReleaseVersions(manifest.sourceVersion,'0.12.0-dev.87'),1,'qualified candidate must advance dev.87 without reusing version');
  assert.equal(compareReleaseVersions(manifest.sourceVersion,'0.12.0-dev.24'),1,
    'qualified successor advances existing QA dev.24 without reusing its package identity');
- assert.equal(compareReleaseVersions('0.12.0',manifest.sourceVersion),1,'must remain development, never Stable');
+ assert.equal(compareReleaseVersions(manifest.firstStable,manifest.sourceVersion),1,'must remain development, never Stable');
  assert.equal(manifest.status,'INTEGRATION_CANDIDATE_NOT_FINAL');
  assert.equal(manifest.sourceBaseSha,'40256873627780cc7b62359935e43bac5ef856b3');
  assert.equal(manifest.isStable,false);
