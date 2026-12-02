@@ -23,7 +23,7 @@ function freePort(){
   });
 }
 test('bundled Electron Node starts exact Core via isolated loopback health', {skip:!available},async()=>{
- const temp=fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()),'rc-electron-runtime-'));
+ const temp=fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()),'rc-electron-runtime-'));
  let child=null;
  try{
    const {target,head}=preparePreviewCore(resources,temp);

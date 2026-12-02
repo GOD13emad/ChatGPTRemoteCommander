@@ -306,7 +306,7 @@ test('public Core embeds owner cutover and recovery dependencies only under audi
 test('immutable packaged source and restricted preview boot',async()=>{
  const manifest=validateCore(resource);
  assert.match(manifest.head,/^[0-9a-f]{40}$/);
- const dir=fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()),'rc-unified-'));
+ const dir=fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()),'rc-unified-'));
  try{
    const one=preparePreviewCore(resource,dir);
    assert.equal(one.existing,false);
