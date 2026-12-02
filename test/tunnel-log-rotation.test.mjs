@@ -120,7 +120,8 @@ test('logger forwards only the verified credential and explicit profile environm
  const configRoot=process.platform==='win32'
   ? path.join(home,'AppData','Roaming') : path.join(home,'custom-xdg');
  const profileDir=path.join(configRoot,'tunnel-client');
- fs.mkdirSync(profileDir,{recursive:true,mode:0o700});
+ if(process.platform==='win32')await ensureWindowsMonitorDirectories([profileDir],{create:true});
+ else fs.mkdirSync(profileDir,{recursive:true,mode:0o700});
  const profile=path.join(profileDir,'owner.yaml');
  const log=path.join(dir,'tunnel.log'),status=path.join(dir,'status.json');
  await import('node:fs/promises').then(({writeFile})=>writeFile(profile,
@@ -402,7 +403,8 @@ test('tunnel logger preserves required control-plane credential but excludes unr
   const configRoot = process.platform === 'win32'
     ? path.join(home, 'AppData', 'Roaming') : path.join(home, 'custom-xdg');
   const profileDir = path.join(configRoot, 'tunnel-client');
-  fs.mkdirSync(profileDir, {recursive:true, mode:0o700});
+  if(process.platform==='win32')await ensureWindowsMonitorDirectories([profileDir],{create:true});
+  else fs.mkdirSync(profileDir, {recursive:true, mode:0o700});
   await import('node:fs/promises').then(({writeFile}) => writeFile(path.join(profileDir, 'owner.yaml'),
     'control_plane:\n  api_key: env:CONTROL_PLANE_API_KEY\n',{mode:0o600}));
   // Synthetic values only. Report presence booleans, never credential bytes.
