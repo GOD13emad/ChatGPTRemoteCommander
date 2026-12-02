@@ -11,7 +11,7 @@ import {spawn} from 'node:child_process';
 import net from 'node:net';
 import https from 'node:https';
 import tls from 'node:tls';
-import {X509Certificate,createHash} from 'node:crypto';
+import {X509Certificate,createHash,randomUUID} from 'node:crypto';
 import assert from 'node:assert/strict';
 import {ensureWindowsMonitorDirectories} from '../src/browser-companion-windows-private.mjs';
 import {createWindowsNativeOwnerSessionProvider}
@@ -174,7 +174,12 @@ async function main(){
     'RC012_OWNER_CERT_DIR_REQUIRED');
   if(process.platform==='win32')
     await ensureWindowsMonitorDirectories([ownerCertDir],{create:false});
-  const temp=await mkdtemp(path.join(tempRoot,'rc012-real-protected-core-'));
+  // Do not create a Windows CI fixture with inherited runner Temp ACLs.
+  // Use native atomic owner-private directory creation for the disposable
+  // root; all existing trust and no-grant validation remains fail-closed.
+  const temp=process.platform==='win32'
+    ?path.join(tempRoot,'rc012-real-protected-core-'+randomUUID().replaceAll('-',''))
+    :await mkdtemp(path.join(tempRoot,'rc012-real-protected-core-'));
   if(process.platform==='win32')
     await ensureWindowsMonitorDirectories([temp],{create:true});
   const tlsPort=await freePort();
