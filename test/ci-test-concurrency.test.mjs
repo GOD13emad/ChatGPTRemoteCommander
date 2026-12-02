@@ -762,7 +762,7 @@ test('V012 source regression retains every pinned test exactly once with bounded
   const ranges=[...runner.matchAll(/files\.slice\((\d+),\s*(\d+)\)/g)]
     .map(match=>[Number(match[1]),Number(match[2])]);
   const scheduled=ranges.flatMap(([from,to])=>files.slice(from,to));
-  assert.equal(files.length,58,'retain 57 previous suites and require native packaged PIN migration coverage');
+  assert.equal(files.length,60,'retain 58 previous suites plus both J01 security regression suites');
   for(const required of [
     'test/v012-host-global-operation-lease.test.mjs',
     'test/v012-windows-host-global-operation-lease.test.mjs',
@@ -793,8 +793,26 @@ test('V012 source regression retains every pinned test exactly once with bounded
       'test/native-tunnel-supervisor-linux.test.mjs',
       'test/linux-private-tunnel-owner-pin.test.mjs'
   ])assert.ok(files.includes(required),'required source QA missing: '+required);
-  assert.deepEqual(ranges.slice(16),[[30,31],[31,32],[32,33],[33,34],[34,35],[35,36],[36,37],[37,38],[38,39],[39,40],[40,41],[41,42],[42,43],[43,44],[44,45],[45,46],[46,47],[47,48],[48,49],[49,50],[50,51],[51,52],[52,53],[53,54],[54,55],[55,56],[56,57],[57,58]],
+  assert.deepEqual(ranges.slice(16),[[30,31],[31,32],[32,33],[33,34],[34,35],[35,36],[36,37],[37,38],[38,39],[39,40],[40,41],[41,42],[42,43],[43,44],[44,45],[45,46],[46,47],[47,48],[48,49],[49,50],[50,51],[51,52],[52,53],[53,54],[54,55],[55,56],[56,57],[57,58],[58,59],[59,60]],
     'new native suites execute separately without changing the prior batch indices');
+  // A complete slice list can still silently misroute index-sensitive partitions.
+  // Pin their identities, not merely the number and order of scheduled files.
+  const sensitiveBatches = [
+    [5,['test/workflow-store.test.mjs']],
+    [9,['test/v2-private-tunnel-mtls-attestor.test.mjs','test/v2-private-tunnel-https-gateway.test.mjs']],
+    [13,['test/owner-dpapi-profile-recovery.test.mjs']],
+    [14,['test/owner-systemd-creds-profile-recovery.test.mjs']],
+    [16,['test/v012-host-global-operation-lease.test.mjs']],
+    [17,['test/v012-windows-host-global-operation-lease.test.mjs']],
+    [19,['test/v012-owner-native-host-lease-bootstrap.test.mjs']],
+    [26,['test/v012-native-deferred-lease.test.mjs']],
+    [27,['test/v012-native-async-root-lifetime.test.mjs']],
+    [28,['test/v012-native-deferred-proof-authenticity.test.mjs']],
+    [44,['test/j01-owner-snapshot.test.mjs']],
+    [45,['test/v101-j01-webauthn-standalone.test.mjs']]
+  ];
+  for(const [index,expected] of sensitiveBatches)
+    assert.deepEqual(files.slice(...ranges[index]),expected,'pinned batch identity '+index);
   assert.ok(files.includes('test/windows-owner-tunnel-host-resolution.test.mjs'),'native Windows read-only exact owner host regression must run in CI');
   assert.ok(files.includes('test/v012-owner-local-canary.test.mjs'),'real owner-local canary and failed-bootstrap quarantine must run in CI');
   assert.ok(files.includes('test/owner-pinned-provenance.test.mjs'),'owner-pinned unsigned candidate and rollback integrity must run in CI');
