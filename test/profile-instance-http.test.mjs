@@ -17,7 +17,8 @@ async function freePort(){const s=net.createServer();await new Promise((r,j)=>s.
 function shaIf(file){try{return createHash('sha256').update(fs.readFileSync(file)).digest('hex');}catch(e){if(e.code==='ENOENT')return null;throw e;}}
 
 test('isolated profile server owns separate marker, private memory and conservative catalog',async t=>{
- const temp=fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(),'rc-profile-http-')));
+ const fixtureParent=fs.realpathSync.native(process.platform==='win32'?os.userInfo().homedir:os.tmpdir());
+ const temp=fs.mkdtempSync(path.join(fixtureParent,'rc-profile-http-'));
  const project=path.join(temp,'project'),state=path.join(temp,'private-state');fs.mkdirSync(project);fs.mkdirSync(state);
  const p=await freePort();
  const base={host:'127.0.0.1',port:47831,allowedRoots:[project],allowedPrograms:['node','git'],maxReadBytes:524288,maxWriteBytes:524288,maxCommandMs:10000,auditLog:'var/audit.jsonl',powerMode:{enabled:true,fullFilesystem:true,allowShell:true,allowProcessControl:true,allowPermanentDelete:false,guiControl:{enabled:true}}};
