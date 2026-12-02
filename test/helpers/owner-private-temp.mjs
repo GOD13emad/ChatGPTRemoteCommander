@@ -8,7 +8,8 @@ const allowedPrefixes=new Set(['rc-electron-runtime-','rc-unified-','rc-async-wo
   'rc-async-continuation-','rc-workflow-cli-','rc-profile-http-','rc-concurrency-smoke-',
   'rc012-private-core-compose-','rc012-private-native-',
   'rc-v102-worker-project-','rc-v102-worker-',
-  'rc-v012-canary-','rc-v012-protected-failclosed-']);
+  'rc-v012-canary-','rc-v012-protected-failclosed-',
+  'rc-r157-private-config-']);
 
 // Test-only owner-private scratch; never adopt or repair an existing directory.
 export async function makeOwnerPrivateTestTemp(prefix){
