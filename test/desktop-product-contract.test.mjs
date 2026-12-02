@@ -148,7 +148,8 @@ test('Windows updater can target one named profile without changing default all-
 });
 
 test('workflow CLI opens a real store from full Commander config and expands environment roots',()=>{
-  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rc-workflow-cli-'));
+  const ownerHome=fs.realpathSync(os.userInfo().homedir);
+  const dir=fs.mkdtempSync(path.join(ownerHome,'rc-workflow-cli-'));
   const workflows=path.join(dir,'workflows');
   const projectRoot=path.join(dir,'project');
   fs.mkdirSync(projectRoot,{recursive:true});
@@ -166,7 +167,7 @@ test('workflow CLI opens a real store from full Commander config and expands env
 
   const config=path.join(dir,'config.json');
   fs.writeFileSync(config,JSON.stringify({
-    allowedRoots:['%RC_CLI_TEST_ROOT%'],
+    allowedRoots:[path.join('%HOME%',path.relative(ownerHome,projectRoot))],
     powerMode:{enabled:false},
     capabilityProfile:{id:'default',tier:'STANDARD',explicitlyAuthorized:true},
     durableWorkflows:{
@@ -182,6 +183,16 @@ test('workflow CLI opens a real store from full Commander config and expands env
     const result=JSON.parse(run.stdout);
     assert.equal(result.scheduler,true);
     assert.equal(result.oneWriterPerRoot,true);
+    // Unknown caller-controlled environment variables must remain denied.
+    const unsupported=path.join(dir,'unsupported-config.json');
+    const unsupportedConfig=JSON.parse(fs.readFileSync(config,'utf8'));
+    unsupportedConfig.allowedRoots=['%RC_CLI_TEST_ROOT%'];
+    fs.writeFileSync(unsupported,JSON.stringify(unsupportedConfig));
+    const rejected=spawnSync(process.execPath,[path.join(root,'tools','workflow-cli.mjs'),unsupported,'status'],{
+      encoding:'utf8',env:{...process.env,RC_CLI_TEST_ROOT:projectRoot}
+    });
+    assert.notEqual(rejected.status,0);
+    assert.match(rejected.stderr,/WORKFLOW_CONFIG_PATH_ENV_UNSUPPORTED/);
     // A caller-supplied config alias must not redirect workflow authority.
     const alias=path.join(dir,'config-alias.json');
     try{
