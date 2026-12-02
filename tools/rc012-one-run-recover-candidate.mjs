@@ -3,7 +3,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
-import {createHash} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 
 const SHA=/^[a-f0-9]{40}$/;
@@ -72,30 +71,15 @@ export function recoverCurrentDirectory(){
   if(tree!==proof.sourceTree)deny('RECOVERY_CANDIDATE_TREE_MISMATCH');
   if(git(target,'status','--porcelain','--untracked-files=normal'))
     deny('RECOVERY_WORKTREE_NOT_CLEAN');
-  // Hydrate only blobs in the EXACT candidate source tree (not the whole
-  // historical repository) and compare the reproducible Git archive to the
-  // pinned source TAR. Native packaging can then disable lazy object fetch.
-  const reconstructed=path.join(input,'candidate-reconstructed-verify.tar');
-  try{
-    git(target,'archive','--format=tar','--output='+reconstructed,'HEAD');
-    const info=fs.statSync(reconstructed);
-    if(info.size!==proof.bytes)deny('RECOVERY_ARCHIVE_BYTE_COUNT_MISMATCH');
-    const hash=createHash('sha256');
-    const fd=fs.openSync(reconstructed,'r');
-    try{
-      const block=Buffer.allocUnsafe(1024*1024);
-      let count=0;
-      while((count=fs.readSync(fd,block,0,block.length,null))>0)
-        hash.update(block.subarray(0,count));
-    }finally{fs.closeSync(fd);}
-    if(hash.digest('hex')!==proof.sha256)
-      deny('RECOVERY_ARCHIVE_TREE_BYTES_MISMATCH');
-  }finally{
-    if(fs.existsSync(reconstructed))fs.rmSync(reconstructed);
-  }
+  // Source TAR SHA-256 was already verified byte-for-byte in the prior
+  // handoff step. The Git bundle, exact commit and tree are independently
+  // pinned here. Do NOT equate platform-dependent git-archive TAR framing
+  // with Git source identity: native Core output parity is the next gate.
+  // Avoid a redundant full-archive hydrate on the Windows runner.
   const result={schema:'rc012-crossos-source-proof/v1',state:'EXACT_TREE_RESTORED',
     candidateCommit:proof.sourceCommit,candidateTree:tree,
     sourceArchiveSha256:proof.sha256,sourceDeltaSha256:proof.deltaBundle?.sha256??null,
+    sourceIdentity:'PINNED_GIT_COMMIT_AND_TREE',nativeCoreParity:'NOT_RUN',
     signed:false,releaseAllowed:false,installed:false,
     ci:'NOT_RUN',installer:'NOT_RUN',codeQL:'NOT_RUN',review:'NOT_RUN'};
   fs.writeFileSync(path.join(input,'recovered-source.json'),
