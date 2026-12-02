@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {mkdtemp,readFile,writeFile,rm,lstat} from 'node:fs/promises';
+import {lstatSync,realpathSync,statSync} from 'node:fs';
 import {spawn} from 'node:child_process';
 import net from 'node:net';
 import https from 'node:https';
@@ -33,7 +34,41 @@ function validPath(v){
 function ownerPath(value,roots,code){
   if(!validPath(value))fail(code);
   const resolved=path.resolve(value);
-  if(!roots.some(root=>resolved.startsWith(path.resolve(root)+path.sep)))fail(code);
+  const same=(a,b)=>process.platform==='win32'
+    ?a.toLowerCase()===b.toLowerCase():a===b;
+  const root=roots.map(r=>path.resolve(r)).find(r=>
+    resolved.length>r.length&&same(resolved.slice(0,r.length+1),r+path.sep));
+  if(!root)fail(code);
+  try{
+    const base=lstatSync(root);
+    const canonicalRoot=realpathSync.native(root);
+    // The OS-selected temporary root may itself be a system alias (hosted
+    // Windows, macOS or a trusted TMPDIR). Admit only that exact OS-selected
+    // root, not an arbitrary user-supplied symlinked root or descendant.
+    const osTempRoot=same(root,path.resolve(os.tmpdir()));
+    if(!statSync(root).isDirectory()||
+      ((!base.isDirectory()||base.isSymbolicLink()||!same(canonicalRoot,root))
+        &&!osTempRoot))fail(code);
+    const parts=path.relative(root,resolved).split(path.sep).filter(Boolean);
+    let cursor=root;
+    for(let i=0;i<parts.length;i++){
+      cursor=path.join(cursor,parts[i]);
+      const st=lstatSync(cursor,{bigint:true});
+      // Hosted Windows may return an OS-native name (8.3, drive alias or
+      // junction-normalized root) that differs from the joined spelling.
+      // Verify physical containment, not byte-identical path spelling; the
+      // lstat on EVERY descendant still rejects symlink/junction traversal.
+      const physical=realpathSync.native(cursor);
+      const remainder=path.relative(canonicalRoot,physical);
+      if(st.isSymbolicLink()||(i<parts.length-1&&!st.isDirectory())
+        ||remainder==='..'||remainder.startsWith('..'+path.sep)
+        ||path.isAbsolute(remainder))fail(code);
+      // /tmp is intentionally shared, but every selected descendant must be
+      // owned and non-writable by another POSIX principal.
+      if(process.platform!=='win32'&&
+        (st.uid!==BigInt(process.getuid())||(st.mode&0o022n)!==0n))fail(code);
+    }
+  }catch{fail(code);}
   return resolved;
 }
 async function configState(){
@@ -52,8 +87,12 @@ async function configState(){
     'RC012_PROTECTED_CANARY_STATE_INVALID');
   if(!stateFile.startsWith(temporaryRoot+path.sep))
     fail('RC012_PROTECTED_CANARY_STATE_INVALID');
-  const securityDir=ownerPath(parsed.securityDir,[temporaryRoot],
+  // Check all descendants from the OS-selected trusted temp root. Hosted
+  // Windows may canonicalize the private stage with a different spelling.
+  const securityDir=ownerPath(parsed.securityDir,[tmpRoot],
     'RC012_PROTECTED_CANARY_STATE_INVALID');
+  if(!securityDir.startsWith(temporaryRoot+path.sep))
+    fail('RC012_PROTECTED_CANARY_STATE_INVALID');
   const home=path.resolve(os.homedir());
   const ownerPairRoot=path.resolve(home,'.local','state','chatgpt-remote-commander');
   const ownerCertDir=ownerPath(parsed.ownerCertDir,[tmpRoot,
