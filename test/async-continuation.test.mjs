@@ -6,7 +6,8 @@ import path from 'node:path';
 import { createAsyncOperationTools } from '../src/async-operations.mjs';
 
 function fixture(){
-  const base=fs.mkdtempSync(path.join(os.tmpdir(),'rc-async-continuation-'));
+  const fixtureParent=fs.realpathSync.native(process.platform==='win32'?os.userInfo().homedir:os.tmpdir());
+  const base=fs.mkdtempSync(path.join(fixtureParent,'rc-async-continuation-'));
   const state=path.join(base,'state');
   const config={instance:{profile:'test'},asyncOperations:{stateDir:state,maxOutputBytes:1024*1024}};
   // The test spawns a real worker from the installed source tree. It must not

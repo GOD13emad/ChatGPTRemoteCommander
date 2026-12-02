@@ -149,7 +149,8 @@ test('Windows updater can target one named profile without changing default all-
 
 test('workflow CLI opens a real store from full Commander config and expands environment roots',()=>{
   // Server bootstrap can run under a service account with no HOME directory.
-  const dir=fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()),'rc-workflow-cli-'));
+  const fixtureParent=fs.realpathSync.native(process.platform==='win32'?os.userInfo().homedir:os.tmpdir());
+  const dir=fs.mkdtempSync(path.join(fixtureParent,'rc-workflow-cli-'));
   const workflows=path.join(dir,'workflows');
   const projectRoot=path.join(dir,'project');
   fs.mkdirSync(projectRoot,{recursive:true});
