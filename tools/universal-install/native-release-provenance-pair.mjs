@@ -7,7 +7,7 @@ import {fileURLToPath} from 'node:url';
 import {inspectNativeReleaseInventory} from './native-release-inventory.mjs';
 import {verifySignedNativeRelease} from './signed-native-provenance.mjs';
 
-const VERSION='0.12.0';
+const VERSION='0.12.1';
 const TAG='v'+VERSION;
 const deny=()=>{throw Error('RC012_NATIVE_RELEASE_PAIR_PROVENANCE_DENIED');};
 
