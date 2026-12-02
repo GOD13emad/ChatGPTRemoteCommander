@@ -3,13 +3,20 @@
 // Opt-in owner-visible native J01 is permitted, but NO signed Worker, tool
 // route, privileged effect or live service/tunnel can be granted or changed.
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import https from 'node:https';
 import tls from 'node:tls';
 import {createHash} from 'node:crypto';
 import {createOwnerPrivatePairBootstrap}
   from '../src/rc012-owner-enrolled-no-grant-bootstrap-linux.mjs';
+import {readLinuxOwnerTunnelPin,resolvePinnedOwnerTunnelDirectory,
+  selectOwnerEnrollmentProfile}
+  from '../src/linux-private-tunnel-owner-pin.mjs';
 import {createV012PrivateCoreRuntime}
   from '../src/v012-private-core-runtime.mjs';
+import {readBoundHostConfiguration}
+  from '../src/file-write-guard.mjs';
 
 const fail=code=>{throw Object.assign(new Error(code),{code});};
 function post({port,ca,cert,key,method,name,timeoutMs=5000}){
@@ -43,10 +50,30 @@ async function main(){
   if(process.platform!=='linux'
     ||process.env.RC012_CORE_BROKER_QA_SCOPE!=='NO_EFFECTS')
     fail('RC012_PRIVATE_CORE_QA_SCOPE_REQUIRED');
-  const raw=fs.readFileSync(process.env.REMOTE_COMMANDER_CONFIG);
+  const home=os.userInfo().homedir,uid=process.getuid();
+  const coreProfile=process.env.RC012_CORE_PROFILE;
+  const requestedProfile=process.env.RC012_OWNER_TUNNEL_PROFILE;
+  const PROFILE=/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+  if(typeof coreProfile!=='string'||!PROFILE.test(coreProfile)
+    ||typeof requestedProfile!=='string'||!PROFILE.test(requestedProfile))
+    fail('RC012_PRIVATE_CORE_QA_PROFILE_REQUIRED');
+  const projectRoot=path.resolve(import.meta.dirname,'..');
+  const config=await readBoundHostConfiguration({
+    explicitConfigPath:process.env.REMOTE_COMMANDER_CONFIG,
+    defaultConfigPath:path.join(projectRoot,'config.json'),
+    localConfigPath:path.join(projectRoot,'config.local.json')
+  });
+  const raw=Buffer.from(config.configRaw,'utf8');
   const configSha256=createHash('sha256').update(raw).digest('hex');
-  const profile=JSON.parse(raw).instance.profile;
-  const opts=await createOwnerPrivatePairBootstrap({profileId:profile,configSha256});
+  const configValue=JSON.parse(raw);
+  if(configValue?.instance?.profile!==coreProfile)
+    fail('RC012_PRIVATE_CORE_QA_CONFIG_PROFILE_MISMATCH');
+  const profile=requestedProfile;
+  const selected=selectOwnerEnrollmentProfile({home,requested:profile,ownerUid:uid});
+  const pairDir=resolvePinnedOwnerTunnelDirectory({home,profile:selected,ownerUid:uid});
+  const pin=readLinuxOwnerTunnelPin({directory:pairDir,ownerUid:uid});
+  if(pin.profileId!==selected)fail('RC012_PRIVATE_CORE_QA_TUNNEL_PROFILE_MISMATCH');
+  const opts=await createOwnerPrivatePairBootstrap({profileId:pin.profileId,configSha256});
   const before=await opts.identity.resolveTransportIdentity();
   if(before.authenticated!==true
     ||before.tunnelIdHash!==opts.identity.expectedTunnelIdHash)
@@ -59,10 +86,9 @@ async function main(){
   }],dispatch:denied};
   const security={...opts.security,receiptStore:{execute:denied}};
   const runtime=createV012PrivateCoreRuntime({...opts,core,security});
-  const dir=process.env.RC012_OWNER_PAIR_DIR;
-  const ca=fs.readFileSync(dir+'/ca.crt'),
-    cert=fs.readFileSync(dir+'/client.crt'),
-    key=fs.readFileSync(dir+'/client.key');
+  const ca=fs.readFileSync(path.join(pairDir,'ca.crt')),
+    cert=fs.readFileSync(path.join(pairDir,'client.crt')),
+    key=fs.readFileSync(path.join(pairDir,'client.key'));
   try{
     const status=await runtime.start();
     if(status.phase!=='LISTENING'||status.port!==opts.port

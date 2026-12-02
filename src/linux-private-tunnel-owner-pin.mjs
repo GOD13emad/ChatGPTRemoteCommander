@@ -229,13 +229,15 @@ export function resolvePinnedOwnerTunnelDirectory({
     ||profile==='.'||profile==='..'
     ||!Number.isSafeInteger(ownerUid)||ownerUid<1)
     fail('RC012_WORKER_KEY_OWNER_ARGS_REQUIRED');
-  const root=path.join(home,'.config','chatgpt-remote-commander','private-pair');
-  const named=path.join(root,
-    profile==='chatgpt-remote-commander'?'default':profile);
+  const root=path.resolve(home,'.config','chatgpt-remote-commander','private-pair');
+  const component=profile==='chatgpt-remote-commander'?'default':profile;
+  const named=path.resolve(root,component);
+  if(!named.startsWith(root+path.sep))
+    fail('RC012_WORKER_KEY_OWNER_ARGS_REQUIRED');
   let namedPresent=false;
   try{fs.lstatSync(named);namedPresent=true;}
   catch(error){if(error.code!=='ENOENT')throw error;}
-  if(namedPresent||profile==='chatgpt-remote-commander')return named;
+  if(namedPresent)return named;
   const fallback=path.join(root,'default');
   let fallbackPresent=false;
   try{fs.lstatSync(fallback);fallbackPresent=true;}

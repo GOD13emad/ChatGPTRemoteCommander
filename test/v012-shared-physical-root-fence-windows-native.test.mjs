@@ -60,7 +60,8 @@ async function waitForMarker(child,text,timeoutMs=13000){
     };
     const onStdout=chunk=>{
       stdout+=String(chunk);
-      if(stdout.includes(text)){cleanup();resolve();}
+      const ready=stdout.match(/QA_NATIVE_HOLDER_READY:([^\r\n]+)/);
+      if(ready&&stdout.includes(text)){cleanup();resolve(ready[1].replace(/\r$/,''));}
     };
     const onStderr=chunk=>{stderr+=String(chunk);};
     const onExit=code=>{
@@ -88,8 +89,15 @@ async function waitExit(child,timeoutMs=13000){
 
 if(process.argv[2]==='--native-holder'){
   if(!WINDOWS)throw Error('WINDOWS_NATIVE_HOLDER_OS_REQUIRED');
-  const directory=process.argv[3];
-  const holder=await bridge(directory,path.join(directory,'project'));
+  // The child owns its disposable root and publishes it over the pipe.
+  const directory=await ownerPrivateRoot();
+  const parentRoot=path.join(directory,'project');
+  const childRoot=path.join(parentRoot,'nested-project');
+  const workflowDb=path.join(directory,'workflow');
+  for(const dir of [parentRoot,childRoot,workflowDb])fs.mkdirSync(dir);
+  fs.writeFileSync(path.join(childRoot,'proof.txt'),'fixture\n');
+  const holder=await bridge(directory,parentRoot);
+  process.stdout.write('QA_NATIVE_HOLDER_READY:'+directory+'\n');
   try {
     await holder.fence.withDirectRouteLease(route,async()=>{
       process.stdout.write(marker+'\n');
@@ -105,16 +113,16 @@ if(process.argv[2]==='--native-holder'){
   test('Windows owner-private native direct root excludes independent WorkflowStore child project',{
     skip:!WINDOWS,timeout:60000
   },async()=>{
-    const directory=await ownerPrivateRoot();
-    const parentRoot=path.join(directory,'project');
-    const childRoot=path.join(parentRoot,'nested-project');
-    const workflowDb=path.join(directory,'workflow');
-    for(const dir of [parentRoot,childRoot,workflowDb])
-      fs.mkdirSync(dir);
-    fs.writeFileSync(path.join(childRoot,'proof.txt'),'fixture\n');
+    let directory;
     let holder,store,owner;
     let effects=0;
     try{
+      holder=spawn(process.execPath,[fileURLToPath(import.meta.url),'--native-holder'],
+        {windowsHide:true,stdio:['pipe','pipe','pipe']});
+      directory=await waitForMarker(holder,marker);
+      const parentRoot=path.join(directory,'project');
+      const childRoot=path.join(parentRoot,'nested-project');
+      const workflowDb=path.join(directory,'workflow');
       owner=await bridge(directory,childRoot);
       store=new WorkflowStore({
         directory:workflowDb,allowedRoots:[childRoot],device:HOST,
@@ -127,10 +135,6 @@ if(process.argv[2]==='--native-holder'){
         acceptance:['Native single-writer fence'],
         steps:[{id:'first',title:'Read',dependsOn:[]}]
       });
-      holder=spawn(process.execPath,[
-        fileURLToPath(import.meta.url),'--native-holder',directory
-      ],{windowsHide:true,stdio:['pipe','pipe','pipe']});
-      await waitForMarker(holder,marker);
       const call=()=>store.call({
         id:'sample',stepId:'first',expectedRevision:1,tool:'read_text',
         arguments:{path:'proof.txt'}
@@ -167,7 +171,7 @@ if(process.argv[2]==='--native-holder'){
       }
       store?.close();
       owner?.close();
-      if(fs.existsSync(directory)
+      if(directory&&fs.existsSync(directory)
         &&fs.realpathSync.native(directory).toLowerCase()===directory.toLowerCase()){
         fs.rmSync(directory,{recursive:true,force:true});
       }

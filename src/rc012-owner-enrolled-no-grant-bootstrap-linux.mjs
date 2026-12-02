@@ -16,6 +16,8 @@ import {readLinuxOwnerTunnelPin,resolvePinnedOwnerTunnelDirectory,
   from './linux-private-tunnel-owner-pin.mjs';
 import {createLinuxSignedBrokerTransport}
   from './linux-native-tunnel-broker-client.mjs';
+import {resolveLinuxNativeOwnerWitnessPaths}
+  from './linux-native-owner-witness-paths.mjs';
 import {deriveV101PrivatePairSessionHandle}
   from './v101-private-pair-native-owner-stack.mjs';
 
@@ -128,6 +130,13 @@ export async function createOwnerPrivatePairBootstrap({profileId,configSha256}={
     .update(new X509Certificate(cert).raw).digest('hex');
   if(clientSha!==enrolled.expectedClientLeafDerSha256)
     fail('RC012_OWNER_BOOTSTRAP_CLIENT_CERT_CHANGED');
+  const qaScope=process.env.RC012_CORE_BROKER_QA_SCOPE;
+  if(qaScope!==undefined&&qaScope!=='NO_EFFECTS')
+    fail('RC012_OWNER_BOOTSTRAP_QA_SCOPE_INVALID');
+  const witness=resolveLinuxNativeOwnerWitnessPaths({
+    home,profile:enrolled.profileId,uid,qa:qaScope==='NO_EFFECTS'
+  });
+  privateDirectory(witness.runtimeDirectory,uid);
   const owner=createLinuxNativeOwnerSessionProvider({ownerIdentityMode:'host-uid-v2'});
   const ownerV2Hash=await owner.resolveOwnerSidHash();
   // The live v1 Tunnel enrollment remains owner-approved. Its real process
@@ -139,8 +148,8 @@ export async function createOwnerPrivatePairBootstrap({profileId,configSha256}={
     expectedClientLeafDerSha256:clientSha,
     expectedExecutableSha256:enrolled.expectedExecutableSha256,
     pinFile:path.join(pairDir,'owner-tunnel-trust.json'),
-    socketPath:process.env.RC012_OWNER_WITNESS_SOCKET_PATH,
-    publicKeyPath:process.env.RC012_OWNER_WITNESS_PUBLIC_KEY_PATH,
+    socketPath:witness.socketPath,
+    publicKeyPath:witness.publicKeyPath,
     resolveOwnerSidHash:owner.resolveOwnerSidHash
   });
   const pairBinding=createV012OwnerPairBindingRoute({

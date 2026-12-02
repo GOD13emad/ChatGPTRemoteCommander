@@ -29,7 +29,7 @@ test('watchdog state refuses an aliased home before creating owner storage',
     fs.symlinkSync(actual,alias,'dir');
     process.env.HOME=alias;
     assert.equal(os.homedir(),alias);
-    await assert.rejects(nativeRecoveryCheck({profile:'qa',configDir:actual,
+    await assert.rejects(nativeRecoveryCheck({profile:'qa',
       ownPort:0,startedAt:Date.now()}),/NATIVE_TUNNEL_WATCHDOG_STATE_UNTRUSTED/);
     assert.equal(fs.existsSync(path.join(actual,'.local')),false,
       'unsafe ancestor must be rejected before creating any watchdog storage');
@@ -37,7 +37,7 @@ test('watchdog state refuses an aliased home before creating owner storage',
     fs.mkdirSync(outside,{mode:0o700});
     fs.symlinkSync(outside,path.join(actual,'.local'),'dir');
     process.env.HOME=actual;
-    await assert.rejects(nativeRecoveryCheck({profile:'qa',configDir:actual,
+    await assert.rejects(nativeRecoveryCheck({profile:'qa',
       ownPort:0,startedAt:Date.now()}),/NATIVE_TUNNEL_WATCHDOG_STATE_UNTRUSTED/);
     assert.deepEqual(fs.readdirSync(outside),[],
       'symlinked .local must not receive created state files');
@@ -316,7 +316,7 @@ test('native recovery full check: WAN proof, fresh Poll recheck, shared lock and
   const servers=[];
   const health=new Map(profiles.map(id=>[id,'cold']));
   const ports=new Map();
-  const configDir=path.join(home,'profiles');
+  const configDir=path.join(home,'.config','tunnel-client');
   const stateDir=path.join(home,'.local','state','chatgpt-remote-commander','native-tunnel-watchdog');
   const stateFile=path.join(stateDir,'state.json');
   const guard=path.join(stateDir,'guard.lock');
@@ -330,7 +330,7 @@ test('native recovery full check: WAN proof, fresh Poll recheck, shared lock and
     process.env.HOME=home;
     Object.assign(process.env,injectedEnv);
     assert.equal(os.homedir(),home);
-    fs.mkdirSync(configDir,{mode:0o700});
+    fs.mkdirSync(configDir,{recursive:true,mode:0o700});
     for(const id of profiles){
       const server=http.createServer(async(req,res)=>{
         if(req.url!=='/health/control-plane'){res.writeHead(404);res.end();return;}
@@ -374,7 +374,7 @@ test('native recovery full check: WAN proof, fresh Poll recheck, shared lock and
       }else callback(null,mode==='deny'?'403 0':'401 0','');
     });
     syncBuiltinESMExports();
-    const check=id=>nativeRecoveryCheck({profile:id,configDir,ownPort:ports.get(id),startedAt:Date.now()-600000});
+    const check=id=>nativeRecoveryCheck({profile:id,ownPort:ports.get(id),startedAt:Date.now()-600000});
     health.set('owner-b','weak');
     assert.equal(await check('owner-a'),false);
     assert.equal(calls,0,'incomplete peer proof must not reach WAN probe');
@@ -439,7 +439,13 @@ test('native recovery full check: WAN proof, fresh Poll recheck, shared lock and
     // after the prior recovery. The full recovery check may re-elect owner-a.
     const prior=Date.now()-300000;
     newIncidentStamp=new Date(Date.now()-190000).toISOString();
-    fs.writeFileSync(stateFile,JSON.stringify({schema:1,marker:{profile:'owner-a',at:prior},restarts:{'owner-a':prior}}));
+    // Keep the new incident test state bound to the fixture file descriptor.
+    const incidentFd=fs.openSync(stateFile,fs.constants.O_WRONLY|fs.constants.O_TRUNC
+      |(fs.constants.O_NOFOLLOW??0));
+    try{
+      fs.writeFileSync(incidentFd,JSON.stringify({schema:1,
+        marker:{profile:'owner-a',at:prior},restarts:{'owner-a':prior}}));
+    }finally{fs.closeSync(incidentFd);}
     health.set('owner-a','new-incident');
     health.set('owner-b','cold');
     health.set('owner-c','cold');

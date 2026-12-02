@@ -199,8 +199,9 @@ function commandError(code, message = code) {
 }
 
 async function runLinuxContained({ program, args, cwd, timeoutMs, outputLimit, env, binding, input }) {
-  const runtimeDir = process.env.XDG_RUNTIME_DIR;
-  if (!runtimeDir || !path.isAbsolute(runtimeDir)) throw commandError('PROCESS_CONTAINMENT_UNAVAILABLE');
+  const uid=process.getuid?.();
+  if(!Number.isSafeInteger(uid)||uid<1)throw commandError('PROCESS_CONTAINMENT_UNAVAILABLE');
+  const runtimeDir=path.resolve('/run/user',String(uid));
   let runtimeInfo;
   try { runtimeInfo = await stat(runtimeDir); } catch { throw commandError('PROCESS_CONTAINMENT_UNAVAILABLE'); }
   if (!runtimeInfo.isDirectory() || (runtimeInfo.mode & 0o077) !== 0
@@ -378,8 +379,9 @@ async function runWindowsContained({ program, args, cwd, timeoutMs, outputLimit,
 export async function processContainmentAvailable() {
   if (process.platform === 'linux') {
     try {
-      const runtimeDir = process.env.XDG_RUNTIME_DIR;
-      if (!runtimeDir || !path.isAbsolute(runtimeDir)) return false;
+      const uid=process.getuid?.();
+      if(!Number.isSafeInteger(uid)||uid<1)return false;
+      const runtimeDir=path.resolve('/run/user',String(uid));
       const runtimeInfo = await stat(runtimeDir);
       if (!runtimeInfo.isDirectory() || (runtimeInfo.mode & 0o077) !== 0
         || (typeof process.getuid === 'function' && runtimeInfo.uid !== process.getuid())) return false;

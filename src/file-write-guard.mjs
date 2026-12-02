@@ -1,6 +1,7 @@
+import os from 'node:os';
 import path from 'node:path';
 import { constants } from 'node:fs';
-import { lstat, realpath, open } from 'node:fs/promises';
+import { lstat, realpath, open, readdir } from 'node:fs/promises';
 
 const key = value => process.platform === 'win32' ? path.resolve(value).toLowerCase() : path.resolve(value);
 const sameIdentity = (a, b) => a.dev === b.dev && a.ino === b.ino && a.mode === b.mode;
@@ -14,29 +15,7 @@ export async function guardFileWrite(target, expected) {
   return inspectFilePath(target, expected);
 }
 
-// A Windows startup path may use a genuine NTFS 8.3 name (e.g. RUNNER~1).
-// Admit it only for Host reads, and only when every canonical component
-// has the same non-reparse identity as the inspected original component.
-async function verifyWindowsShortNames(original, canonical, records) {
-  const a = path.parse(original), b = path.parse(canonical);
-  if (key(a.root) !== key(b.root)) fail('FILE_WRITE_ALIAS');
-  const from = original.slice(a.root.length).split(path.sep).filter(Boolean);
-  const to = canonical.slice(b.root.length).split(path.sep).filter(Boolean);
-  if (from.length !== to.length || records.length !== from.length + 1) fail('FILE_WRITE_ALIAS');
-  let cursor = b.root;
-  for (let i = -1; i < to.length; i++) {
-    if (i >= 0) {
-      if (from[i].toLowerCase() !== to[i].toLowerCase()
-          && !/^[^\\/:*?"<>|~. ]{1,6}~[0-9]+(?:\.[^\\/:*?"<>|~. ]{1,3})?$/.test(from[i])) {
-        fail('FILE_WRITE_ALIAS');
-      }
-      cursor = path.join(cursor, to[i]);
-    }
-    const info = await lstat(cursor, { bigint: true });
-    if (info.isSymbolicLink() || !sameIdentity(records[i + 1].info, info)) fail('FILE_WRITE_ALIAS');
-  }
-}
-async function inspectFilePath(target, expected, allowWindowsShortNames = false) {
+async function inspectFilePath(target, expected) {
   target = path.resolve(target);
   // An absent leaf snapshot must still name this exact target.
   if (expected !== undefined && expected?.target !== target) fail('FILE_WRITE_TARGET_CHANGED');
@@ -71,11 +50,7 @@ async function inspectFilePath(target, expected, allowWindowsShortNames = false)
   // Never ignore canonicalization errors, and never canonicalize a missing leaf.
   if (!deepestExisting) fail('FILE_WRITE_PARENT_NOT_DIRECTORY');
   const canonical = await realpath(deepestExisting);
-  if (key(canonical) !== key(deepestExisting)) {
-    if (process.platform !== 'win32' || !allowWindowsShortNames) fail('FILE_WRITE_ALIAS');
-    await verifyWindowsShortNames(deepestExisting, canonical,
-      leaf ? [...ancestors, { path: deepestExisting, info: leaf }] : ancestors);
-  }
+  if (key(canonical) !== key(deepestExisting)) fail('FILE_WRITE_ALIAS');
   if (expected !== undefined) {
     if ((expected.leaf === null) !== (leaf === null) || (leaf !== null && !sameFile(expected.leaf, leaf))) fail('FILE_WRITE_TARGET_CHANGED');
     for (const before of expected.ancestors) {
@@ -86,56 +61,155 @@ async function inspectFilePath(target, expected, allowWindowsShortNames = false)
   return { target, leaf: missing ? null : leaf, ancestors };
 }
 
-// Host config is control-plane input, including the owner-selected executable.
-// Bind the bytes to one regular, single-link file and its inspected ancestry.
-// This is an identity/size precondition, not proof of OS owner/ACL custody.
+// Host config is control-plane input. Resolve caller-selected strings only
+// to a finite set of canonical, owner-profile config files. Filesystem sinks
+// receive paths from this allowlist, never the caller's original path string.
 const MAX_HOST_CONFIG_BYTES = 8 * 1024 * 1024;
-async function readHostConfigPath(value, { optional = false } = {}) {
-  const configPath = path.resolve(value);
-  const inspect = async expected => {
-    try { return await inspectFilePath(configPath, expected, true); }
-    catch { fail('HOST_CONFIG_PATH_UNTRUSTED'); }
-  };
-  const snapshot = await inspect();
-  if (!snapshot.leaf) {
-    if (optional) return null;
-    fail('HOST_CONFIG_NOT_FOUND');
-  }
-  if (snapshot.leaf.size > BigInt(MAX_HOST_CONFIG_BYTES)) fail('HOST_CONFIG_TOO_LARGE');
-  let handle;
-  try {
-    // NONBLOCK prevents a raced FIFO from blocking open on platforms that
-    // support it. NOFOLLOW and the identity checks reject leaf/ancestor drift.
-    handle = await open(configPath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0)
-      | (constants.O_NONBLOCK ?? 0));
-    const opened = await handle.stat({ bigint: true });
-    if (!opened.isFile() || opened.nlink !== 1n || !sameFile(snapshot.leaf, opened)) {
-      fail('HOST_CONFIG_CHANGED');
-    }
-    await inspect(snapshot);
-    const bytes = Buffer.alloc(Number(opened.size) + 1);
-    let offset = 0;
-    while (offset < bytes.length) {
-      const { bytesRead } = await handle.read(bytes, offset, bytes.length - offset, offset);
-      if (!bytesRead) break;
-      offset += bytesRead;
-    }
-    const after = await handle.stat({ bigint: true });
-    if (!after.isFile() || after.nlink !== 1n || !sameFile(opened, after)
-        || BigInt(offset) !== opened.size) fail('HOST_CONFIG_CHANGED');
-    await inspect(snapshot);
-    return { configPath, configRaw: bytes.subarray(0, offset).toString('utf8') };
-  } catch (error) {
-    if (typeof error?.code === 'string' && error.code.startsWith('HOST_CONFIG_')) throw error;
-    // A file observed and then lost or denied is not an absent optional file.
-    fail('HOST_CONFIG_READ_FAILED');
-  } finally { if (handle) await handle.close(); }
+const PROFILE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+
+function sameCanonicalPath(requested,candidate){
+  return key(requested)===key(candidate);
 }
 
-export async function readBoundHostConfiguration({ explicitConfigPath, defaultConfigPath, localConfigPath }) {
-  if (explicitConfigPath) return readHostConfigPath(explicitConfigPath);
-  // Only a missing optional local file permits fallback, never an alias,
-  // read failure, nonregular target, or replacement after initial inspection.
-  return await readHostConfigPath(localConfigPath, { optional: true })
-    ?? await readHostConfigPath(defaultConfigPath);
+async function inspectDirectoryPath(target){
+  const resolved=path.resolve(target),parsed=path.parse(resolved);
+  let cursor=parsed.root;
+  for(const part of resolved.slice(parsed.root.length).split(path.sep).filter(Boolean)){
+    cursor=path.join(cursor,part);
+    const info=await lstat(cursor,{bigint:true});
+    if(info.isSymbolicLink()||!info.isDirectory())fail('HOST_CONFIG_PATH_UNTRUSTED');
+  }
+  const canonical=await realpath(resolved);
+  if(key(canonical)!==key(resolved))fail('HOST_CONFIG_PATH_UNTRUSTED');
+  return canonical;
+}
+
+async function ownerProfileConfigPaths(){
+  let home;
+  try{home=path.resolve(os.userInfo().homedir);}catch{fail('HOST_CONFIG_OWNER_HOME_UNAVAILABLE');}
+  const root=process.platform==='win32'
+    ?path.join(home,'AppData','Local','ChatGPTRemoteCommander','instances')
+    :path.join(home,'.local','state','chatgpt-remote-commander','profiles');
+  let canonicalRoot;
+  try{canonicalRoot=await inspectDirectoryPath(root);}
+  catch(error){if(error?.code==='ENOENT')return [];throw error;}
+  const entries=await readdir(canonicalRoot,{withFileTypes:true});
+  const paths=[];
+  for(const entry of entries){
+    if(!entry.isDirectory()||!PROFILE_ID.test(entry.name))continue;
+    const directory=path.join(canonicalRoot,entry.name);
+    try{
+      const info=await lstat(directory,{bigint:true});
+      if(info.isDirectory()&&!info.isSymbolicLink())paths.push(path.join(directory,'config.json'));
+    }catch(error){if(error?.code!=='ENOENT')throw error;}
+  }
+  return paths;
+}
+
+function selectAllowedHostConfigPath(requested,candidates){
+  if(typeof requested!=='string'||!path.isAbsolute(requested))fail('HOST_CONFIG_PATH_UNTRUSTED');
+  const index=candidates.findIndex(candidate=>sameCanonicalPath(requested,candidate));
+  if(index<0)fail('HOST_CONFIG_PATH_UNTRUSTED');
+  return candidates[index];
+}
+
+// Owner-launched processes may select an alternate JSON config in their own
+// home or a private user-owned test/runtime directory. Enumerate every existing
+// path component from OS-derived roots; never pass a caller's string to a
+// filesystem sink. The normal checks still pin the regular file descriptor.
+async function ownerSelectedConfigFromDisk(requested){
+  if(typeof requested!=='string'||!path.isAbsolute(requested)
+    ||requested.length>4096||path.extname(requested).toLowerCase()!=='.json')
+    fail('HOST_CONFIG_PATH_UNTRUSTED');
+  const target=path.resolve(requested);
+  let home;
+  try{home=path.resolve(os.userInfo().homedir);}catch{fail('HOST_CONFIG_OWNER_HOME_UNAVAILABLE');}
+  const uid=process.getuid?.();
+  const roots=process.platform==='win32'?[home]:
+    [home,'/tmp','/var/tmp',...(Number.isSafeInteger(uid)&&uid>0?[path.join('/run/user',String(uid))]:[])];
+  for(const root of roots){
+    const relative=path.relative(root,target);
+    if(!relative||relative==='..'||relative.startsWith('..'+path.sep)
+      ||path.isAbsolute(relative))continue;
+    const components=relative.split(path.sep).filter(Boolean);
+    if(components.length===0||components.length>32)continue;
+    let cursor;
+    try{cursor=await inspectDirectoryPath(root);}
+    catch(error){if(error?.code==='ENOENT')continue;throw error;}
+    let found=true;
+    for(let i=0;i<components.length;i++){
+      const entries=await readdir(cursor,{withFileTypes:true});
+      const requestedComponent=components[i];
+      const entry=entries.find(e=>process.platform==='win32'
+        ?e.name.toLowerCase()===requestedComponent.toLowerCase()
+        :e.name===requestedComponent);
+      if(!entry){found=false;break;}
+      if(entry.isSymbolicLink())fail('HOST_CONFIG_PATH_UNTRUSTED');
+      cursor=path.join(cursor,entry.name);
+      const info=await lstat(cursor,{bigint:true});
+      if(info.isSymbolicLink())fail('HOST_CONFIG_PATH_UNTRUSTED');
+      if(i+1<components.length&&!info.isDirectory())fail('HOST_CONFIG_PATH_UNTRUSTED');
+      if(i+1===components.length&&(!info.isFile()||info.nlink!==1n))
+        fail('HOST_CONFIG_PATH_UNTRUSTED');
+      if((root==='/tmp'||root==='/var/tmp')&&i===0
+        &&(!info.isDirectory()||info.uid!==BigInt(uid)
+          ||(info.mode&0o077n)!==0n))fail('HOST_CONFIG_PATH_UNTRUSTED');
+    }
+    if(found){
+      if(key(cursor)!==key(target))fail('HOST_CONFIG_PATH_UNTRUSTED');
+      return cursor;
+    }
+  }
+  return null;
+}
+
+async function readHostConfigPath(authorizedPath, { optional = false } = {}) {
+  const configPath=path.resolve(authorizedPath);
+  const inspect=async expected=>{
+    try{return await inspectFilePath(configPath,expected);}
+    catch{fail('HOST_CONFIG_PATH_UNTRUSTED');}
+  };
+  const snapshot=await inspect();
+  if(!snapshot.leaf){if(optional)return null;fail('HOST_CONFIG_NOT_FOUND');}
+  if(snapshot.leaf.size>BigInt(MAX_HOST_CONFIG_BYTES))fail('HOST_CONFIG_TOO_LARGE');
+  let handle;
+  try{
+    handle=await open(configPath,constants.O_RDONLY|(constants.O_NOFOLLOW??0)|(constants.O_NONBLOCK??0));
+    const opened=await handle.stat({bigint:true});
+    if(!opened.isFile()||opened.nlink!==1n||!sameFile(snapshot.leaf,opened))fail('HOST_CONFIG_CHANGED');
+    await inspect(snapshot);
+    const bytes=Buffer.alloc(Number(opened.size)+1);let offset=0;
+    while(offset<bytes.length){
+      const {bytesRead}=await handle.read(bytes,offset,bytes.length-offset,offset);
+      if(!bytesRead)break;offset+=bytesRead;
+    }
+    const after=await handle.stat({bigint:true});
+    if(!after.isFile()||after.nlink!==1n||!sameFile(opened,after)||BigInt(offset)!==opened.size)
+      fail('HOST_CONFIG_CHANGED');
+    await inspect(snapshot);
+    return {configPath,configRaw:bytes.subarray(0,offset).toString('utf8')};
+  }catch(error){
+    if(typeof error?.code==='string'&&error.code.startsWith('HOST_CONFIG_'))throw error;
+    fail('HOST_CONFIG_READ_FAILED');
+  }finally{if(handle)await handle.close();}
+}
+
+export async function readBoundHostConfiguration({explicitConfigPath,defaultConfigPath,localConfigPath}){
+  if(typeof defaultConfigPath!=='string'||!path.isAbsolute(defaultConfigPath))
+    fail('HOST_CONFIG_PATH_UNTRUSTED');
+  if(localConfigPath!==undefined&&(typeof localConfigPath!=='string'||!path.isAbsolute(localConfigPath)))
+    fail('HOST_CONFIG_PATH_UNTRUSTED');
+  const baseCandidates=[path.resolve(defaultConfigPath),
+    ...(localConfigPath?[path.resolve(localConfigPath)]:[])];
+  if(explicitConfigPath){
+    const baseIndex=baseCandidates.findIndex(candidate=>sameCanonicalPath(explicitConfigPath,candidate));
+    if(baseIndex>=0)return readHostConfigPath(baseCandidates[baseIndex]);
+    const candidates=[...baseCandidates,...await ownerProfileConfigPaths()];
+    const approved=candidates.find(candidate=>sameCanonicalPath(explicitConfigPath,candidate));
+    const authorized=approved??await ownerSelectedConfigFromDisk(explicitConfigPath);
+    if(!authorized)fail('HOST_CONFIG_PATH_UNTRUSTED');
+    return readHostConfigPath(authorized);
+  }
+  const local=localConfigPath?await readHostConfigPath(path.resolve(localConfigPath),{optional:true}):null;
+  return local??await readHostConfigPath(path.resolve(defaultConfigPath));
 }

@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import {spawn,execFile} from 'node:child_process';
-import {pathToFileURL} from 'node:url';
+import {fileURLToPath} from 'node:url';
 
 const base='/usr/lib/chatgpt-remote-commander';
 const MAX_BODY=16384;
@@ -244,9 +244,19 @@ function acquireLock(dir){
   };
 }
 
+function ownerTunnelConfigDirectory(home=os.homedir()){
+  const ownerHome=path.resolve(home);
+  const root=path.resolve(ownerHome,'.config','tunnel-client');
+  if(!root.startsWith(ownerHome+path.sep))
+    throw Error('NATIVE_TUNNEL_CONFIG_DIRECTORY_UNTRUSTED');
+  return root;
+}
+
 export async function nativeRecoveryCheck({
-  profile,configDir,ownPort,startedAt,now=Date.now()
+  profile,ownPort,startedAt,now=Date.now()
 }){
+  if(!PROFILE.test(profile??''))return false;
+  const configDir=ownerTunnelConfigDirectory();
   const dir=nativeStateDir();
   const unlock=acquireLock(dir);
   if(!unlock)return false;
@@ -258,7 +268,9 @@ export async function nativeRecoveryCheck({
       if(!name.endsWith('.yaml'))continue;
       const id=name.slice(0,-5);
       if(!PROFILE.test(id)||id===profile)continue;
-      const port=portFromFile(path.join(configDir,name));
+      const candidate=path.resolve(configDir,id+'.yaml');
+      if(!candidate.startsWith(configDir+path.sep))return false;
+      const port=portFromFile(candidate);
       if(!port||port===ownPort)return false;
       const observation=await nativePollObservation(port);
       if(!observation)return false; // incomplete evidence cannot kill a live child
@@ -271,7 +283,9 @@ export async function nativeRecoveryCheck({
     const observedAt=Date.now();
     if(!chooseNativeRecovery({now:observedAt,startedAt,ownLast:own.last,ownNever:own.never,profile,peers,
       marker:state.marker,previous:state.restarts[profile]}))return false;
-    const config=profileTextFromFile(path.join(configDir,profile+'.yaml'));
+    const configFile=path.resolve(configDir,profile+'.yaml');
+    if(!configFile.startsWith(configDir+path.sep))return false;
+    const config=profileTextFromFile(configFile);
     if(config===null||!(await verifiedNetwork(parseNativeControlPlaneOrigin(config),config)))return false;
     // Do not recycle a child that recovered while checking the WAN.
     const recheck=await nativePollObservation(ownPort);
@@ -284,15 +298,27 @@ export async function nativeRecoveryCheck({
   }finally{unlock();}
 }
 
-export async function runNativeSupervisor(profile,configDir,credentialDir){
-  if(!PROFILE.test(profile)||!path.isAbsolute(configDir)
-    ||typeof credentialDir!=='string'||!path.isAbsolute(credentialDir))
+export async function runNativeSupervisor(profile,credentialDirectory){
+  if(!PROFILE.test(profile)||typeof credentialDirectory!=='string')
     throw Error('NATIVE_TUNNEL_PROFILE_INVALID');
-  const file=path.join(configDir,profile+'.yaml');
+  const configDir=ownerTunnelConfigDirectory();
+  const file=path.resolve(configDir,profile+'.yaml');
+  if(!file.startsWith(configDir+path.sep))
+    throw Error('NATIVE_TUNNEL_PROFILE_INVALID');
   const profileText=profileTextFromFile(file);
   const port=profileText===null?null:parseNativeHealthPort(profileText);
   if(!port)throw Error('NATIVE_TUNNEL_HEALTH_PORT_MISSING');
-  const secret=path.join(credentialDir,'api-key');
+  const uid=process.getuid?.();
+  if(!Number.isSafeInteger(uid)||uid<1)throw Error('NATIVE_TUNNEL_CREDENTIAL_INVALID');
+  const credentialDir=path.resolve(credentialDirectory);
+  const userCredentialRoot=path.resolve('/run/user',String(uid),'systemd','units');
+  const systemCredentialRoot=path.resolve('/run/credentials');
+  if(!credentialDir.startsWith(userCredentialRoot+path.sep)
+    &&!credentialDir.startsWith(systemCredentialRoot+path.sep))
+    throw Error('NATIVE_TUNNEL_CREDENTIAL_INVALID');
+  const secret=path.resolve(credentialDir,'api-key');
+  if(!secret.startsWith(credentialDir+path.sep))
+    throw Error('NATIVE_TUNNEL_CREDENTIAL_INVALID');
   const st=fs.lstatSync(secret,{bigint:true});
   if(!st.isFile()||st.isSymbolicLink())throw Error('NATIVE_TUNNEL_CREDENTIAL_INVALID');
   const apiKey=readPinnedFileSync(secret,65536,st,'NATIVE_TUNNEL_CREDENTIAL_INVALID').toString('utf8').trim();
@@ -311,7 +337,7 @@ export async function runNativeSupervisor(profile,configDir,credentialDir){
     if(checking||stopping||child.exitCode!==null||child.killed)return;
     checking=true;
     try{
-      if(await nativeRecoveryCheck({profile,configDir,ownPort:port,startedAt})){
+      if(await nativeRecoveryCheck({profile,ownPort:port,startedAt})){
         process.stderr.write('NATIVE_TUNNEL_STALE_STAGED_RESTART profile='+profile+'\n');
         child.kill('SIGTERM');
         setTimeout(()=>child.kill('SIGKILL'),4000).unref();
@@ -328,8 +354,8 @@ export async function runNativeSupervisor(profile,configDir,credentialDir){
   return stopping?0:75; // systemd Restart=on-failure preserves per-owner unit only
 }
 
-if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
-  runNativeSupervisor(process.argv[2],process.argv[3],process.env.CREDENTIALS_DIRECTORY)
+if(process.argv[1]===fileURLToPath(import.meta.url)){
+  runNativeSupervisor(process.argv[2],process.env.CREDENTIALS_DIRECTORY)
     .then(code=>{process.exitCode=code;})
     .catch(e=>{
       process.stderr.write('NATIVE_TUNNEL_SUPERVISOR_ERROR '+String(e.code||e.message).slice(0,100)+'\n');

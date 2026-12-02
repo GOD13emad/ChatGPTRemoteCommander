@@ -3,7 +3,8 @@
 import os from 'node:os';
 import path from 'node:path';
 import {resolveLinuxNativeOwnerWitnessPaths} from '../../src/linux-native-owner-witness-paths.mjs';
-import {readLinuxOwnerTunnelPin,resolvePinnedOwnerTunnelDirectory}
+import {readLinuxOwnerTunnelPin,resolvePinnedOwnerTunnelDirectory,
+  selectOwnerEnrollmentProfile}
   from '../../src/linux-private-tunnel-owner-pin.mjs';
 import {createLinuxNativeOwnerSessionProvider}
   from '../../src/native-owner-session-provider-linux.mjs';
@@ -22,22 +23,24 @@ export function activationWitnessFailureCode(error){
 }
 
 
-export async function observeLinuxActivationWitness({profile,socketPath,publicKeyPath}={}){
+export async function observeLinuxActivationWitness({profile}={}){
   if(process.platform!=='linux')fail('RC012_ACTIVATION_WITNESS_PLATFORM_INVALID');
   const uid=process.getuid(),home=os.userInfo().homedir;
-  const paths=resolveLinuxNativeOwnerWitnessPaths({
-    home,uid,profile,socketPath,publicKeyPath
-  });
-  const directory=resolvePinnedOwnerTunnelDirectory({home,profile,ownerUid:uid});
+  const selected=selectOwnerEnrollmentProfile({home,requested:profile,ownerUid:uid});
+  const directory=resolvePinnedOwnerTunnelDirectory({home,profile:selected,ownerUid:uid});
   const pin=readLinuxOwnerTunnelPin({directory,ownerUid:uid});
+  if(pin.profileId!==selected)fail('RC012_ACTIVATION_WITNESS_PROFILE_MISMATCH');
+  const paths=resolveLinuxNativeOwnerWitnessPaths({
+    home,uid,profile:pin.profileId
+  });
   const owner=createLinuxNativeOwnerSessionProvider({ownerIdentityMode:'host-uid-v2'});
   const ownerHash=await owner.resolveOwnerSidHash();
-  if(pin.profileId!==profile||pin.ownerSidHash!==ownerHash)
+  if(pin.ownerSidHash!==ownerHash)
     fail('RC012_ACTIVATION_WITNESS_OWNER_MISMATCH');
   let proof;
   try{
     const transport=await createLinuxSignedBrokerTransport({
-      hostId:pin.hostId,profileId:profile,expectedOwnerSidHash:ownerHash,
+      hostId:pin.hostId,profileId:pin.profileId,expectedOwnerSidHash:ownerHash,
       expectedClientLeafDerSha256:pin.expectedClientLeafDerSha256,
       expectedExecutableSha256:pin.expectedExecutableSha256,
       pinFile:path.join(directory,'owner-tunnel-trust.json'),...paths,
@@ -47,10 +50,10 @@ export async function observeLinuxActivationWitness({profile,socketPath,publicKe
   }catch(error){fail(activationWitnessFailureCode(error));}
   if(proof.authenticated!==true||proof.controlPlanePollOk!==true
     ||proof.healthzStatus!==200||proof.readyzStatus!==200
-    ||proof.profileId!==profile||proof.ownerSidHash!==ownerHash)
+    ||proof.profileId!==pin.profileId||proof.ownerSidHash!==ownerHash)
     fail('RC012_ACTIVATION_WITNESS_NOT_READY');
   return Object.freeze({schema:'rc012-native-activation-witness-status-v1',
-    platform:'linux',profile,authenticated:true,controlPlanePollOk:true,
+    platform:'linux',profile:pin.profileId,authenticated:true,controlPlanePollOk:true,
     healthzStatus:200,readyzStatus:200,ownerConsentGranted:false,
     workerGrantIssued:false,productionServiceEffectAuthorized:false,
     mainMcpCutover:false,changesApplied:false});

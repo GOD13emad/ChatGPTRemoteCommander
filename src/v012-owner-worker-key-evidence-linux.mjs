@@ -71,7 +71,7 @@ export function createLinuxOwnerWorkerKeyEvidence({
   const uid=process.getuid();
   const pair=resolvePinnedOwnerTunnelDirectory({home,profile,ownerUid:uid});
   const parent=path.join(home,'.local','state','chatgpt-remote-commander');
-  const credentialDir=path.join(parent,'private-pair-security-'+profile,'worker-identity');
+
   // Identify the precise failed read boundary, not the native witness or
   // filesystem data. Keep existing fixed security-denial codes unchanged.
   async function qualifiedRead(stage,read){
@@ -95,6 +95,9 @@ export function createLinuxOwnerWorkerKeyEvidence({
       directory:pair,ownerUid:uid,nowMs:initial}));
     if(pin.profileId!==profile||pin.hostId!==hostId||pin.ownerSidHash!==beforeSid)
       fail('RC012_OWNER_WORKER_KEY_EVIDENCE_TUNNEL_SCOPE_INVALID');
+    // The enrolled owner PIN, not the command-line profile selector, chooses
+    // the private credential directory after its identity has been verified.
+    const credentialDir=path.join(parent,'private-pair-security-'+pin.profileId,'worker-identity');
     const capsule=await qualifiedRead('CAPSULE',()=>inspect({
       directory:credentialDir,profile,
       identity:{

@@ -81,32 +81,39 @@ function waitExit(child,timeoutMs=10000){
   });
 }
 if(process.argv[2]==='--holder'){
-  const [root,owner]=process.argv.slice(3);
-  const lease=createV012HostGlobalOperationLease({directory:owner,hostId:HOST});
+  const f=fixture();
+  const lease=createV012HostGlobalOperationLease({directory:f.owner,hostId:HOST});
   const native={hostId:HOST,withLease:(resource,work)=>lease.withLease(resource,work)};
   const fence=createV012SharedPhysicalRootFence({
-    nativeHostLease:native,hostId:HOST,allowedRoots:[root],resolveTrustedRouteRoot:()=>root
+    nativeHostLease:native,hostId:HOST,allowedRoots:[f.root],resolveTrustedRouteRoot:()=>f.root
   });
   try{
     await fence.withDirectRouteLease(route(),async()=>{
-      process.stdout.write('HOLDER_ACQUIRED\n');
+      process.stdout.write('HOLDER_READY:'+JSON.stringify({top:f.top,owner:f.owner,data:f.data,root:f.root})+'\nHOLDER_ACQUIRED\n');
       await new Promise((resolve,reject)=>{
         process.stdin.once('data',resolve);process.stdin.once('error',reject);
       });
     });
     process.stdout.write('HOLDER_RELEASED\n');
-  }finally{lease.close();}
+  }finally{lease.close();f.cleanup();}
 }else{
   test('two physical OS processes contend for the same canonical root and resume after release', {skip:process.platform==='win32'?'Linux native factory; Windows native ACL suite is separate':false},async()=>{
-    const f=fixture();let child=null;const holder=newFence(f),worker=newFence(f);
-    let store;
+    let f,child=null,holder,worker,store;
     try{
-      store=newStore(f,worker.fence);
-      child=spawn(process.execPath,[new URL(import.meta.url).pathname,'--holder',f.root,f.owner],{
+      child=spawn(process.execPath,[new URL(import.meta.url).pathname,'--holder'],{
         stdio:['pipe','pipe','pipe']});
       let childErr='';
       child.stderr.on('data',v=>childErr+=v);
-      await waitMarker(child,'HOLDER_ACQUIRED');
+      const output=await waitMarker(child,'HOLDER_ACQUIRED');
+      const readyLine=output.split(/\r?\n/).find(line=>line.startsWith('HOLDER_READY:'));
+      if(!readyLine)throw Error('CHILD_ROOT_NOT_PUBLISHED');
+      const info=JSON.parse(readyLine.slice('HOLDER_READY:'.length));
+      const top=path.resolve(info.top),tmp=path.resolve(os.tmpdir());
+      const inside=value=>{const resolved=path.resolve(value);return resolved.startsWith(top+path.sep);};
+      if(!top.startsWith(tmp+path.sep)||![info.owner,info.data,info.root].every(inside))
+        throw Error('CHILD_ROOT_SCOPE_INVALID');
+      f={...info,top,cleanup:()=>fs.rmSync(top,{recursive:true,force:true})};
+      holder=newFence(f);worker=newFence(f);store=newStore(f,worker.fence);
       let dispatched=0;
       await assert.rejects(
         ()=>invoke(store,async()=>{dispatched++;return{ok:true};}),
@@ -121,7 +128,7 @@ if(process.argv[2]==='--holder'){
       assert.equal(dispatched,1);
     }finally{
       if(child){child.kill();await waitExit(child).catch(()=>{});}
-      store?.close();worker.close();holder.close();f.cleanup();
+      store?.close();worker?.close();holder?.close();f?.cleanup();
     }
   });
 

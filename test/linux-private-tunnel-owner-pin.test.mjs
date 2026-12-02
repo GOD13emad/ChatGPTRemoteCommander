@@ -30,6 +30,24 @@ const base=()=>({
   enrolledAtMs:now
 });
 
+test('historical default pair is selected only when its owner PIN binds the requested profile',{
+  skip:process.platform!=='linux'
+},async()=>{
+  const home=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-pinned-default-pair-'));
+  const uid=process.getuid(),root=path.join(home,'.config','chatgpt-remote-commander','private-pair');
+  const directory=path.join(root,'default');
+  try{
+    fs.mkdirSync(directory,{recursive:true,mode:0o700});
+    for(const dir of [home,path.join(home,'.config'),path.join(home,'.config','chatgpt-remote-commander'),root,directory])
+      fs.chmodSync(dir,0o700);
+    const record={...base(),profileId:'chatgpt-remote-commander'};
+    await enrollLinuxOwnerTunnelPin({directory,record,authorizeOwner:async()=>true,verifyCurrent:async()=>true});
+    assert.equal(resolvePinnedOwnerTunnelDirectory({home,profile:record.profileId,ownerUid:uid}),directory);
+    assert.throws(()=>resolvePinnedOwnerTunnelDirectory({home,profile:'other-profile',ownerUid:uid}),
+      {code:'RC012_WORKER_KEY_PINNED_TUNNEL_REQUIRED'});
+  }finally{fs.rmSync(home,{recursive:true,force:true});}
+});
+
 test('Linux one-Tunnel owner record contains only bounded, exact non-secret pins',()=>{
   const record=base();
   assert.deepEqual({...normalizeLinuxOwnerTunnelPin(record,{nowMs:now})},record);

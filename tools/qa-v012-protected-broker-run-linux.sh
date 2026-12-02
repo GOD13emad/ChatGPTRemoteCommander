@@ -9,37 +9,37 @@ coreProfile="$1";profile="$2";port="$3";node="$4"
 [[ "$port" =~ ^[0-9]{4,5}$ ]] && ((port>=1024 && port<=65535)) || exit 2
 [ -x "$node" ] && [[ "$node" = /* ]] || exit 2
 root="$(cd -- "$(dirname -- "$0")/.." && pwd -P)"
-# Use the same native PIN-selected directory as key provisioning and Core.
-# Historical "default" is not a wildcard; its owner enrollment must match.
-dir="$("$node" --input-type=module - "$root" "$profile" <<'JS'
-import os from 'node:os';
-import path from 'node:path';
-import {pathToFileURL} from 'node:url';
-const root=process.argv[2],profile=process.argv[3];
-const modulePath=path.join(root,'src','linux-private-tunnel-owner-pin.mjs');
-const {resolvePinnedOwnerTunnelDirectory}=await import(pathToFileURL(modulePath).href);
-process.stdout.write(resolvePinnedOwnerTunnelDirectory({home:os.homedir(),profile}));
-JS
-)"
 config="$HOME/.local/state/chatgpt-remote-commander/profiles/$coreProfile/config.json"
-[ -f "$config" ] && [ -d "$dir" ] || exit 2
+[ -f "$config" ] || exit 2
 runtime="/run/user/$(id -u)"
 [ "$(stat -c %a "$runtime")" = 700 ] || exit 2
 [ -z "$(ss -Hltpn "( sport = :$port )")" ] || { echo RC012_QA_PORT_BUSY;exit 2;}
-qa=$(mktemp -d "$runtime/rc012-core-qa-XXXXXXXX")
-# A stale failed transient unit must never block the next independent owner QA.
-# Use the mktemp-generated suffix to isolate concurrent run lifecycles.
-qaTag="${qa##*-}"
+# One fixed owner-local QA directory prevents argv/environment path injection.
+# It deliberately serializes broker QA for this user; never remove a pre-existing path.
+qa="$runtime/rc012-core-qa"
+[ ! -e "$qa" ] || { echo RC012_QA_WITNESS_RUNTIME_BUSY;exit 2;}
+mkdir -m 700 -- "$qa"
+qaCreated=1
+[ -d "$qa" ] && [ ! -L "$qa" ] && [ "$(stat -c '%u:%a' "$qa")" = "$(id -u):700" ] || { echo RC012_QA_WITNESS_RUNTIME_UNSAFE;exit 2;}
+qaIdentity="$(stat -c '%d:%i:%u:%a' "$qa")"
+qaTag="$BASHPID"
 brokerUnit="rc012-no-grant-broker-$(id -u)-$qaTag"
 qaUnit="rc012-no-grant-core-$(id -u)-$qaTag"
 cleanup(){
- # Stop only the two mktemp-scoped QA units. Never stop the live Core/Tunnel.
+ # Stop only the two single-flight QA units. Never stop the live Core/Tunnel.
  systemctl --user stop "$qaUnit.service" >/dev/null 2>&1 || :
  systemctl --user reset-failed "$qaUnit.service" >/dev/null 2>&1 || :
  systemctl --user stop "$brokerUnit.service" >/dev/null 2>&1 || :
  # RuntimeMaxSec may leave a failed transient unit loaded after owner denial.
- systemctl --user reset-failed "$brokerUnit.service" >/dev/null 2>&1 || :
- rm -rf -- "$qa"
+ systemctl --user reset-failed "$brokerUnit.service" >/dev/null 2>&1 || : if [ "${qaCreated:-0}" = 1 ];then
+  currentIdentity="$(stat -c '%d:%i:%u:%a' "$qa" 2>/dev/null || true)"
+  if [ -d "$qa" ] && [ ! -L "$qa" ] && [ "$currentIdentity" = "$qaIdentity" ];then
+   rm -f -- "$qa/proof.sock" "$qa/private.pem" "$qa/public.pem"
+   rmdir -- "$qa" 2>/dev/null || echo RC012_QA_WITNESS_RUNTIME_NOT_EMPTY >&2
+  else
+   echo RC012_QA_WITNESS_RUNTIME_CHANGED >&2
+  fi
+ fi
 }
 trap cleanup EXIT
 mainUnit="${RC012_QA_MAIN_UNIT:-chatgpt-remote-commander.service}"
@@ -60,8 +60,8 @@ if [ "${RC012_QA_J01_OWNER_BIND:-0}" = 1 ];then
 fi
 systemd-run --user --quiet --unit="$brokerUnit" -p NoNewPrivileges=yes \
  -p RuntimeMaxSec="$brokerMaxAge" -E RC012_NATIVE_BROKER_SCOPE=READ_ONLY_OWNER_WITNESS \
- "$node" "$root/tools/linux-native-tunnel-observer-broker.mjs" \
- "$profile" "$dir" "$qa/proof.sock" "$qa/private.pem"
+ "$node" "$root/tools/linux-native-tunnel-observer-broker-qa.mjs" \
+ "$profile"
 for i in $(seq 1 40);do [ -S "$qa/proof.sock" ] && break;sleep 0.1;done
 [ -S "$qa/proof.sock" ] || { echo RC012_QA_BROKER_NOT_READY;exit 2;}
 # Native consent only after explicit user opt-in.
@@ -72,15 +72,12 @@ fi
 systemd-run --user --quiet --pipe --wait --collect --unit="$qaUnit" \
  -p PrivateTmp=yes -p ProtectSystem=full -p NoNewPrivileges=yes \
  -p RuntimeMaxSec="$coreMaxAge" \
- -E REMOTE_COMMANDER_CONFIG="$config" \
+ -E RC012_CORE_PROFILE="$coreProfile" \
  -E RC012_OWNER_BOOTSTRAP_SCOPE=OWNER_ENROLLED_NO_GRANT \
  -E RC012_CORE_BROKER_QA_SCOPE=NO_EFFECTS \
  "${extraEnv[@]}" \
  -E RC012_OWNER_TUNNEL_PROFILE="$profile" \
  -E RC012_OWNER_PRIVATE_HTTPS_PORT="$port" \
- -E RC012_OWNER_WITNESS_SOCKET_PATH="$qa/proof.sock" \
- -E RC012_OWNER_WITNESS_PUBLIC_KEY_PATH="$qa/public.pem" \
- -E RC012_OWNER_PAIR_DIR="$dir" \
  "$node" "$root/tools/qa-v012-broker-core-no-grant-linux.mjs"
 [ "$original" = "$(systemctl --user show "$mainUnit" -p MainPID --value)" ] || { echo RC012_ORIGINAL_CORE_PID_CHANGED;exit 2;}
 echo RC012_PRODUCTION_CORE_AND_TUNNEL_UNCHANGED_NO_GRANT_QA_COMPLETE

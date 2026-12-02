@@ -1,16 +1,32 @@
 // Local read/export helper; no execution and no project creation from CLI.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import {fileURLToPath} from 'node:url';
 import {readBoundHostConfiguration} from '../src/file-write-guard.mjs';
 import { createHash } from 'node:crypto';
 import { WorkflowStore } from '../src/workflow-store.mjs';
 import { deriveCapabilitySet } from '../src/capability-profile.mjs';
 
+const OWNER_HOME=path.resolve(os.userInfo().homedir);
+const OWNER_PATH_VARIABLES=new Map([
+  ['HOME',OWNER_HOME],['USERPROFILE',OWNER_HOME],
+  ['APPDATA',path.join(OWNER_HOME,'AppData','Roaming')],
+  ['LOCALAPPDATA',path.join(OWNER_HOME,'AppData','Local')],
+  ['XDG_CONFIG_HOME',path.join(OWNER_HOME,'.config')],
+  ['XDG_DATA_HOME',path.join(OWNER_HOME,'.local','share')],
+  ['XDG_STATE_HOME',path.join(OWNER_HOME,'.local','state')]
+]);
 function expandConfiguredPath(value){
   if(typeof value!=='string')return value;
-  let out=value.replace(/%([^%]+)%/g,(_,name)=>process.env[name]??process.env[name.toUpperCase()]??process.env[name.toLowerCase()]??('%'+name+'%'));
-  out=out.replace(/\$\{([^}]+)\}/g,(_,name)=>process.env[name]??('+name+'));
-  if(out==='~'||out.startsWith('~/')||out.startsWith('~\\'))out=path.join(process.env.HOME??process.env.USERPROFILE??'',out.slice(2));
+  const expand=name=>{
+    const resolved=OWNER_PATH_VARIABLES.get(name.toUpperCase());
+    if(!resolved)throw Error('WORKFLOW_CONFIG_PATH_ENV_UNSUPPORTED');
+    return resolved;
+  };
+  let out=value.replace(/%([^%]+)%/g,(_,name)=>expand(name));
+  out=out.replace(/\$\{([^}]+)\}/g,(_,name)=>expand(name));
+  if(out==='~'||out.startsWith('~/')||out.startsWith('~\\'))out=path.join(OWNER_HOME,out.slice(2));
   return out;
 }
 
@@ -24,7 +40,12 @@ let store;
 try {
   // Config is a control-plane input: bind bytes to one no-alias, single-link
   // file and recheck identity around the read instead of following CLI paths.
-  const {configRaw: configText}=await readBoundHostConfiguration({explicitConfigPath:configPath});
+  const projectDir=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
+  const {configRaw: configText}=await readBoundHostConfiguration({
+    explicitConfigPath:path.resolve(configPath),
+    defaultConfigPath:path.join(projectDir,'config.json'),
+    localConfigPath:path.join(projectDir,'config.local.json')
+  });
   const cfg=JSON.parse(configText);
   const settings=cfg.durableWorkflows;
   if(settings?.enabled!==true || typeof settings.directory!=='string') throw Error('WORKFLOW_CLI_CONFIG_REQUIRED');

@@ -257,7 +257,7 @@ credential="${CREDENTIALS_DIRECTORY:-}/api-key"
 # the credential; the parent does not export it into a shell environment.
 exec /usr/lib/chatgpt-remote-commander/runtime/node \
   /usr/lib/chatgpt-remote-commander/tunnel/native-tunnel-supervisor-linux.mjs \
-  "$profile" "$config_dir"
+  "$profile"
 TUNNELLAUNCH
 chmod 755 "$DEB$PACKAGE_DIR/tunnel/native-tunnel-launch.sh"
 install -m 0644 "$APP/src/native-tunnel-supervisor-linux.mjs" \

@@ -29,16 +29,36 @@ function ownerProvider(){
 function validPath(v){
   return typeof v==='string'&&path.isAbsolute(v)&&!v.includes('\0');
 }
+function ownerPath(value,roots,code){
+  if(!validPath(value))fail(code);
+  const resolved=path.resolve(value);
+  if(!roots.some(root=>resolved.startsWith(path.resolve(root)+path.sep)))fail(code);
+  return resolved;
+}
 async function configState(){
   if(process.env.RC012_PROTECTED_CANARY_SCOPE!=='OWNER_LOCAL_NO_GRANT'
      ||!validPath(process.env.RC012_PROTECTED_CANARY_STATE))
     fail('RC012_PROTECTED_CANARY_SCOPE_REQUIRED');
-  const parsed=JSON.parse(await readFile(process.env.RC012_PROTECTED_CANARY_STATE,'utf8'));
+  const tmpRoot=path.resolve(os.tmpdir());
+  const stateFile=ownerPath(process.env.RC012_PROTECTED_CANARY_STATE,[tmpRoot],
+    'RC012_PROTECTED_CANARY_STATE_INVALID');
+  const parsed=JSON.parse(await readFile(stateFile,'utf8'));
   if(!Number.isInteger(parsed.tlsPort)||parsed.tlsPort<1024||parsed.tlsPort>65535
     ||!validPath(parsed.ownerCertDir)||!validPath(parsed.securityDir)
     ||!validPath(parsed.temporaryRoot))
     fail('RC012_PROTECTED_CANARY_STATE_INVALID');
-  return parsed;
+  const temporaryRoot=ownerPath(parsed.temporaryRoot,[tmpRoot],
+    'RC012_PROTECTED_CANARY_STATE_INVALID');
+  if(!stateFile.startsWith(temporaryRoot+path.sep))
+    fail('RC012_PROTECTED_CANARY_STATE_INVALID');
+  const securityDir=ownerPath(parsed.securityDir,[temporaryRoot],
+    'RC012_PROTECTED_CANARY_STATE_INVALID');
+  const home=path.resolve(os.homedir());
+  const ownerPairRoot=path.resolve(home,'.local','state','chatgpt-remote-commander');
+  const ownerCertDir=ownerPath(parsed.ownerCertDir,[tmpRoot,
+    path.resolve(ownerPairRoot,'private-pair-security')],
+    'RC012_PROTECTED_CANARY_STATE_INVALID');
+  return {...parsed,ownerCertDir,securityDir,temporaryRoot};
 }
 // Dynamically imported by src/server-v0.3.mjs only when explicitly selected
 // by the temporary owner-controlled test child process.
@@ -145,7 +165,13 @@ export async function awaitPrivateCanaryHealth({
 async function main(){
   if(process.argv.length!==3||!validPath(process.argv[2]))
     fail('RC012_OWNER_CERT_DIR_REQUIRED');
-  const temp=await mkdtemp(path.join(os.tmpdir(),'rc012-real-protected-core-'));
+  const tempRoot=path.resolve(os.tmpdir());
+  const home=path.resolve(os.homedir());
+  const ownerPairRoot=path.resolve(home,'.local','state','chatgpt-remote-commander');
+  const ownerCertDir=ownerPath(process.argv[2],[tempRoot,
+    path.resolve(ownerPairRoot,'private-pair-security')],
+    'RC012_OWNER_CERT_DIR_REQUIRED');
+  const temp=await mkdtemp(path.join(tempRoot,'rc012-real-protected-core-'));
   const tlsPort=await freePort();
   let plainPort=await freePort();
   while(tlsPort===plainPort)plainPort=await freePort();
@@ -153,17 +179,23 @@ async function main(){
   let child,stderr='',removed=false;
   try{
     await import('node:fs/promises').then(({mkdir})=>mkdir(securityDir,{mode:0o700}));
-    const ownerCertDir=process.argv[2];
-    const ownerStat=await import('node:fs/promises').then(({lstat})=>lstat(ownerCertDir));
+    const ownerCertDirectory=ownerCertDir;
+    const ownerStat=await import('node:fs/promises').then(({lstat})=>lstat(ownerCertDirectory));
     if(!ownerStat.isDirectory()||ownerStat.isSymbolicLink())
       fail('RC012_PROTECTED_OWNER_CERT_DIRECTORY_UNSAFE');
-    const state=path.join(temp,'state.json'),configPath=path.join(temp,'config.json');
+    const state=path.join(temp,'state.json');
+    const configPath=path.join(temp,'.local','state','chatgpt-remote-commander','profiles','qa-canary','config.json');
+    await import('node:fs/promises').then(({mkdir})=>mkdir(path.dirname(configPath),{recursive:true,mode:0o700}));
     await writeFile(state,JSON.stringify({tlsPort,ownerCertDir,securityDir,
       temporaryRoot:temp}),{mode:0o600});
     const config=JSON.parse(await readFile(path.join(root,'config.json'),'utf8'));
     config.host='127.0.0.1';
     config.port=plainPort;
-    config.allowedRoots=[temp];
+    // Only the disposable project workspace is a tool root; the owner-private
+    // delivery/state directories under temp must remain outside project roots.
+    const workspace=path.join(temp,'workspace');
+    await import('node:fs/promises').then(({mkdir})=>mkdir(workspace,{mode:0o700}));
+    config.allowedRoots=[workspace];
     config.auditLog=path.join(temp,'audit.jsonl');
     config.capabilityProfile={
       schemaVersion:4,id:'qa-owner-private',tier:'FULL_POWER',
@@ -181,7 +213,7 @@ async function main(){
     await writeFile(configPath,JSON.stringify(config),{mode:0o600});
     child=spawn(process.execPath,[path.join(root,'src','server-v0.3.mjs')],{
       cwd:root,windowsHide:true,stdio:['ignore','ignore','pipe'],
-      env:{...process.env,REMOTE_COMMANDER_CONFIG:configPath,
+      env:{...process.env,HOME:temp,USERPROFILE:temp,REMOTE_COMMANDER_CONFIG:configPath,
         REMOTE_COMMANDER_PRIVATE_BOOTSTRAP_MODULE:file,
         RC012_PROTECTED_CANARY_SCOPE:'OWNER_LOCAL_NO_GRANT',
         RC012_PROTECTED_CANARY_STATE:state}
@@ -203,8 +235,8 @@ async function main(){
       signal:AbortSignal.timeout(2500)
     });
     assert.equal(old.status,403);
-    const tlsWithClient=await probeTls(tlsPort,ownerCertDir,true);
-    const tlsAnonymous=await probeTls(tlsPort,ownerCertDir,false);
+    const tlsWithClient=await probeTls(tlsPort,ownerCertDirectory,true);
+    const tlsAnonymous=await probeTls(tlsPort,ownerCertDirectory,false);
     assert.equal(tlsWithClient.connected,true);
     assert.equal(tlsWithClient.tlsAuthorized,true);
     assert.notEqual(tlsWithClient.status,200,'No native J01/Worker grant was issued');

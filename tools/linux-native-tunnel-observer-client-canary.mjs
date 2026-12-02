@@ -2,13 +2,17 @@
 // The nonce and Ed25519 signature do not grant J01/Worker or tools.
 import { readPinnedFileSync } from '../src/pinned-file-read-sync.mjs';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import {randomBytes,createHash} from 'node:crypto';
 import {createLinuxNativeOwnerSessionProvider}
   from '../src/native-owner-session-provider-linux.mjs';
-import {readLinuxOwnerTunnelPin}
+import {readLinuxOwnerTunnelPin,resolvePinnedOwnerTunnelDirectory,
+  selectOwnerEnrollmentProfile}
   from '../src/linux-private-tunnel-owner-pin.mjs';
+import {resolveLinuxNativeOwnerWitnessPaths}
+  from '../src/linux-native-owner-witness-paths.mjs';
 import {verifyLinuxNativeTunnelProof}
   from '../src/linux-native-tunnel-broker-proof.mjs';
 
@@ -43,15 +47,17 @@ async function request(socketPath,nonce,profile){
   });
 }
 async function main(){
-  if(process.platform!=='linux'||process.argv.length!==6
+  if(process.platform!=='linux'||process.argv.length!==3
     ||process.env.RC012_NATIVE_WITNESS_CLIENT_SCOPE!=='NO_TOOL_GRANT')
     fail('RC012_NATIVE_WITNESS_CLIENT_SCOPE_REQUIRED');
-  const [profile,pairDir,socketPath,publicKeyPath]=process.argv.slice(2);
-  if(!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(profile)
-    ||![pairDir,socketPath,publicKeyPath].every(path.isAbsolute))
-    fail('RC012_NATIVE_WITNESS_CLIENT_ARGS_INVALID');
-  const uid=process.getuid(),pinFile=path.join(pairDir,'owner-tunnel-trust.json');
-  const pin=readLinuxOwnerTunnelPin({directory:pairDir});
+  const [requestedProfile]=process.argv.slice(2);
+  const uid=process.getuid(),home=os.homedir();
+  const profile=selectOwnerEnrollmentProfile({home,requested:requestedProfile,ownerUid:uid});
+  const pairDir=resolvePinnedOwnerTunnelDirectory({home,profile,ownerUid:uid});
+  const pinFile=path.join(pairDir,'owner-tunnel-trust.json');
+  const pin=readLinuxOwnerTunnelPin({directory:pairDir,ownerUid:uid});
+  const witness=resolveLinuxNativeOwnerWitnessPaths({home,profile:pin.profileId,uid});
+  const socketPath=witness.socketPath,publicKeyPath=witness.publicKeyPath;
   if(pin.profileId!==profile)fail('RC012_NATIVE_WITNESS_PROFILE_MISMATCH');
   const owner=createLinuxNativeOwnerSessionProvider({
     ownerIdentityMode:'host-uid-v2'

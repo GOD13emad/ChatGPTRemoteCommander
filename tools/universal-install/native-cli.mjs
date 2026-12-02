@@ -205,13 +205,11 @@ export async function nativeCli(argv=process.argv.slice(2)){
   // Only read current native service status. Never write owner systemd or
   // override Windows Task Scheduler until that installed OS adapter is proven.
   if(argv[0]==='--activation-witness-status'){
-    if(argv.length!==4)fail('UNIVERSAL_NATIVE_CLI_ARGUMENTS_INVALID');
+    if(argv.length!==2)fail('UNIVERSAL_NATIVE_CLI_ARGUMENTS_INVALID');
     if(process.platform!=='linux')
       fail('RC012_NATIVE_WINDOWS_WITNESS_STATUS_NOT_QUALIFIED');
     const {observeLinuxActivationWitness}=await import('./native-activation-witness.mjs');
-    return observeLinuxActivationWitness({
-      profile:argv[1],socketPath:argv[2],publicKeyPath:argv[3]
-    });
+    return observeLinuxActivationWitness({profile:argv[1]});
   }
   if(argv[0]==='--activation-service-status'){
     if(argv.length!==1)fail('UNIVERSAL_NATIVE_CLI_ARGUMENTS_INVALID');

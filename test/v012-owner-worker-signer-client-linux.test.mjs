@@ -6,11 +6,19 @@ import path from 'node:path';
 import {createOwnerNativeSignedWorkerClient,safeOwnerSignerFailureCode,nativeSignerSourceTrustFailure,packagedSignerRootMappedTrust}
   from '../src/v012-owner-worker-signer-client-linux.mjs';
 function ownerWitnessOptions(home,profile='qa-profile'){
- return {
-   home,profile,witnessSocketPath:'/run/user/'+process.getuid()+'/qa-private-witness/proof.sock',
-   witnessPublicKeyPath:path.join(home,'.local/state/chatgpt-remote-commander',
-     'private-pair-security-'+profile,'native-witness','public.pem')
- };
+ const configDir=path.join(home,'.config','tunnel-client');
+ fs.mkdirSync(configDir,{recursive:true,mode:0o700});fs.chmodSync(configDir,0o700);
+ const yaml=path.join(configDir,profile+'.yaml');
+ fs.writeFileSync(yaml,'profile: '+profile+'\n',{mode:0o600});fs.chmodSync(yaml,0o600);
+ const pairDir=path.join(home,'.config','chatgpt-remote-commander','private-pair',profile);
+ fs.mkdirSync(pairDir,{recursive:true,mode:0o700});fs.chmodSync(pairDir,0o700);
+ const pin={schema:1,kind:'linux-owner-private-one-tunnel',hostId:'qa-host',profileId:profile,
+   ownerSidHash:'a'.repeat(64),expectedExecutablePath:'/usr/bin/tunnel-client',
+   expectedExecutableSha256:'b'.repeat(64),expectedClientLeafDerSha256:'c'.repeat(64),
+   healthPort:52933,enrolledAtMs:Date.now()};
+ const pinFile=path.join(pairDir,'owner-tunnel-trust.json');
+ fs.writeFileSync(pinFile,JSON.stringify(pin)+'\n',{mode:0o600});fs.chmodSync(pinFile,0o600);
+ return {home,profile};
 }
 test('one-shot owner signer client refuses missing native sealed credential before spawning systemd', {skip:process.platform!=='linux'},async()=>{
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-owner-signer-client-'));
@@ -18,7 +26,7 @@ test('one-shot owner signer client refuses missing native sealed credential befo
    const client=createOwnerNativeSignedWorkerClient(ownerWitnessOptions(root));
    await assert.rejects(client.sign({tool:'run_shell',grant:'FULL'}),
      error=>error?.code==='ENOENT'||error?.code==='RC012_OWNER_SIGNER_CREDENTIAL_NOT_PRIVATE');
-   assert.throws(()=>createOwnerNativeSignedWorkerClient(ownerWitnessOptions(root,'../other')),
+   assert.throws(()=>createOwnerNativeSignedWorkerClient({home:root,profile:'../other'}),
      {code:'RC012_OWNER_SIGNER_PROFILE_INVALID'});
  }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
@@ -43,6 +51,10 @@ test('bounded transient signer stderr classification never exposes mixed data',(
   'RC012_WORKER_KEY_SYSTEMD_CREDS_FAILED');
  assert.equal(safeOwnerSignerFailureCode('NATIVE_WORKER_KEY_ID_MISMATCH'+nl),
   'NATIVE_WORKER_KEY_ID_MISMATCH');
+ assert.equal(safeOwnerSignerFailureCode('RC012_NATIVE_WITNESS_DIRECTORY_UNSAFE'+nl),
+  'RC012_NATIVE_WITNESS_DIRECTORY_UNSAFE');
+ assert.equal(safeOwnerSignerFailureCode('RC012_SELECTED_OWNER_TUNNEL_PROFILE_REQUIRED'+nl),
+  'RC012_SELECTED_OWNER_TUNNEL_PROFILE_REQUIRED');
  assert.equal(safeOwnerSignerFailureCode('SECRET'+nl+'RC012_NATIVE_SIGNER_INPUT_INVALID'+nl),
   'RC012_OWNER_SIGNER_UNIT_FAILED');
  assert.equal(safeOwnerSignerFailureCode('RC012_NATIVE_SIGNER_INPUT_INVALID'+nl+'../../private'),

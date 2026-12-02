@@ -542,12 +542,18 @@ test('artifact drift is denied even when file metadata has coarse resolution',as
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-coarse-digest-'));
   const candidate=path.join(dir,'candidate.deb');
   const manifest=path.join(dir,'provenance.json');
+  let candidateFd;
   try{
     const bytes=Buffer.alloc(4096,71);
     const digest=createHash('sha256').update(bytes).digest('hex');
     fs.writeFileSync(candidate,bytes,{flag:'wx'});
     fs.writeFileSync(manifest,JSON.stringify({schema:1,sourceHead:head,
       platform:'linux',candidate:{sha256:digest,bytes:bytes.length}}),{flag:'wx'});
+    candidateFd=fs.openSync(candidate,fs.constants.O_RDWR|(fs.constants.O_NOFOLLOW??0));
+    const mutateFixture=(buffer)=>{
+      assert.equal(buffer.length,bytes.length);
+      assert.equal(fs.writeSync(candidateFd,buffer,0,buffer.length,0),buffer.length);
+    };
     const input={manifestPath:manifest,candidatePath:candidate,
       expectedCommit:head,platform:'linux'};
     const originalLstat=fs.lstatSync;
@@ -569,15 +575,15 @@ test('artifact drift is denied even when file metadata has coarse resolution',as
       {status:0,stdout:verifiedJson(path.basename(candidate),digest)};
     assert.equal(verifySignedNativeRelease(input,{run:good}).signedCandidateVerified,true);
     const changeDuringVerify=(exe,args)=>{
-      if(args[0]!=='--version')fs.writeFileSync(candidate,Buffer.alloc(bytes.length,75));
+      if(args[0]!=='--version')mutateFixture(Buffer.alloc(bytes.length,75));
       return good(exe,args);
     };
     assert.throws(()=>verifySignedNativeRelease(input,{run:changeDuringVerify}),
       /UNIVERSAL_NATIVE_SIGSTORE_CANDIDATE_CHANGED/);
-    fs.writeFileSync(candidate,bytes);
+    mutateFixture(bytes);
     let verifierCalls=0;
     const fetcher=async()=>{
-      fs.writeFileSync(candidate,Buffer.alloc(bytes.length,76));
+      mutateFixture(Buffer.alloc(bytes.length,76));
       return {status:200,text:async()=>JSON.stringify({attestations:[
         {bundle:{mediaType:'application/vnd.dev.sigstore.bundle.v0.3+json',
           verificationMaterial:{},dsseEnvelope:{}}}]})};
@@ -586,5 +592,9 @@ test('artifact drift is denied even when file metadata has coarse resolution',as
       verifierCalls++;return good(exe,args);
     }}),/UNIVERSAL_NATIVE_SIGSTORE_CANDIDATE_CHANGED/);
     assert.equal(verifierCalls,0);
-  }finally{t.mock.restoreAll();fs.rmSync(dir,{recursive:true,force:true});}
+  }finally{
+    t.mock.restoreAll();
+    if(candidateFd!==undefined)fs.closeSync(candidateFd);
+    fs.rmSync(dir,{recursive:true,force:true});
+  }
 });

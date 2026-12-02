@@ -343,6 +343,8 @@ test('native per-owner tunnel unit loads existing credentials and never autostar
   assert.match(launcher,/CREDENTIALS_DIRECTORY/);
   assert.doesNotMatch(launcher,/export CONTROL_PLANE_API_KEY/);
   assert.match(launcher,/native-tunnel-supervisor-linux\.mjs/);
+  assert.match(launcher,/\"\$profile\"\s*$/m);
+  assert.doesNotMatch(launcher,/\"\$profile\"\s+\"\$config_dir\"/);
   assert.match(source,/install -m 0644 "\$APP\/src\/native-tunnel-supervisor-linux\.mjs"/);
   assert.doesNotMatch(launcher,/echo "\$CONTROL_PLANE_API_KEY"|printf.*CONTROL_PLANE_API_KEY/);
   if(process.platform==='linux'){

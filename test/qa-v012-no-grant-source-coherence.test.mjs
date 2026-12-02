@@ -51,6 +51,7 @@ test('no-grant owner native canary uses the EXACT checkout Core runtime, never i
 
 test('no-grant owner canary runner launches EXACT checkout Core without absolute installed import loader',()=>{
   const src=fs.readFileSync(runner,'utf8');
+  const coreSource=fs.readFileSync(path.join(root,'tools/qa-v012-broker-core-no-grant-linux.mjs'),'utf8');
   assert.match(src,/root="\$\(cd -- "\$\(dirname -- "\$0"\)\/\.\." && pwd -P\)"/);
   assert.match(src,/"\$node" "\$root\/tools\/qa-v012-broker-core-no-grant-linux\.mjs"/);
   assert.doesNotMatch(src,/--experimental-loader/);
@@ -58,11 +59,29 @@ test('no-grant owner canary runner launches EXACT checkout Core without absolute
   assert.match(src,/RC012_CORE_BROKER_QA_SCOPE=NO_EFFECTS/);
   assert.match(src,/RC012_QA_J01_OWNER_BIND:-0/);
   assert.match(src,/RC012_PRODUCTION_CORE_AND_TUNNEL_UNCHANGED_NO_GRANT_QA_COMPLETE/);
-  assert.match(src,/resolvePinnedOwnerTunnelDirectory/);
+  assert.match(coreSource,/resolvePinnedOwnerTunnelDirectory/);
+  assert.match(coreSource,/selectOwnerEnrollmentProfile/);
+  assert.match(coreSource,/readLinuxOwnerTunnelPin/);
   assert.doesNotMatch(src,/private-pair\/\$profile/);
+  assert.doesNotMatch(src,/RC012_OWNER_PAIR_DIR/);
+  assert.doesNotMatch(coreSource,/RC012_OWNER_PAIR_DIR/);
+  assert.match(src,/qa="\$runtime\/rc012-core-qa"/);
+  assert.doesNotMatch(src,/mktemp -d/);
   assert.match(src,/-p RuntimeMaxSec="\$coreMaxAge"/);
   assert.match(src,/systemctl --user stop "\$qaUnit.service"/);
   assert.match(src,/systemctl --user reset-failed "\$qaUnit.service"/);
+});
+
+test('production and QA Witness broker entry points have fixed modes and canonical path derivation',()=>{
+  const production=fs.readFileSync(path.join(root,'tools/linux-native-tunnel-observer-broker.mjs'),'utf8');
+  const qa=fs.readFileSync(path.join(root,'tools/linux-native-tunnel-observer-broker-qa.mjs'),'utf8');
+  const core=fs.readFileSync(path.join(root,'tools/linux-native-tunnel-observer-broker-core.mjs'),'utf8');
+  const runner=fs.readFileSync(path.join(root,'tools/qa-v012-protected-broker-run-linux.sh'),'utf8');
+  assert.match(production,/runLinuxNativeTunnelObserverBroker\(\{qa:false\}\)/);
+  assert.match(qa,/runLinuxNativeTunnelObserverBroker\(\{qa:true\}\)/);
+  assert.match(core,/resolveLinuxNativeOwnerWitnessPaths\(\{[\s\S]*?qa\s*\}\)/);
+  assert.match(core,/RC012_NATIVE_BROKER_LEGACY_PATH_MISMATCH/);
+  assert.match(runner,/linux-native-tunnel-observer-broker-qa\.mjs/);
 });
 
 test('no-grant bootstrap and installer use the same owner PIN directory resolver',()=>{

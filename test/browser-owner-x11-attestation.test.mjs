@@ -1,7 +1,8 @@
 import test from 'node:test';import assert from 'node:assert/strict';
+import os from 'node:os';import path from 'node:path';
 import {probeLinuxX11OwnerBrowser} from '../src/browser-owner-x11-attestation.mjs';
 import {verifyBoundOwnerTargetReceipt} from '../src/hybrid-capability-discovery.mjs';
-const env={XDG_SESSION_TYPE:'x11',DISPLAY:':0',XAUTHORITY:'/tmp/owner-auth'};
+const env={XDG_SESSION_TYPE:'x11',DISPLAY:':0',XAUTHORITY:path.join(os.homedir(),'.Xauthority')};
 const out=(pid=6061,klass='firefox_firefox',title='ChatGPT - Mozilla Firefox')=>
  '_NET_WM_PID(CARDINAL) = '+pid+'\nWM_CLASS(STRING) = "Navigator", "'+klass+
  '"\n_NET_WM_NAME(UTF8_STRING) = "'+title+'"\n';

@@ -32,8 +32,14 @@ const regular=(file,maxBytes=4096)=>{
   return readPinnedFileSync(file,maxBytes,s,'RC012_WINDOWS_OWNER_WORKER_FILE_UNTRUSTED');
 };
 function trustRecord(appData,profile,seat){
+  if(typeof appData!=='string'||!path.isAbsolute(appData)
+    ||typeof profile!=='string'||!PROFILE.test(profile)||profile.includes('..'))
+    fail('RC012_WINDOWS_OWNER_WORKER_PAIR_INVALID');
   const pair=profile==='chatgpt-remote-commander'?'default':profile;
-  const root=path.join(appData,'ChatGPTRemoteCommander','private-pair',pair);
+  const pairRoot=path.resolve(appData,'ChatGPTRemoteCommander','private-pair');
+  const root=path.resolve(pairRoot,pair);
+  if(!root.startsWith(pairRoot+path.sep))
+    fail('RC012_WINDOWS_OWNER_WORKER_PAIR_INVALID');
   const dir=fs.lstatSync(root);
   if(!dir.isDirectory()||dir.isSymbolicLink()
     ||path.relative(fs.realpathSync.native(root),root)!=='')

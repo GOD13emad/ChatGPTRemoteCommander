@@ -9,6 +9,20 @@ import {oneShotNativeWorkerSigner,classifyNativeSignerStageFailure,inspectSigned
 import {randomBytes,createHash} from 'node:crypto';
 import {keyIdForSeed,inspectOwnerWorkerKeyCapsule}
   from '../tools/provision-owner-worker-key-linux.mjs';
+function provisionOwnerProfile(home,profile){
+  const config=path.join(home,'.config','tunnel-client');
+  fs.mkdirSync(config,{recursive:true,mode:0o700});fs.chmodSync(config,0o700);
+  const yaml=path.join(config,profile+'.yaml');
+  fs.writeFileSync(yaml,'profile: '+profile+'\n',{mode:0o600});fs.chmodSync(yaml,0o600);
+  const pair=path.join(home,'.config','chatgpt-remote-commander','private-pair',profile);
+  fs.mkdirSync(pair,{recursive:true,mode:0o700});fs.chmodSync(pair,0o700);
+  const pin={schema:1,kind:'linux-owner-private-one-tunnel',hostId:'qa-host',profileId:profile,
+    ownerSidHash:'a'.repeat(64),expectedExecutablePath:'/usr/bin/tunnel-client',
+    expectedExecutableSha256:'b'.repeat(64),expectedClientLeafDerSha256:'c'.repeat(64),
+    healthPort:52933,enrolledAtMs:Date.now()};
+  const file=path.join(pair,'owner-tunnel-trust.json');
+  fs.writeFileSync(file,JSON.stringify(pin)+'\n',{mode:0o600});fs.chmodSync(file,0o600);
+}
 test('signer rejects absence of systemd encrypted credential without inspecting real identity',async()=>{
   await assert.rejects(oneShotNativeWorkerSigner({
     profile:'qa-profile',readInput:async()=>JSON.stringify({})
@@ -30,14 +44,17 @@ test('native signer CLI refuses unprovisioned invocation and cannot grant from s
 test('systemd credential supplied by verified user manager matches exact ciphertext capsule receipt',async()=>{
  if(process.platform!=='linux'||process.getuid?.()===0)return;
  const home=mkdtempSync(path.join(tmpdir(),'rc012-signer-credential-capsule-'));
- const directory=path.join(home,'worker-identity');
  const profile='qa-profile',owner='a'.repeat(64),client='b'.repeat(64);
+ const directory=path.join(home,'.local','state','chatgpt-remote-commander',
+  'private-pair-security-'+profile,'worker-identity');
  const identity={hostId:'qa-host',profileId:profile,
   expectedOwnerSidHash:owner,expectedClientLeafDerSha256:client};
  const originalSeed=randomBytes(32);
  const ciphertext=Buffer.from('QA_CIPHERTEXT_NOT_A_REAL_SYSTEMD_SECRET_FILE');
  const keyId=keyIdForSeed(originalSeed);
  try{
+  fs.mkdirSync(path.dirname(directory),{recursive:true,mode:0o700});
+  fs.chmodSync(path.dirname(directory),0o700);
   fs.mkdirSync(directory,{mode:0o700});
   fs.writeFileSync(path.join(directory,'worker-ed25519-seed.cred'),
    ciphertext,{mode:0o600});
@@ -46,10 +63,10 @@ test('systemd credential supplied by verified user manager matches exact ciphert
     cipherSha256:createHash('sha256').update(ciphertext).digest('hex')};
   fs.writeFileSync(path.join(directory,'worker-key-id.json'),
     JSON.stringify(receipt)+'\n',{mode:0o600});
-  const inspection={directory,profile,identity,ownerUid:process.getuid()};
+  const inspection={home,directory,profile,identity,ownerUid:process.getuid()};
   let loadedSeed=Buffer.from(originalSeed);
   const valid=await inspectSignedWorkerCapsuleWithSystemdCredential({
-   inspection,profile,loadCredential:async()=>loadedSeed,
+   inspection,home,profile,loadCredential:async()=>loadedSeed,
    inspector:inspectOwnerWorkerKeyCapsule
   });
   assert.equal(valid.verified,true);
@@ -57,14 +74,14 @@ test('systemd credential supplied by verified user manager matches exact ciphert
   assert.ok(loadedSeed.every(x=>x===0),'transient systemd seed must be wiped');
   loadedSeed=Buffer.alloc(32,8);
   await assert.rejects(inspectSignedWorkerCapsuleWithSystemdCredential({
-   inspection,profile,loadCredential:async()=>loadedSeed,
+   inspection,home,profile,loadCredential:async()=>loadedSeed,
    inspector:inspectOwnerWorkerKeyCapsule
   }),{code:'RC012_WORKER_KEY_IDENTITY_MISMATCH'});
   assert.ok(loadedSeed.every(x=>x===0));
   loadedSeed=Buffer.from(originalSeed);
   fs.appendFileSync(path.join(directory,'worker-ed25519-seed.cred'),'.tamper');
   await assert.rejects(inspectSignedWorkerCapsuleWithSystemdCredential({
-   inspection,profile,loadCredential:async()=>loadedSeed,
+   inspection,home,profile,loadCredential:async()=>loadedSeed,
    inspector:inspectOwnerWorkerKeyCapsule
   }),{code:'RC012_WORKER_KEY_RECEIPT_INVALID'});
   assert.ok(loadedSeed.every(x=>x===0));
@@ -96,6 +113,10 @@ test('signer fail-closed diagnostic labels preserve trusted codes and hide untru
    'RC012_NATIVE_SIGNER_ENVELOPE_UNCLASSIFIED');
  assert.equal(classify('PRECHECK',{code:'RC012_OWNER_WITNESS_SOCKET_NOT_PINNED'}),
    'RC012_OWNER_WITNESS_SOCKET_NOT_PINNED');
+ assert.equal(classify('PRECHECK',{code:'RC012_NATIVE_WITNESS_DIRECTORY_UNSAFE'}),
+   'RC012_NATIVE_WITNESS_DIRECTORY_UNSAFE');
+ assert.equal(classify('PRECHECK',{code:'RC012_SELECTED_OWNER_TUNNEL_PROFILE_REQUIRED'}),
+   'RC012_SELECTED_OWNER_TUNNEL_PROFILE_REQUIRED');
  assert.equal(classify('PRECHECK',{code:'RC012_LINUX_OWNER_TRUST_FILE_UNSAFE'}),
    'RC012_LINUX_OWNER_TRUST_FILE_UNSAFE');
  assert.equal(classify('PRECHECK',{code:'ENOENT',message:'secret path'}),
@@ -104,13 +125,17 @@ test('signer fail-closed diagnostic labels preserve trusted codes and hide untru
    'RC012_NATIVE_SIGNER_ENVELOPE_UNCLASSIFIED');
 });
 
-test('native signer precheck keeps bounded witness denial and does not emit an envelope',()=>{
+test('native signer derives its QA witness path and denies missing broker runtime without an envelope',t=>{
  if(process.platform!=='linux'||process.getuid?.()===0)return;
  const home=mkdtempSync(path.join(tmpdir(),'rc012-signer-precheck-'));
  try{
+  provisionOwnerProfile(home,'qa-precheck');
+  const qaRuntime=path.join('/run/user',String(process.getuid()),'rc012-core-qa');
+  if(fs.existsSync(qaRuntime)){t.skip('fixed owner QA witness runtime already exists');return;}
   const script=path.resolve(import.meta.dirname,'../tools/v012-native-worker-registration-signer-linux.mjs');
   const env={...process.env,HOME:home,CREDENTIALS_DIRECTORY:home,
-    RC012_NATIVE_SIGNER_SCOPE:'SIGNED_ENVELOPE_NO_GRANT'};
+    RC012_NATIVE_SIGNER_SCOPE:'SIGNED_ENVELOPE_NO_GRANT',
+    RC012_OWNER_WITNESS_MODE:'QA'};
   delete env.RC012_OWNER_WITNESS_SOCKET_PATH;
   delete env.RC012_OWNER_WITNESS_PUBLIC_KEY_PATH;
   const r=spawnSync(process.execPath,[script,'qa-precheck'],{
@@ -118,6 +143,6 @@ test('native signer precheck keeps bounded witness denial and does not emit an e
   });
   assert.equal(r.status,2);
   assert.equal(r.stdout,'');
-  assert.equal(r.stderr.trim(),'RC012_OWNER_WITNESS_SOCKET_NOT_PINNED');
+  assert.equal(r.stderr.trim(),'RC012_NATIVE_WITNESS_DIRECTORY_UNSAFE');
  }finally{rmSync(home,{recursive:true,force:true});}
 });

@@ -1,5 +1,7 @@
 // Exact same-owner Linux X11 browser attestation, no cookies, CDP or input.
-import {stat} from 'node:fs/promises';
+import {lstat} from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 const command=promisify(execFile);
@@ -21,20 +23,25 @@ function parseXprop(out){
 }
 export async function probeLinuxX11OwnerBrowser({
  platform=process.platform,env=process.env,ownerSession=false,pid,windowId,browserFamily,
- nowMs=Date.now(),runXprop=null,readSnapshot=null,fileStat=stat,userId=()=>process.getuid()
+ nowMs=Date.now(),runXprop=null,readSnapshot=null,fileStat=lstat,userId=()=>process.getuid()
 }={}){
  const blocked=status=>Object.freeze({providerId:'linux-atspi-native',scope:'CURRENT_HOST',
   ownerSession:ownerSession===true,ready:false,status});
  if(platform!=='linux'||ownerSession!==true||env.XDG_SESSION_TYPE!=='x11'||
   !/^:[0-9]{1,3}(?:\.[0-9])?$/.test(env.DISPLAY??'')||
-  typeof env.XAUTHORITY!=='string'||!env.XAUTHORITY.startsWith('/')||
+  typeof env.XAUTHORITY!=='string'||
   !Number.isSafeInteger(pid)||pid<=0||!Number.isSafeInteger(windowId)||windowId<=0||
   !Number.isSafeInteger(nowMs)||nowMs<0)return blocked('BROWSER_NATIVE_OWNER_SESSION_UNVERIFIED');
  try{
   const uid=userId();
   if(!Number.isSafeInteger(uid)||uid===0)return blocked('BROWSER_NATIVE_OWNER_USER_UNVERIFIED');
-  const [proc,auth]=await Promise.all([fileStat('/proc/'+pid),fileStat(env.XAUTHORITY)]);
-  if(proc.uid!==uid||auth.uid!==uid)return blocked('BROWSER_NATIVE_UID_MISMATCH');
+  const home=path.resolve(os.homedir()),runtime=path.resolve('/run/user',String(uid));
+  const authority=path.resolve(env.XAUTHORITY);
+  if(!authority.startsWith(home+path.sep)&&!authority.startsWith(runtime+path.sep))
+   return blocked('BROWSER_NATIVE_XAUTHORITY_PATH_UNTRUSTED');
+  const [proc,auth]=await Promise.all([fileStat('/proc/'+pid),fileStat(authority)]);
+  if(proc.uid!==uid||auth.uid!==uid||auth.isSymbolicLink?.()===true
+    ||auth.isFile?.()===false)return blocked('BROWSER_NATIVE_UID_MISMATCH');
   const query=runXprop??(async()=>command('xprop',['-id',String(windowId),
    '_NET_WM_PID','WM_CLASS','_NET_WM_NAME'],{
    timeout:2500,maxBuffer:8192,encoding:'utf8',env:{...env,LC_ALL:'C.UTF-8'}}));

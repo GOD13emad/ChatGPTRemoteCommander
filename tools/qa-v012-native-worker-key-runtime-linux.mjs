@@ -9,7 +9,8 @@ import {createHash,createPublicKey,randomBytes,sign,verify}
   from 'node:crypto';
 import {createLinuxNativeOwnerSessionProvider}
   from '../src/native-owner-session-provider-linux.mjs';
-import {readLinuxOwnerTunnelPin,resolvePinnedOwnerTunnelDirectory}
+import {readLinuxOwnerTunnelPin,resolvePinnedOwnerTunnelDirectory,
+  selectOwnerEnrollmentProfile}
   from '../src/linux-private-tunnel-owner-pin.mjs';
 import {createSystemdWorkerKeyProvider}
   from '../src/native-worker-key-provider-linux.mjs';
@@ -33,10 +34,19 @@ async function main(){
     ||process.env.RC012_QA_NATIVE_WORKER_SCOPE!=='VERIFY_EXISTING_NO_GRANT'
     ||typeof process.env.CREDENTIALS_DIRECTORY!=='string')
     fail('RC012_NATIVE_WORKER_QA_SCOPE_REQUIRED');
-  const profile=process.argv[2],home=os.homedir(),uid=process.geteuid();
-  const parent=path.join(home,'.local','state',
-    'chatgpt-remote-commander','private-pair-security-'+profile);
-  const capsule=path.join(parent,'worker-identity');
+  const requestedProfile=process.argv[2],home=os.homedir(),uid=process.geteuid();
+  const selected=selectOwnerEnrollmentProfile({home,requested:requestedProfile,ownerUid:uid});
+  const pair=resolvePinnedOwnerTunnelDirectory({home,profile:selected,ownerUid:uid});
+  const pinned=readLinuxOwnerTunnelPin({directory:pair,ownerUid:uid});
+  if(pinned.profileId!==selected)fail('RC012_NATIVE_WORKER_QA_TUNNEL_PROFILE_MISMATCH');
+  const profile=pinned.profileId;
+  const stateRoot=path.resolve(home,'.local','state','chatgpt-remote-commander');
+  const parent=path.resolve(stateRoot,'private-pair-security-'+profile);
+  if(!parent.startsWith(stateRoot+path.sep))
+    fail('RC012_NATIVE_WORKER_QA_OWNER_CAPSULE_UNTRUSTED');
+  const capsule=path.resolve(parent,'worker-identity');
+  if(!capsule.startsWith(parent+path.sep))
+    fail('RC012_NATIVE_WORKER_QA_OWNER_CAPSULE_UNTRUSTED');
   const dirStat=fs.lstatSync(capsule);
   if(!dirStat.isDirectory()||dirStat.isSymbolicLink()
     ||dirStat.uid!==uid||(dirStat.mode&0o077)!==0)
@@ -54,12 +64,6 @@ async function main(){
     ownerIdentityMode:'host-uid-v2'
   });
   const currentOwner=await native.resolveOwnerSidHash();
-  // The historical "default" directory is valid only for its exact PIN
-  // profile. Reuse the same owner-private resolver as native key provisioning.
-  const pair=resolvePinnedOwnerTunnelDirectory({
-    home,profile,ownerUid:uid
-  });
-  const pinned=readLinuxOwnerTunnelPin({directory:pair,ownerUid:uid});
   if(receipt.ownerSidHash!==currentOwner
     ||pinned.profileId!==profile||pinned.hostId!==receipt.hostId
     ||receipt.clientLeafDerSha256!==pinned.expectedClientLeafDerSha256)

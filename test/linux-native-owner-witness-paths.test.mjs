@@ -13,16 +13,15 @@ import {createLinuxNativeTunnelClaims,signLinuxNativeTunnelProof}
   from '../src/linux-native-tunnel-broker-proof.mjs';
 import {resolveLinuxNativeOwnerWitnessPaths}
  from '../src/linux-native-owner-witness-paths.mjs';
+import {selectOwnerEnrollmentProfile}
+  from '../src/linux-private-tunnel-owner-pin.mjs';
 
 const uid=process.getuid?.()??1000;
 const home='/home/owner';
 const profile='sample-pair';
 const publicKeyPath=path.join(home,'.local/state/chatgpt-remote-commander',
   'private-pair-security-'+profile,'native-witness','public.pem');
-const good=()=>({
-  home,uid,profile,socketPath:'/run/user/'+uid+'/private-attestor/proof.sock',
-  publicKeyPath
-});
+const good=()=>({home,uid,profile});
 
 test('private native witness file rejects a same-owner replacement after its path check',
  {skip:process.platform!=='linux'},()=>{
@@ -56,27 +55,51 @@ test('private native witness file rejects a same-owner replacement after its pat
   }
 });
 
-test('owner Witness rejects a redirected ancestor before opening an owner key',
+test('production Witness broker ignores HOME overrides and rejects invalid profile selectors',
  {skip:process.platform!=='linux'},()=>{
-  const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-broker-ancestor-'));
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-broker-home-'));
   try{
     const ordinary=path.join(root,'ordinary'),alias=path.join(root,'alias');
-    const pair=path.join(ordinary,'pair'),socket=path.join(ordinary,'socket');
-    fs.mkdirSync(pair,{recursive:true,mode:0o700});
-    fs.mkdirSync(socket,{mode:0o700});
-    fs.symlinkSync(ordinary,alias,'dir');
-    const key=path.join(pair,'signing.pem');
-    fs.writeFileSync(key,'synthetic-key-not-for-production',{mode:0o600});
+    fs.mkdirSync(ordinary,{mode:0o700});fs.symlinkSync(ordinary,alias,'dir');
     const broker=path.join(path.resolve(import.meta.dirname,'..'),
       'tools','linux-native-tunnel-observer-broker.mjs');
-    const run=spawnSync(process.execPath,[broker,'test-pair',path.join(alias,'pair'),
-      path.join(socket,'proof.sock'),key],{
-      encoding:'utf8',timeout:15000,
-      env:{...process.env,RC012_NATIVE_BROKER_SCOPE:'READ_ONLY_OWNER_WITNESS'}
+    const env={...process.env,HOME:alias,
+      RC012_NATIVE_BROKER_SCOPE:'READ_ONLY_OWNER_WITNESS'};
+    const denied=spawnSync(process.execPath,[broker,'../other'],{
+      encoding:'utf8',timeout:15000,env
     });
-    assert.equal(run.status,2,run.stderr);
-    assert.match(run.stderr,/RC012_NATIVE_BROKER_OWNER_DIRECTORY_INVALID/);
-    assert.equal(fs.existsSync(path.join(socket,'proof.sock')),false);
+    assert.equal(denied.status,2,denied.stderr);
+    assert.match(denied.stderr,/RC012_NATIVE_BROKER_ARGS_INVALID/);
+    assert.equal(fs.existsSync(path.join(alias,'proof.sock')),false);
+  }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
+test('production Witness broker accepts legacy service paths only when they match the enrolled owner paths',
+ {skip:process.platform!=='linux'},t=>{
+  const home=os.userInfo().homedir,profile='chatgpt-remote-commander',ownerUid=process.getuid();
+  try{selectOwnerEnrollmentProfile({home,requested:profile,ownerUid});}
+  catch{t.skip('this Linux host has no matching owner-enrolled profile');return;}
+  const paths=resolveLinuxNativeOwnerWitnessPaths({home,profile,uid:ownerUid});
+  for(const directory of [paths.runtimeDirectory,path.dirname(paths.privateKeyPath)]){
+    let st;try{st=fs.lstatSync(directory);}catch{t.skip('owner Witness runtime is not provisioned on this Linux host');return;}
+    if(!st.isDirectory()||st.isSymbolicLink()||st.uid!==ownerUid||(st.mode&0o077)!==0){
+      t.skip('owner Witness runtime is not private on this Linux host');return;
+    }
+  }
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-broker-legacy-path-'));
+  try{
+    const alias=path.join(root,'alias');fs.mkdirSync(alias,{mode:0o700});
+    const broker=path.join(path.resolve(import.meta.dirname,'..'),
+      'tools','linux-native-tunnel-observer-broker.mjs');
+    const env={...process.env,HOME:alias,
+      RC012_NATIVE_BROKER_SCOPE:'READ_ONLY_OWNER_WITNESS'};
+    const supplied=spawnSync(process.execPath,[broker,profile,alias,
+      path.join(alias,'proof.sock'),path.join(alias,'private.pem')],{
+      encoding:'utf8',timeout:15000,env
+    });
+    assert.equal(supplied.status,2,supplied.stderr);
+    assert.match(supplied.stderr,/RC012_NATIVE_BROKER_LEGACY_PATH_MISMATCH/);
+    assert.equal(fs.existsSync(path.join(alias,'proof.sock')),false);
   }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
 
@@ -91,42 +114,40 @@ test('only BUSY or TIMEOUT may be retried; pin and identity denial remain final'
  assert.equal(isTransientNativeWitnessFailure({get code(){throw Error('secret')}}),false);
 });
 
-test('native signer accepts any enrolled profile using ONLY explicit canonical owner witness paths',
+test('native signer derives fixed per-user Witness paths without caller overrides',
  {skip:process.platform!=='linux'},()=>{
   const a=resolveLinuxNativeOwnerWitnessPaths(good());
-  assert.equal(a.socketPath,'/run/user/'+uid+'/private-attestor/proof.sock');
+  assert.equal(a.runtimeDirectory,'/run/user/'+uid+'/rc012-default-witness');
+  assert.equal(a.socketPath,'/run/user/'+uid+'/rc012-default-witness/proof.sock');
   assert.equal(a.publicKeyPath,publicKeyPath);
+  assert.equal(a.privateKeyPath,path.join(home,'.local','state','chatgpt-remote-commander',
+    'private-pair-security-'+profile,'native-witness','private.pem'));
   assert.equal(Object.isFrozen(a),true);
-  const b=resolveLinuxNativeOwnerWitnessPaths({
-    ...good(),profile:'other-account',
-    socketPath:'/run/user/'+uid+'/new-broker/proof.sock',
-    publicKeyPath:publicKeyPath.replace('sample-pair','other-account')
-  });
-  assert.equal(b.socketPath,'/run/user/'+uid+'/new-broker/proof.sock');
+  const b=resolveLinuxNativeOwnerWitnessPaths({...good(),profile:'other-account'});
+  assert.equal(b.socketPath,a.socketPath);
+  assert.equal(b.publicKeyPath,publicKeyPath.replace('sample-pair','other-account'));
+  const qa=resolveLinuxNativeOwnerWitnessPaths({...good(),qa:true});
+  assert.equal(qa.runtimeDirectory,'/run/user/'+uid+'/rc012-core-qa');
+  assert.equal(qa.socketPath,qa.runtimeDirectory+'/proof.sock');
+  assert.equal(qa.publicKeyPath,qa.runtimeDirectory+'/public.pem');
+  assert.equal(qa.privateKeyPath,qa.runtimeDirectory+'/private.pem');
 });
-test('native signer denies missing, cross-user, alias, or cross-profile Witness paths',
+test('native signer rejects invalid identity and any caller-supplied path override',
  {skip:process.platform!=='linux'},()=>{
   const cases=[
-    {...good(),socketPath:undefined},
-    {...good(),publicKeyPath:undefined},
-    {...good(),socketPath:'/run/user/'+(uid+1)+'/private-attestor/proof.sock'},
-    {...good(),socketPath:'/tmp/private-attestor/proof.sock'},
-    {...good(),socketPath:'/run/user/'+uid+'/private-attestor/../proof.sock'},
-    {...good(),socketPath:'/run/user/'+uid+'/private-attestor/nested/proof.sock'},
-    {...good(),socketPath:'/run/user/'+uid+'/private-attestor/other.sock'},
-    {...good(),socketPath:'/run/user/'+uid+'/private-attestor\n/proof.sock'},
-    {...good(),publicKeyPath:'/tmp/untrusted.pem'},
-    {...good(),publicKeyPath:publicKeyPath.replace('sample-pair','other-account')},
+    {...good(),uid:uid+1},
+    {...good(),home:'/tmp/../home/owner'},
     {...good(),profile:'../other'},
-    {...good(),profile:'..'}
+    {...good(),profile:'..'},
+    {...good(),qa:'true'},
+    {...good(),socketPath:'/tmp/untrusted.sock'},
+    {...good(),publicKeyPath:'/tmp/untrusted.pem'},
+    {...good(),runtimeDirectory:'/tmp/untrusted'}
   ];
   for(const entry of cases)
     assert.throws(()=>resolveLinuxNativeOwnerWitnessPaths(entry));
 });
 
-
-// A read-only, owner-private synthetic Witness: no native J01, production
-// credential, installed Core or Worker enrollment is involved.
 test('pinned native Witness serializes independent fresh challenges and fails closed',
  {skip:process.platform!=='linux'},async t=>{
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'w-'));

@@ -5,7 +5,7 @@
 import { createHash, createPrivateKey, createPublicKey, KeyObject } from 'node:crypto';
 import { constants as fsConstants } from 'node:fs';
 import { open } from 'node:fs/promises';
-import { isAbsolute } from 'node:path';
+import path from 'node:path';
 
 const PROFILE=/^[A-Za-z0-9_-]{1,64}$/;
 const HASH=/^[a-f0-9]{64}$/;
@@ -19,11 +19,16 @@ export function createSystemdCredentialDirectoryLoader({
   credentialName='worker-ed25519-seed'
 }={}){
   if(process.platform!=='linux'||typeof process.geteuid!=='function'
-    ||typeof credentialsDirectory!=='string'||!isAbsolute(credentialsDirectory)
+    ||typeof credentialsDirectory!=='string'
     ||!CREDENTIAL_NAME.test(credentialName)||credentialName==='.'||credentialName==='..')
     fail('NATIVE_WORKER_CREDENTIAL_DIRECTORY_CONFIGURATION_REQUIRED');
-  const directory=credentialsDirectory;
   const uid=process.geteuid();
+  const directory=path.resolve(credentialsDirectory);
+  const userCredentialRoot=path.resolve('/run/user',String(uid),'systemd','units');
+  const systemCredentialRoot=path.resolve('/run/credentials');
+  if(!directory.startsWith(userCredentialRoot+path.sep)
+    &&!directory.startsWith(systemCredentialRoot+path.sep))
+    fail('NATIVE_WORKER_CREDENTIAL_DIRECTORY_UNTRUSTED');
   const flags=fsConstants.O_RDONLY|fsConstants.O_DIRECTORY|fsConstants.O_NOFOLLOW;
   const fileFlags=fsConstants.O_RDONLY|fsConstants.O_NOFOLLOW;
   return async function loadSystemdCredential(profileId){

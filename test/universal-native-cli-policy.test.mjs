@@ -257,17 +257,18 @@ test('read-only activation Witness status rejects invalid arguments and foreign 
   for(const args of [
     ['--activation-witness-status'],
     ['--activation-witness-status','test','/tmp/proof.sock'],
-    ['--activation-witness-status','test','/tmp/proof.sock','/tmp/public.pem','--apply']
+    ['--activation-witness-status','test','/tmp/proof.sock','/tmp/public.pem'],
+    ['--activation-witness-status','test','--apply']
   ]){
     const r=run(args);
     assert.equal(r.status,2);
     assert.equal(JSON.parse(r.stderr).code,'UNIVERSAL_NATIVE_CLI_ARGUMENTS_INVALID');
   }
-  const r=run(['--activation-witness-status','test','/tmp/proof.sock','/tmp/public.pem']);
+  const r=run(['--activation-witness-status','test']);
   assert.equal(r.status,2);
   const result=JSON.parse(r.stderr);
   assert.match(result.code,process.platform==='linux'
-    ?/^RC012_OWNER_WITNESS_/:/^RC012_NATIVE_WINDOWS_WITNESS_STATUS_NOT_QUALIFIED$/);
+    ?/^RC012_(?:OWNER_WITNESS|NATIVE_WITNESS|OWNER_PAIR|SELECTED_OWNER_TUNNEL)_/:/^RC012_NATIVE_WINDOWS_WITNESS_STATUS_NOT_QUALIFIED$/);
   assert.equal(result.liveCoreChanged,false);
 });
 

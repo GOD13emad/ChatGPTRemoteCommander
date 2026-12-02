@@ -29,7 +29,6 @@ function fixture(){
   'Environment=RC012_OWNER_BOOTSTRAP_SCOPE='+CAN,
   'Environment=RC012_OWNER_TUNNEL_PROFILE=chatgpt-remote-commander',
   'Environment=RC012_OWNER_PRIVATE_HTTPS_PORT=52933',
-  'Environment=RC012_OWNER_WITNESS_SOCKET_PATH=/run/user/1000/rc012-default-witness/proof.sock',
   'Environment=REMOTE_COMMANDER_OTHER_PIN=test-fixed-canary',
   ''
  ].join('\n');
@@ -83,6 +82,8 @@ for(const label of ['isolated','same-factory']){
    assert.equal(f.adapter.verify(),true);
    const text=fs.readFileSync(f.file,'utf8');
    assert.ok(text.includes('Environment=RC012_OWNER_BOOTSTRAP_SCOPE='+PROD));
+   assert.ok(!text.includes('RC012_OWNER_WITNESS_SOCKET_PATH'));
+   assert.ok(!text.includes('RC012_OWNER_WITNESS_PUBLIC_KEY_PATH'));
    assert.match(text,/^BindsTo=rc012-native-witness-default\.service$/m);
    assert.ok(text.includes('Environment=REMOTE_COMMANDER_PRIVATE_BOOTSTRAP_MODULE='+production));
    assert.equal(text.replace('BindsTo=rc012-native-witness-default.service\n','')

@@ -14,6 +14,8 @@ import {readLinuxOwnerTunnelPin,resolvePinnedOwnerTunnelDirectory,
   from './linux-private-tunnel-owner-pin.mjs';
 import {createLinuxSignedBrokerTransport}
   from './linux-native-tunnel-broker-client.mjs';
+import {resolveLinuxNativeOwnerWitnessPaths}
+  from './linux-native-owner-witness-paths.mjs';
 import {deriveV101PrivatePairSessionHandle}
   from './v101-private-pair-native-owner-stack.mjs';
 import {deriveWorkerId} from './worker-identity-authority.mjs';
@@ -168,6 +170,13 @@ export async function createPinnedOwnerPrivatePairBootstrap({
   const clientSha=createHash('sha256').update(new X509Certificate(cert).raw).digest('hex');
   if(clientSha!==enrolled.expectedClientLeafDerSha256)
     fail('RC012_CANARY_CLIENT_CERT_CHANGED');
+  const qaScope=process.env.RC012_CORE_BROKER_QA_SCOPE;
+  if(qaScope!==undefined&&qaScope!=='NO_EFFECTS')
+    fail('RC012_CANARY_QA_SCOPE_INVALID');
+  const witness=resolveLinuxNativeOwnerWitnessPaths({
+    home,profile:enrolled.profileId,uid,qa:qaScope==='NO_EFFECTS'
+  });
+  privateDir(witness.runtimeDirectory,uid);
   const owner=createLinuxNativeOwnerSessionProvider({ownerIdentityMode:'host-uid-v2'});
   const osOwner=await owner.resolveOwnerSidHash();
   const signedBroker=await createLinuxSignedBrokerTransport({
@@ -176,8 +185,8 @@ export async function createPinnedOwnerPrivatePairBootstrap({
     expectedClientLeafDerSha256:clientSha,
     expectedExecutableSha256:enrolled.expectedExecutableSha256,
     pinFile:path.join(pairDir,'owner-tunnel-trust.json'),
-    socketPath:process.env.RC012_OWNER_WITNESS_SOCKET_PATH,
-    publicKeyPath:process.env.RC012_OWNER_WITNESS_PUBLIC_KEY_PATH,
+    socketPath:witness.socketPath,
+    publicKeyPath:witness.publicKeyPath,
     resolveOwnerSidHash:owner.resolveOwnerSidHash
   });
   // This is a feasibility check, never owner consent or a Worker grant.
@@ -199,16 +208,14 @@ export async function createPinnedOwnerPrivatePairBootstrap({
     target:CANARY_TARGET
   });
   const keyAttestor=createLinuxOwnerWorkerKeyEvidence({
-    home,profile:selected,hostId:enrolled.hostId,
+    home,profile:enrolled.profileId,hostId:enrolled.hostId,
     resolveOwnerSidHash:owner.resolveOwnerSidHash,
     resolveTransportIdentity:signedBroker.resolveTransportIdentity,
     ...(production?{approvedOperationScopes:policyScopes}:{})
   });
   const keyProof=await keyAttestor.resolveVerifiedWorkerKey();
   const signer=createOwnerNativeSignedWorkerClient({
-    home,profile:selected,
-    witnessSocketPath:process.env.RC012_OWNER_WITNESS_SOCKET_PATH,
-    witnessPublicKeyPath:process.env.RC012_OWNER_WITNESS_PUBLIC_KEY_PATH
+    home,profile:enrolled.profileId
   });
   const securityDir=path.join(home,'.local/state/chatgpt-remote-commander/private-pair-security-'+selected);
   privateDir(securityDir,uid);

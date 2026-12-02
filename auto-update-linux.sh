@@ -76,7 +76,7 @@ updater_has_commander_backend_ancestor(){
   while [[ "$pid" =~ ^[0-9]+$ && "$pid" -gt 1 && "$depth" -lt 16 ]]; do
     cmd="$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null || true)"
     cwd="$(readlink -f "/proc/$pid/cwd" 2>/dev/null || true)"
-    if [[ "$cmd" == *"src/server-v0.3.mjs"* || "$cmd" == *"src/server.mjs"* ]]; then
+    if [[ "$cmd" == *"src/server-v0.3.mjs"* ]]; then
       if [[ "$cwd" == "$INSTALL_DIR" || "$cwd" == "$STATE_ROOT/releases/"* || "$cwd" == "$STATE_ROOT/runtimes/"* ]]; then
         return 0
       fi

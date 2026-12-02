@@ -51,6 +51,7 @@ test('first 0.12 npm archive is one unified installable runtime without legacy a
     assert.doesNotMatch(name,/(?:v010|v011|0\.10|0\.11)/i);
     assert.doesNotMatch(name,/^desktop\/.+\/(?:bin|obj)\//i);
     assert.notEqual(name,'src/server.mjs');
+    assert.notEqual(name,'src/server-v0.2.mjs');
     assert.notEqual(name,'src/server-v0.2.1.mjs');
   }
 });

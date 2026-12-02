@@ -22,7 +22,10 @@ const id={
 };
 const make=()=>fs.mkdtempSync(path.join(os.tmpdir(),'rc012-sealed-worker-'));
 function capsule(root){
-  const folder=path.join(root,'worker-identity');
+  const security=path.join(root,'.local','state','chatgpt-remote-commander',
+    'private-pair-security-'+id.profileId);
+  fs.mkdirSync(security,{recursive:true,mode:0o700});fs.chmodSync(security,0o700);
+  const folder=path.join(security,'worker-identity');
   fs.mkdirSync(folder,{mode:0o700});
   const seed=randomBytes(32);
   const cipher=Buffer.from('SYNTHETIC_NOT_REAL_ENCRYPTED_WORKER_SEED_FOR_QA');
@@ -34,14 +37,14 @@ function capsule(root){
     JSON.stringify(manifest)+'\n',{mode:0o600});
   function inspect(patch={}) {
     return inspectOwnerWorkerKeyCapsule({
-      directory:folder,profile:id.profileId,
+      home:root,directory:folder,profile:id.profileId,
       identity:{...id,...patch},ownerUid:process.getuid?.(),
       // Never a production decryption. The synthetic fixture verifies only
       // manifest/ACL checks, Ed25519 key derivation and replay rejection.
       unseal:()=>Buffer.from(seed)
     });
   }
-  return {folder,seed,cipher,manifest,keyId,inspect};
+  return {home:root,folder,seed,cipher,manifest,keyId,inspect};
 }
 
 test('generic owner pair resolver accepts only the pinned historical default alias, without re-enrollment',{
@@ -219,7 +222,7 @@ test('realistic Tunnel restart leaves old signed worker receipt invalid until na
     const cipherFile=path.join(f.folder,'worker-ed25519-seed.cred');
     const oldBytes=fs.readFileSync(oldFile),oldCipher=fs.readFileSync(cipherFile);
     const oldHash=hash(oldBytes);
-    const args={directory:f.folder,profile:id.profileId,identity:nextIdentity,
+    const args={home:f.home,directory:f.folder,profile:id.profileId,identity:nextIdentity,
       ownerUid:process.getuid(),unseal:()=>Buffer.from(f.seed)};
     assert.throws(()=>inspectOwnerWorkerKeyCapsule(args),
       {code:'RC012_WORKER_KEY_RECEIPT_INVALID'});
@@ -240,7 +243,7 @@ test('realistic Tunnel restart leaves old signed worker receipt invalid until na
     assert.equal(record.clientLeafDerSha256,CERT);
     assert.equal(Object.hasOwn(record,'tunnelIdHash'),false);
     assert.deepEqual(fs.readFileSync(cipherFile),oldCipher);
-    const preserved=path.join(root,'worker-identity-receipt-history',
+    const preserved=path.join(path.dirname(f.folder),'worker-identity-receipt-history',
       'v1-'+oldHash+'.json');
     assert.deepEqual(fs.readFileSync(preserved),oldBytes);
     const anotherLive={...nextIdentity,expectedTunnelIdHash:'e'.repeat(64)};
@@ -252,7 +255,7 @@ test('realistic Tunnel restart leaves old signed worker receipt invalid until na
       verifyCurrent:async()=>true
     }),{rebound:false,receiptSchema:2});
     assert.equal(asked,false);
-    assert.equal(fs.existsSync(path.join(root,'.worker-key-rebind.lock')),false);
+    assert.equal(fs.existsSync(path.join(path.dirname(f.folder),'.worker-key-rebind.lock')),false);
     assert.throws(()=>inspectOwnerWorkerKeyCapsule({
       ...args,identity:{...anotherLive,expectedClientLeafDerSha256:'a'.repeat(64)}
     }),{code:'RC012_WORKER_KEY_RECEIPT_INVALID'});
@@ -265,7 +268,7 @@ test('realistic Tunnel restart leaves old signed worker receipt invalid until na
 test('worker rebind refuses archive publication after private history directory swap',{
   skip:process.platform!=='linux'
 },async()=>{
- const root=make(),f=capsule(root),history=path.join(root,'worker-identity-receipt-history');
+ const root=make(),f=capsule(root),history=path.join(path.dirname(f.folder),'worker-identity-receipt-history');
  const moved=path.join(root,'owner-history-moved'),outside=path.join(root,'outside');
  fs.mkdirSync(outside,{mode:0o700});
  const initial=fs.readFileSync(path.join(f.folder,'worker-key-id.json'));
@@ -331,7 +334,7 @@ test('owner rebind accepts identical archive created concurrently but rejects co
     value=>({ok:true,value}),error=>({ok:false,code:error?.code||error?.message})
    );
    assert.equal(injected,true,'exclusive archive publication was contested');
-   const archive=path.join(root,'worker-identity-receipt-history',expected);
+   const archive=path.join(path.dirname(f.folder),'worker-identity-receipt-history',expected);
    assert.deepEqual(fs.readFileSync(archive),conflict?conflictData:previous);
    if(conflict){
     assert.deepEqual(result,{ok:false,code:'RC012_WORKER_KEY_REBIND_ARCHIVE_CONFLICT'});
@@ -355,7 +358,7 @@ test('worker rebind rejects stale owner, corrupted ciphertext and mid-approval T
   try{
     const f=capsule(root), meta=path.join(f.folder,'worker-key-id.json');
     const baseline=fs.readFileSync(meta);
-    const args={directory:f.folder,profile:id.profileId,identity:nextIdentity,
+    const args={home:f.home,directory:f.folder,profile:id.profileId,identity:nextIdentity,
       ownerUid:process.getuid(),unseal:()=>Buffer.from(f.seed)};
     await assert.rejects(rebindOwnerWorkerKeyCapsule({
       ...args,authorizeOwner:async()=>true,verifyCurrent:async()=>false
@@ -389,7 +392,7 @@ test('owner rebind refuses a Tunnel change between consent and atomic commit',{s
     }),{code:'RC012_WORKER_KEY_REBIND_TUNNEL_CHANGED'});
     assert.equal(checks,2);
     assert.deepEqual(fs.readFileSync(meta),previous);
-    assert.equal(fs.existsSync(path.join(root,'.worker-key-rebind.lock')),false);
+    assert.equal(fs.existsSync(path.join(path.dirname(f.folder),'.worker-key-rebind.lock')),false);
     assert.throws(()=>inspectOwnerWorkerKeyCapsule({
       directory:f.folder,profile:id.profileId,identity:nextIdentity,
       ownerUid:process.getuid(),unseal:()=>Buffer.from(f.seed)
@@ -403,7 +406,7 @@ test('owner rebind refuses to unlink another transaction lock after pathname rep
   const root=make();
   try{
     const f=capsule(root);
-    const lock=path.join(root,'.worker-key-rebind.lock');
+    const lock=path.join(path.dirname(f.folder),'.worker-key-rebind.lock');
     const oldLock=path.join(root,'old-worker-rebind-lock');
     const foreign='SYNTHETIC_FOREIGN_WORKER_LOCK\n';
     let checks=0;
@@ -429,7 +432,7 @@ test('owner rebind refuses to unlink another transaction lock after pathname rep
 
 test('audit postverify history swap must reject rebind commit', {skip:process.platform!=='linux'}, async()=>{
   const root=make(),f=capsule(root);
-  const history=path.join(root,'worker-identity-receipt-history');
+  const history=path.join(path.dirname(f.folder),'worker-identity-receipt-history');
   const moved=path.join(root,'swapped-history-original');
   const foreign=path.join(root,'swapped-history-foreign');
   fs.mkdirSync(foreign,{mode:0o700});

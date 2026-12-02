@@ -10,8 +10,9 @@ import {spawn} from 'node:child_process';
 import {randomBytes,createHash} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import {verifyWorkerRegistration} from './worker-identity-authority.mjs';
-import {resolveLinuxNativeOwnerWitnessPaths}
-  from './linux-native-owner-witness-paths.mjs';
+import {readLinuxOwnerTunnelPin,resolvePinnedOwnerTunnelDirectory,
+  selectOwnerEnrollmentProfile}
+  from './linux-private-tunnel-owner-pin.mjs';
 
 const ID=/^[A-Za-z0-9][A-Za-z0-9._:-]{0,62}$/;
 const fail=code=>{throw Object.assign(new Error(code),{code});};
@@ -20,7 +21,7 @@ export function safeOwnerSignerFailureCode(stderr){
   return 'RC012_OWNER_SIGNER_UNIT_FAILED';
  const lines=stderr.trim().split(/\r?\n/);
  return lines.length===1
-  &&/^(?:RC012_NATIVE_SIGNER|RC012_WORKER_SIGNING|RC012_WORKER_KEY|NATIVE_WORKER_KEY|WORKER_IDENTITY)[A-Z0-9_]{0,80}$/.test(lines[0])
+  &&/^(?:RC012_NATIVE_SIGNER|RC012_NATIVE_WITNESS|RC012_SELECTED_OWNER_TUNNEL|RC012_OWNER_PAIR|RC012_LINUX_OWNER_TRUST|RC012_WORKER_SIGNING|RC012_WORKER_KEY|NATIVE_WORKER_KEY|WORKER_IDENTITY)[A-Z0-9_]{0,80}$/.test(lines[0])
   ?lines[0]:'RC012_OWNER_SIGNER_UNIT_FAILED';
 }
 
@@ -135,21 +136,20 @@ function boundedRun(args,input){
     child.stdin.end(input);
   });
 }
-export function createOwnerNativeSignedWorkerClient({
-  home=os.homedir(),profile,witnessSocketPath,witnessPublicKeyPath
-}={}){
+export function createOwnerNativeSignedWorkerClient({home=os.homedir(),profile}={}){
   const uid=process.getuid?.();
   if(process.platform!=='linux'||!Number.isSafeInteger(uid)||uid<1
     ||typeof home!=='string'||!path.isAbsolute(home)
     ||typeof profile!=='string'||!ID.test(profile)
     ||profile==='.'||profile==='..')
     fail('RC012_OWNER_SIGNER_PROFILE_INVALID');
-  const witness=resolveLinuxNativeOwnerWitnessPaths({
-    home,profile,uid,socketPath:witnessSocketPath,
-    publicKeyPath:witnessPublicKeyPath
-  });
+  const selected=selectOwnerEnrollmentProfile({home,requested:profile,ownerUid:uid});
+  const directory=resolvePinnedOwnerTunnelDirectory({home,profile:selected,ownerUid:uid});
+  const pin=readLinuxOwnerTunnelPin({directory,ownerUid:uid});
+  if(pin.profileId!==selected)fail('RC012_OWNER_SIGNER_PIN_PROFILE_MISMATCH');
+  const enrolledProfile=pin.profileId;
   const credential=path.join(home,'.local/state/chatgpt-remote-commander',
-    'private-pair-security-'+profile,'worker-identity','worker-ed25519-seed.cred');
+    'private-pair-security-'+enrolledProfile,'worker-identity','worker-ed25519-seed.cred');
   return Object.freeze({
     async sign(intent){
       privateCredential(credential,uid);
@@ -163,9 +163,8 @@ export function createOwnerNativeSignedWorkerClient({
         '-p','NoNewPrivileges=yes','-p','RuntimeMaxSec=25s',
         '-p','LoadCredentialEncrypted=worker-ed25519-seed:'+credential,
         '-E','RC012_NATIVE_SIGNER_SCOPE=SIGNED_ENVELOPE_NO_GRANT',
-        '-E','RC012_OWNER_WITNESS_SOCKET_PATH='+witness.socketPath,
-        '-E','RC012_OWNER_WITNESS_PUBLIC_KEY_PATH='+witness.publicKeyPath,
-        node,signer,profile
+        '-E','RC012_OWNER_WITNESS_MODE=PRODUCTION',
+        node,signer,enrolledProfile
       ],input+'\n');
       let envelope;
       try{envelope=JSON.parse(output);}
@@ -175,7 +174,7 @@ export function createOwnerNativeSignedWorkerClient({
         now:Date.now,maxTtlMs:120000
       });
       const c=verified.claims;
-      if(c.hostId!==intent.hostId||c.profileId!==profile
+      if(c.hostId!==intent.hostId||c.profileId!==enrolledProfile
         ||c.principalId!==intent.principalId
         ||c.conversationId!==intent.conversationId
         ||c.bindingId!==intent.bindingId

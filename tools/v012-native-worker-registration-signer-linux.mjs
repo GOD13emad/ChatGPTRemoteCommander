@@ -9,7 +9,8 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createLinuxNativeOwnerSessionProvider}
   from '../src/native-owner-session-provider-linux.mjs';
-import {readLinuxOwnerTunnelPin,resolvePinnedOwnerTunnelDirectory}
+import {readLinuxOwnerTunnelPin,resolvePinnedOwnerTunnelDirectory,
+  selectOwnerEnrollmentProfile}
   from '../src/linux-private-tunnel-owner-pin.mjs';
 import {createLinuxSignedBrokerTransport}
   from '../src/linux-native-tunnel-broker-client.mjs';
@@ -34,7 +35,7 @@ const STAGES=new Set(['PRECHECK','TRANSPORT_BOOTSTRAP','DEVICE_EVIDENCE','OWNER_
   'TRANSPORT_RECHECK','CREDENTIAL_LOAD','ENVELOPE']);
 const SAFE_CODE=/^(?:RC012_NATIVE_SIGNER|RC012_WORKER_SIGNING|NATIVE_WORKER_KEY|WORKER_IDENTITY)[A-Z0-9_]{0,80}$/;
 const SAFE_DEVICE_CODE=/^RC012_WORKER_KEY_[A-Z0-9_]{1,56}$/;
-const SAFE_PRECHECK_CODE=/^(?:RC012_OWNER_WITNESS|RC012_LINUX_OWNER_TRUST|RC012_WORKER_KEY)[A-Z0-9_]{0,80}$/;
+const SAFE_PRECHECK_CODE=/^(?:RC012_OWNER_WITNESS|RC012_LINUX_OWNER_TRUST|RC012_WORKER_KEY|RC012_NATIVE_WITNESS|RC012_SELECTED_OWNER_TUNNEL|RC012_OWNER_PAIR)[A-Z0-9_]{0,80}$/;
 export function classifyNativeSignerStageFailure(stage,error){
  if(!STAGES.has(stage))return 'RC012_NATIVE_SIGNER_DENIED';
  try{
@@ -49,9 +50,10 @@ export function classifyNativeSignerStageFailure(stage,error){
 // capsule at service start. Reuse that read-only mount for evidence, rather than
 // invoking a SECOND TPM/systemd-creds decrypt inside a restricted transient unit.
 export async function inspectSignedWorkerCapsuleWithSystemdCredential({
-  inspection,profile,loadCredential,inspector=inspectOwnerWorkerKeyCapsule
+  inspection,home,profile,loadCredential,inspector=inspectOwnerWorkerKeyCapsule
 }={}){
   if(!inspection||typeof inspection!=='object'
+    ||typeof home!=='string'||!path.isAbsolute(home)
     ||typeof profile!=='string'||!PROFILE.test(profile)
     ||typeof loadCredential!=='function'||typeof inspector!=='function')
     fail('RC012_NATIVE_SIGNER_CREDENTIAL_SCOPE_REQUIRED');
@@ -64,7 +66,7 @@ export async function inspectSignedWorkerCapsuleWithSystemdCredential({
     // The EXISTING capsule verifier still checks exact encrypted file hash,
     // owner ACL, pinned peer, receipt and Ed25519 keyId. The seed supplied by
     // systemd is wiped irrespective of success or failure.
-    return inspector({...inspection,unseal:()=>Buffer.from(seed)});
+    return inspector({...inspection,home,unseal:()=>Buffer.from(seed)});
   }finally{seed.fill(0);}
 }
 
@@ -80,20 +82,23 @@ export async function oneShotNativeWorkerSigner({profile,readInput}={}){
     ||typeof readInput!=='function')
     fail('RC012_NATIVE_SIGNER_CREDENTIAL_SCOPE_REQUIRED');
   // Preserve known bounded owner/pin errors, but never leak raw precheck exceptions.
-  const {home,uid,witness,owner,dir,pin}=await requireSignerStage('PRECHECK',()=>{
+  const {home,uid,witness,owner,dir,pin,enrolledProfile}=await requireSignerStage('PRECHECK',()=>{
     const home=os.homedir(),uid=process.getuid();
+    const mode=process.env.RC012_OWNER_WITNESS_MODE??'PRODUCTION';
+    if(!['PRODUCTION','QA'].includes(mode))
+      fail('RC012_NATIVE_SIGNER_WITNESS_MODE_INVALID');
+    const selected=selectOwnerEnrollmentProfile({home,requested:profile,ownerUid:uid});
+    const dir=resolvePinnedOwnerTunnelDirectory({home,profile:selected,ownerUid:uid});
+    const pin=readLinuxOwnerTunnelPin({directory:dir,ownerUid:uid});
+    if(pin.profileId!==selected)fail('RC012_NATIVE_SIGNER_PIN_PROFILE_MISMATCH');
     const witness=resolveLinuxNativeOwnerWitnessPaths({
-      home,profile,uid,
-      socketPath:process.env.RC012_OWNER_WITNESS_SOCKET_PATH,
-      publicKeyPath:process.env.RC012_OWNER_WITNESS_PUBLIC_KEY_PATH
+      home,profile:pin.profileId,uid,qa:mode==='QA'
     });
     const owner=createLinuxNativeOwnerSessionProvider({ownerIdentityMode:'host-uid-v2'});
-    const dir=resolvePinnedOwnerTunnelDirectory({home,profile,ownerUid:uid});
-    const pin=readLinuxOwnerTunnelPin({directory:dir,ownerUid:uid});
-    return {home,uid,witness,owner,dir,pin};
+    return {home,uid,witness,owner,dir,pin,enrolledProfile:pin.profileId};
   });
   const transport=await requireSignerStage('TRANSPORT_BOOTSTRAP',async()=>createLinuxSignedBrokerTransport({
-    hostId:pin.hostId,profileId:profile,
+    hostId:pin.hostId,profileId:enrolledProfile,
     expectedOwnerSidHash:await owner.resolveOwnerSidHash(),
     expectedClientLeafDerSha256:pin.expectedClientLeafDerSha256,
     expectedExecutableSha256:pin.expectedExecutableSha256,
@@ -104,11 +109,11 @@ export async function oneShotNativeWorkerSigner({profile,readInput}={}){
   }));
   const credentialReader=createSystemdCredentialDirectoryLoader();
   const keyEvidence=createLinuxOwnerWorkerKeyEvidence({
-    home,profile,hostId:pin.hostId,
+    home,profile:enrolledProfile,hostId:pin.hostId,
     resolveOwnerSidHash:owner.resolveOwnerSidHash,
     resolveTransportIdentity:transport.resolveTransportIdentity,
     inspect:inspection=>inspectSignedWorkerCapsuleWithSystemdCredential({
-      inspection,profile,loadCredential:credentialReader
+      inspection,home,profile:enrolledProfile,loadCredential:credentialReader
     })
   });
   const evidence=await requireSignerStage('DEVICE_EVIDENCE',()=>keyEvidence.resolveVerifiedWorkerKey());
@@ -119,7 +124,7 @@ export async function oneShotNativeWorkerSigner({profile,readInput}={}){
   try{intent=JSON.parse(raw);}
   catch{fail('RC012_NATIVE_SIGNER_INPUT_INVALID');}
   const current=await requireSignerStage('TRANSPORT_RECHECK',()=>transport.resolveTransportIdentity());
-  if(intent.hostId!==evidence.hostId||intent.profileId!==profile
+  if(intent.hostId!==evidence.hostId||intent.profileId!==enrolledProfile
     ||intent.ownerSidHash!==evidence.ownerSidHash
     ||intent.deviceIdHash!==evidence.deviceIdHash
     ||intent.tunnelIdHash!==current.tunnelIdHash)
@@ -129,10 +134,10 @@ export async function oneShotNativeWorkerSigner({profile,readInput}={}){
   // native-owner-approved durable grants. Never infer consent from the intent.
   if(intent.capabilityPolicyDigest!==evidence.capabilityPolicyDigest)
     await requireSignerStage('OWNER_POLICY',()=>ownerApprovedProductionPolicyDigest({
-      home,profile,uid,evidence,intent
+      home,profile:enrolledProfile,uid,evidence,intent
     }));
   const privateKey=await requireSignerStage('CREDENTIAL_LOAD',()=>createSystemdWorkerKeyProvider({
-    profileId:profile,expectedKeyId:evidence.keyId
+    profileId:enrolledProfile,expectedKeyId:evidence.keyId
   }).loadPrivateKey());
   const envelope=await requireSignerStage('ENVELOPE',()=>signV012NativeWorkerEnrollment({
     intent,privateKey,now:Date.now()

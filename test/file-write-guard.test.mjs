@@ -125,7 +125,7 @@ test('Host config selection reads exact local or explicit bytes, and falls back 
   assert.deepEqual(await readBoundHostConfiguration({...options,explicitConfigPath:defaultConfigPath}),
     {configPath:defaultConfigPath,configRaw:'{"source":"default"}'});
   await assert.rejects(readBoundHostConfiguration({...options,explicitConfigPath:path.join(root,'absent.json')}),
-    {code:'HOST_CONFIG_NOT_FOUND'});
+    {code:'HOST_CONFIG_PATH_UNTRUSTED'});
 });
 test('an existing nonregular, hardlinked, or aliased local Host config must not fall back',async t=>{
   const root=fixture(t),localConfigPath=path.join(root,'config.local.json'),
@@ -146,6 +146,23 @@ test('an existing nonregular, hardlinked, or aliased local Host config must not 
     {code:'HOST_CONFIG_PATH_UNTRUSTED'});
   assert.equal(fs.readFileSync(defaultConfigPath,'utf8'),'{"source":"default"}');
 });
+test('explicit host config is limited to real owner-scoped JSON paths, not aliases or outside roots',async t=>{
+  const root=fixture(t),local=path.join(root,'config.local.json'),fallback=path.join(root,'config.json');
+  fs.writeFileSync(fallback,'{"source":"approved"}');
+  const sibling=root+'-sibling';fs.mkdirSync(sibling,{mode:0o700});
+  t.after(()=>fs.rmSync(sibling,{recursive:true,force:true}));
+  const chosen=path.join(sibling,'config.json');
+  fs.writeFileSync(chosen,'{"source":"owner-selected"}',{mode:0o600});
+  assert.equal((await readBoundHostConfiguration({explicitConfigPath:chosen,
+    defaultConfigPath:fallback,localConfigPath:local})).configRaw,'{"source":"owner-selected"}');
+  const outside=process.platform==='win32'?path.join(process.env.SystemRoot??'C:\\Windows','win.ini'):'/etc/passwd';
+  for(const rejected of [path.join(root,'..','outside.json'),path.join(root,'other.json'),outside]){
+    await assert.rejects(readBoundHostConfiguration({explicitConfigPath:rejected,
+      defaultConfigPath:fallback,localConfigPath:local}),{code:'HOST_CONFIG_PATH_UNTRUSTED'});
+  }
+  assert.equal(fs.readFileSync(fallback,'utf8'),'\{"source":"approved"}');
+});
+
 test('Host config reads are bounded before allocating bytes, without fallback',async t=>{
   const root=fixture(t),localConfigPath=path.join(root,'config.local.json'),
     defaultConfigPath=path.join(root,'config.json');
@@ -155,27 +172,27 @@ test('Host config reads are bounded before allocating bytes, without fallback',a
   await assert.rejects(readBoundHostConfiguration({localConfigPath,defaultConfigPath}),{code:'HOST_CONFIG_TOO_LARGE'});
 });
 
-test('Windows Host config accepts identity-verified NTFS short names but writes and junctions stay denied',
+test('Windows Host config rejects NTFS short-name aliases, junctions and hardlinks',
  {skip:process.platform!=='win32'}, async t=>{
   const root=fixture(t),dir=path.join(root,'Long Configuration Directory');
   fs.mkdirSync(dir);
-  const file=path.join(dir,'config.json'),raw='{"source":"short-name"}';
+  const file=path.join(dir,'config.json'),raw='{"source":"canonical"}';
   fs.writeFileSync(file,raw);
-  // Fixed command, fixed relative fixture name, no untrusted interpolation.
   const cmd=path.win32.join(WINDOWS_SYSTEM_ROOT,'System32','cmd.exe');
   const shortDir=execFileSync(cmd,['/d','/c','for %I in ("Long Configuration Directory") do @echo %~sI'],
     {cwd:root,encoding:'utf8',windowsVerbatimArguments:true}).trim();
   assert.equal(fs.realpathSync.native(shortDir).toLowerCase(),dir.toLowerCase());
   if(shortDir.toLowerCase()===dir.toLowerCase())return t.skip('NTFS short-name generation disabled on this test volume');
   const shortFile=path.join(shortDir,'config.json');
-  assert.equal((await readBoundHostConfiguration({explicitConfigPath:shortFile})).configRaw,raw);
+  await assert.rejects(readBoundHostConfiguration({explicitConfigPath:shortFile,defaultConfigPath:file}),
+    {code:'HOST_CONFIG_PATH_UNTRUSTED'});
   await assert.rejects(guardFileWrite(shortFile),{code:'FILE_WRITE_ALIAS'});
   const alias=path.join(root,'alias');fs.symlinkSync(dir,alias,'junction');
-  await assert.rejects(readBoundHostConfiguration({explicitConfigPath:path.join(alias,'config.json')}),
-    {code:'HOST_CONFIG_PATH_UNTRUSTED'});
-  const missing=path.join(shortDir,'absent.json');
-  assert.equal((await readBoundHostConfiguration({localConfigPath:missing,defaultConfigPath:shortFile})).configRaw,raw);
+  await assert.rejects(readBoundHostConfiguration({explicitConfigPath:path.join(alias,'config.json'),
+    defaultConfigPath:file}),{code:'HOST_CONFIG_PATH_UNTRUSTED'});
+  const missing=path.join(dir,'absent.json');
+  assert.equal((await readBoundHostConfiguration({localConfigPath:missing,defaultConfigPath:file})).configRaw,raw);
   fs.linkSync(file,path.join(dir,'hard.json'));
-  await assert.rejects(readBoundHostConfiguration({explicitConfigPath:shortFile}),
+  await assert.rejects(readBoundHostConfiguration({explicitConfigPath:file,defaultConfigPath:file}),
     {code:'HOST_CONFIG_PATH_UNTRUSTED'});
 });

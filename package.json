@@ -73,6 +73,7 @@
     "!tools/browser-hybrid/test.mjs",
     "!tools/v1-01/test-installed-ingress-10.py",
     "!**/test_*.sh",
+    "!src/server-v0.2.mjs",
     "!src/server-v0.2.1.mjs",
     "!src/server.mjs"
   ],
