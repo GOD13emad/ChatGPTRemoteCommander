@@ -12,11 +12,11 @@ export const REQUIRED_COMPONENTS = [
 
 export function verifyV012Publication(version,tag,manifest) {
  const deny=()=>{throw Error('V108_V012_RELEASE_APPROVAL_DENIED');};
- if(typeof version!=='string'||!/^0\.12\.(?:0|[1-9][0-9]*)$/.test(version)||tag!=='v'+version)deny();
+ if(typeof version!=='string'||!/^0\.12\.[1-9][0-9]*$/.test(version)||tag!=='v'+version)deny();
  if(!manifest||manifest.schema!=='rc-suite-release-train-v1'||
     manifest.train!=='0.12'||manifest.sourceVersion!==version||
     manifest.targetPrerelease!=='0.12.0'||
-    manifest.firstStable!=='0.12.0'||manifest.majorTarget!=='1.0.0'||
+    manifest.firstStable!=='0.12.1'||manifest.majorTarget!=='1.0.0'||
     manifest.status!=='RELEASE_APPROVED'||
     manifest.channel!=='stable'||manifest.isStable!==true||
     manifest.publishApproved!==true||
