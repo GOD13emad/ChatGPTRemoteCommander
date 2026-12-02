@@ -78,7 +78,7 @@ test('rejects tampered bytes, misleading gate status, and mismatched commit',t=>
 
 test('refuses traversal TAR members and unsupported link types before extraction',t=>{
   const {bytes}=fixture(t);
-  for(const mode of ['traversal','link']){
+  for(const mode of ['traversal','control','link']){
     const altered=Buffer.from(bytes);
     // Git archive begins with one 512-byte global PAX header + its data block.
     const header=altered.subarray(1024,1536);
@@ -86,6 +86,9 @@ test('refuses traversal TAR members and unsupported link types before extraction
     if(mode==='traversal'){
       header.fill(0,0,100);
       header.write('../escaped',0,'ascii');
+    }else if(mode==='control'){
+      header.fill(0,0,100);
+      header.write('bad\\nfile',0,'utf8');
     }else{
       header[156]='2'.charCodeAt(0);
     }
@@ -94,7 +97,7 @@ test('refuses traversal TAR members and unsupported link types before extraction
     for(const n of header)sum+=n;
     header.write(sum.toString(8).padStart(6,'0')+'\0 ',148,'ascii');
     assert.throws(()=>inspectGitTar(altered),
-      mode==='traversal'?/TAR_UNSAFE_MEMBER_PATH/:/TAR_UNSAFE_MEMBER_TYPE/);
+      mode==='link'?/TAR_UNSAFE_MEMBER_TYPE/:/TAR_UNSAFE_MEMBER_PATH/);
   }
 });
 
