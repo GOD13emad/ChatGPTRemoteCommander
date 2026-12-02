@@ -1,6 +1,7 @@
 // RC012 one-run integration preview. SOURCE-ONLY, NO_PROMOTE, NO_REMOTE_WRITES.
 // The caller supplies immutable PR heads. All merges happen inside disposable CI checkout.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
@@ -54,12 +55,17 @@ function attestRunner(){
   const base=process.env.RC012_BASE_SHA;
   if(!SHA.test(base??''))fail('BASE_SHA_INVALID');
   const pins=parsePinnedPRs(process.env.RC012_PR_PINS);
-  const temp=process.env.RUNNER_TEMP;
-  if(!temp||!path.isAbsolute(temp)||!fs.existsSync(temp))fail('RUNNER_TEMP_REQUIRED');
+  const expectedTemp=process.env.RUNNER_TEMP;
+  if(!expectedTemp||!path.isAbsolute(expectedTemp)||!fs.existsSync(expectedTemp))
+    fail('RUNNER_TEMP_REQUIRED');
+  // Never derive an output file path from untrusted workflow inputs.
+  // The trusted runner's OS temporary directory is the only allocation root;
+  // mkdtemp atomically creates an unpredictable owner-private directory.
+  const temporary=fs.realpathSync.native(os.tmpdir());
+  if(temporary!==fs.realpathSync.native(expectedTemp))fail('RUNNER_TEMP_MISMATCH');
   const repoRoot=fs.realpathSync.native(git('rev-parse','--show-toplevel'));
   if(repoRoot.toLowerCase()!==fs.realpathSync.native(process.cwd()).toLowerCase())
     fail('WORKTREE_ROOT_REQUIRED');
-  const temporary=fs.realpathSync.native(temp);
   const relative=path.relative(repoRoot,temporary);
   if(!relative||(!relative.startsWith('..'+path.sep)&&relative!=='..'&&!path.isAbsolute(relative)))
     fail('OUTPUT_MUST_BE_OUTSIDE_REPO');
@@ -68,8 +74,8 @@ function attestRunner(){
   const attempt=process.env.GITHUB_RUN_ATTEMPT||'1';
   if(!/^[a-zA-Z0-9]{1,30}$/.test(runId)||!/^[1-9][0-9]{0,4}$/.test(attempt))
     fail('RUN_ID_INVALID');
-  const output=path.join(temporary,'rc012-one-run-'+runId+'-'+attempt);
-  fs.mkdirSync(output,{recursive:false});
+  const output=fs.mkdtempSync(path.join(temporary,'rc012-one-run-'));
+  fs.chmodSync(output,0o700);
   return {base,pins,output};
 }
 
