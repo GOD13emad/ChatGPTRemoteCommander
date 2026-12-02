@@ -10,13 +10,39 @@ const safeName=value=>{
   const result=String(value).replace(/[^A-Za-z0-9 .():_/-]/g,'?').slice(0,96);
   return redact.test(result)?'[REDACTED]':result;
 };
+// The diagnostic is CI-only: a caller cannot choose which filesystem tree to
+// inspect by supplying a matching basename and a known SHA-256. Bind the input
+// to the same fixed rollback log root constructed by the Windows CI job.
+function approvedQualificationLog(filename) {
+  const temp=process.env.RUNNER_TEMP;
+  if(process.env.CI!=='true'||typeof temp!=='string'||!path.isAbsolute(temp)
+    ||typeof filename!=='string'||!path.isAbsolute(filename))throw Error('INVALID_INPUT');
+  const same=(a,b)=>process.platform==='win32'
+    ?a.toLowerCase()===b.toLowerCase():a===b;
+  const root=fs.realpathSync.native(temp);
+  if(!same(root,path.resolve(temp)))throw Error('INVALID_INPUT');
+  let parent=root;
+  for(const item of ['remote-commander-rollback-v025w','STATE',
+    'ChatGPTRemoteCommander','update-logs']){
+    parent=path.join(parent,item);
+    const st=fs.lstatSync(parent,{bigint:true});
+    if(!st.isDirectory()||st.isSymbolicLink()
+      ||!same(fs.realpathSync.native(parent),parent)
+      ||(process.platform!=='win32'&&
+        (st.uid!==BigInt(process.getuid())||(st.mode&0o022n)!==0n)))
+      throw Error('INVALID_INPUT');
+  }
+  const name=path.basename(filename);
+  if(!/^qualification-output-qualification-test-[A-Za-z0-9-]+\.stdout\.log$/i.test(name)
+    ||!same(path.normalize(filename),path.join(parent,name)))throw Error('INVALID_INPUT');
+  return path.join(parent,name);
+}
 function run(filename, digest) {
-  if(typeof filename!=='string'||!path.isAbsolute(filename)
-    || !/^qualification-output-qualification-test-[A-Za-z0-9-]+\.stdout\.log$/i.test(path.basename(filename))
-    || !/^[A-Fa-f0-9]{64}$/.test(digest||''))throw Error('INVALID_INPUT');
-  const meta=fs.lstatSync(filename,{bigint:true});
+  if(!/^[A-Fa-f0-9]{64}$/.test(digest||''))throw Error('INVALID_INPUT');
+  const approved=approvedQualificationLog(filename);
+  const meta=fs.lstatSync(approved,{bigint:true});
   if(!meta.isFile()||meta.isSymbolicLink()||meta.size<1n||meta.size>2097152n)throw Error('INVALID_FILE');
-  const bytes=readPinnedFileSync(filename,2097152,meta,'INVALID_FILE');
+  const bytes=readPinnedFileSync(approved,2097152,meta,'INVALID_FILE');
   if(crypto.createHash('sha256').update(bytes).digest('hex').toLowerCase()!==digest.toLowerCase())
     throw Error('HASH_MISMATCH');
   const lines=bytes.toString('utf8').replace(/\x1b\[[0-9;]*m/g,'').split(/\r?\n/);
