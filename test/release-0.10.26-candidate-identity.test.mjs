@@ -87,7 +87,7 @@ test('future tagged release workflow remains guarded and no automatic publisher 
   for(const part of ['--verify-tag','--draft','--source-ref','--source-digest',
                      '--signer-workflow','refs/tags/$tag^{commit}'])
     assert.ok(workflow.includes(part),part);
-  assert.ok(read('test/release-assets-contract.test.mjs').includes('RELEASE_0.12.0.md'));
+  assert.ok(read('test/release-assets-contract.test.mjs').includes('RELEASE_0.12.1.md'));
   assert.ok(read('docs/RELEASE_0.12.0.md').includes('NoPromote'));
 });
 
