@@ -50,7 +50,7 @@ async function waitTerminal(port, operationId) {
 }
 
 test('HTTP async operation returns immediately, retry is idempotent, and output stays file-backed', async t => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'rc-async-http-'));
+  const root = await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), 'rc-async-http-'));
   const serverRoot = path.join(root, 'server');
   const dataRoot = path.join(root, 'data');
   const toolsRoot = path.join(serverRoot, 'tools');
