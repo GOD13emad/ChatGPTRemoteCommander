@@ -170,7 +170,12 @@ async function ownerSelectedConfigFromDisk(requested,{optionalMissing=false,exte
   return null;
 }
 
-async function readHostConfigPath(authorizedPath, { optional = false, maximumBytes=MAX_HOST_CONFIG_BYTES } = {}) {
+async function readHostConfigPath(authorizedPath, { optional = false, maximumBytes=MAX_HOST_CONFIG_BYTES, requirePosixOwnerPrivate=false } = {}) {
+  const assertOwnerPrivate = info => {
+    if(requirePosixOwnerPrivate && process.platform!=='win32'
+      && (info.uid!==BigInt(process.getuid()) || (info.mode&0o022n)!==0n))
+      fail('HOST_CONFIG_PERMISSIONS_UNTRUSTED');
+  };
   const configPath=path.resolve(authorizedPath);
   const inspect=async expected=>{
     try{return await inspectFilePath(configPath,expected);}
@@ -178,11 +183,13 @@ async function readHostConfigPath(authorizedPath, { optional = false, maximumByt
   };
   const snapshot=await inspect();
   if(!snapshot.leaf){if(optional)return null;fail('HOST_CONFIG_NOT_FOUND');}
+  assertOwnerPrivate(snapshot.leaf);
   if(snapshot.leaf.size>BigInt(maximumBytes))fail('HOST_CONFIG_TOO_LARGE');
   let handle;
   try{
     handle=await open(configPath,constants.O_RDONLY|(constants.O_NOFOLLOW??0)|(constants.O_NONBLOCK??0));
     const opened=await handle.stat({bigint:true});
+    assertOwnerPrivate(opened);
     if(!opened.isFile()||opened.nlink!==1n||!sameFile(snapshot.leaf,opened))fail('HOST_CONFIG_CHANGED');
     await inspect(snapshot);
     const bytes=Buffer.alloc(Number(opened.size)+1);let offset=0;
@@ -191,6 +198,7 @@ async function readHostConfigPath(authorizedPath, { optional = false, maximumByt
       if(!bytesRead)break;offset+=bytesRead;
     }
     const after=await handle.stat({bigint:true});
+    assertOwnerPrivate(after);
     if(!after.isFile()||after.nlink!==1n||!sameFile(opened,after)||BigInt(offset)!==opened.size)
       fail('HOST_CONFIG_CHANGED');
     await inspect(snapshot);
@@ -207,7 +215,7 @@ export async function readBoundOwnerTunnelProfile({explicitProfilePath}={}){
   const authorized=await ownerSelectedConfigFromDisk(explicitProfilePath,
     {extension:'.yaml'});
   if(!authorized)fail('TUNNEL_PROFILE_UNTRUSTED');
-  return readHostConfigPath(authorized,{maximumBytes:64*1024});
+  return readHostConfigPath(authorized,{maximumBytes:64*1024,requirePosixOwnerPrivate:true});
 }
 
 export async function readBoundHostConfiguration({explicitConfigPath,defaultConfigPath,localConfigPath,optionalExplicit=false}){

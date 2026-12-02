@@ -184,6 +184,18 @@ test('Tunnel YAML profile is independently owner-scoped, bounded and never follo
     {code:'HOST_CONFIG_PATH_UNTRUSTED'});
 });
 
+test('Tunnel YAML rejects group or other writable owner credentials without weakening Host config defaults',async t=>{
+  if(process.platform==='win32')return t.skip('POSIX owner and mode admission');
+  const root=fixture(t),file=path.join(root,'owner.yaml');
+  const contents='control_plane:\n  api_key: env:CONTROL_PLANE_API_KEY\n';
+  fs.writeFileSync(file,contents,{mode:0o600});
+  assert.equal((await readBoundOwnerTunnelProfile({explicitProfilePath:file})).configRaw,contents);
+  fs.chmodSync(file,0o622);
+  await assert.rejects(readBoundOwnerTunnelProfile({explicitProfilePath:file}),
+    {code:'HOST_CONFIG_PERMISSIONS_UNTRUSTED'});
+  fs.chmodSync(file,0o600);
+  assert.equal((await readBoundOwnerTunnelProfile({explicitProfilePath:file})).configRaw,contents);
+});
 test('Host config reads are bounded before allocating bytes, without fallback',async t=>{
   const root=fixture(t),localConfigPath=path.join(root,'config.local.json'),
     defaultConfigPath=path.join(root,'config.json');
