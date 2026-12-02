@@ -7,12 +7,24 @@ import path from 'node:path';
 import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { gunzipSync } from 'node:zlib';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { ensureWindowsMonitorDirectories } from '../src/browser-companion-windows-private.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const runner = path.join(root, 'tools', 'tunnel-log-runner.mjs');
 const envFixture = path.join(root, 'test', 'tunnel-child-environment-fixture.mjs');
+
+// A fresh Windows temp directory created with ordinary mkdir/mkdtemp inherits
+// potentially shared ACEs and is deliberately rejected by the product guard.
+// Create our disposable fixture with its owner-private ACL atomically instead;
+// do not relax production protection or modify an existing directory's DACL.
+async function isolatedOwnerPrivateFixture(prefix) {
+  const parent=fs.realpathSync.native(os.tmpdir());
+  if(process.platform!=='win32')return mkdtemp(path.join(parent,prefix));
+  const selected=path.join(parent,prefix+randomUUID().replaceAll('-',''));
+  await ensureWindowsMonitorDirectories([selected],{create:true});
+  return selected;
+}
 const fixture = path.join(root, 'test', 'tunnel-log-child-fixture.mjs');
 
 // Preserve exact byte equality, but never ask AssertionError to format
@@ -98,8 +110,7 @@ function run(args, options = {}) {
 }
 
 test('logger forwards only the verified credential and explicit profile environment references',async t=>{
- const dir=await mkdtemp(path.join(fs.realpathSync.native(os.tmpdir()),'rc-tunnel-child-env-'));
- if(process.platform==='win32')await ensureWindowsMonitorDirectories([dir],{create:true});
+ const dir=await isolatedOwnerPrivateFixture('rc-tunnel-child-env-');
  t.after(()=>rm(dir,{recursive:true,force:true}));
  const home=path.join(dir,'home');
  const configRoot=process.platform==='win32'
@@ -379,8 +390,7 @@ test('binary failure diagnostics stay bounded while rejecting a one-byte mutatio
 });
 
 test('tunnel logger preserves required control-plane credential but excludes unrelated OpenAI credential before child spawn', async t => {
-  const dir = await mkdtemp(path.join(fs.realpathSync.native(os.tmpdir()), 'rc-tunnel-env-'));
-  if(process.platform==='win32')await ensureWindowsMonitorDirectories([dir],{create:true});
+  const dir = await isolatedOwnerPrivateFixture('rc-tunnel-env-');
   t.after(() => rm(dir, { recursive: true, force: true }));
   const log = path.join(dir, 'tunnel.log');
   const status = path.join(dir, 'status.json');
