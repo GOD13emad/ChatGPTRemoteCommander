@@ -286,7 +286,7 @@ test('worker rebind refuses archive publication after private history directory 
    return original.call(this,file,flags,...rest);
   };
   const error=await rebindOwnerWorkerKeyCapsule({
-   directory:f.folder,profile:id.profileId,identity:nextIdentity,
+   home:f.home,directory:f.folder,profile:id.profileId,identity:nextIdentity,
    ownerUid:process.getuid(),unseal:()=>Buffer.from(f.seed),
    authorizeOwner:async()=>true,verifyCurrent:async()=>true
   }).then(()=>null,e=>e);
@@ -326,7 +326,7 @@ test('owner rebind accepts identical archive created concurrently but rejects co
     return original.call(this,file,flags,...rest);
    };
    const args={
-    directory:f.folder,profile:id.profileId,identity:nextIdentity,
+    home:f.home,directory:f.folder,profile:id.profileId,identity:nextIdentity,
     ownerUid:process.getuid(),unseal:()=>Buffer.from(f.seed),
     authorizeOwner:async()=>true,verifyCurrent:async()=>true
    };
@@ -342,7 +342,7 @@ test('owner rebind accepts identical archive created concurrently but rejects co
    }else{
     assert.deepEqual(result,{ok:true,value:{rebound:true,receiptSchema:2}});
     assert.equal(inspectOwnerWorkerKeyCapsule({
-     directory:f.folder,profile:id.profileId,identity:nextIdentity,
+     home:f.home,directory:f.folder,profile:id.profileId,identity:nextIdentity,
      ownerUid:process.getuid(),unseal:()=>Buffer.from(f.seed)
     }).receiptSchema,2);
    }
@@ -385,7 +385,7 @@ test('owner rebind refuses a Tunnel change between consent and atomic commit',{s
     const previous=fs.readFileSync(meta);
     let checks=0;
     await assert.rejects(rebindOwnerWorkerKeyCapsule({
-      directory:f.folder,profile:id.profileId,identity:nextIdentity,
+      home:f.home,directory:f.folder,profile:id.profileId,identity:nextIdentity,
       ownerUid:process.getuid(),unseal:()=>Buffer.from(f.seed),
       authorizeOwner:async()=>true,
       verifyCurrent:async()=>{checks++;return checks===1;}
@@ -394,7 +394,7 @@ test('owner rebind refuses a Tunnel change between consent and atomic commit',{s
     assert.deepEqual(fs.readFileSync(meta),previous);
     assert.equal(fs.existsSync(path.join(path.dirname(f.folder),'.worker-key-rebind.lock')),false);
     assert.throws(()=>inspectOwnerWorkerKeyCapsule({
-      directory:f.folder,profile:id.profileId,identity:nextIdentity,
+      home:f.home,directory:f.folder,profile:id.profileId,identity:nextIdentity,
       ownerUid:process.getuid(),unseal:()=>Buffer.from(f.seed)
     }),{code:'RC012_WORKER_KEY_RECEIPT_INVALID'});
   }finally{fs.rmSync(root,{recursive:true,force:true});}
@@ -411,7 +411,7 @@ test('owner rebind refuses to unlink another transaction lock after pathname rep
     const foreign='SYNTHETIC_FOREIGN_WORKER_LOCK\n';
     let checks=0;
     await assert.rejects(rebindOwnerWorkerKeyCapsule({
-      directory:f.folder,profile:id.profileId,identity:nextIdentity,
+      home:f.home,directory:f.folder,profile:id.profileId,identity:nextIdentity,
       ownerUid:process.getuid(),unseal:()=>Buffer.from(f.seed),
       authorizeOwner:async()=>true,
       verifyCurrent:async()=>{
@@ -441,7 +441,7 @@ test('audit postverify history swap must reject rebind commit', {skip:process.pl
   let verifies=0;
   try {
     const outcome=await rebindOwnerWorkerKeyCapsule({
-      directory:f.folder,profile:id.profileId,identity:nextIdentity,
+      home:f.home,directory:f.folder,profile:id.profileId,identity:nextIdentity,
       ownerUid:process.getuid(),unseal:()=>Buffer.from(f.seed),
       authorizeOwner:async()=>true,
       verifyCurrent:async()=>{
