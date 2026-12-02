@@ -46,8 +46,6 @@ function openssl(args,cwd){
 }
 function fixture(){
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rc-v012-tunnel-mtls-'));
-  if(process.platform==='win32')
-    await ensureWindowsMonitorDirectories([dir],{create:true});
   const cfg='fixture-empty.cnf';
   fs.writeFileSync(path.join(dir,cfg),'');
   try{
