@@ -142,9 +142,9 @@ test('V1-08 v0.12 release requires exact accepted train before attestation and d
  assert.equal(current.status,2,'current development manifest must fail closed');
  assert.match(current.stderr,/V108_V012_PUBLICATION_DENIED/);
  const ready={
-   ...manifest,sourceVersion:'0.12.0',status:'RELEASE_APPROVED',
+   ...manifest,sourceVersion:'0.12.1',status:'RELEASE_APPROVED',
    channel:'stable',isStable:true,publishApproved:true,
-   autoupdateApproved:true,installedPromotionApproved:true,releaseTag:'v0.12.0',
+   autoupdateApproved:true,installedPromotionApproved:true,releaseTag:'v0.12.1',
    components:manifest.components.map(x=>({...x,verified:true})),
    acceptance:Object.fromEntries(Object.keys(manifest.acceptance).map(k=>[k,true])),
    fleetCoverage:{...manifest.fleetCoverage,
@@ -152,25 +152,25 @@ test('V1-08 v0.12 release requires exact accepted train before attestation and d
      mappingVerified:true,bootLoginAndRollbackVerified:true},
    distribution:{...manifest.distribution,noPublicStableAccepted:false}
  };
- assert.equal(verifyV012Publication('0.12.0','v0.12.0',ready),
+ assert.equal(verifyV012Publication('0.12.1','v0.12.1',ready),
    'V108_V012_RELEASE_APPROVED_MANIFEST_PASS');
  // Synthetic fixtures only: identical approved source train must satisfy publication and discovery.
  const release=tag=>({tag_name:tag,draft:false,prerelease:false,assets:['Windows-x64.exe','Linux-amd64.deb'].map((suffix,i)=>({name:'Remote-Commander-Unified-'+tag.slice(1)+'-'+suffix,state:'uploaded',size:1500,digest:'sha256:'+String(i+1).repeat(64)}))});
- assert.equal(approvedRelease({current:manifest.sourceVersion,releases:[release('v0.12.0')],
-   trainFor:()=>ready})?.tag,'v0.12.0');
- const successor={...ready,sourceVersion:'0.12.1',releaseTag:'v0.12.1'};
- assert.equal(verifyV012Publication('0.12.1','v0.12.1',successor),
+ assert.equal(approvedRelease({current:manifest.sourceVersion,releases:[release('v0.12.1')],
+   trainFor:()=>ready})?.tag,'v0.12.1');
+ const successor={...ready,sourceVersion:'0.12.2',releaseTag:'v0.12.2'};
+ assert.equal(verifyV012Publication('0.12.2','v0.12.2',successor),
    'V108_V012_RELEASE_APPROVED_MANIFEST_PASS');
- assert.equal(approvedRelease({current:'0.12.0',releases:[release('v0.12.1')],
-   trainFor:()=>successor})?.tag,'v0.12.1');
- assert.equal(summarizeV012Readiness(successor).targetVersion,'0.12.1');
+ assert.equal(approvedRelease({current:'0.12.1',releases:[release('v0.12.2')],
+   trainFor:()=>successor})?.tag,'v0.12.2');
+ assert.equal(summarizeV012Readiness(successor).targetVersion,'0.12.2');
  assert.equal(summarizeV012Readiness(successor).manifestEligibilityOnly,true);
  for(const version of ['0.13.0','0.12.01','0.12.1-dev.1','0.11.99'])
    assert.throws(()=>verifyV012Publication(version,'v'+version,
      {...successor,sourceVersion:version,releaseTag:'v'+version}),/V108_V012_RELEASE_APPROVAL_DENIED/);
- assert.equal(approvedRelease({current:manifest.sourceVersion,releases:[release('v0.12.0')],
+ assert.equal(approvedRelease({current:manifest.sourceVersion,releases:[release('v0.12.1')],
    trainFor:()=>manifest}),null);
- assert.throws(()=>verifyV012Publication('0.12.1','v0.12.1',
+ assert.throws(()=>verifyV012Publication('0.12.2','v0.12.2',
    {...successor,channel:'release'}),/V108_V012_RELEASE_APPROVAL_DENIED/);
  for(const patch of [
    {publishApproved:false},{autoupdateApproved:false},
@@ -187,12 +187,12 @@ test('V1-08 v0.12 release requires exact accepted train before attestation and d
    {fleetCoverage:{...ready.fleetCoverage,acceptedHostIds:ready.fleetCoverage.acceptedHostIds.slice(1)}},
    {fleetCoverage:{...ready.fleetCoverage,acceptedHostIds:['UNKNOWN',...ready.fleetCoverage.acceptedHostIds.slice(1)]}}
  ]){
-   assert.throws(()=>verifyV012Publication('0.12.0','v0.12.0',{...ready,...patch}),
+   assert.throws(()=>verifyV012Publication('0.12.1','v0.12.1',{...ready,...patch}),
      /V108_V012_RELEASE_APPROVAL_DENIED/);
-   assert.equal(approvedRelease({current:manifest.sourceVersion,releases:[release('v0.12.0')],
+   assert.equal(approvedRelease({current:manifest.sourceVersion,releases:[release('v0.12.1')],
      trainFor:()=>({...ready,...patch})}),null);
  }
- assert.throws(()=>verifyV012Publication('0.12.0','v0.12.1',ready),
+ assert.throws(()=>verifyV012Publication('0.12.1','v0.12.2',ready),
    /V108_V012_RELEASE_APPROVAL_DENIED/);
 });
 
