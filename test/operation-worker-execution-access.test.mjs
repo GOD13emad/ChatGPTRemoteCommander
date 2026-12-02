@@ -10,6 +10,7 @@ import { cp, mkdir, mkdtemp, rm, writeFile, readFile, realpath } from 'node:fs/p
 import { v102ActionDigest, v102PreparedPlanDigest } from '../src/execution-access-guard.mjs';
 import { assessAccessStatus } from '../src/full-access-status.mjs';
 import { probeWindowsAdministrator } from '../src/windows-admin-token.mjs';
+import {makeOwnerPrivateTestTemp} from './helpers/owner-private-temp.mjs';
 
 const sourceProjectDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const sha = value => createHash('sha256').update(value).digest('hex');
@@ -50,7 +51,7 @@ async function fixture({ authorize = true } = {}) {
   await mkdir(path.join(workerProjectDir, 'tools'), { recursive: true });
   const workerPath = path.join(workerProjectDir, 'tools', 'operation-worker.mjs');
   await cp(path.join(sourceProjectDir, 'tools', 'operation-worker.mjs'), workerPath);
-  const createdRoot = await mkdtemp(path.join(os.tmpdir(), 'rc-v102-worker-'));
+  const createdRoot = await makeOwnerPrivateTestTemp('rc-async-worker-config-');
   // canonicalize before serializing the allowed root; Windows TEMP may be an 8.3 alias.
   const root = await realpath(createdRoot);
   const providerPath = path.join(workerProjectDir, 'src', 'worker-provider-' + randomUUID() + '.mjs');
