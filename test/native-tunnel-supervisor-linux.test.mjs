@@ -6,6 +6,7 @@ import http from 'node:http';
 import os from 'node:os';
 import childProcess from 'node:child_process';
 import {syncBuiltinESMExports} from 'node:module';
+import {profileEnvironmentReferences} from '../src/tunnel-child-environment.mjs';
 import {parseNativeHealthPort,parseNativeLastPoll,parseNativeControlPlaneOrigin,chooseNativeRecovery,parseNativePollObservation,nativePollObservation,nativeRecoveryCheck,nativeTunnelChildEnvironment}
   from '../src/native-tunnel-supervisor-linux.mjs';
 
@@ -46,14 +47,62 @@ test('watchdog state refuses an aliased home before creating owner storage',
   }
 });
 
-test('owner Tunnel child retains only one verified control-plane secret and no provider secret',()=>{
-  const env=nativeTunnelChildEnvironment('synthetic-new-control',{
-    PATH:'/synthetic/bin',control_plane_api_key:'synthetic-old-control',
-    CONTROL_PLANE_API_KEY:'synthetic-old-control',
-    OpenAI_Api_Key:'synthetic-api-key',OPENAI_API_KEY:'synthetic-api-key-2'
+test('owner Tunnel child passes only safe runtime keys and profile-referenced env values',()=>{
+  const source={
+    PATH:'/attacker/bin',HOME:'/home/owner',USER:'owner',LOGNAME:'owner',
+    LANG:'C.UTF-8',LC_ALL:'C.UTF-8',XDG_RUNTIME_DIR:'/run/user/1000',
+    control_plane_api_key:'synthetic-old-control',CONTROL_PLANE_API_KEY:'synthetic-old-control',
+    OpenAI_Api_Key:'synthetic-api-key',OPENAI_API_KEY:'synthetic-api-key-2',
+    GITHUB_TOKEN:'synthetic-github-token',AWS_SECRET_ACCESS_KEY:'synthetic-cloud-secret',
+    SSH_AUTH_SOCK:'/run/user/1000/ssh-agent',NODE_OPTIONS:'--require=/tmp/inject.cjs',
+    LD_PRELOAD:'/tmp/inject.so',HTTPS_PROXY:'http://proxy.example:8080',
+    HTTP_PROXY:'http://ambient-proxy.example:8080',MCP_RUNTIME_HEADER_VALUE:'synthetic-mcp-secret',
+    TMPDIR:'/tmp/untrusted',HOME_OVERRIDE:'/tmp/attacker-home'
+  };
+  const profile=`control_plane:
+  api_key: env:CONTROL_PLANE_API_KEY
+  extra_headers:
+    X-Internal-Auth: env:MCP_RUNTIME_HEADER_VALUE # explicit profile secret
+mcp:
+  http_proxy: env:HTTPS_PROXY
+  # legacy example: env:GITHUB_TOKEN
+  unused: env:OPENAI_API_KEY
+  owner_home: env:HOME
+`;
+  const env=nativeTunnelChildEnvironment('synthetic-new-control',source,profile);
+  assert.deepEqual(env,{
+    PATH:'/usr/bin:/bin:/usr/sbin:/sbin',
+    HOME:'/home/owner',USER:'owner',LOGNAME:'owner',LANG:'C.UTF-8',LC_ALL:'C.UTF-8',
+    XDG_RUNTIME_DIR:'/run/user/1000',MCP_RUNTIME_HEADER_VALUE:'synthetic-mcp-secret',
+    HTTPS_PROXY:'http://proxy.example:8080',CONTROL_PLANE_API_KEY:'synthetic-new-control'
   });
-  assert.deepEqual(env,{PATH:'/synthetic/bin',CONTROL_PLANE_API_KEY:'synthetic-new-control'});
   assert.throws(()=>nativeTunnelChildEnvironment('   '),/NATIVE_TUNNEL_CREDENTIAL_EMPTY/);
+  assert.deepEqual([...profileEnvironmentReferences(profile)],[
+    'CONTROL_PLANE_API_KEY','MCP_RUNTIME_HEADER_VALUE','HTTPS_PROXY','OPENAI_API_KEY','HOME'
+  ]);
+});
+
+test('Windows Tunnel child environment is case-insensitive, bounded, and excludes runtime injection',()=>{
+  const source={
+    SystemRoot:'Z:\\untrusted-system-root',WINDIR:'D:\\attacker',USERPROFILE:'C:\\Users\\owner',
+    APPDATA:'C:\\Users\\owner\\AppData\\Roaming',
+    LOCALAPPDATA:'C:\\Users\\owner\\AppData\\Local',
+    TEMP:'C:\\Users\\owner\\AppData\\Local\\Temp',
+    PATH:'C:\\attacker',GITHUB_TOKEN:'ambient-token',SSH_AUTH_SOCK:'\\.\\pipe\\ssh-agent',
+    NODE_OPTIONS:'--require=C:\\inject.js',LD_PRELOAD:'C:\\inject.dll',
+    https_proxy:'http://profile-proxy.example:8080',MCP_HEADER_SECRET:'profile-secret'
+  };
+  const env=nativeTunnelChildEnvironment('verified-control-key',source,
+    'proxy: env:HTTPS_PROXY\nheader: env:MCP_HEADER_SECRET\nloader: env:NODE_OPTIONS\nsystemroot: env:WINDIR','win32');
+  assert.deepEqual(env,{
+    SYSTEMROOT:'C:\\Windows',WINDIR:'C:\\Windows',USERPROFILE:'C:\\Users\\owner',
+    APPDATA:'C:\\Users\\owner\\AppData\\Roaming',
+    LOCALAPPDATA:'C:\\Users\\owner\\AppData\\Local',
+    TEMP:'C:\\Users\\owner\\AppData\\Local\\Temp',
+    PATH:'C:\\Windows\\System32;C:\\Windows;C:\\Windows\\System32\\Wbem',
+    HTTPS_PROXY:'http://profile-proxy.example:8080',MCP_HEADER_SECRET:'profile-secret',
+    CONTROL_PLANE_API_KEY:'verified-control-key'
+  });
 });
 
 test('native supervisor accepts only pinned IPv4 loopback health ports',()=>{
@@ -157,10 +206,18 @@ test('native package wires owner-pinned watchdog without side-channel secrets',(
   assert.match(builder,/Restart=on-failure/);
   assert.match(builder,/exec \/usr\/lib\/chatgpt-remote-commander\/runtime\/node/);
   assert.doesNotMatch(builder,/export CONTROL_PLANE_API_KEY/);
-  assert.match(src,/nativeTunnelChildEnvironment\(apiKey\)/);
-  assert.match(src,/OPENAI_API_KEY','CONTROL_PLANE_API_KEY/);
+  assert.match(src,/nativeTunnelChildEnvironment\(apiKey,process\.env,profileText\)/);
+  assert.match(src,/profileTextFromFile\(file\)/);
+  assert.match(src,/tunnel-child-environment\.mjs/);
+  assert.match(builder,/install -m 0644 \"\$APP\/src\/tunnel-child-environment\.mjs\"/);
+  assert.match(builder,/install -m 0644 \"\$APP\/src\/platform\.mjs\"/);
+  assert.match(builder,/UnsetEnvironment=NODE_OPTIONS NODE_PATH NODE_EXTRA_CA_CERTS/);
+  assert.equal((builder.match(/UnsetEnvironment=/g)||[]).length,2);
+  assert.equal((builder.match(/Environment=PATH=\/usr\/bin:\/bin:\/usr\/sbin:\/sbin/g)||[]).length,2);
+  assert.match(src,/nativeTunnelChildEnvironment\(apiKey,process\.env,profileText\)/);
   assert.match(src,/if\(!observation\)return false/);
-  assert.match(src,/verifiedNetwork\(parseNativeControlPlaneOrigin\(config\)\)/);
+  assert.match(src,/verifiedNetwork\(parseNativeControlPlaneOrigin\(config\),config\)/);
+  assert.match(src,/nativeTunnelChildEnvironment\(null,process\.env,profileText\)/);
   assert.match(src,/child\.kill\('SIGTERM'\)/);
   assert.match(src,/return stopping\?0:75/);
 });
@@ -243,6 +300,18 @@ test('a proven new outage after restart does not inherit failed-recovery cooldow
 test('native recovery full check: WAN proof, fresh Poll recheck, shared lock and same-owner retry', {skip:process.platform!=='linux'},async(t)=>{
   const home=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-recovery-test-'));
   const originalHome=process.env.HOME;
+  const injectedEnv={
+    GITHUB_TOKEN:'synthetic-github-token',
+    AWS_SECRET_ACCESS_KEY:'synthetic-cloud-secret',
+    SSH_AUTH_SOCK:'/run/user/1000/ssh-agent',
+    NODE_OPTIONS:'--require=/tmp/synthetic-inject.cjs',
+    LD_PRELOAD:'/tmp/synthetic-inject.so',
+    OPENAI_API_KEY:'synthetic-openai-key',
+    CONTROL_PLANE_API_KEY:'synthetic-control-key',
+    HTTPS_PROXY:'http://explicit-proxy.example:8080',
+    HTTP_PROXY:'http://ambient-proxy.example:8080'
+  };
+  const originalEnv=Object.fromEntries(Object.keys(injectedEnv).map(name=>[name,process.env[name]]));
   const profiles=['owner-a','owner-b','owner-c'];
   const servers=[];
   const health=new Map(profiles.map(id=>[id,'cold']));
@@ -259,6 +328,7 @@ test('native recovery full check: WAN proof, fresh Poll recheck, shared lock and
   let mode='deny',calls=0,release,entered,newIncidentStamp;
   try{
     process.env.HOME=home;
+    Object.assign(process.env,injectedEnv);
     assert.equal(os.homedir(),home);
     fs.mkdirSync(configDir,{mode:0o700});
     for(const id of profiles){
@@ -278,7 +348,9 @@ test('native recovery full check: WAN proof, fresh Poll recheck, shared lock and
       const port=server.address().port;
       ports.set(id,port);
       fs.writeFileSync(path.join(configDir,id+'.yaml'),
-        'control_plane:\n  base_url: https://example.invalid\nhealth:\n  listen_addr: 127.0.0.1:'+port+'\n',{mode:0o600});
+        'control_plane:\n  base_url: https://example.invalid\n  api_key: env:CONTROL_PLANE_API_KEY\n'+
+        'mcp:\n  http_proxy: env:HTTPS_PROXY\n  # env:GITHUB_TOKEN is only a comment\n'+
+        'health:\n  listen_addr: 127.0.0.1:'+port+'\n',{mode:0o600});
     }
     t.mock.method(childProcess,'execFile',(exe,args,options,callback)=>{
       calls++;
@@ -287,6 +359,12 @@ test('native recovery full check: WAN proof, fresh Poll recheck, shared lock and
       assert.equal(args.at(-1),'https://example.invalid/v1/models');
       assert.ok(args.includes('--tlsv1.2'));
       assert.ok(!args.some(a=>/authorization|bearer|api.key/i.test(a)));
+      assert.ok(options.env&&typeof options.env==='object');
+      for(const name of ['GITHUB_TOKEN','AWS_SECRET_ACCESS_KEY','SSH_AUTH_SOCK',
+        'NODE_OPTIONS','LD_PRELOAD','OPENAI_API_KEY','CONTROL_PLANE_API_KEY','HTTP_PROXY'])
+        assert.equal(Object.hasOwn(options.env,name),false,name+' must not reach the network probe');
+      assert.equal(options.env.HTTPS_PROXY,'http://explicit-proxy.example:8080');
+      assert.equal(options.env.PATH,'/usr/bin:/bin:/usr/sbin:/sbin');
       if(mode==='hold'){
         release=()=>callback(null,'401 0','');
         entered();
@@ -374,6 +452,9 @@ test('native recovery full check: WAN proof, fresh Poll recheck, shared lock and
     t.mock.restoreAll();
     syncBuiltinESMExports();
     if(originalHome===undefined)delete process.env.HOME;else process.env.HOME=originalHome;
+    for(const [name,value] of Object.entries(originalEnv)){
+      if(value===undefined)delete process.env[name];else process.env[name]=value;
+    }
     for(const server of servers)await new Promise(resolve=>server.close(resolve));
     fs.rmSync(home,{recursive:true,force:true});
   }

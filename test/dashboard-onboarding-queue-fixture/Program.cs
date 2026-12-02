@@ -8,10 +8,10 @@ void Check(bool expected, string label)
     Console.WriteLine("PASS " + label);
 }
 
-var root = Path.Combine(Path.GetTempPath(), "rc012-queue-fixture-" + Guid.NewGuid().ToString("N"));
+var tempDirectory = Directory.CreateTempSubdirectory("rc012-queue-fixture-");
+var root = tempDirectory.FullName;
 var onboarding = Path.Combine(root, "onboarding");
 var queue = Path.Combine(onboarding, "requested-profiles.txt");
-Directory.CreateDirectory(root);
 try
 {
     Check(!DashboardRoutingFiles.HasPendingOnboardingRequest(root), "missing directory");
@@ -64,6 +64,6 @@ finally
     if (Directory.Exists(onboarding) &&
         new DirectoryInfo(onboarding).Attributes.HasFlag(FileAttributes.ReparsePoint))
         Directory.Delete(onboarding);
-    Directory.Delete(root, true);
+    tempDirectory.Delete(recursive: true);
 }
 Console.WriteLine($"RC012_ONBOARDING_QUEUE_QA_PASS={pass} SKIP={skip}");

@@ -1,6 +1,8 @@
 // Native v0.12 per-owner Tunnel liveness supervisor.
 // No privileged MCP grants. Each unit owns only its own child and credentials.
 import { readPinnedFileSync } from './pinned-file-read-sync.mjs';
+import { nativeTunnelChildEnvironment } from './tunnel-child-environment.mjs';
+export { nativeTunnelChildEnvironment } from './tunnel-child-environment.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -190,24 +192,30 @@ export function parseNativeControlPlaneOrigin(text){
     return url.origin;
   }catch{return null;}
 }
-function verifiedNetwork(origin){
+function verifiedNetwork(origin,profileText=''){
   if(typeof origin!=='string')return Promise.resolve(false);
+  const env=nativeTunnelChildEnvironment(null,process.env,profileText);
   return new Promise(resolve=>{
-    // curl uses the system's validated TLS and existing proxy/network settings.
-    // This contains no key, authorization, cookies, or privilege from the owner.
+    // curl receives the same minimal environment boundary as Tunnel. Proxy
+    // values survive only when the pinned owner profile explicitly uses env:NAME.
+    // The verified control-plane credential is never passed to this probe.
     execFile('/usr/bin/curl',[
       '--silent','--show-error','--proto','=https','--tlsv1.2',
       '--connect-timeout','3','--max-time','8','--max-redirs','0',
       '--output','/dev/null','--write-out','%{http_code} %{ssl_verify_result}',
       origin+'/v1/models'
-    ],{encoding:'utf8',timeout:9500,maxBuffer:128,env:process.env},
+    ],{encoding:'utf8',timeout:9500,maxBuffer:128,env},
     (error,stdout)=>resolve(!error&&stdout.trim()==='401 0'));
   });
 }
-function portFromFile(file){
+function profileTextFromFile(file){
   const st=fs.lstatSync(file,{bigint:true});
   if(!st.isFile()||st.isSymbolicLink()||st.uid!==BigInt(process.getuid()))return null;
-  return parseNativeHealthPort(readPinnedFileSync(file,1024*1024,st,'NATIVE_TUNNEL_CONFIG_CHANGED').toString('utf8'));
+  return readPinnedFileSync(file,1024*1024,st,'NATIVE_TUNNEL_CONFIG_CHANGED').toString('utf8');
+}
+function portFromFile(file){
+  const text=profileTextFromFile(file);
+  return text===null?null:parseNativeHealthPort(text);
 }
 function acquireLock(dir){
   const lock=path.join(dir,'guard.lock');
@@ -263,8 +271,8 @@ export async function nativeRecoveryCheck({
     const observedAt=Date.now();
     if(!chooseNativeRecovery({now:observedAt,startedAt,ownLast:own.last,ownNever:own.never,profile,peers,
       marker:state.marker,previous:state.restarts[profile]}))return false;
-    const config=fs.readFileSync(path.join(configDir,profile+'.yaml'),'utf8');
-    if(!(await verifiedNetwork(parseNativeControlPlaneOrigin(config))))return false;
+    const config=profileTextFromFile(path.join(configDir,profile+'.yaml'));
+    if(config===null||!(await verifiedNetwork(parseNativeControlPlaneOrigin(config),config)))return false;
     // Do not recycle a child that recovered while checking the WAN.
     const recheck=await nativePollObservation(ownPort);
     if(!recheck||recheck.last!==own.last||recheck.never!==own.never)return false;
@@ -275,30 +283,21 @@ export async function nativeRecoveryCheck({
     return true;
   }finally{unlock();}
 }
-export function nativeTunnelChildEnvironment(apiKey,source=process.env){
-  if(typeof apiKey!=='string'||!apiKey.trim())
-    throw Error('NATIVE_TUNNEL_CREDENTIAL_EMPTY');
-  // Environment names can be case-insensitive on Windows and are untrusted
-  // local values on Linux. Only this verified credential may reach the child.
-  const env=Object.fromEntries(Object.entries(source).filter(([name])=>
-    !['OPENAI_API_KEY','CONTROL_PLANE_API_KEY'].includes(name.toUpperCase())));
-  env.CONTROL_PLANE_API_KEY=apiKey;
-  return env;
-}
 
 export async function runNativeSupervisor(profile,configDir,credentialDir){
   if(!PROFILE.test(profile)||!path.isAbsolute(configDir)
     ||typeof credentialDir!=='string'||!path.isAbsolute(credentialDir))
     throw Error('NATIVE_TUNNEL_PROFILE_INVALID');
   const file=path.join(configDir,profile+'.yaml');
-  const port=portFromFile(file);
+  const profileText=profileTextFromFile(file);
+  const port=profileText===null?null:parseNativeHealthPort(profileText);
   if(!port)throw Error('NATIVE_TUNNEL_HEALTH_PORT_MISSING');
   const secret=path.join(credentialDir,'api-key');
   const st=fs.lstatSync(secret,{bigint:true});
   if(!st.isFile()||st.isSymbolicLink())throw Error('NATIVE_TUNNEL_CREDENTIAL_INVALID');
   const apiKey=readPinnedFileSync(secret,65536,st,'NATIVE_TUNNEL_CREDENTIAL_INVALID').toString('utf8').trim();
   if(!apiKey)throw Error('NATIVE_TUNNEL_CREDENTIAL_EMPTY');
-  const env=nativeTunnelChildEnvironment(apiKey);
+  const env=nativeTunnelChildEnvironment(apiKey,process.env,profileText);
   const child=spawn(path.join(base,'tunnel','tunnel-client'),[
     'run','--profile',profile,'--profile-dir',configDir,'--log.file','stdout'
   ],{env,stdio:'inherit'});
