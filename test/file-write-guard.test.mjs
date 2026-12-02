@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { execFileSync } from 'node:child_process';
+import {ensureWindowsMonitorDirectories} from '../src/browser-companion-windows-private.mjs';
 import {WINDOWS_SYSTEM_ROOT} from '../src/platform.mjs';
 import {guardFileWrite,readBoundHostConfiguration,readBoundOwnerTunnelProfile} from '../src/file-write-guard.mjs';
 import {writeText} from '../src/tools-v0.3.mjs';
@@ -148,8 +149,12 @@ test('an existing nonregular, hardlinked, or aliased local Host config must not 
 });
 test('explicit host config is limited to real owner-scoped JSON paths, not aliases or outside roots',async t=>{
   const root=fixture(t),local=path.join(root,'config.local.json'),fallback=path.join(root,'config.json');
+  if(process.platform==='win32')
+    await ensureWindowsMonitorDirectories([root],{create:true});
   fs.writeFileSync(fallback,'{"source":"approved"}');
   const sibling=root+'-sibling';fs.mkdirSync(sibling,{mode:0o700});
+  if(process.platform==='win32')
+    await ensureWindowsMonitorDirectories([sibling],{create:true});
   t.after(()=>fs.rmSync(sibling,{recursive:true,force:true}));
   const chosen=path.join(sibling,'config.json');
   fs.writeFileSync(chosen,'{"source":"owner-selected"}',{mode:0o600});
@@ -170,6 +175,8 @@ test('explicit host config is limited to real owner-scoped JSON paths, not alias
 
 test('Tunnel YAML profile is independently owner-scoped, bounded and never follows aliases',async t=>{
   const root=fixture(t),file=path.join(root,'owner.yaml'),text='control_plane:\n  api_key: env:CONTROL_PLANE_API_KEY\n';
+  if(process.platform==='win32')
+    await ensureWindowsMonitorDirectories([root],{create:true});
   fs.writeFileSync(file,text,{mode:0o600});
   const read=await readBoundOwnerTunnelProfile({explicitProfilePath:file});
   assert.equal(read.configPath,file);

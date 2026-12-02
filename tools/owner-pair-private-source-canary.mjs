@@ -13,6 +13,7 @@ import https from 'node:https';
 import tls from 'node:tls';
 import {X509Certificate,createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
+import {ensureWindowsMonitorDirectories} from '../src/browser-companion-windows-private.mjs';
 import {createWindowsNativeOwnerSessionProvider}
   from '../src/native-owner-session-provider-windows.mjs';
 import {createLinuxNativeOwnerSessionProvider}
@@ -171,7 +172,11 @@ async function main(){
   const ownerCertDir=ownerPath(process.argv[2],[tempRoot,
     path.resolve(ownerPairRoot,'private-pair-security')],
     'RC012_OWNER_CERT_DIR_REQUIRED');
+  if(process.platform==='win32')
+    await ensureWindowsMonitorDirectories([ownerCertDir],{create:false});
   const temp=await mkdtemp(path.join(tempRoot,'rc012-real-protected-core-'));
+  if(process.platform==='win32')
+    await ensureWindowsMonitorDirectories([temp],{create:true});
   const tlsPort=await freePort();
   let plainPort=await freePort();
   while(tlsPort===plainPort)plainPort=await freePort();

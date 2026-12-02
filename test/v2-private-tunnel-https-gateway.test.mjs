@@ -12,6 +12,7 @@ import {createHash,randomUUID} from 'node:crypto';
 import {spawn,spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {createWindowsNativeOwnerSessionProvider} from '../src/native-owner-session-provider-windows.mjs';
+import {ensureWindowsMonitorDirectories} from '../src/browser-companion-windows-private.mjs';
 import {createV2CandidatePrivateTunnelHttpsGateway} from '../src/v2-private-tunnel-https-gateway.mjs';
 import {createV2PlatformSessionProofAuthority} from '../src/v2-platform-session-proof.mjs';
 import {createV101G1PrivateTunnelRuntime,createV101G1PrivatePairRuntime} from '../src/v101-g1-loopback-runtime.mjs';
@@ -46,6 +47,8 @@ function openssl(args,cwd){
 }
 function fixture(){
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rc-v012-tunnel-mtls-'));
+  if(process.platform==='win32')
+    await ensureWindowsMonitorDirectories([dir],{create:true});
   const cfg='fixture-empty.cnf';
   fs.writeFileSync(path.join(dir,cfg),'');
   try{
@@ -1159,6 +1162,8 @@ test('real full-catalog 0.12 owner-local protected boot stays fail-closed withou
   let f;
   try{f=fixture();}catch{return t.skip('OpenSSL fixture generator unavailable');}
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-real-core-tls-ci-'));
+  if(process.platform==='win32')
+    await ensureWindowsMonitorDirectories([dir],{create:true});
   try{
     fs.chmodSync(dir,0o700);
     const data={
