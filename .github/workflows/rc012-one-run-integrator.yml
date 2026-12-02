@@ -1,0 +1,101 @@
+name: RC012 One-Run Integration Preview (NoPromote)
+
+# Do not install, release, sign, update protected refs or run autonomous agents.
+# Manual dispatch becomes available after this reviewed workflow reaches default main.
+on:
+  pull_request:
+    paths:
+      - "tools/rc012-one-run-integrator.mjs"
+      - "test/rc012-one-run-integrator.test.mjs"
+      - ".github/workflows/rc012-one-run-integrator.yml"
+  workflow_dispatch:
+    inputs:
+      base_sha:
+        description: "Exact approved 40-character base commit SHA"
+        required: true
+        type: string
+      pr_refs:
+        description: "Comma-separated explicit PR@40-char-head-SHA pins, max 12"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: rc012-one-run-preview-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  source-contract:
+    name: Verify controller and fail-closed admission tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+      - run: node --check tools/rc012-one-run-integrator.mjs
+      - run: node --test test/rc012-one-run-integrator.test.mjs
+
+  source-preview:
+    name: Integrate exactly pinned PRs, report and export candidate source (NoPromote)
+    needs: [source-contract]
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      # Trusted controller only from default main, independent of selected source.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: main
+          path: controller
+          persist-credentials: false
+          fetch-depth: 1
+      # Separate, disposable candidate checkout. No credentials persisted to its Git.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.base_sha }}
+          path: candidate
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+      - name: Confirm trusted controller contract
+        working-directory: controller
+        run: |
+          node --check tools/rc012-one-run-integrator.mjs
+          node --test test/rc012-one-run-integrator.test.mjs
+      - name: Build source-only preview (all repository writes remain local)
+        working-directory: candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RC012_ONE_RUN_NOPROMOTE: "1"
+          RC012_BASE_SHA: ${{ inputs.base_sha }}
+          RC012_PR_PINS: ${{ inputs.pr_refs }}
+        run: node ../controller/tools/rc012-one-run-integrator.mjs
+      - name: Upload preview manifest, report and source TAR (never a release)
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: rc012-one-run-NOPROMOTE-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/rc012-one-run-${{ github.run_id }}-${{ github.run_attempt }}/
+          if-no-files-found: warn
+          retention-days: 7
+          compression-level: 1
+      - name: Add scoped status to job summary
+        if: always()
+        env:
+          RUN_DIR: ${{ runner.temp }}/rc012-one-run-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          if [ -f "$RUN_DIR/final-report.md" ]; then
+            cat "$RUN_DIR/final-report.md" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "RC012 preview preflight blocked before manifest creation; NoPromote." >> "$GITHUB_STEP_SUMMARY"
+          fi
