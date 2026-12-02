@@ -31,7 +31,7 @@ const PROFILE=/^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/;
 const fail=code=>{throw Object.assign(new Error(code),{code});};
 // A denial MUST remain a denial. Classify only the failing stage, never
 // reveal native credential material, device IDs, input contents or exceptions.
-const STAGES=new Set(['PRECHECK','TRANSPORT_BOOTSTRAP','DEVICE_EVIDENCE','OWNER_POLICY',
+const STAGES=new Set(['PRECHECK','OWNER_IDENTITY','TRANSPORT_BOOTSTRAP','DEVICE_EVIDENCE','OWNER_POLICY',
   'TRANSPORT_RECHECK','CREDENTIAL_LOAD','ENVELOPE']);
 const SAFE_CODE=/^(?:RC012_NATIVE_SIGNER|RC012_WORKER_SIGNING|NATIVE_WORKER_KEY|WORKER_IDENTITY)[A-Z0-9_]{0,80}$/;
 const SAFE_DEVICE_CODE=/^RC012_WORKER_KEY_[A-Z0-9_]{1,56}$/;
@@ -98,9 +98,12 @@ export async function oneShotNativeWorkerSigner({profile,readInput}={}){
     const owner=createLinuxNativeOwnerSessionProvider({ownerIdentityMode:'host-uid-v2'});
     return {home,uid,witness,owner,dir,pin,enrolledProfile:pin.profileId};
   });
+  // A minimal container may lack a trusted host identity. Keep that denial
+  // separate from witness transport failure; never synthesize an identity.
+  const expectedOwnerSidHash=await requireSignerStage('OWNER_IDENTITY',()=>owner.resolveOwnerSidHash());
   const transport=await requireSignerStage('TRANSPORT_BOOTSTRAP',async()=>createLinuxSignedBrokerTransport({
     hostId:pin.hostId,profileId:enrolledProfile,
-    expectedOwnerSidHash:await owner.resolveOwnerSidHash(),
+    expectedOwnerSidHash,
     expectedClientLeafDerSha256:pin.expectedClientLeafDerSha256,
     expectedExecutableSha256:pin.expectedExecutableSha256,
     pinFile:path.join(dir,'owner-tunnel-trust.json'),

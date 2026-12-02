@@ -7,6 +7,8 @@ import path from 'node:path';
 import {oneShotNativeWorkerSigner,classifyNativeSignerStageFailure,inspectSignedWorkerCapsuleWithSystemdCredential}
   from '../tools/v012-native-worker-registration-signer-linux.mjs';
 import {randomBytes,createHash} from 'node:crypto';
+import {readLinuxHostOwnerSidHash} from '../src/native-linux-host-owner-identity.mjs';
+import {readLinuxNativeOwnerPrivateFile} from '../src/linux-native-tunnel-broker-client.mjs';
 import {keyIdForSeed,inspectOwnerWorkerKeyCapsule}
   from '../tools/provision-owner-worker-key-linux.mjs';
 function provisionOwnerProfile(home,profile){
@@ -93,7 +95,7 @@ test('systemd credential supplied by verified user manager matches exact ciphert
 
 test('signer fail-closed diagnostic labels preserve trusted codes and hide untrusted exception details',()=>{
  const classify=classifyNativeSignerStageFailure;
- for(const stage of ['PRECHECK','TRANSPORT_BOOTSTRAP','DEVICE_EVIDENCE','TRANSPORT_RECHECK',
+ for(const stage of ['PRECHECK','OWNER_IDENTITY','TRANSPORT_BOOTSTRAP','DEVICE_EVIDENCE','TRANSPORT_RECHECK',
    'CREDENTIAL_LOAD','ENVELOPE']){
   assert.equal(classify(stage,new TypeError('must not leak key path or content')),
     'RC012_NATIVE_SIGNER_'+stage+'_UNCLASSIFIED');
@@ -131,7 +133,17 @@ test('signer fail-closed diagnostic labels preserve trusted codes and hide untru
    'RC012_NATIVE_SIGNER_ENVELOPE_UNCLASSIFIED');
 });
 
-test('native signer derives its QA witness path and denies missing broker runtime without an envelope',t=>{
+test('missing witness directory is independently rejected without reading a key',{
+ skip:process.platform!=='linux'
+},()=>{
+ const root=mkdtempSync(path.join(tmpdir(),'rc012-witness-absent-'));
+ try{
+  assert.throws(()=>readLinuxNativeOwnerPrivateFile(path.join(root,'absent','public.pem'),process.getuid()),
+   {code:'RC012_NATIVE_WITNESS_DIRECTORY_UNSAFE'});
+ }finally{rmSync(root,{recursive:true,force:true});}
+});
+
+test('native signer denies missing broker runtime or absent native host identity without an envelope',t=>{
  if(process.platform!=='linux'||process.getuid?.()===0)return;
  const home=mkdtempSync(path.join(tmpdir(),'rc012-signer-precheck-'));
  try{
@@ -144,11 +156,16 @@ test('native signer derives its QA witness path and denies missing broker runtim
     RC012_OWNER_WITNESS_MODE:'QA'};
   delete env.RC012_OWNER_WITNESS_SOCKET_PATH;
   delete env.RC012_OWNER_WITNESS_PUBLIC_KEY_PATH;
+  // A clean container can fail the OS identity check before reaching transport.
+  // Verify that prerequisite independently and require its precise denial stage.
+  let expected='RC012_NATIVE_WITNESS_DIRECTORY_UNSAFE';
+  try{readLinuxHostOwnerSidHash();}
+  catch{expected='RC012_NATIVE_SIGNER_OWNER_IDENTITY_UNCLASSIFIED';}
   const r=spawnSync(process.execPath,[script,'qa-precheck'],{
     env,input:'{}\n',encoding:'utf8',timeout:5000
   });
   assert.equal(r.status,2);
   assert.equal(r.stdout,'');
-  assert.equal(r.stderr.trim(),'RC012_NATIVE_WITNESS_DIRECTORY_UNSAFE');
+  assert.equal(r.stderr.trim(),expected);
  }finally{rmSync(home,{recursive:true,force:true});}
 });
