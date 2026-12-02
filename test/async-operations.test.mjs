@@ -57,7 +57,11 @@ async function waitForFile(target, timeoutMs = 20000) {
 }
 
 async function withManager(fn, overrides = {}) {
-  const root = await mkdtemp(path.join(os.tmpdir(), 'rc-async-'));
+  // Hosted Windows may expose its Temp path in legacy 8.3 form (RUNNER~1).
+  // Canonicalize only the disposable test root; the production native guard
+  // must still reject aliased caller-selected paths and never downgrade trust.
+  const tempRoot=process.platform==='win32'?await realpath(os.tmpdir()):os.tmpdir();
+  const root = await mkdtemp(path.join(tempRoot, 'rc-async-'));
   const manager = createAsyncOperationTools({
     config: {
       instance: { profile: 'test' },
