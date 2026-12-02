@@ -1,6 +1,6 @@
 # ChatGPT Remote Commander
 
-> **0.12 — development candidate (NoPromote).** The first integrated Stable target is `0.12.0`. No integrated Stable is accepted yet. Historical GitHub releases and CI build artifacts are not interchangeable with an admitted public installer. See the [release admission record](docs/RELEASE_0.12.0.md) and [candidate manifest](docs/release-train-0.12.json).
+> **Single personal development candidate: `0.12.0.98`** (`0.12.0-dev.98` for npm/Electron/Plugin). **NoPromote:** first planned Stable is `v0.12.1`, not accepted or published. All developer integration, CodeQL, CI and release work occurs in the personal repository first; the organization is README-only until personal Stable acceptance. [Owner authority](docs/RELEASE_AUTHORITY.md) · [Roadmap](docs/RELEASE_TRAIN_0.12.md) · [Release manifest](docs/release-train-0.12.json).
 
 **[TandemVector Labs](https://github.com/TandemVector-Labs)** · [Maintainers and publisher information](docs/PUBLISHER_AND_MAINTAINERS.md)
 
@@ -12,14 +12,14 @@ Cross-platform Windows + Linux MCP server for controlled remote project and mach
 
 **Setup guides in 10 languages:** [English](docs/SETUP.en.md) · [فارسی](docs/SETUP.fa.md) · [العربية](docs/SETUP.ar.md) · [Türkçe](docs/SETUP.tr.md) · [Español](docs/SETUP.es.md) · [Français](docs/SETUP.fr.md) · [Deutsch](docs/SETUP.de.md) · [Русский](docs/SETUP.ru.md) · [简体中文](docs/SETUP.zh-CN.md) · [日本語](docs/SETUP.ja.md)
 
-[Product architecture](docs/COMMANDER_ARCHITECTURE.md) · [Documentation](docs/README.md) · [Universal native installer](docs/UNIVERSAL_INSTALLER_V012.md) · [Release admission](docs/RELEASE_0.12.0.md)
+[Product architecture](docs/COMMANDER_ARCHITECTURE.md) · [Documentation](docs/README.md) · [Universal native installer](docs/UNIVERSAL_INSTALLER_V012.md) · [Current release roadmap](docs/RELEASE_TRAIN_0.12.md)
 
 ## Installation and updates
 
 The 0.12 architecture targets one native installation per host: Windows NSIS and Linux DEB, with a shared transaction and update authority. Platform builds, exact-source verification, owner consent and installed acceptance are separate gates.
 
 - [Native installer architecture and development qualification](docs/UNIVERSAL_INSTALLER_V012.md)
-- [Release integrity, admission and Windows unsigned-publisher disclosure](docs/RELEASE_0.12.0.md)
+- [Release plan and remaining admission gates](docs/RELEASE_TRAIN_0.12.md)
 - [Assisted setup and connection guide](START_HERE.md) and [ChatGPT Work setup](WORK_SETUP.md)
 
 Do not install or update to an unadmitted candidate, substitute a CI artifact for a public release, or assume the repository's current Latest channel is the 0.12 installer. Existing profiles, private credentials and recovery state must be preserved. Never paste keys into chat or disable OS protections.
