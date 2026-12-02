@@ -42,3 +42,81 @@ test('deduplicates ancestry and equivalent merge trees but preserves novel chang
   assert.throws(()=>decideMerge({ancestor:false,currentTree:'not-tree',proposedTree:B}),
     /TREE_PROOF_INVALID/);
 });
+
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {spawnSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
+import {createHash} from 'node:crypto';
+
+// Disposable synthetic Git history; not a write into the product repository.
+test('disposable Git integration merges a novel PR and skips tree-equivalent sibling',
+  {skip:process.platform==='win32',timeout:45000},()=>{
+    const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-one-run-fixture-'));
+    const source=path.join(root,'origin');
+    const checkout=path.join(root,'candidate');
+    const bin=path.join(root,'bin');
+    const temp=path.join(root,'runner-temp');
+    fs.mkdirSync(source);fs.mkdirSync(bin);fs.mkdirSync(temp);
+    const execute=(command,args,cwd,env=process.env)=>{
+      const x=spawnSync(command,args,{cwd,env,encoding:'utf8',timeout:30000,maxBuffer:1024*1024});
+      assert.equal(x.status,0,x.stderr||x.error?.message);
+      return x.stdout.trim();
+    };
+    const git=(cwd,...args)=>execute('git',args,cwd);
+    try{
+      git(source,'init','-b','main');
+      git(source,'config','user.name','RC012 Test');
+      git(source,'config','user.email','rc012@example.invalid');
+      fs.writeFileSync(path.join(source,'fixture.txt'),'base\n');
+      git(source,'add','fixture.txt');
+      git(source,'commit','-m','base');
+      const base=git(source,'rev-parse','HEAD');
+      git(source,'checkout','-b','candidateA');
+      fs.writeFileSync(path.join(source,'fixture.txt'),'same candidate\n');
+      git(source,'commit','-am','candidate A');
+      const headA=git(source,'rev-parse','HEAD');
+      git(source,'update-ref','refs/pull/816/head',headA);
+      git(source,'checkout','main');
+      git(source,'checkout','-b','candidateB');
+      fs.writeFileSync(path.join(source,'fixture.txt'),'same candidate\n');
+      git(source,'commit','-am','candidate B');
+      const headB=git(source,'rev-parse','HEAD');
+      git(source,'update-ref','refs/pull/820/head',headB);
+      git(source,'checkout','main');
+      git(root,'clone','--no-hardlinks',source,checkout);
+      git(checkout,'checkout','--detach',base);
+      const fakeGH=path.join(bin,'gh');
+      fs.writeFileSync(fakeGH,`#!/usr/bin/env node
+const sha=process.argv[3]?.endsWith('/816')?process.env.FIXTURE_A:
+  process.argv[3]?.endsWith('/820')?process.env.FIXTURE_B:null;
+if(process.argv[2]!=='api'||!sha)process.exit(2);
+const number=Number(process.argv[3].split('/').pop());
+const repo={full_name:'GOD13emad/ChatGPTRemoteCommander'};
+console.log(JSON.stringify({number,state:'open',head:{sha,repo},base:{sha:process.env.FIXTURE_BASE,repo}}));
+`,{mode:0o700});
+      const target=fileURLToPath(new URL('../tools/rc012-one-run-integrator.mjs',import.meta.url));
+      const env={...process.env,PATH:bin+path.delimiter+process.env.PATH,
+        GITHUB_REPOSITORY:repo,RC012_ONE_RUN_NOPROMOTE:'1',
+        RC012_BASE_SHA:base,RC012_PR_PINS:'816@'+headA+',820@'+headB,
+        FIXTURE_A:headA,FIXTURE_B:headB,FIXTURE_BASE:base,
+        GITHUB_RUN_ID:'fixture',GITHUB_RUN_ATTEMPT:'1',RUNNER_TEMP:temp};
+      const result=spawnSync(process.execPath,[target],{
+        cwd:checkout,env,encoding:'utf8',timeout:30000});
+      assert.equal(result.status,0,result.stderr);
+      const out=path.join(temp,'rc012-one-run-fixture-1');
+      const report=JSON.parse(fs.readFileSync(path.join(out,'integration-manifest.json'),'utf8'));
+      assert.equal(report.state,'CANDIDATE_PREPARED');
+      assert.deepEqual(report.prs.map(p=>p.action),['MERGE','SKIP_TREE_EQUIVALENT']);
+      assert.equal(report.gates.codeQL,'NOT_RUN');
+      assert.equal(report.releaseAllowed,false);
+      const archive=fs.readFileSync(path.join(out,'candidate-source.tar'));
+      assert.equal(createHash('sha256').update(archive).digest('hex'),
+        report.candidate.archiveSha256);
+      assert.equal(report.candidate.tree,git(checkout,'rev-parse','HEAD^{tree}'));
+    }finally{
+      fs.rmSync(root,{recursive:true,force:true});
+      assert.equal(fs.existsSync(root),false);
+    }
+  });
