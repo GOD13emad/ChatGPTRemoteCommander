@@ -22,7 +22,9 @@ function fixture(t) {
 // validator deliberately never repairs an existing inherited DACL.
 async function privateFixture(t) {
   if(process.platform!=='win32')return fixture(t);
-  const parent=fs.realpathSync.native(os.tmpdir());
+  // Match ownerSelectedConfigFromDisk's native Windows owner-home root.
+  // The runner's TEMP directory is not guaranteed to be an admitted owner-private root.
+  const parent=fs.realpathSync.native(os.userInfo().homedir);
   const root=path.join(parent,'rc-write-guard-private-'+randomUUID());
   assert.equal(fs.existsSync(root),false);
   await ensureWindowsMonitorDirectories([root],{create:true});
