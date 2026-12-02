@@ -438,3 +438,26 @@ test('release download validates redirect destinations before making the next re
   assert.equal(seen.length,2);assert.deepEqual(fs.readFileSync(dest),bytes);
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
+test('public GitHub metadata forbids redirects and caps response bytes before parsing',async()=>{
+ const endpoint='releases?per_page=30',quota={read:()=>null};
+ const url='https://api.github.com/repos/GOD13emad/ChatGPTRemoteCommander/'+endpoint;
+ const request=fetcher=>publicGitHubJson(endpoint,{quota,fetcher});
+ let calls=0;
+ await assert.rejects(request(async(_url,opts)=>{
+  calls++;assert.equal(opts.redirect,'error');
+  return {status:200,url:'https://example.invalid/releases',text:async()=>{throw Error('must not read');}};
+ }),/PUBLIC_API_REJECTED/);
+ assert.equal(calls,1);
+ let closed=false,reads=0;
+ await assert.rejects(request(async()=>({status:200,url,body:(async function*(){
+  try{for(let i=0;i<8;i++){reads++;yield Buffer.alloc(1024*1024,65);}}finally{closed=true;}
+ })(),text:async()=>{throw Error('must use stream');}})),/PUBLIC_API_RESPONSE_INVALID/);
+ assert.equal(reads,4);assert.equal(closed,true);
+ await assert.rejects(request(async()=>({status:200,url,text:async()=>'"'+'é'.repeat(1600000)+'"'})),
+  /PUBLIC_API_RESPONSE_INVALID/);
+ const result=await request(async(u,opts)=>{
+  assert.equal(u,url);assert.equal(opts.redirect,'error');
+  return {status:200,url,body:(async function*(){yield Buffer.from('[{"id":');yield Buffer.from('1}]');})()};
+ });
+ assert.deepEqual(result,[{id:1}]);
+});

@@ -196,19 +196,40 @@ export async function publicGitHubJson(endpoint,{
     response=await fetcher('https://api.github.com/repos/'+REPO+'/'+endpoint,{
       headers:{Accept:'application/vnd.github+json',
         'User-Agent':'ChatGPTCommander-SignedStableUpdate/0.12'},
-      signal:AbortSignal.timeout(15000)
+      signal:AbortSignal.timeout(15000),redirect:'error'
     });
   }catch{fail('RC012_AUTO_UPDATE_PUBLIC_API_UNAVAILABLE');}
+  const expectedUrl='https://api.github.com/repos/'+REPO+'/'+endpoint;
+  if(response?.redirected===true||(typeof response?.url==='string'&&response.url&&response.url!==expectedUrl))
+    fail('RC012_AUTO_UPDATE_PUBLIC_API_REJECTED');
   if(response?.status===404)return null;
   if(response?.status!==200){
     const checkedAt=now(),ms=githubApiRateLimitMs(response,{now:checkedAt});
     if(ms!==null)rateLimited(quota.write(checkedAt+ms,checkedAt));
     fail('RC012_AUTO_UPDATE_PUBLIC_API_REJECTED');
   }
+  const limit=3*1024*1024;
   let content;
-  try{content=await response.text();}
-  catch{fail('RC012_AUTO_UPDATE_PUBLIC_API_UNAVAILABLE');}
-  if(content.length<2||content.length>3*1024*1024)
+  try{
+    if(response.body){
+      const parts=[];
+      let bytes=0;
+      for await(const data of response.body){
+        const chunk=Buffer.from(data);
+        bytes+=chunk.length;
+        if(bytes>limit)fail('RC012_AUTO_UPDATE_PUBLIC_API_RESPONSE_INVALID');
+        parts.push(chunk);
+      }
+      content=Buffer.concat(parts,bytes).toString('utf8');
+    }else if(fetcher!==fetch&&typeof response.text==='function'){
+      // Synthetic/injected response adapters may expose only text.
+      content=await response.text();
+    }else fail('RC012_AUTO_UPDATE_PUBLIC_API_RESPONSE_INVALID');
+  }catch(error){
+    if(error?.code==='RC012_AUTO_UPDATE_PUBLIC_API_RESPONSE_INVALID')throw error;
+    fail('RC012_AUTO_UPDATE_PUBLIC_API_UNAVAILABLE');
+  }
+  if(typeof content!=='string'||content.length<2||Buffer.byteLength(content,'utf8')>limit)
     fail('RC012_AUTO_UPDATE_PUBLIC_API_RESPONSE_INVALID');
   return json(content);
 }
