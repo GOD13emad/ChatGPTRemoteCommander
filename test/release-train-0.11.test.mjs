@@ -69,18 +69,22 @@ test('server, plugin, npm package and Windows Control Center development identit
  assert.ok(canary.includes('assert.equal(health.version,CORE_VERSION)'),'owner canary must verify canonical runtime version');
 
 });
-test('historical releases are not silently deleted or accepted as product stable',()=>{
+test('historical 0.11 provenance stays archived while first Stable 0.12.1 remains NoPromote',()=>{
  const a=JSON.parse(read('docs/release-train-0.11.json'));
  assert.equal(a.distribution.keepAssetsAndTags,true);
  assert.equal(a.distribution.oldReleaseMetadataPending,true);
  assert.equal(a.distribution.noLatestChannelRetargetUntilUpdaterMigration,true);
  const current=JSON.parse(read('docs/release-train-0.12.json'));
- assert.equal(current.firstStable,'0.12.0');
+ assert.equal(current.firstStable,'0.12.1');
+ assert.equal(current.sourceVersion,'0.12.0-dev.98');
+ assert.equal(current.status,'INTEGRATION_CANDIDATE_NOT_FINAL');
  assert.equal(current.publishApproved,false);
  assert.equal(current.installedPromotionApproved,false);
+ assert.equal(current.autoupdateApproved,false);
  const readme=read('README.md');
- assert.match(readme,/No integrated Stable is accepted yet/);
- assert.match(readme,/Historical GitHub releases and CI build artifacts are not interchangeable with an admitted public installer/);
+ assert.match(readme,/Single personal development candidate/);
+ assert.match(readme,/first planned Stable is .v0\.12\.1./);
+ assert.match(readme,/NoPromote/);
 });
 
 

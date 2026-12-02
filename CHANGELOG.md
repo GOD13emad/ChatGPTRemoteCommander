@@ -1,6 +1,6 @@
 # Changelog
 
-## v0.12.0 — planned first public release
+## v0.12.1 — planned first public Stable release
 
 Status: integration candidate; not yet released (NoPromote).
 
