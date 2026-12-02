@@ -118,6 +118,19 @@ console.log(JSON.stringify({number,state:'open',head:{sha,repo},base:{sha:proces
       assert.equal(createHash('sha256').update(archive).digest('hex'),
         report.candidate.archiveSha256);
       assert.equal(report.candidate.tree,git(checkout,'rev-parse','HEAD^{tree}'));
+      assert.equal(report.candidate.deltaBundle.name,'candidate-delta.bundle');
+      const bundleFile=path.join(out,'candidate-delta.bundle');
+      const bundleBytes=fs.readFileSync(bundleFile);
+      assert.equal(createHash('sha256').update(bundleBytes).digest('hex'),
+        report.candidate.deltaBundle.sha256);
+      const restored=path.join(root,'restored');
+      git(root,'clone','--no-hardlinks',source,restored);
+      git(restored,'checkout','--detach',base);
+      git(restored,'bundle','verify',bundleFile);
+      git(restored,'fetch',bundleFile,'HEAD');
+      assert.equal(git(restored,'rev-parse','FETCH_HEAD'),report.candidate.commit);
+      git(restored,'checkout','--detach',report.candidate.commit);
+      assert.equal(git(restored,'rev-parse','HEAD^{tree}'),report.candidate.tree);
     }finally{
       fs.rmSync(root,{recursive:true,force:true});
       assert.equal(fs.existsSync(root),false);
