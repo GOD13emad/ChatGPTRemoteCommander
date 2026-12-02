@@ -23,22 +23,22 @@ test('exact stable-version build intent is separate from all promotion authority
  const input=(version,extra={})=>({coreVersion:version,guiVersion:version,lockVersion:version,
    lockRootVersion:version,runtimeVersion:version,train:{...train,sourceVersion:version,...extra}});
  assert.equal(inspectNativeBuildIdentity(repo).version,train.sourceVersion);
- const dev=input('0.12.0-dev.88');
- assert.deepEqual(verifyBuildIdentity(dev),{version:'0.12.0-dev.88',buildIntent:'development-no-promote',
+ const dev=input('0.12.0-dev.89');
+ assert.deepEqual(verifyBuildIdentity(dev),{version:'0.12.0-dev.89',buildIntent:'development-no-promote',
    publicationApproved:false,installationApproved:false});
- const stable=input('0.12.0',{nativeBuildIntent:'stable-version-no-promote'});
- assert.deepEqual(verifyBuildIdentity(stable),{version:'0.12.0',buildIntent:'stable-version-no-promote',
+ const stable=input('0.12.1',{nativeBuildIntent:'stable-version-no-promote'});
+ assert.deepEqual(verifyBuildIdentity(stable),{version:'0.12.1',buildIntent:'stable-version-no-promote',
    publicationApproved:false,installationApproved:false});
- assert.throws(()=>verifyV012Publication('0.12.0','v0.12.0',stable.train),/APPROVAL_DENIED/);
- for(const version of ['0.12.0-dev.01','0.12.0-rc.1','0.12.1','0.13.0','v0.12.0','0.12.0\n'])
+ assert.throws(()=>verifyV012Publication('0.12.1','v0.12.1',stable.train),/APPROVAL_DENIED/);
+ for(const version of ['0.12.0-dev.01','0.12.0-rc.1','0.12.1','0.13.0','v0.12.1','0.12.0\n'])
    assert.throws(()=>verifyBuildIdentity(input(version,{nativeBuildIntent:'stable-version-no-promote'})),/IDENTITY_DENIED/);
- assert.throws(()=>verifyBuildIdentity(input('0.12.0')),/IDENTITY_DENIED/);
- assert.throws(()=>verifyBuildIdentity(input('0.12.0-dev.88',{nativeBuildIntent:'stable-version-no-promote'})),/IDENTITY_DENIED/);
+ assert.throws(()=>verifyBuildIdentity(input('0.12.1')),/IDENTITY_DENIED/);
+ assert.throws(()=>verifyBuildIdentity(input('0.12.0-dev.89',{nativeBuildIntent:'stable-version-no-promote'})),/IDENTITY_DENIED/);
  for(const field of ['guiVersion','lockVersion','lockRootVersion','runtimeVersion'])
-   assert.throws(()=>verifyBuildIdentity({...stable,[field]:'0.12.0-dev.88'}),/IDENTITY_DENIED/);
+   assert.throws(()=>verifyBuildIdentity({...stable,[field]:'0.12.0-dev.89'}),/IDENTITY_DENIED/);
  for(const patch of [{isStable:true},{publishApproved:true},{autoupdateApproved:true},
-   {installedPromotionApproved:true},{releaseTag:'v0.12.0'},{channel:'stable'},
-   {status:'RELEASE_APPROVED'},{firstStable:'0.12.1'},{schema:null}])
+   {installedPromotionApproved:true},{releaseTag:'v0.12.1'},{channel:'stable'},
+   {status:'RELEASE_APPROVED'},{firstStable:'0.12.0'},{schema:null}])
    assert.throws(()=>verifyBuildIdentity({...stable,train:{...stable.train,...patch}}),/IDENTITY_DENIED/);
 });
 
@@ -51,10 +51,10 @@ test('stable-version staged Core is build-only and cannot enter default preview 
    const m=JSON.parse(fs.readFileSync(marker,'utf8'));
    for(const rel of ['package.json','packaging/unified/package.json']){
      const p=path.join(target,rel),j=JSON.parse(fs.readFileSync(p,'utf8'));
-     j.version='0.12.0';fs.writeFileSync(p,JSON.stringify(j)+'\n');m.files[rel]=sha(p);
+     j.version='0.12.1';fs.writeFileSync(p,JSON.stringify(j)+'\n');m.files[rel]=sha(p);
    }
    const runtime='src/runtime-version.mjs',rp=path.join(target,runtime);
-   fs.writeFileSync(rp,fs.readFileSync(rp,'utf8').replace(/CORE_VERSION='[^']+'/,"CORE_VERSION='0.12.0'"));
+   fs.writeFileSync(rp,fs.readFileSync(rp,'utf8').replace(/CORE_VERSION='[^']+'/,"CORE_VERSION='0.12.1'"));
    m.files[runtime]=sha(rp);
    fs.writeFileSync(marker,JSON.stringify(m));
    assert.throws(()=>validateCore(target,{buildOnly:true}),/UNIFIED_SOURCE_VERSION_MISMATCH/);
