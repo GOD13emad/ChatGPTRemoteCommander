@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {mkdtemp,readFile,writeFile,rm,lstat} from 'node:fs/promises';
-import {lstatSync,realpathSync} from 'node:fs';
+import {lstatSync,realpathSync,statSync} from 'node:fs';
 import {spawn} from 'node:child_process';
 import net from 'node:net';
 import https from 'node:https';
@@ -41,14 +41,22 @@ function ownerPath(value,roots,code){
   if(!root)fail(code);
   try{
     const base=lstatSync(root);
-    if(!base.isDirectory()||base.isSymbolicLink()||!same(realpathSync.native(root),root))fail(code);
+    const canonicalRoot=realpathSync.native(root);
+    // The OS-selected temporary root may itself be a system alias (hosted
+    // Windows, macOS or a trusted TMPDIR). Admit only that exact OS-selected
+    // root, not an arbitrary user-supplied symlinked root or descendant.
+    const osTempRoot=same(root,path.resolve(os.tmpdir()));
+    if(!statSync(root).isDirectory()||
+      ((!base.isDirectory()||base.isSymbolicLink()||!same(canonicalRoot,root))
+        &&!osTempRoot))fail(code);
     const parts=path.relative(root,resolved).split(path.sep).filter(Boolean);
-    let cursor=root;
+    let cursor=root,physical=canonicalRoot;
     for(let i=0;i<parts.length;i++){
       cursor=path.join(cursor,parts[i]);
+      physical=path.join(physical,parts[i]);
       const st=lstatSync(cursor,{bigint:true});
       if(st.isSymbolicLink()||(i<parts.length-1&&!st.isDirectory())
-        ||!same(realpathSync.native(cursor),cursor))fail(code);
+        ||!same(realpathSync.native(cursor),physical))fail(code);
       // /tmp is intentionally shared, but every selected descendant must be
       // owned and non-writable by another POSIX principal.
       if(process.platform!=='win32'&&
