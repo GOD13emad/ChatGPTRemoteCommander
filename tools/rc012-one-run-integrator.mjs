@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
-import {spawnSync} from 'node:child_process';
+import {spawn,spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 
 const REPO='GOD13emad/ChatGPTRemoteCommander';
@@ -111,7 +111,61 @@ function sha256File(file){
   return hash.digest('hex');
 }
 
-export function runPreview(){
+// Keep the source archive below the same hard bound as the downstream verifier.
+// Check bytes before writing each chunk. On timeout, early termination, or any
+// failed write, remove the incomplete TAR before returning a blocked result.
+export async function writeBoundedGitArchive({cwd,output,maxBytes=150*1024*1024,
+    bundleRevisions=null}){
+  const isBundle=Array.isArray(bundleRevisions);
+  const prefix=isBundle?'SOURCE_DELTA_BUNDLE':'SOURCE_ARCHIVE';
+  const ceiling=isBundle?32*1024*1024:150*1024*1024;
+  if(isBundle&&(bundleRevisions.length<2||bundleRevisions[0]!=='HEAD'||
+    bundleRevisions.slice(1).some(ref=>!/^\^[a-f0-9]{40}$/.test(ref))))
+    fail('SOURCE_DELTA_BUNDLE_REVISIONS_INVALID');
+  if(!Number.isSafeInteger(maxBytes)||maxBytes<1||maxBytes>ceiling)
+    fail(prefix+'_BUDGET_INVALID');
+  const fd=fs.openSync(output,'wx',0o600);
+  let child,timer,done=false,tooLarge=false,timedOut=false,count=0;
+  try{
+    child=spawn('git',isBundle?['bundle','create','-',...bundleRevisions]:
+      ['archive','--format=tar','HEAD'],{
+      cwd,env:process.env,windowsHide:true,stdio:['ignore','pipe','pipe']});
+    const finished=new Promise(resolve=>{
+      child.once('error',()=>resolve({code:null,error:true}));
+      child.once('close',(code,signal)=>resolve({code,signal}));
+    });
+    child.stderr.resume();
+    timer=setTimeout(()=>{timedOut=true;child.kill('SIGKILL');},120000);
+    for await(const chunk of child.stdout){
+      if(count+chunk.length>maxBytes){
+        tooLarge=true;
+        child.kill('SIGKILL');
+        break;
+      }
+      let pos=0;
+      while(pos<chunk.length){
+        const n=fs.writeSync(fd,chunk,pos,chunk.length-pos);
+        if(n<=0)fail(prefix+'_WRITE_FAILED');
+        pos+=n;
+      }
+      count+=chunk.length;
+    }
+    const result=await finished;
+    if(tooLarge)fail(prefix+'_EXCEEDS_BUDGET');
+    if(timedOut)fail(prefix+'_TIMED_OUT');
+    if(result.error||result.code!==0)fail(prefix+'_GIT_FAILED');
+    if(count<=0||(!isBundle&&count%512!==0))fail(prefix+'_INVALID');
+    done=true;
+    return count;
+  }finally{
+    if(timer)clearTimeout(timer);
+    if(!done&&child&&!child.killed)child.kill('SIGKILL');
+    fs.closeSync(fd);
+    if(!done)fs.rmSync(output,{force:true});
+  }
+}
+
+export async function runPreview(){
   const {base,pins,output}=attestRunner();
   const report={schema:'rc012-one-run-preview/v1',repository:REPO,
     state:'RUNNING',mode:'NO_PROMOTE',releaseAllowed:false,remoteWritesAllowed:false,
@@ -154,21 +208,17 @@ export function runPreview(){
     const commit=git('rev-parse','HEAD');
     const tree=git('rev-parse','HEAD^{tree}');
     const archive=path.join(output,'candidate-source.tar');
-    git('archive','--format=tar','--output='+archive,'HEAD');
-    const size=fs.statSync(archive).size;
-    if(size>1500*1024*1024)fail('SOURCE_ARCHIVE_EXCEEDS_BUDGET');
-    // Transfer only new merge objects; all parent SHA pins are validated
-    // and separately fetched by the downstream source-proof consumer.
-    // Avoid a full-history bundle and unnecessary artifact egress.
+    const size=await writeBoundedGitArchive({cwd:process.cwd(),output:archive});
+    // The incremental bundle contains only merge objects not already present
+    // in the exact pinned base and PR parents; bound its output while writing.
     let deltaBundle=null;
     if(report.prs.some(p=>p.action==='MERGE')){
       const bundle=path.join(output,'candidate-delta.bundle');
-      git('bundle','create',bundle,'HEAD','^'+base,...pins.map(p=>'^'+p.sha));
-      const bundleBytes=fs.statSync(bundle).size;
-      if(bundleBytes<=0||bundleBytes>32*1024*1024)
-        fail('SOURCE_DELTA_BUNDLE_BUDGET_EXCEEDED');
+      const revisions=['HEAD','^'+base,...pins.map(p=>'^'+p.sha)];
+      const bytes=await writeBoundedGitArchive({cwd:process.cwd(),
+        output:bundle,maxBytes:32*1024*1024,bundleRevisions:revisions});
       invoke('git',['bundle','verify',bundle]);
-      deltaBundle={name:'candidate-delta.bundle',bytes:bundleBytes,
+      deltaBundle={name:'candidate-delta.bundle',bytes,
         sha256:sha256File(bundle)};
     }
     report.candidate={commit,tree,archiveBytes:size,
@@ -179,8 +229,14 @@ export function runPreview(){
     process.stdout.write('RC012_ONE_RUN_CANDIDATE_PREPARED sha='+commit+' tree='+tree+'\n');
     return report;
   }catch(e){
+    // Uploading on failure is allowed for JSON/Markdown diagnostics ONLY.
+    // These known scratch paths must never retain a rejected source payload.
+    for(const name of ['candidate-source.tar','candidate-delta.bundle']){
+      try{fs.rmSync(path.join(output,name),{force:true});}
+      catch{report.failureCode='SOURCE_BLOCKED_CLEANUP_UNVERIFIED';}
+    }
     report.state='BLOCKED';
-    report.failureCode=String(e?.code??'UNCLASSIFIED_ERROR')
+    report.failureCode=report.failureCode??String(e?.code??'UNCLASSIFIED_ERROR')
       .replace(/[^A-Z0-9_]/g,'').slice(0,100);
     writeReport(report,output);
     process.stderr.write('RC012_ONE_RUN_BLOCKED '+report.failureCode+'\n');
@@ -190,4 +246,4 @@ export function runPreview(){
 }
 
 if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url))
-  runPreview();
+  await runPreview();

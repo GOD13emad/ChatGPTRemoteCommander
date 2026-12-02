@@ -97,12 +97,23 @@ jobs:
           RC012_PR_PINS: ${{ inputs.pr_refs }}
           TMPDIR: ${{ runner.temp }}
         run: node ../controller/tools/rc012-one-run-integrator.mjs
-      - name: Upload preview manifest, report and source TAR (never a release)
-        if: always()
+      - name: Upload qualified source-only payload after successful bounded archive
+        if: success()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: rc012-one-run-NOPROMOTE-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/rc012-one-run-*/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 1
+      - name: Upload ONLY blocked diagnostic files, never a candidate TAR
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: rc012-one-run-BLOCKED-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/rc012-one-run-*/integration-manifest.json
+            ${{ runner.temp }}/rc012-one-run-*/final-report.md
           if-no-files-found: warn
           retention-days: 7
           compression-level: 1
