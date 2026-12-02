@@ -439,7 +439,18 @@ test('native recovery full check: WAN proof, fresh Poll recheck, shared lock and
     // after the prior recovery. The full recovery check may re-elect owner-a.
     const prior=Date.now()-300000;
     newIncidentStamp=new Date(Date.now()-190000).toISOString();
-    fs.writeFileSync(stateFile,JSON.stringify({schema:1,marker:{profile:'owner-a',at:prior},restarts:{'owner-a':prior}}));
+    // Mutate the already-open disposable fixture inode rather than re-opening
+    // a pathname after the prior test inspected recovery state.
+    const stateBytes=Buffer.from(JSON.stringify({schema:1,marker:{profile:'owner-a',at:prior},restarts:{'owner-a':prior}}));
+    const stateHandle=fs.openSync(stateFile,'r+');
+    try{
+      const held=fs.fstatSync(stateHandle);
+      assert.equal(held.isFile(),true);
+      assert.ok(held.size<=4096);
+      fs.ftruncateSync(stateHandle,0);
+      assert.equal(fs.writeSync(stateHandle,stateBytes,0,stateBytes.length,0),stateBytes.length);
+      fs.fsyncSync(stateHandle);
+    }finally{fs.closeSync(stateHandle);}
     health.set('owner-a','new-incident');
     health.set('owner-b','cold');
     health.set('owner-c','cold');

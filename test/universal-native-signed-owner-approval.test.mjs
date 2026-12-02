@@ -574,7 +574,17 @@ test('artifact drift is denied even when file metadata has coarse resolution',as
     };
     assert.throws(()=>verifySignedNativeRelease(input,{run:changeDuringVerify}),
       /UNIVERSAL_NATIVE_SIGSTORE_CANDIDATE_CHANGED/);
-    fs.writeFileSync(candidate,bytes);
+    // Restore the already-pinned disposable candidate inode after the
+    // intentional tamper; no pathname re-opened for the write.
+    const restoreFd=fs.openSync(candidate,'r+');
+    try{
+      const observed=originalFstat(restoreFd,{bigint:true});
+      assert.equal(observed.dev,initial.dev);
+      assert.equal(observed.ino,initial.ino);
+      assert.equal(observed.size,BigInt(bytes.length));
+      assert.equal(fs.writeSync(restoreFd,bytes,0,bytes.length,0),bytes.length);
+      fs.fsyncSync(restoreFd);
+    }finally{fs.closeSync(restoreFd);}
     let verifierCalls=0;
     const fetcher=async()=>{
       fs.writeFileSync(candidate,Buffer.alloc(bytes.length,76));

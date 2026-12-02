@@ -161,7 +161,13 @@ test('Linux filesystem isolation hides synthetic owner state while preserving wo
       '--bind',work,'/fixture/work','--chdir','/fixture/work',
       '/usr/bin/python3','-I','-c',script,marker
     ],{encoding:'utf8',timeout:10000,maxBuffer:16384});
-    assert.equal(fs.readFileSync(marker,'utf8'),original,'owner fixture unchanged');
+    // Read through a nofollow file descriptor to keep the owner-fixture
+    // identity fixed across the prior sandbox execution.
+    const markerFd=fs.openSync(marker,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
+    try{
+      assert.equal(fs.fstatSync(markerFd).isFile(),true);
+      assert.equal(fs.readFileSync(markerFd,'utf8'),original,'owner fixture unchanged');
+    }finally{fs.closeSync(markerFd);}
     if(run.error)throw run.error;
     if(run.status!==0&&/^bwrap: (?:No permissions to create a new namespace|Creating new namespace failed: Operation not permitted)/m.test(run.stderr??''))
       return t.skip('OS denied namespace creation; no isolation acceptance');
