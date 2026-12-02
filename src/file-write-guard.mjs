@@ -117,9 +117,11 @@ function selectAllowedHostConfigPath(requested,candidates){
 // home or a private user-owned test/runtime directory. Enumerate every existing
 // path component from OS-derived roots; never pass a caller's string to a
 // filesystem sink. The normal checks still pin the regular file descriptor.
-async function ownerSelectedConfigFromDisk(requested){
+const ABSENT_OWNER_CONFIG=Symbol('ABSENT_OWNER_CONFIG');
+async function ownerSelectedConfigFromDisk(requested,{optionalMissing=false,extension='.json'}={}){
   if(typeof requested!=='string'||!path.isAbsolute(requested)
-    ||requested.length>4096||path.extname(requested).toLowerCase()!=='.json')
+    ||requested.length>4096||!['.json','.yaml'].includes(extension)
+    ||path.extname(requested).toLowerCase()!==extension)
     fail('HOST_CONFIG_PATH_UNTRUSTED');
   const target=path.resolve(requested);
   let home;
@@ -143,7 +145,12 @@ async function ownerSelectedConfigFromDisk(requested){
       const entry=entries.find(e=>process.platform==='win32'
         ?e.name.toLowerCase()===requestedComponent.toLowerCase()
         :e.name===requestedComponent);
-      if(!entry){found=false;break;}
+      if(!entry){
+        if(optionalMissing&&i===components.length-1
+          &&(!['/tmp','/var/tmp'].includes(root)||components.length>1))
+          return ABSENT_OWNER_CONFIG;
+        found=false;break;
+      }
       if(entry.isSymbolicLink())fail('HOST_CONFIG_PATH_UNTRUSTED');
       cursor=path.join(cursor,entry.name);
       const info=await lstat(cursor,{bigint:true});
@@ -163,7 +170,7 @@ async function ownerSelectedConfigFromDisk(requested){
   return null;
 }
 
-async function readHostConfigPath(authorizedPath, { optional = false } = {}) {
+async function readHostConfigPath(authorizedPath, { optional = false, maximumBytes=MAX_HOST_CONFIG_BYTES } = {}) {
   const configPath=path.resolve(authorizedPath);
   const inspect=async expected=>{
     try{return await inspectFilePath(configPath,expected);}
@@ -171,7 +178,7 @@ async function readHostConfigPath(authorizedPath, { optional = false } = {}) {
   };
   const snapshot=await inspect();
   if(!snapshot.leaf){if(optional)return null;fail('HOST_CONFIG_NOT_FOUND');}
-  if(snapshot.leaf.size>BigInt(MAX_HOST_CONFIG_BYTES))fail('HOST_CONFIG_TOO_LARGE');
+  if(snapshot.leaf.size>BigInt(maximumBytes))fail('HOST_CONFIG_TOO_LARGE');
   let handle;
   try{
     handle=await open(configPath,constants.O_RDONLY|(constants.O_NOFOLLOW??0)|(constants.O_NONBLOCK??0));
@@ -194,7 +201,16 @@ async function readHostConfigPath(authorizedPath, { optional = false } = {}) {
   }finally{if(handle)await handle.close();}
 }
 
-export async function readBoundHostConfiguration({explicitConfigPath,defaultConfigPath,localConfigPath}){
+// Tunnel YAML is a separate owner-selected input, never a Host JSON config.
+// Only discovered canonical .yaml files inside owner-scoped roots may be read.
+export async function readBoundOwnerTunnelProfile({explicitProfilePath}={}){
+  const authorized=await ownerSelectedConfigFromDisk(explicitProfilePath,
+    {extension:'.yaml'});
+  if(!authorized)fail('TUNNEL_PROFILE_UNTRUSTED');
+  return readHostConfigPath(authorized,{maximumBytes:64*1024});
+}
+
+export async function readBoundHostConfiguration({explicitConfigPath,defaultConfigPath,localConfigPath,optionalExplicit=false}){
   if(typeof defaultConfigPath!=='string'||!path.isAbsolute(defaultConfigPath))
     fail('HOST_CONFIG_PATH_UNTRUSTED');
   if(localConfigPath!==undefined&&(typeof localConfigPath!=='string'||!path.isAbsolute(localConfigPath)))
@@ -203,12 +219,14 @@ export async function readBoundHostConfiguration({explicitConfigPath,defaultConf
     ...(localConfigPath?[path.resolve(localConfigPath)]:[])];
   if(explicitConfigPath){
     const baseIndex=baseCandidates.findIndex(candidate=>sameCanonicalPath(explicitConfigPath,candidate));
-    if(baseIndex>=0)return readHostConfigPath(baseCandidates[baseIndex]);
+    if(baseIndex>=0)return readHostConfigPath(baseCandidates[baseIndex],{optional:optionalExplicit});
     const candidates=[...baseCandidates,...await ownerProfileConfigPaths()];
     const approved=candidates.find(candidate=>sameCanonicalPath(explicitConfigPath,candidate));
-    const authorized=approved??await ownerSelectedConfigFromDisk(explicitConfigPath);
+    const authorized=approved??await ownerSelectedConfigFromDisk(explicitConfigPath,
+      {optionalMissing:optionalExplicit});
+    if(authorized===ABSENT_OWNER_CONFIG)return null;
     if(!authorized)fail('HOST_CONFIG_PATH_UNTRUSTED');
-    return readHostConfigPath(authorized);
+    return readHostConfigPath(authorized,{optional:optionalExplicit});
   }
   const local=localConfigPath?await readHostConfigPath(path.resolve(localConfigPath),{optional:true}):null;
   return local??await readHostConfigPath(path.resolve(defaultConfigPath));

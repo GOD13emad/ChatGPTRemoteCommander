@@ -17,12 +17,24 @@ const OWNER_PATH_VARIABLES=new Map([
   ['XDG_DATA_HOME',path.join(OWNER_HOME,'.local','share')],
   ['XDG_STATE_HOME',path.join(OWNER_HOME,'.local','state')]
 ]);
-function expandConfiguredPath(value){
+function expandConfiguredPath(value,configDirectory){
   if(typeof value!=='string')return value;
   const expand=name=>{
-    const resolved=OWNER_PATH_VARIABLES.get(name.toUpperCase());
-    if(!resolved)throw Error('WORKFLOW_CONFIG_PATH_ENV_UNSUPPORTED');
-    return resolved;
+    const pinned=OWNER_PATH_VARIABLES.get(name.toUpperCase());
+    if(pinned)return pinned;
+    // Legacy owner-defined RC_* roots may refer only to a child of the
+    // already verified configuration directory. Never accept arbitrary env
+    // values as a new filesystem authority outside that owner-controlled root.
+    if(!/^RC_[A-Z][A-Z0-9_]{0,63}$/.test(name))
+      throw Error('WORKFLOW_CONFIG_PATH_ENV_UNSUPPORTED');
+    const value=process.env[name];
+    if(typeof value!=='string'||value.length>4096||!path.isAbsolute(value))
+      throw Error('WORKFLOW_CONFIG_PATH_ENV_UNSUPPORTED');
+    const boundRoot=path.resolve(configDirectory),candidate=path.resolve(value);
+    const relative=path.relative(boundRoot,candidate);
+    if(!relative||relative==='..'||relative.startsWith('..'+path.sep)
+      ||path.isAbsolute(relative))throw Error('WORKFLOW_CONFIG_PATH_ENV_UNSUPPORTED');
+    return candidate;
   };
   let out=value.replace(/%([^%]+)%/g,(_,name)=>expand(name));
   out=out.replace(/\$\{([^}]+)\}/g,(_,name)=>expand(name));
@@ -41,7 +53,7 @@ try {
   // Config is a control-plane input: bind bytes to one no-alias, single-link
   // file and recheck identity around the read instead of following CLI paths.
   const projectDir=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
-  const {configRaw: configText}=await readBoundHostConfiguration({
+  const {configPath:boundConfigPath,configRaw: configText}=await readBoundHostConfiguration({
     explicitConfigPath:path.resolve(configPath),
     defaultConfigPath:path.join(projectDir,'config.json'),
     localConfigPath:path.join(projectDir,'config.local.json')
@@ -59,7 +71,8 @@ try {
   store=new WorkflowStore({
     directory:settings.directory,
     rootLeaseDirectory:settings.rootLeaseDirectory ?? settings.directory,
-    allowedRoots:Array.isArray(cfg.allowedRoots)?cfg.allowedRoots.map(expandConfiguredPath):[],
+    allowedRoots:Array.isArray(cfg.allowedRoots)
+      ?cfg.allowedRoots.map(root=>expandConfiguredPath(root,path.dirname(boundConfigPath))):[],
     device:cfg.deviceName ?? 'workflow-cli',
     configSha256:createHash('sha256').update(configText).digest('hex'),
     authority,

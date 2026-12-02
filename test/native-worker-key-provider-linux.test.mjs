@@ -3,10 +3,12 @@ import assert from 'node:assert/strict';
 import {
   createHash,generateKeyPairSync,createPublicKey,sign,verify
 } from 'node:crypto';
-import {mkdtemp,writeFile,chmod,symlink,rm} from 'node:fs/promises';
+import {mkdtemp,writeFile,chmod,symlink,rm,open} from 'node:fs/promises';
+import {constants as fsConstants} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {createSystemdWorkerKeyProvider} from '../src/native-worker-key-provider-linux.mjs';
+import {createSystemdWorkerKeyProvider,readPinnedSystemdCredentialFromDirectoryHandle}
+  from '../src/native-worker-key-provider-linux.mjs';
 
 const linuxTest = process.platform === 'linux' ? test : test.skip;
 
@@ -17,6 +19,11 @@ async function withCredentialDirectory(fn){
     await chmod(directory,0o700).catch(()=>{});
     await rm(directory,{recursive:true,force:true});
   }
+}
+async function fixtureCredentialReader(directory){
+  const handle=await open(directory,fsConstants.O_RDONLY|fsConstants.O_DIRECTORY|fsConstants.O_NOFOLLOW);
+  try{return await readPinnedSystemdCredentialFromDirectoryHandle(handle);}
+  finally{await handle.close();}
 }
 function keyFixture(){
   const pair=generateKeyPairSync('ed25519');
@@ -57,7 +64,7 @@ linuxTest('loads the pinned Ed25519 seed directly from a read-only systemd crede
     await chmod(credential,0o400);
     await chmod(directory,0o500);
     const provider=createSystemdWorkerKeyProvider({
-      profileId:'emad',expectedKeyId:f.keyId,credentialsDirectory:directory
+      profileId:'emad',expectedKeyId:f.keyId,loadCredential:()=>fixtureCredentialReader(directory)
     });
     const privateKey=await provider.loadPrivateKey();
     const message=Buffer.from('systemd-credential-directory-qa');
@@ -66,27 +73,21 @@ linuxTest('loads the pinned Ed25519 seed directly from a read-only systemd crede
 });
 
 
-linuxTest('uses the systemd CREDENTIALS_DIRECTORY environment variable by default',async()=>{
+linuxTest('systemd CREDENTIALS_DIRECTORY environment refuses arbitrary owner temp roots',async()=>{
   const f=keyFixture(),previous=process.env.CREDENTIALS_DIRECTORY;
   await withCredentialDirectory(async directory=>{
-    const credential=join(directory,'worker-ed25519-seed');
-    await writeFile(credential,f.seed,{mode:0o400});
-    await chmod(credential,0o400);
-    await chmod(directory,0o500);
     process.env.CREDENTIALS_DIRECTORY=directory;
     try{
-      const provider=createSystemdWorkerKeyProvider({
+      assert.throws(()=>createSystemdWorkerKeyProvider({
         profileId:'emad',expectedKeyId:f.keyId
-      });
-      const privateKey=await provider.loadPrivateKey();
-      const message=Buffer.from('systemd-environment-default-qa');
-      assert.equal(verify(null,message,f.publicKey,sign(null,message,privateKey)),true);
+      }),/NATIVE_WORKER_CREDENTIAL_DIRECTORY_UNTRUSTED/);
     }finally{
       if(previous===undefined)delete process.env.CREDENTIALS_DIRECTORY;
       else process.env.CREDENTIALS_DIRECTORY=previous;
     }
   });
 });
+
 
 linuxTest('rejects writable systemd credential directories and non-private credential files',async()=>{
   const f=keyFixture();
@@ -95,7 +96,7 @@ linuxTest('rejects writable systemd credential directories and non-private crede
     await writeFile(credential,f.seed,{mode:0o400});
     await chmod(credential,0o400);
     const provider=createSystemdWorkerKeyProvider({
-      profileId:'emad',expectedKeyId:f.keyId,credentialsDirectory:directory
+      profileId:'emad',expectedKeyId:f.keyId,loadCredential:()=>fixtureCredentialReader(directory)
     });
     await assert.rejects(provider.loadPrivateKey(),/NATIVE_WORKER_KEY_CREDENTIAL_DIRECTORY_UNTRUSTED/);
   });
@@ -105,7 +106,7 @@ linuxTest('rejects writable systemd credential directories and non-private crede
     await chmod(credential,0o440);
     await chmod(directory,0o500);
     const provider=createSystemdWorkerKeyProvider({
-      profileId:'emad',expectedKeyId:f.keyId,credentialsDirectory:directory
+      profileId:'emad',expectedKeyId:f.keyId,loadCredential:()=>fixtureCredentialReader(directory)
     });
     await assert.rejects(provider.loadPrivateKey(),/NATIVE_WORKER_KEY_CREDENTIAL_INVALID/);
   });
@@ -121,7 +122,7 @@ linuxTest('rejects a symlinked credential file and a symlinked credential direct
     await symlink(target,link);
     await chmod(directory,0o500);
     const provider=createSystemdWorkerKeyProvider({
-      profileId:'emad',expectedKeyId:f.keyId,credentialsDirectory:directory
+      profileId:'emad',expectedKeyId:f.keyId,loadCredential:()=>fixtureCredentialReader(directory)
     });
     await assert.rejects(provider.loadPrivateKey(),/NATIVE_WORKER_KEY_CREDENTIAL_UNAVAILABLE/);
   });
@@ -136,7 +137,7 @@ linuxTest('rejects a symlinked credential file and a symlinked credential direct
       const alias=join(parent,'credentials');
       await symlink(directory,alias);
       const provider=createSystemdWorkerKeyProvider({
-        profileId:'emad',expectedKeyId:f.keyId,credentialsDirectory:alias
+        profileId:'emad',expectedKeyId:f.keyId,loadCredential:()=>fixtureCredentialReader(alias)
       });
       await assert.rejects(provider.loadPrivateKey(),/NATIVE_WORKER_KEY_CREDENTIAL_UNAVAILABLE/);
     });

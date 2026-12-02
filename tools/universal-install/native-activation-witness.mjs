@@ -26,9 +26,19 @@ export function activationWitnessFailureCode(error){
 export async function observeLinuxActivationWitness({profile}={}){
   if(process.platform!=='linux')fail('RC012_ACTIVATION_WITNESS_PLATFORM_INVALID');
   const uid=process.getuid(),home=os.userInfo().homedir;
-  const selected=selectOwnerEnrollmentProfile({home,requested:profile,ownerUid:uid});
-  const directory=resolvePinnedOwnerTunnelDirectory({home,profile:selected,ownerUid:uid});
-  const pin=readLinuxOwnerTunnelPin({directory,ownerUid:uid});
+  // The target may be a fresh owner with no enrollment/config directories.
+  // Never surface raw filesystem exceptions or pretend missing PINs are ready.
+  let selected,directory,pin;
+  try{
+    selected=selectOwnerEnrollmentProfile({home,requested:profile,ownerUid:uid});
+    directory=resolvePinnedOwnerTunnelDirectory({home,profile:selected,ownerUid:uid});
+    pin=readLinuxOwnerTunnelPin({directory,ownerUid:uid});
+  }catch(error){
+    const code=error?.code;
+    if(typeof code==='string'&&/^(?:RC012_OWNER_WITNESS|RC012_OWNER_PAIR|RC012_SELECTED_OWNER_TUNNEL|RC012_NATIVE_WITNESS)_[A-Z0-9_]{1,80}$/.test(code))
+      fail(code);
+    fail('RC012_OWNER_WITNESS_PIN_UNAVAILABLE');
+  }
   if(pin.profileId!==selected)fail('RC012_ACTIVATION_WITNESS_PROFILE_MISMATCH');
   const paths=resolveLinuxNativeOwnerWitnessPaths({
     home,uid,profile:pin.profileId

@@ -4,7 +4,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { gzipSync, gunzipSync } from 'node:zlib';
 import { nativeTunnelChildEnvironment } from '../src/tunnel-child-environment.mjs';
-import { readBoundHostConfiguration } from '../src/file-write-guard.mjs';
+import { readBoundOwnerTunnelProfile } from '../src/file-write-guard.mjs';
 
 const fail = (message) => {
   process.stderr.write(String(message) + '\n');
@@ -71,7 +71,7 @@ const cfg = parse(process.argv.slice(2));
 let profileText = '';
 if (cfg.profileFile) {
   let loaded;
-  try { loaded = await readBoundHostConfiguration({ explicitConfigPath: cfg.profileFile }); }
+  try { loaded = await readBoundOwnerTunnelProfile({ explicitProfilePath: cfg.profileFile }); }
   catch (error) { fail(typeof error?.code === 'string' ? error.code : 'TUNNEL_PROFILE_UNTRUSTED'); }
   profileText = loaded.configRaw;
   if (typeof process.env.CONTROL_PLANE_API_KEY !== 'string'

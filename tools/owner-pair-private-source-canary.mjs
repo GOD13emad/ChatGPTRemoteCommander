@@ -176,7 +176,7 @@ async function main(){
   let plainPort=await freePort();
   while(tlsPort===plainPort)plainPort=await freePort();
   const securityDir=path.join(temp,'native-security');
-  let child,stderr='',removed=false;
+  let child,stderr='',removed=false,configTemp;
   try{
     await import('node:fs/promises').then(({mkdir})=>mkdir(securityDir,{mode:0o700}));
     const ownerCertDirectory=ownerCertDir;
@@ -184,7 +184,15 @@ async function main(){
     if(!ownerStat.isDirectory()||ownerStat.isSymbolicLink())
       fail('RC012_PROTECTED_OWNER_CERT_DIRECTORY_UNSAFE');
     const state=path.join(temp,'state.json');
-    const configPath=path.join(temp,'.local','state','chatgpt-remote-commander','profiles','qa-canary','config.json');
+    // On hosted Windows CI, os.tmpdir() may point outside the verified OS
+    // owner's home. Keep the synthetic configuration inside the real owner
+    // profile, not an arbitrary temporary filesystem root. TLS/state remain
+    // under the original disposable canary temp and are cleaned separately.
+    const ownerConfigTemp=process.platform==='win32'
+      ?path.join(os.userInfo().homedir,'AppData','Local','Temp'):temp;
+    configTemp=process.platform==='win32'
+      ?await mkdtemp(path.join(ownerConfigTemp,'rc012-owner-canary-config-')):temp;
+    const configPath=path.join(configTemp,'.local','state','chatgpt-remote-commander','profiles','qa-canary','config.json');
     await import('node:fs/promises').then(({mkdir})=>mkdir(path.dirname(configPath),{recursive:true,mode:0o700}));
     await writeFile(state,JSON.stringify({tlsPort,ownerCertDir,securityDir,
       temporaryRoot:temp}),{mode:0o600});
@@ -257,6 +265,8 @@ async function main(){
       await Promise.race([stopped,new Promise(resolve=>setTimeout(resolve,3000))]);
     }
     await rm(temp,{recursive:true,force:true});
+    if(configTemp&&configTemp!==temp)
+      await rm(configTemp,{recursive:true,force:true});
   }
 }
 if(process.argv[1]&&path.resolve(process.argv[1])===file)

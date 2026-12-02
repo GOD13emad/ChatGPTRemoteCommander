@@ -403,9 +403,6 @@ test('native recovery full check: WAN proof, fresh Poll recheck, shared lock and
     assert.equal(first.marker.profile,'owner-a');
     assert.equal(first.restarts['owner-a'],first.marker.at);
     assert.equal(Object.keys(first.restarts).length,1);
-    const stateFd=fs.openSync(stateFile,'r');
-    try{assert.equal(fs.fstatSync(stateFd).mode&0o777,0o600);}
-    finally{fs.closeSync(stateFd);}
     mode='allow';
     assert.equal(await check('owner-b'),false,'no cascade');
     assert.equal(await check('owner-a'),false,'cooldown enforced');
@@ -454,6 +451,11 @@ test('native recovery full check: WAN proof, fresh Poll recheck, shared lock and
     assert.equal(await check('owner-a'),true,'post-restart successful Poll proves a separate outage');
     assert.equal(state().marker.profile,'owner-a');
     assert.equal(calls,7);
+    // Verify permissions on the final state snapshot without reopening a
+    // previously checked path before a later write.
+    const finalStateStat=fs.lstatSync(stateFile);
+    assert.equal(finalStateStat.isFile(),true);
+    assert.equal(finalStateStat.mode&0o777,0o600);
   }finally{
     t.mock.restoreAll();
     syncBuiltinESMExports();

@@ -14,6 +14,48 @@ const fail=code=>{throw Object.assign(new Error(code),{code});};
 
 const CREDENTIAL_NAME=/^[A-Za-z0-9_.-]{1,80}$/;
 
+/** Descriptor-bound primitive: accepts an already-open directory FD,
+ * never an arbitrary filesystem path or a substitute trust root. The production
+ * wrapper separately enforces a genuine systemd credential runtime path.
+ */
+export async function readPinnedSystemdCredentialFromDirectoryHandle(dirHandle,{
+  credentialName='worker-ed25519-seed'
+}={}){
+  if(process.platform!=='linux'||typeof process.geteuid!=='function'
+    ||!CREDENTIAL_NAME.test(credentialName)||credentialName==='.'||credentialName==='..')
+    fail('NATIVE_WORKER_CREDENTIAL_DIRECTORY_CONFIGURATION_REQUIRED');
+  const uid=process.geteuid();
+  const fileFlags=fsConstants.O_RDONLY|fsConstants.O_NOFOLLOW;
+  let fileHandle,data;
+  try{
+    if(!dirHandle||!Number.isSafeInteger(dirHandle.fd)||typeof dirHandle.stat!=='function')
+      fail('NATIVE_WORKER_KEY_CREDENTIAL_DIRECTORY_UNTRUSTED');
+    const directoryStat=await dirHandle.stat();
+    if(!directoryStat.isDirectory()||directoryStat.uid!==uid
+      ||(directoryStat.mode&0o077)!==0||(directoryStat.mode&0o222)!==0
+      ||(directoryStat.mode&0o500)!==0o500)
+      fail('NATIVE_WORKER_KEY_CREDENTIAL_DIRECTORY_UNTRUSTED');
+    fileHandle=await open('/proc/self/fd/'+dirHandle.fd+'/'+credentialName,fileFlags);
+    const before=await fileHandle.stat();
+    if(!before.isFile()||before.uid!==uid||before.nlink!==1||before.size!==32
+      ||(before.mode&0o077)!==0||(before.mode&0o222)!==0
+      ||(before.mode&0o400)===0)
+      fail('NATIVE_WORKER_KEY_CREDENTIAL_INVALID');
+    data=await fileHandle.readFile();
+    const after=await fileHandle.stat();
+    if(data.length!==32||before.dev!==after.dev||before.ino!==after.ino
+      ||before.size!==after.size||after.size!==32)
+      fail('NATIVE_WORKER_KEY_CREDENTIAL_CHANGED');
+    const result=Buffer.from(data);
+    data.fill(0);data=null;
+    return result;
+  }catch(error){
+    data?.fill(0);
+    if(error?.code?.startsWith?.('NATIVE_WORKER_KEY_'))throw error;
+    fail('NATIVE_WORKER_KEY_CREDENTIAL_UNAVAILABLE');
+  }finally{await fileHandle?.close().catch(()=>{});}
+}
+
 export function createSystemdCredentialDirectoryLoader({
   credentialsDirectory=process.env.CREDENTIALS_DIRECTORY,
   credentialName='worker-ed25519-seed'
@@ -30,43 +72,17 @@ export function createSystemdCredentialDirectoryLoader({
     &&!directory.startsWith(systemCredentialRoot+path.sep))
     fail('NATIVE_WORKER_CREDENTIAL_DIRECTORY_UNTRUSTED');
   const flags=fsConstants.O_RDONLY|fsConstants.O_DIRECTORY|fsConstants.O_NOFOLLOW;
-  const fileFlags=fsConstants.O_RDONLY|fsConstants.O_NOFOLLOW;
   return async function loadSystemdCredential(profileId){
     if(typeof profileId!=='string'||!PROFILE.test(profileId))
       fail('NATIVE_WORKER_KEY_CREDENTIAL_INVALID');
-    let dirHandle,fileHandle,data;
+    let dirHandle;
     try{
-      // Pin the read-only systemd credential directory by descriptor, then
-      // resolve the credential beneath that descriptor to avoid directory swaps.
       dirHandle=await open(directory,flags);
-      const directoryStat=await dirHandle.stat();
-      if(!directoryStat.isDirectory()||directoryStat.uid!==uid
-        ||(directoryStat.mode&0o077)!==0||(directoryStat.mode&0o222)!==0
-        ||(directoryStat.mode&0o500)!==0o500)
-        fail('NATIVE_WORKER_KEY_CREDENTIAL_DIRECTORY_UNTRUSTED');
-      fileHandle=await open(`/proc/self/fd/${dirHandle.fd}/${credentialName}`,fileFlags);
-      const before=await fileHandle.stat();
-      if(!before.isFile()||before.uid!==uid||before.nlink!==1||before.size!==32
-        ||(before.mode&0o077)!==0||(before.mode&0o222)!==0
-        ||(before.mode&0o400)===0)
-        fail('NATIVE_WORKER_KEY_CREDENTIAL_INVALID');
-      data=await fileHandle.readFile();
-      const after=await fileHandle.stat();
-      if(data.length!==32||before.dev!==after.dev||before.ino!==after.ino
-        ||before.size!==after.size||after.size!==32)
-        fail('NATIVE_WORKER_KEY_CREDENTIAL_CHANGED');
-      const result=Buffer.from(data);
-      data.fill(0);
-      data=null;
-      return result;
+      return await readPinnedSystemdCredentialFromDirectoryHandle(dirHandle,{credentialName});
     }catch(error){
-      data?.fill(0);
       if(error?.code?.startsWith?.('NATIVE_WORKER_KEY_'))throw error;
       fail('NATIVE_WORKER_KEY_CREDENTIAL_UNAVAILABLE');
-    }finally{
-      await fileHandle?.close().catch(()=>{});
-      await dirHandle?.close().catch(()=>{});
-    }
+    }finally{await dirHandle?.close().catch(()=>{});}
   };
 }
 

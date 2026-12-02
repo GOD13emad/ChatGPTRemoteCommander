@@ -5,7 +5,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { execFileSync } from 'node:child_process';
 import {WINDOWS_SYSTEM_ROOT} from '../src/platform.mjs';
-import {guardFileWrite,readBoundHostConfiguration} from '../src/file-write-guard.mjs';
+import {guardFileWrite,readBoundHostConfiguration,readBoundOwnerTunnelProfile} from '../src/file-write-guard.mjs';
 import {writeText} from '../src/tools-v0.3.mjs';
 import {canonicalizeRoots,isWithin,safeExistingPath,safeWritablePath} from '../src/security-v0.3.mjs';
 import {resolveExistingTarget,resolveWritableTarget} from '../src/power-tools-v0.3.mjs';
@@ -153,6 +153,11 @@ test('explicit host config is limited to real owner-scoped JSON paths, not alias
   t.after(()=>fs.rmSync(sibling,{recursive:true,force:true}));
   const chosen=path.join(sibling,'config.json');
   fs.writeFileSync(chosen,'{"source":"owner-selected"}',{mode:0o600});
+  const absent=path.join(sibling,'intentionally-absent.json');
+  assert.equal(await readBoundHostConfiguration({explicitConfigPath:absent,
+    defaultConfigPath:fallback,localConfigPath:local,optionalExplicit:true}),null);
+  await assert.rejects(readBoundHostConfiguration({explicitConfigPath:absent,
+    defaultConfigPath:fallback,localConfigPath:local}),{code:'HOST_CONFIG_PATH_UNTRUSTED'});
   assert.equal((await readBoundHostConfiguration({explicitConfigPath:chosen,
     defaultConfigPath:fallback,localConfigPath:local})).configRaw,'{"source":"owner-selected"}');
   const outside=process.platform==='win32'?path.join(process.env.SystemRoot??'C:\\Windows','win.ini'):'/etc/passwd';
@@ -161,6 +166,22 @@ test('explicit host config is limited to real owner-scoped JSON paths, not alias
       defaultConfigPath:fallback,localConfigPath:local}),{code:'HOST_CONFIG_PATH_UNTRUSTED'});
   }
   assert.equal(fs.readFileSync(fallback,'utf8'),'\{"source":"approved"}');
+});
+
+test('Tunnel YAML profile is independently owner-scoped, bounded and never follows aliases',async t=>{
+  const root=fixture(t),file=path.join(root,'owner.yaml'),text='control_plane:\n  api_key: env:CONTROL_PLANE_API_KEY\n';
+  fs.writeFileSync(file,text,{mode:0o600});
+  const read=await readBoundOwnerTunnelProfile({explicitProfilePath:file});
+  assert.equal(read.configPath,file);
+  assert.equal(read.configRaw,text);
+  const alias=path.join(root,'alias.yaml');
+  fs.symlinkSync(file,alias,'file');
+  await assert.rejects(readBoundOwnerTunnelProfile({explicitProfilePath:alias}),
+    {code:'HOST_CONFIG_PATH_UNTRUSTED'});
+  await assert.rejects(readBoundOwnerTunnelProfile({explicitProfilePath:path.join(root,'missing.yaml')}),
+    {code:'TUNNEL_PROFILE_UNTRUSTED'});
+  await assert.rejects(readBoundOwnerTunnelProfile({explicitProfilePath:path.join(root,'owner.json')}),
+    {code:'HOST_CONFIG_PATH_UNTRUSTED'});
 });
 
 test('Host config reads are bounded before allocating bytes, without fallback',async t=>{

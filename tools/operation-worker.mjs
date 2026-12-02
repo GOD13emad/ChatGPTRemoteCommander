@@ -161,12 +161,18 @@ async function main() {
   const defaultConfigPath = path.join(projectDir, 'config.json');
   const requestedConfigPath=spec.configPath||process.env.REMOTE_COMMANDER_CONFIG;
   let executionAccess = null;
-  if (spec.executionAuthorization || requestedConfigPath
-    || existsSync(localConfigPath) || existsSync(defaultConfigPath)) {
-    const {configPath,configRaw}=await readBoundHostConfiguration({
+  // A deliberately absent inherited owner-local config must not silently fall
+  // through to the package's unrelated default config. Explicit authorization
+  // or a bound digest always requires a real, unchanged config instead.
+  const mandatoryConfig=!!(spec.executionAuthorization||spec.configSha256||spec.configPath
+    ||(!requestedConfigPath&&(existsSync(localConfigPath)||existsSync(defaultConfigPath))));
+  if (mandatoryConfig || requestedConfigPath) {
+    const selected=await readBoundHostConfiguration({
       explicitConfigPath:requestedConfigPath?path.resolve(requestedConfigPath):undefined,
-      defaultConfigPath,localConfigPath
+      defaultConfigPath,localConfigPath,optionalExplicit:!mandatoryConfig
     });
+    if(selected){
+    const {configPath,configRaw}=selected;
     const configSha256 = createHash('sha256').update(configRaw).digest('hex');
     if (spec.configSha256 && configSha256 !== spec.configSha256) throw new Error('OPERATION_CONFIG_CHANGED');
     const executionConfig = JSON.parse(configRaw);
@@ -177,6 +183,7 @@ async function main() {
     }
     const loaded = await loadV102WorkerExecutionAccess({ config: executionConfig, spec, projectDir, accessStatus, readAccessStatus });
     executionAccess = loaded?.executionAccess ?? null;
+    }
   }
   const preparedPlan = {
     file: spec.file, args: spec.args, cwd: spec.cwd,

@@ -4,22 +4,35 @@ import http from 'node:http';
 import { once } from 'node:events';
 import { classifyToolSchemaCompatibility, evaluateSchemaContinuity, validateLocalSchemaEndpoint, fetchToolSchema } from '../tools/schema-continuity-gate.mjs';
 
+// WHATWG Fetch forbids these high-numbered ports, even on loopback.
+// A user-configured OS ephemeral range may include 6667 or 10080.
+const FETCH_BLOCKED_TEST_PORTS=new Set([
+  1719,1720,1723,2049,3659,4045,4190,5060,5061,6000,6566,
+  6665,6666,6667,6668,6669,6679,6697,10080
+]);
 function server(handler){return http.createServer(handler);}
 async function listen(s){
-  // Let the OS atomically reserve a free numeric loopback port. Fixed test
-  // ranges collide with parallel Windows qualification runs and exclusions.
-  await new Promise((resolve,reject)=>{
-    const cleanup=()=>{s.off('error',onError);s.off('listening',onListening);};
-    const onError=error=>{cleanup();reject(error);};
-    const onListening=()=>{cleanup();resolve();};
-    s.once('error',onError);s.once('listening',onListening);
-    s.listen(0,'127.0.0.1');
-  });
-  const address=s.address();
-  if(!address||typeof address==='string'
-    ||!Number.isSafeInteger(address.port)||address.port<1)
-    throw Error('SAFE_TEST_PORT_UNAVAILABLE');
-  return address.port;
+  // Keep the OS-assigned ephemeral selection, but reject Fetch forbidden
+  // ports (for example 6667) before ever creating a URL. Hosted Windows
+  // and Linux ephemeral ranges can include these otherwise-valid listeners.
+  for(let attempt=0;attempt<32;attempt++){
+    await new Promise((resolve,reject)=>{
+      const cleanup=()=>{s.off('error',onError);s.off('listening',onListening);};
+      const onError=error=>{cleanup();reject(error);};
+      const onListening=()=>{cleanup();resolve();};
+      s.once('error',onError);s.once('listening',onListening);
+      s.listen(0,'127.0.0.1');
+    });
+    const address=s.address();
+    if(!address||typeof address==='string'
+      ||!Number.isSafeInteger(address.port)||address.port<1)
+      throw Error('SAFE_TEST_PORT_UNAVAILABLE');
+    // Never use a URL at a Fetch-blocked port; retry with another OS port.
+    if(address.port>=1024&&!FETCH_BLOCKED_TEST_PORTS.has(address.port))
+      return address.port;
+    await close(s);
+  }
+  throw Error('SAFE_TEST_PORT_UNAVAILABLE');
 }
 async function close(s){
   // Revoke actively held HTTP sockets after stopping new requests. A lingering
