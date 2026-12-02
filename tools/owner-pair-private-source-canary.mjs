@@ -87,8 +87,12 @@ async function configState(){
     'RC012_PROTECTED_CANARY_STATE_INVALID');
   if(!stateFile.startsWith(temporaryRoot+path.sep))
     fail('RC012_PROTECTED_CANARY_STATE_INVALID');
-  const securityDir=ownerPath(parsed.securityDir,[temporaryRoot],
+  // Check all descendants from the OS-selected trusted temp root. Hosted
+  // Windows may canonicalize the private stage with a different spelling.
+  const securityDir=ownerPath(parsed.securityDir,[tmpRoot],
     'RC012_PROTECTED_CANARY_STATE_INVALID');
+  if(!securityDir.startsWith(temporaryRoot+path.sep))
+    fail('RC012_PROTECTED_CANARY_STATE_INVALID');
   const home=path.resolve(os.homedir());
   const ownerPairRoot=path.resolve(home,'.local','state','chatgpt-remote-commander');
   const ownerCertDir=ownerPath(parsed.ownerCertDir,[tmpRoot,
