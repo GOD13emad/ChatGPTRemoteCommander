@@ -6,12 +6,12 @@ import {CORE_VERSION} from '../src/runtime-version.mjs';
 import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {mkdtemp,readFile,writeFile,rm} from 'node:fs/promises';
+import {mkdtemp,readFile,writeFile,rm,lstat} from 'node:fs/promises';
 import {spawn} from 'node:child_process';
 import net from 'node:net';
 import https from 'node:https';
 import tls from 'node:tls';
-import {X509Certificate,createHash} from 'node:crypto';
+import {X509Certificate,createHash,randomUUID} from 'node:crypto';
 import assert from 'node:assert/strict';
 import {ensureWindowsMonitorDirectories} from '../src/browser-companion-windows-private.mjs';
 import {createWindowsNativeOwnerSessionProvider}
@@ -163,6 +163,30 @@ export async function awaitPrivateCanaryHealth({
   }
   return health;
 }
+// Only fixed canary scratch classes select these OS-derived roots. On
+// Windows, create the private directory before any data is written;
+// the native helper must not repair or adopt a pre-existing directory.
+export async function createPrivateCanaryTemp(kind){
+  let prefix;
+  switch(kind){
+    case 'tls-fixture': prefix='rc012-real-core-tls-ci-';break;
+    case 'core': prefix='rc012-real-protected-core-';break;
+    case 'owner-config': prefix='rc012-owner-canary-config-';break;
+    default: fail('RC012_PROTECTED_CANARY_TEMP_KIND_INVALID');
+  }
+  const parent=path.resolve(process.platform==='win32'&&kind==='owner-config'
+    ?os.userInfo().homedir:os.tmpdir());
+  if(process.platform!=='win32')return mkdtemp(path.join(parent,prefix));
+  const parentInfo=await lstat(parent);
+  if(!parentInfo.isDirectory()||parentInfo.isSymbolicLink())
+    fail('RC012_PROTECTED_CANARY_TEMP_PARENT_UNSAFE');
+  const dir=path.join(parent,prefix+randomUUID());
+  try{await lstat(dir);fail('RC012_PROTECTED_CANARY_TEMP_COLLISION');}
+  catch(error){if(error?.code!=='ENOENT')throw error;}
+  await ensureWindowsMonitorDirectories([dir],{create:true});
+  return dir;
+}
+
 async function main(){
   if(process.argv.length!==3||!validPath(process.argv[2]))
     fail('RC012_OWNER_CERT_DIR_REQUIRED');
@@ -174,29 +198,24 @@ async function main(){
     'RC012_OWNER_CERT_DIR_REQUIRED');
   if(process.platform==='win32')
     await ensureWindowsMonitorDirectories([ownerCertDir],{create:false});
-  const temp=await mkdtemp(path.join(tempRoot,'rc012-real-protected-core-'));
-  if(process.platform==='win32')
-    await ensureWindowsMonitorDirectories([temp],{create:true});
-  const tlsPort=await freePort();
-  let plainPort=await freePort();
-  while(tlsPort===plainPort)plainPort=await freePort();
-  const securityDir=path.join(temp,'native-security');
-  let child,stderr='',removed=false,configTemp;
+  let temp,child,stderr='',removed=false,configTemp;
   try{
+    temp=await createPrivateCanaryTemp('core');
+    const tlsPort=await freePort();
+    let plainPort=await freePort();
+    while(tlsPort===plainPort)plainPort=await freePort();
+    const securityDir=path.join(temp,'native-security');
     await import('node:fs/promises').then(({mkdir})=>mkdir(securityDir,{mode:0o700}));
     const ownerCertDirectory=ownerCertDir;
     const ownerStat=await import('node:fs/promises').then(({lstat})=>lstat(ownerCertDirectory));
     if(!ownerStat.isDirectory()||ownerStat.isSymbolicLink())
       fail('RC012_PROTECTED_OWNER_CERT_DIRECTORY_UNSAFE');
     const state=path.join(temp,'state.json');
-    // On hosted Windows CI, os.tmpdir() may point outside the verified OS
-    // owner's home. Keep the synthetic configuration inside the real owner
-    // profile, not an arbitrary temporary filesystem root. TLS/state remain
-    // under the original disposable canary temp and are cleaned separately.
-    const ownerConfigTemp=process.platform==='win32'
-      ?path.join(os.userInfo().homedir,'AppData','Local','Temp'):temp;
+    // The Windows alternate-config guard requires the first directory
+    // below its matched OS root to be private. A fresh direct child of the
+    // native owner home meets that contract without modifying AppData ACLs.
     configTemp=process.platform==='win32'
-      ?await mkdtemp(path.join(ownerConfigTemp,'rc012-owner-canary-config-')):temp;
+      ?await createPrivateCanaryTemp('owner-config'):temp;
     const configPath=path.join(configTemp,'.local','state','chatgpt-remote-commander','profiles','qa-canary','config.json');
     await import('node:fs/promises').then(({mkdir})=>mkdir(path.dirname(configPath),{recursive:true,mode:0o700}));
     await writeFile(state,JSON.stringify({tlsPort,ownerCertDir,securityDir,
@@ -269,7 +288,7 @@ async function main(){
       child.kill();
       await Promise.race([stopped,new Promise(resolve=>setTimeout(resolve,3000))]);
     }
-    await rm(temp,{recursive:true,force:true});
+    if(temp)await rm(temp,{recursive:true,force:true});
     if(configTemp&&configTemp!==temp)
       await rm(configTemp,{recursive:true,force:true});
   }
