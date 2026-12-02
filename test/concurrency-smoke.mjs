@@ -1,18 +1,17 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { cp, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
-import { realpathSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { cp, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { rmSync } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
+import { makeOwnerPrivateTestTemp } from './helpers/owner-private-temp.mjs';
 import { requireNonElevatedLegacyHttp } from './fixtures/legacy-http-token-admission.mjs';
 
 // Per-run fixture paths avoid collisions between independent qualification invocations.
 const instanceId = randomUUID();
-// Windows TEMP can use a DOS short name. Supply the same canonical path to
-// the fixture config and clients so the production write guard stays strict.
-const tempRoot = realpathSync.native(await mkdtemp(path.join(tmpdir(), 'rc-concurrency-smoke-')));
+// Native owner-private fixtures avoid shared runner TEMP ACLs and DOS aliases.
+const tempRoot = await makeOwnerPrivateTestTemp('rc-concurrency-smoke-');
 const root = path.join(tempRoot, 'root-' + instanceId);
 const isolatedApp = path.join(tempRoot, 'app-' + instanceId);
 const isolatedSrc = path.join(isolatedApp, 'src');

@@ -5,7 +5,7 @@ import {randomUUID} from 'node:crypto';
 import {ensureWindowsMonitorDirectories} from '../../src/browser-companion-windows-private.mjs';
 
 const allowedPrefixes=new Set(['rc-electron-runtime-','rc-unified-','rc-async-worker-config-',
-  'rc-async-continuation-','rc-workflow-cli-','rc-profile-http-']);
+  'rc-async-continuation-','rc-workflow-cli-','rc-profile-http-','rc-concurrency-smoke-']);
 
 // Test-only owner-private scratch; never adopt or repair an existing directory.
 export async function makeOwnerPrivateTestTemp(prefix){
