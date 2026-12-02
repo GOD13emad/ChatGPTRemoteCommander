@@ -104,6 +104,8 @@ test('0.12 readiness report exposes all blockers read-only without claiming inst
  const manifest=JSON.parse(fs.readFileSync(path.join(root,'docs','release-train-0.12.json'),'utf8'));
  const report=summarizeV012Readiness(manifest);
  assert.equal(report.schema,'rc-v012-readiness-report-v1');
+ assert.equal(report.targetVersion,'0.12.1','first Stable target, never historical 0.12.0');
+ assert.equal(report.sourceVersion,'0.12.0-dev.98');
  assert.equal(report.manifestEligibilityOnly,false);
  assert.equal(report.externalEvidenceRequired,true);
  assert.equal(report.verifiedComponents,0);
