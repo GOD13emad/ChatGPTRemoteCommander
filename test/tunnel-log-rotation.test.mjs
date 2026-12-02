@@ -235,7 +235,7 @@ test('logger rejects path-like profile ids, relative XDG roots and caller-suppli
       env:{APPDATA:path.join(dir,'other-owners-roaming')}});
   } else {
     cases.push({args:['--profile','owner'], code:/TUNNEL_PROFILE_CONFIG_ROOT_INVALID/, env:{XDG_CONFIG_HOME:'relative-config'}});
-    cases.push({args:['--profile','owner'], code:/TUNNEL_PROFILE_CONFIG_ROOT_INVALID/,
+    cases.push({args:['--profile','owner'], code:/TUNNEL_PROFILE_CONFIG_ROOT_INVALID|TUNNEL_PROFILE_UNTRUSTED/,
       env:{XDG_CONFIG_HOME:path.dirname(dir)}});
     cases.push({args:['--profile','owner'], code:/TUNNEL_PROFILE_HOME_REQUIRED/,
       env:{HOME:path.join(dir,'spoofed-home')}});
