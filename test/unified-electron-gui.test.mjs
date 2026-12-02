@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {createRequire} from 'node:module';
 import {fileURLToPath} from 'node:url';
+import {readBoundHostConfiguration} from '../src/file-write-guard.mjs';
 import {defaultBrowserCompanionRoot,browserCompanionInstanceRoot,writeBrowserCompanionInstanceMonitor} from '../src/browser-companion-monitor.mjs';
 
 const here=path.dirname(fileURLToPath(import.meta.url));
@@ -16,11 +17,31 @@ const enabled=(process.platform==='win32' && process.env.RC_TEST_PACKAGED_GUI===
   ||(process.platform==='linux' && process.env.RC_TEST_INSTALLED_GUI==='1');
 const require=createRequire(path.join(root,'packaging','unified','package.json'));
 
+function previewFixtureRoot(){
+  // Hosted Windows TEMP can be a short-name alias or outside the native owner home.
+  const base=fs.realpathSync.native(process.platform==='win32'?os.userInfo().homedir:os.tmpdir());
+  return fs.mkdtempSync(path.join(base,'rc-unified-e2e-'));
+}
+
+test('Windows preview fixture config is admitted only under its native owner root',
+  {skip:process.platform!=='win32'},async()=>{
+    const isolated=previewFixtureRoot();
+    try{
+      const folder=path.join(isolated,'preview');
+      fs.mkdirSync(folder);
+      const config=path.join(folder,'preview-config.json');
+      fs.writeFileSync(config,JSON.stringify({fixture:true}));
+      const result=await readBoundHostConfiguration({explicitConfigPath:config,
+        defaultConfigPath:path.join(isolated,'not-default.json')});
+      assert.deepEqual(JSON.parse(result.configRaw),{fixture:true});
+    }finally{fs.rmSync(isolated,{recursive:true,force:true});}
+  });
+
 test('real packaged GUI: sandboxed renderer and preview Start/Stop, isolated from active Commander',
   {skip:!enabled,timeout:45000},async()=>{
     assert.ok(fs.existsSync(exe),'native OS executable is missing');
     const {_electron}=require('playwright-core');
-    const isolated=fs.mkdtempSync(path.join(os.tmpdir(),'rc-unified-e2e-'));
+    const isolated=previewFixtureRoot();
     // A hosted Windows runner has a disposable native OS account. The
     // Companion monitor must use its real LocalAppData; manual runs retain
     // strict isolated profiles and prove ambient redirection is denied.
@@ -152,9 +173,18 @@ test('real packaged GUI: sandboxed renderer and preview Start/Stop, isolated fro
       assert.match(check,/"readOnly": true/);
       assert.doesNotMatch(check,/api[_-]?key|password|bearer/i);
       await page.getByRole('button',{name:'Start isolated preview'}).click();
-      await page.waitForFunction(()=>document.querySelector('#status')?.textContent?.includes('running'),
-        null,{timeout:18000});
+      await page.waitForFunction(()=>{
+        if(document.querySelector('#status')?.textContent?.includes('running'))return true;
+        try{return typeof JSON.parse(document.querySelector('#result')?.textContent||'{}').error==='string';}
+        catch{return false;}
+      },null,{timeout:18000});
       const running=await page.locator('#result').innerText();
+      const response=JSON.parse(running);
+      if(typeof response.error==='string'){
+        const code=response.error.match(/\b(?:UNIFIED_PREVIEW_PROCESS_EXITED|UNIFIED_PREVIEW_HEALTH_TIMEOUT|HOST_CONFIG_PATH_UNTRUSTED)\b/)?.[0];
+        assert.fail('Packaged preview rejected: '+(code||'UNIFIED_PREVIEW_UNCLASSIFIED'));
+      }
+      assert.equal(response.state,'running');
       assert.match(running,/isolated STANDARD loopback/);
       assert.match(running,/"privilegedAccess": false/);
       await page.getByRole('button',{name:'Stop preview'}).click();
