@@ -10,6 +10,8 @@ import {createV2PrivatePairMcpIngress} from '../src/v2-private-pair-mcp-http-ing
 import {createHash} from 'node:crypto';
 import {createRequire} from 'node:module';
 import {fileURLToPath,pathToFileURL} from 'node:url';
+import {makeOwnerPrivateTestTemp} from './helpers/owner-private-temp.mjs';
+import {readBoundHostConfiguration} from '../src/file-write-guard.mjs';
 const require=createRequire(import.meta.url);
 const {validateCore,preparePreviewCore,previewConfig}=require('../packaging/unified/pilot-runtime.cjs');
 const repo=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
@@ -306,10 +308,28 @@ test('public Core embeds owner cutover and recovery dependencies only under audi
    'owner cutover planner must load from shipped Core in isolation');
 });
 
+test('unified preview fixture creates a private owner-admitted root before writing',async()=>{
+ await assert.rejects(makeOwnerPrivateTestTemp('untrusted-prefix-'),{code:'OWNER_PRIVATE_TEST_TEMP_CLASS_INVALID'});
+ const root=await makeOwnerPrivateTestTemp('rc-unified-');
+ try{
+   if(process.platform==='win32')
+     assert.equal(path.dirname(root),fs.realpathSync.native(os.userInfo().homedir));
+   const preview=path.join(root,'preview');
+   fs.mkdirSync(preview,{recursive:true,mode:0o700});
+   const file=path.join(preview,'preview-config.json');
+   fs.writeFileSync(file,'{"fixture":"private"}',{mode:0o600});
+   const admitted=await readBoundHostConfiguration({
+     explicitConfigPath:file,defaultConfigPath:path.join(repo,'config.json')
+   });
+   assert.equal(admitted.configPath.toLowerCase(),file.toLowerCase());
+   assert.equal(admitted.configRaw,'{"fixture":"private"}');
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
 test('immutable packaged source and restricted preview boot',async()=>{
  const manifest=validateCore(resource);
  assert.match(manifest.head,/^[0-9a-f]{40}$/);
- const dir=fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()),'rc-unified-'));
+ const dir=await makeOwnerPrivateTestTemp('rc-unified-');
  try{
    const one=preparePreviewCore(resource,dir);
    assert.equal(one.existing,false);

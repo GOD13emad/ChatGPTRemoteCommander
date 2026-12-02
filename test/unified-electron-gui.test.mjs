@@ -6,6 +6,7 @@ import path from 'node:path';
 import {createRequire} from 'node:module';
 import {fileURLToPath} from 'node:url';
 import {readBoundHostConfiguration} from '../src/file-write-guard.mjs';
+import {makeOwnerPrivateTestTemp} from './helpers/owner-private-temp.mjs';
 import {defaultBrowserCompanionRoot,browserCompanionInstanceRoot,writeBrowserCompanionInstanceMonitor} from '../src/browser-companion-monitor.mjs';
 
 const here=path.dirname(fileURLToPath(import.meta.url));
@@ -17,15 +18,15 @@ const enabled=(process.platform==='win32' && process.env.RC_TEST_PACKAGED_GUI===
   ||(process.platform==='linux' && process.env.RC_TEST_INSTALLED_GUI==='1');
 const require=createRequire(path.join(root,'packaging','unified','package.json'));
 
-function previewFixtureRoot(){
-  // Hosted Windows TEMP can be a short-name alias or outside the native owner home.
-  const base=fs.realpathSync.native(process.platform==='win32'?os.userInfo().homedir:os.tmpdir());
-  return fs.mkdtempSync(path.join(base,'rc-unified-e2e-'));
+async function previewFixtureRoot(){
+  // Create Windows preview fixtures with the native private ACL at birth,
+  // never using mkdtemp's inherited owner-home DACL as proof of privacy.
+  return makeOwnerPrivateTestTemp('rc-unified-');
 }
 
 test('Windows preview fixture config is admitted only under its native owner root',
   {skip:process.platform!=='win32'},async()=>{
-    const isolated=previewFixtureRoot();
+    const isolated=await previewFixtureRoot();
     try{
       const folder=path.join(isolated,'preview');
       fs.mkdirSync(folder);
@@ -41,7 +42,7 @@ test('real packaged GUI: sandboxed renderer and preview Start/Stop, isolated fro
   {skip:!enabled,timeout:45000},async()=>{
     assert.ok(fs.existsSync(exe),'native OS executable is missing');
     const {_electron}=require('playwright-core');
-    const isolated=previewFixtureRoot();
+    const isolated=await previewFixtureRoot();
     // A hosted Windows runner has a disposable native OS account. The
     // Companion monitor must use its real LocalAppData; manual runs retain
     // strict isolated profiles and prove ambient redirection is denied.

@@ -141,7 +141,6 @@ async function ownerSelectedConfigFromDisk(requested,{optionalMissing=false,exte
     let cursor;
     try{cursor=await inspectDirectoryPath(root);}
     catch(error){if(error?.code==='ENOENT')continue;throw error;}
-    let found=true;
     for(let i=0;i<components.length;i++){
       const entries=await readdir(cursor,{withFileTypes:true});
       const requestedComponent=components[i];
@@ -152,7 +151,10 @@ async function ownerSelectedConfigFromDisk(requested,{optionalMissing=false,exte
         if(optionalMissing&&i===components.length-1
           &&(!['/tmp','/var/tmp'].includes(root)||components.length>1))
           return ABSENT_OWNER_CONFIG;
-        found=false;break;
+        // Once a matching canonical root has been inspected, absence is
+        // final. Re-enumerating the same path through a broader overlapping
+        // home root can misclassify the already verified private temp root.
+        return null;
       }
       if(entry.isSymbolicLink())fail('HOST_CONFIG_PATH_UNTRUSTED');
       cursor=path.join(cursor,entry.name);
@@ -172,10 +174,8 @@ async function ownerSelectedConfigFromDisk(requested,{optionalMissing=false,exte
         &&(!info.isDirectory()||info.uid!==BigInt(uid)
           ||(info.mode&0o077n)!==0n))fail('HOST_CONFIG_PATH_UNTRUSTED');
     }
-    if(found){
-      if(key(cursor)!==key(target))fail('HOST_CONFIG_PATH_UNTRUSTED');
-      return cursor;
-    }
+    if(key(cursor)!==key(target))fail('HOST_CONFIG_PATH_UNTRUSTED');
+    return cursor;
   }
   return null;
 }

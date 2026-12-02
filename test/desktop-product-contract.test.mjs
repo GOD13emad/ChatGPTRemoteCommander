@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { WorkflowStore } from '../src/workflow-store.mjs';
+import {makeOwnerPrivateTestTemp} from './helpers/owner-private-temp.mjs';
 
 const root=path.resolve(import.meta.dirname,'..');
 const read=rel=>fs.readFileSync(path.join(root,rel),'utf8');
@@ -147,10 +148,11 @@ test('Windows updater can target one named profile without changing default all-
   assert.ok(targets.includes('TARGET_PROFILE_NOT_FOUND'));
 });
 
-test('workflow CLI opens a real store from full Commander config and expands environment roots',()=>{
-  // Server bootstrap can run under a service account with no HOME directory.
-  const fixtureParent=fs.realpathSync.native(process.platform==='win32'?os.userInfo().homedir:os.tmpdir());
-  const dir=fs.mkdtempSync(path.join(fixtureParent,'rc-workflow-cli-'));
+test('workflow CLI opens a real store from full Commander config and expands environment roots',async()=>{
+  // Local QA roots are admitted under the native Windows home, never
+  // through a short-name TMP alias or an existing inherited-ACL child.
+  const dir=await makeOwnerPrivateTestTemp('rc-workflow-cli-');
+  try{
   const workflows=path.join(dir,'workflows');
   const projectRoot=path.join(dir,'project');
   fs.mkdirSync(projectRoot,{recursive:true});
@@ -179,7 +181,6 @@ test('workflow CLI opens a real store from full Commander config and expands env
   const run=spawnSync(process.execPath,[path.join(root,'tools','workflow-cli.mjs'),config,'status'],{
     encoding:'utf8',env:{...process.env,RC_CLI_TEST_ROOT:projectRoot}
   });
-  try{
     assert.equal(run.status,0,run.stderr||run.stdout);
     const result=JSON.parse(run.stdout);
     assert.equal(result.scheduler,true);

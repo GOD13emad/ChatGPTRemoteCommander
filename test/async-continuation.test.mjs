@@ -4,10 +4,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createAsyncOperationTools } from '../src/async-operations.mjs';
+import {makeOwnerPrivateTestTemp} from './helpers/owner-private-temp.mjs';
 
-function fixture(){
-  const fixtureParent=fs.realpathSync.native(process.platform==='win32'?os.userInfo().homedir:os.tmpdir());
-  const base=fs.mkdtempSync(path.join(fixtureParent,'rc-async-continuation-'));
+async function fixture(){
+  const base=await makeOwnerPrivateTestTemp('rc-async-continuation-');
   const state=path.join(base,'state');
   const config={instance:{profile:'test'},asyncOperations:{stateDir:state,maxOutputBytes:1024*1024}};
   // The test spawns a real worker from the installed source tree. It must not
@@ -48,7 +48,7 @@ async function waitTerminal(api,operationId,timeoutMs=8000){
 }
 
 test('operation terminal event triggers attached continuation without status polling',async()=>{
-  const f=fixture();
+  const f=await fixture();
   let validated=0;
   let resolveTerminal;
   const terminal=new Promise(r=>{resolveTerminal=r;});
@@ -73,7 +73,7 @@ test('operation terminal event triggers attached continuation without status pol
 });
 
 test('continuation metadata is part of request idempotency identity',async()=>{
-  const f=fixture();
+  const f=await fixture();
   const api=createAsyncOperationTools({
     config:f.config,
     prepare:async()=>({file:process.execPath,args:['-e','setTimeout(()=>process.exit(0),50)'],cwd:f.base,timeoutMs:3000,outputLimit:65536}),
@@ -96,7 +96,7 @@ test('continuation metadata is part of request idempotency identity',async()=>{
 });
 
 test('restart reconciliation recovers terminal continuation after watcher is gone',async()=>{
-  const f=fixture();
+  const f=await fixture();
   let firstCalls=0;
   const first=createAsyncOperationTools({
     config:f.config,
@@ -129,7 +129,7 @@ test('restart reconciliation recovers terminal continuation after watcher is gon
 });
 
 test('unbound continuation validation prevents worker creation',async()=>{
-  const f=fixture();
+  const f=await fixture();
   const api=createAsyncOperationTools({
     config:f.config,
     prepare:async()=>({file:process.execPath,args:['-e','process.exit(0)'],cwd:f.base,timeoutMs:3000,outputLimit:65536}),

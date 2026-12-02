@@ -1,5 +1,6 @@
 import {CORE_VERSION} from '../src/runtime-version.mjs';
-import {awaitPrivateCanaryHealth} from '../tools/owner-pair-private-source-canary.mjs';
+import {awaitPrivateCanaryHealth,createPrivateCanaryTemp} from '../tools/owner-pair-private-source-canary.mjs';
+import {readBoundHostConfiguration} from '../src/file-write-guard.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -1145,6 +1146,37 @@ test('canary readiness waits for actual health beyond 100 CI startup probes, nev
   hasExited:()=>true
  }),{code:'RC012_PROTECTED_CORE_CHILD_EXITED'});
 });
+test('canary scratch classes create owner-private roots before data writes',async t=>{
+  await assert.rejects(createPrivateCanaryTemp('unsupported'),{code:'RC012_PROTECTED_CANARY_TEMP_KIND_INVALID'});
+  const dirs=[];
+  try{
+    for(const kind of ['tls-fixture','core','owner-config']){
+      const dir=await createPrivateCanaryTemp(kind);
+      dirs.push(dir);
+      const parent=path.resolve(process.platform==='win32'&&kind==='owner-config'
+        ?os.userInfo().homedir:os.tmpdir());
+      assert.equal(path.dirname(dir),parent);
+      assert.equal(fs.readdirSync(dir).length,0);
+      if(process.platform==='win32')
+        await ensureWindowsMonitorDirectories([dir],{create:false});
+      else assert.equal(fs.statSync(dir).mode&0o077,0);
+    }
+    const selected=path.join(dirs[2],'config.json');
+    const fallback=path.join(dirs[1],'config.json');
+    fs.writeFileSync(selected,'{"source":"synthetic-private"}',{mode:0o600});
+    fs.writeFileSync(fallback,'{"source":"fallback"}',{mode:0o600});
+    const result=await readBoundHostConfiguration({
+      explicitConfigPath:selected,defaultConfigPath:fallback
+    });
+    assert.equal(result.configRaw,'{"source":"synthetic-private"}');
+    await assert.rejects(readBoundHostConfiguration({
+      explicitConfigPath:path.join(dirs[2],'absent.json'),defaultConfigPath:fallback
+    }),{code:'HOST_CONFIG_PATH_UNTRUSTED'});
+  }finally{
+    for(const dir of dirs)fs.rmSync(dir,{recursive:true,force:true});
+  }
+});
+
 test('real full-catalog 0.12 owner-local protected boot stays fail-closed without native grants',{
   timeout:55000
 },async t=>{
@@ -1158,17 +1190,10 @@ test('real full-catalog 0.12 owner-local protected boot stays fail-closed withou
   }
   let f;
   try{f=fixture();}catch{return t.skip('OpenSSL fixture generator unavailable');}
-  // The protected canary explicitly permits the OS temp root, not an
-  // arbitrary home path. On Windows create this random child with its private
-  // owner DACL atomically, rather than inheriting the shared runner temp ACL.
-  const dir=process.platform==='win32'
-    ?path.join(path.resolve(os.tmpdir()),
-      'rc012-real-core-tls-ci-'+randomUUID().replaceAll('-',''))
-    :fs.mkdtempSync(path.join(os.tmpdir(),'rc012-real-core-tls-ci-'));
-  if(process.platform==='win32')
-    await ensureWindowsMonitorDirectories([dir],{create:true});
+  let dir;
   try{
-    fs.chmodSync(dir,0o700);
+    dir=await createPrivateCanaryTemp('tls-fixture');
+    if(process.platform!=='win32')fs.chmodSync(dir,0o700);
     const data={
       'ca.crt':f.ca,'server.crt':f.serverCert,
       'server.key':f.serverKey,'client.crt':f.clientCert,
@@ -1208,7 +1233,7 @@ test('real full-catalog 0.12 owner-local protected boot stays fail-closed withou
     assert.equal(proof.existingTunnelChanged,false);
     assert.equal(proof.installedCoreChanged,false);
   }finally{
-    fs.rmSync(dir,{recursive:true,force:true});
+    if(dir)fs.rmSync(dir,{recursive:true,force:true});
     f.dispose();
   }
 });
