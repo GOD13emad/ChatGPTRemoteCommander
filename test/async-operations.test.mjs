@@ -2,7 +2,7 @@ import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import os from 'node:os';
 import path from 'node:path';
-import { mkdir, mkdtemp, open, readFile, readdir, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, open, readFile, readdir, realpath, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { createHash, randomUUID } from 'node:crypto';
 import { createAsyncOperationTools, assertUnaliasedNativeAsyncAncestors } from '../src/async-operations.mjs';
@@ -16,7 +16,7 @@ const worker = path.join(here, '..', 'tools', 'operation-worker.mjs');
 // Do not let a package-level config.json (present in clean installs but absent
 // from source checkouts) silently become the worker's ambient authority.
 const priorWorkerConfig = process.env.REMOTE_COMMANDER_CONFIG;
-const isolatedWorkerConfigDir = await mkdtemp(path.join(os.tmpdir(), 'rc-async-worker-config-'));
+const isolatedWorkerConfigDir = await mkdtemp(path.join(process.platform === 'win32' ? await realpath(os.userInfo().homedir) : os.tmpdir(), 'rc-async-worker-config-'));
 process.env.REMOTE_COMMANDER_CONFIG = path.join(isolatedWorkerConfigDir, 'intentionally-absent.json');
 after(async () => {
   if (priorWorkerConfig === undefined) delete process.env.REMOTE_COMMANDER_CONFIG;
