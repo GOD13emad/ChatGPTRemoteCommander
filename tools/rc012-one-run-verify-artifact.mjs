@@ -95,7 +95,7 @@ export function inspectGitTar(archive){
   die('TAR_MISSING_END');
 }
 
-export function verifySourceRecord(record,archiveBytes){
+export function verifySourceRecord(record,archiveBytes,bundleBytes=null){
   if(!record||record.schema!=='rc012-one-run-preview/v1'||
     record.repository!==REPO||record.state!=='CANDIDATE_PREPARED'||
     record.mode!=='NO_PROMOTE'||record.releaseAllowed!==false||
@@ -113,6 +113,17 @@ export function verifySourceRecord(record,archiveBytes){
       !SHA.test(p.tree??'')))die('SOURCE_MANIFEST_PINS_INVALID');
   if(!record.gates||Object.values(record.gates).some(v=>v!=='NOT_RUN'))
     die('SOURCE_MANIFEST_GATE_FORGERY');
+  const delta=record.candidate.deltaBundle;
+  const needsBundle=record.prs.some(p=>p.action==='MERGE');
+  if(needsBundle!==Boolean(delta))die('SOURCE_DELTA_BUNDLE_REQUIRED');
+  if(delta){
+    if(delta.name!=='candidate-delta.bundle'||!DIGEST.test(delta.sha256??'')||
+      !Number.isInteger(delta.bytes)||delta.bytes<=0||delta.bytes>32*1024*1024||
+      !Buffer.isBuffer(bundleBytes)||bundleBytes.length!==delta.bytes)
+      die('SOURCE_DELTA_BUNDLE_MANIFEST_INVALID');
+    if(createHash('sha256').update(bundleBytes).digest('hex')!==delta.sha256)
+      die('SOURCE_DELTA_BUNDLE_SHA256_MISMATCH');
+  }else if(bundleBytes!==null)die('SOURCE_UNEXPECTED_DELTA_BUNDLE');
   const digest=createHash('sha256').update(archiveBytes).digest('hex');
   if(digest!==record.candidate.archiveSha256)die('SOURCE_ARCHIVE_SHA256_MISMATCH');
   const inspected=inspectGitTar(archiveBytes);
@@ -121,6 +132,8 @@ export function verifySourceRecord(record,archiveBytes){
     state:'SOURCE_VERIFIED_ONLY',releaseAllowed:false,
     sourceCommit:record.candidate.commit,sourceTree:record.candidate.tree,
     sha256:digest,bytes:archiveBytes.length,memberCount:inspected.fileCount,
+    deltaBundle:delta?{name:'candidate-delta.bundle',sha256:delta.sha256,bytes:delta.bytes}:null,
+    baseSha:record.baseSha,prPins:record.prs.map(p=>({number:p.number,sha:p.sha})), 
     windowsCI:'NOT_RUN',linuxCI:'NOT_RUN',installer:'NOT_RUN',
     security:'NOT_RUN',review:'NOT_RUN'});
 }
@@ -134,7 +147,13 @@ export function verifyCurrentDirectory(){
   const stat=fs.statSync(archivePath);
   if(stat.size<=0||stat.size>MAX_BYTES)die('SOURCE_TAR_SIZE_INVALID');
   const record=JSON.parse(fs.readFileSync(manifestPath,'utf8'));
-  const verified=verifySourceRecord(record,fs.readFileSync(archivePath));
+  const deltaPath=path.join(cwd,'candidate-delta.bundle');
+  let deltaBytes=null;
+  if(record.candidate?.deltaBundle){
+    if(fs.statSync(deltaPath).size>32*1024*1024)die('SOURCE_DELTA_BUNDLE_BUDGET');
+    deltaBytes=fs.readFileSync(deltaPath);
+  }
+  const verified=verifySourceRecord(record,fs.readFileSync(archivePath),deltaBytes);
   fs.writeFileSync(path.join(cwd,'candidate-proof.json'),
     JSON.stringify(verified,null,2)+'\n',{flag:'wx',mode:0o600});
   process.stdout.write('RC012_SOURCE_VERIFIED_ONLY '+verified.sourceTree+' members='+
