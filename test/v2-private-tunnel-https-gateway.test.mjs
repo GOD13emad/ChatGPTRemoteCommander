@@ -1,5 +1,5 @@
 import {CORE_VERSION} from '../src/runtime-version.mjs';
-import {awaitPrivateCanaryHealth,createPrivateCanaryTemp} from '../tools/owner-pair-private-source-canary.mjs';
+import {awaitPrivateCanaryHealth,createPrivateCanaryTemp,createOwnerPrivatePairBootstrap} from '../tools/owner-pair-private-source-canary.mjs';
 import {readBoundHostConfiguration} from '../src/file-write-guard.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -1153,6 +1153,46 @@ test('canary readiness waits for actual health beyond 100 CI startup probes, nev
   hasExited:()=>true
  }),{code:'RC012_PROTECTED_CORE_CHILD_EXITED'});
 });
+test('owner-local protected canary rejects a symlinked state file before parsing it',async t=>{
+  const dir=await createPrivateCanaryTemp('core');
+  const original={scope:process.env.RC012_PROTECTED_CANARY_SCOPE,
+    state:process.env.RC012_PROTECTED_CANARY_STATE};
+  try{
+    const forged=path.join(dir,'forged.json');
+    const link=path.join(dir,'state.json');
+    fs.writeFileSync(forged,'{not valid JSON',{mode:0o600});
+    try{fs.symlinkSync(forged,link,'file');}
+    catch(error){
+      if(['EPERM','EACCES','ENOTSUP'].includes(error?.code))return t.skip('symlink not available');
+      throw error;
+    }
+    process.env.RC012_PROTECTED_CANARY_SCOPE='OWNER_LOCAL_NO_GRANT';
+    process.env.RC012_PROTECTED_CANARY_STATE=forged;
+    await assert.rejects(createOwnerPrivatePairBootstrap({profileId:'qa-test'}),
+      SyntaxError,'regular owner-private state file must reach the JSON parser');
+    process.env.RC012_PROTECTED_CANARY_STATE=link;
+    await assert.rejects(createOwnerPrivatePairBootstrap({profileId:'qa-test'}),
+      {code:'RC012_PROTECTED_CANARY_STATE_INVALID'});
+    const actualDir=path.join(dir,'actual');fs.mkdirSync(actualDir,{mode:0o700});
+    fs.writeFileSync(path.join(actualDir,'state.json'),'{not valid JSON',{mode:0o600});
+    const alias=path.join(dir,'alias');
+    try{fs.symlinkSync(actualDir,alias,process.platform==='win32'?'junction':'dir');}
+    catch(error){
+      if(['EPERM','EACCES','ENOTSUP'].includes(error?.code))return t.diagnostic('directory symlink unavailable');
+      throw error;
+    }
+    process.env.RC012_PROTECTED_CANARY_STATE=path.join(alias,'state.json');
+    await assert.rejects(createOwnerPrivatePairBootstrap({profileId:'qa-test'}),
+      {code:'RC012_PROTECTED_CANARY_STATE_INVALID'});
+  }finally{
+    if(original.scope===undefined)delete process.env.RC012_PROTECTED_CANARY_SCOPE;
+    else process.env.RC012_PROTECTED_CANARY_SCOPE=original.scope;
+    if(original.state===undefined)delete process.env.RC012_PROTECTED_CANARY_STATE;
+    else process.env.RC012_PROTECTED_CANARY_STATE=original.state;
+    fs.rmSync(dir,{recursive:true,force:true});
+  }
+});
+
 test('canary scratch classes create owner-private roots before data writes',async t=>{
   await assert.rejects(createPrivateCanaryTemp('unsupported'),{code:'RC012_PROTECTED_CANARY_TEMP_KIND_INVALID'});
   const dirs=[];
