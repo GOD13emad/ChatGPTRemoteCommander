@@ -69,7 +69,16 @@ function assertMergedPipeBytes(actual, { chunks, chunkBytes, marker = Buffer.fro
 
 function run(args, options = {}) {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, args, { ...options, windowsHide: true });
+    const { testNativeOwnerHome, ...childOptions } = options;
+    // The test-only preload emulates a native passwd/Windows profile result.
+    // Production code never accepts an environment override for os.userInfo().
+    const childArgs = testNativeOwnerHome
+      ? ['--import', new URL('./fixture-native-owner-home-preload.mjs', import.meta.url).href, ...args]
+      : args;
+    if (testNativeOwnerHome) childOptions.env = {
+      ...childOptions.env, RC_TEST_SYNTHETIC_NATIVE_HOME: testNativeOwnerHome
+    };
+    const child = spawn(process.execPath, childArgs, { ...childOptions, windowsHide: true });
     let stdout = '', stderr = '';
     child.stdout?.on('data', c => { stdout += c.toString(); });
     child.stderr?.on('data', c => { stderr += c.toString(); });
@@ -101,7 +110,7 @@ test('logger forwards only the verified credential and explicit profile environm
   HTTP_PROXY:'http://ambient-proxy.example:8080',MCP_RUNTIME_HEADER_VALUE:'synthetic-profile-header'
  };
  const result=await run([runner,'--log-file',log,'--status-file',status,
-  '--profile','owner','--',process.execPath,envFixture],{env});
+  '--profile','owner','--',process.execPath,envFixture],{env, testNativeOwnerHome:home});
  assert.equal(result.code,0,result.stderr);
  const received=JSON.parse((await readFile(log,'utf8')).trim());
  assert.equal(received.CONTROL_PLANE_API_KEY,'synthetic-verified-control-key');
@@ -218,11 +227,13 @@ test('logger rejects path-like profile ids, relative XDG roots and caller-suppli
     cases.push({args:['--profile','owner'], code:/TUNNEL_PROFILE_CONFIG_ROOT_INVALID/, env:{XDG_CONFIG_HOME:'relative-config'}});
     cases.push({args:['--profile','owner'], code:/TUNNEL_PROFILE_CONFIG_ROOT_INVALID/,
       env:{XDG_CONFIG_HOME:path.dirname(dir)}});
+    cases.push({args:['--profile','owner'], code:/TUNNEL_PROFILE_HOME_REQUIRED/,
+      env:{HOME:path.join(dir,'spoofed-home')}});
   }
   for (const item of cases) {
     const result = await run([runner, '--log-file', log, '--status-file', status,
       ...item.args, '--', process.execPath, fixture, pidFile, '1', '1024'], {
-        env: {...process.env, HOME:dir, USERPROFILE:dir,
+        env: {...process.env, HOME:process.platform === 'win32' ? dir : os.userInfo().homedir, USERPROFILE:dir,
           CONTROL_PLANE_API_KEY:'synthetic-control', ...item.env}
       });
     assert.equal(result.code, 2, result.stderr);
@@ -360,7 +371,7 @@ test('tunnel logger preserves required control-plane credential but excludes unr
     "console.log(JSON.stringify({control:process.env.CONTROL_PLANE_API_KEY==='fixture-control-only',unrelated:Object.keys(process.env).some(k=>k.toUpperCase()==='OPENAI_API_KEY')}))"
   ], { env: {...env, HOME:home, USERPROFILE:home,
     XDG_CONFIG_HOME:process.platform==='win32'?process.env.XDG_CONFIG_HOME:configRoot,
-    APPDATA:configRoot} });
+    APPDATA:configRoot}, testNativeOwnerHome:home });
   assert.equal(result.code, 0, result.stderr);
   assert.deepEqual(JSON.parse(await readFile(log, 'utf8')), { control: true, unrelated: false });
 });
