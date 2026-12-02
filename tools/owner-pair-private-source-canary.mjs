@@ -198,10 +198,15 @@ async function main(){
     // owner's home. Keep the synthetic configuration inside the real owner
     // profile, not an arbitrary temporary filesystem root. TLS/state remain
     // under the original disposable canary temp and are cleaned separately.
-    const ownerConfigTemp=process.platform==='win32'
-      ?path.join(os.userInfo().homedir,'AppData','Local','Temp'):temp;
+    // The host-config reader permits an alternate test config only beneath
+    // a verified owner-private first directory. Windows runner Temp folders
+    // can inherit shared ACEs; do not modify their ACL or relax the reader.
     configTemp=process.platform==='win32'
-      ?await mkdtemp(path.join(ownerConfigTemp,'rc012-owner-canary-config-')):temp;
+      ?path.join(os.userInfo().homedir,
+        'rc012-owner-canary-config-'+randomUUID().replaceAll('-',''))
+      :temp;
+    if(process.platform==='win32')
+      await ensureWindowsMonitorDirectories([configTemp],{create:true});
     const configPath=path.join(configTemp,'.local','state','chatgpt-remote-commander','profiles','qa-canary','config.json');
     await import('node:fs/promises').then(({mkdir})=>mkdir(path.dirname(configPath),{recursive:true,mode:0o700}));
     await writeFile(state,JSON.stringify({tlsPort,ownerCertDir,securityDir,
