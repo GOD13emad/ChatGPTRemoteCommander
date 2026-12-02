@@ -130,11 +130,13 @@ test('Linux filesystem isolation hides synthetic owner state while preserving wo
   const work=path.join(top,'work'),owner=path.join(top,'private');
   const marker=path.join(owner,'marker'),result=path.join(work,'result');
   const original='SYNTHETIC_OWNER_MARKER\n';
+  let markerFd;
   try{
     fs.mkdirSync(work,{mode:0o700});
     fs.mkdirSync(owner,{mode:0o700});
     fs.writeFileSync(marker,original,{mode:0o600,flag:'wx'});
-    fs.accessSync(marker,fs.constants.R_OK|fs.constants.W_OK);
+    markerFd=fs.openSync(marker,fs.constants.O_RDWR|fs.constants.O_NOFOLLOW);
+    assert.equal(fs.fstatSync(markerFd).isFile(),true);
     const script=[
       'import pathlib,sys',
       'private=pathlib.Path(sys.argv[1])',
@@ -163,17 +165,14 @@ test('Linux filesystem isolation hides synthetic owner state while preserving wo
     ],{encoding:'utf8',timeout:10000,maxBuffer:16384});
     // Read through a nofollow file descriptor to keep the owner-fixture
     // identity fixed across the prior sandbox execution.
-    const markerFd=fs.openSync(marker,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
-    try{
-      assert.equal(fs.fstatSync(markerFd).isFile(),true);
-      assert.equal(fs.readFileSync(markerFd,'utf8'),original,'owner fixture unchanged');
-    }finally{fs.closeSync(markerFd);}
+    assert.equal(fs.readFileSync(markerFd,'utf8'),original,'owner fixture unchanged');
     if(run.error)throw run.error;
     if(run.status!==0&&/^bwrap: (?:No permissions to create a new namespace|Creating new namespace failed: Operation not permitted)/m.test(run.stderr??''))
       return t.skip('OS denied namespace creation; no isolation acceptance');
     assert.equal(run.status,0,run.stderr);
     assert.equal(fs.readFileSync(result,'utf8'),'SANDBOX_FIXTURE_PASS');
   }finally{
+    if(markerFd!==undefined)fs.closeSync(markerFd);
     fs.rmSync(top,{recursive:true,force:true});
   }
 });

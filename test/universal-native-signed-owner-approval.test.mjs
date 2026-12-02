@@ -542,6 +542,7 @@ test('artifact drift is denied even when file metadata has coarse resolution',as
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-coarse-digest-'));
   const candidate=path.join(dir,'candidate.deb');
   const manifest=path.join(dir,'provenance.json');
+  let custodyFd;
   try{
     const bytes=Buffer.alloc(4096,71);
     const digest=createHash('sha256').update(bytes).digest('hex');
@@ -552,7 +553,8 @@ test('artifact drift is denied even when file metadata has coarse resolution',as
       expectedCommit:head,platform:'linux'};
     const originalLstat=fs.lstatSync;
     const originalFstat=fs.fstatSync;
-    const initial=originalLstat(candidate,{bigint:true});
+    custodyFd=fs.openSync(candidate,'r+');
+    const initial=originalFstat(custodyFd,{bigint:true});
     const sameFixture=st=>st.dev===initial.dev&&st.ino===initial.ino;
     // Freeze only timestamps of this disposable fixture. Real bytes and all
     // other identity/size checks remain active.
@@ -576,15 +578,15 @@ test('artifact drift is denied even when file metadata has coarse resolution',as
       /UNIVERSAL_NATIVE_SIGSTORE_CANDIDATE_CHANGED/);
     // Restore the already-pinned disposable candidate inode after the
     // intentional tamper; no pathname re-opened for the write.
-    const restoreFd=fs.openSync(candidate,'r+');
-    try{
+    const restoreFd=custodyFd;
+    {
       const observed=originalFstat(restoreFd,{bigint:true});
       assert.equal(observed.dev,initial.dev);
       assert.equal(observed.ino,initial.ino);
       assert.equal(observed.size,BigInt(bytes.length));
       assert.equal(fs.writeSync(restoreFd,bytes,0,bytes.length,0),bytes.length);
       fs.fsyncSync(restoreFd);
-    }finally{fs.closeSync(restoreFd);}
+    }
     let verifierCalls=0;
     const fetcher=async()=>{
       fs.writeFileSync(candidate,Buffer.alloc(bytes.length,76));
@@ -596,5 +598,9 @@ test('artifact drift is denied even when file metadata has coarse resolution',as
       verifierCalls++;return good(exe,args);
     }}),/UNIVERSAL_NATIVE_SIGSTORE_CANDIDATE_CHANGED/);
     assert.equal(verifierCalls,0);
-  }finally{t.mock.restoreAll();fs.rmSync(dir,{recursive:true,force:true});}
+  }finally{
+    t.mock.restoreAll();
+    if(custodyFd!==undefined)fs.closeSync(custodyFd);
+    fs.rmSync(dir,{recursive:true,force:true});
+  }
 });
