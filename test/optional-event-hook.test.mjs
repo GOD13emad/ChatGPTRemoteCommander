@@ -50,6 +50,7 @@ test('an explicitly opted-in SHA-pinned private adapter receives only safe tool 
     assert.match(got.args[1], /\/optional-event-hook-preload\.mjs$/);
     assert.equal(got.args[2], f.script);
     assert.equal(got.options.shell, false);
+    assert.equal(got.options.cwd, path.dirname(f.script));
     assert.equal(got.options.env.SECRET_TOKEN, undefined);
     assert.ok(!got.payload.includes('private material'));
     assert.equal(got.payload.endsWith('\n'), true);
@@ -111,6 +112,30 @@ test('symlink, hardlink, wrong extension and invalid path fail closed', t => {
   } finally { fs.rmSync(f.dir, { recursive: true, force: true }); }
 });
 
+test('relay child has an OS-bounded deadline and does not grant retries while hung', t => {
+  const f = fixture();
+  const cap = capture();
+  const originalTimer = globalThis.setTimeout;
+  let observedDeadline = null;
+  t.mock.method(globalThis, 'setTimeout', (callback, ms, ...args) => {
+    observedDeadline = ms;
+    return originalTimer(callback, ms, ...args);
+  });
+  try {
+    const bridge = createOptionalEventHook(f.config, {spawn: cap.spawn});
+    assert.equal(bridge.emitTool('workflow_create'), true);
+    assert.equal(observedDeadline, process.platform === 'win32' ? 6000 : 2000);
+    assert.equal(bridge.emitTool('workflow_checkpoint'), false,
+      'one hung child must not start another relay');
+    assert.equal(bridge.status().dropped, 1);
+    cap.children[0].emit('close', 1);
+    assert.equal(bridge.status().relayProcessExitedZero, 0);
+    assert.equal(bridge.status().inFlight, false);
+  } finally {
+    t.mock.restoreAll();
+    fs.rmSync(f.dir, {recursive: true, force: true});
+  }
+});
 test('at most one relay child is active and an abnormal child never changes tool outcome', () => {
   const f = fixture();
   try {
