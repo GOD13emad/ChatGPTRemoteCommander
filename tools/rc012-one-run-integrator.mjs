@@ -56,13 +56,14 @@ function attestRunner(){
   if(!SHA.test(base??''))fail('BASE_SHA_INVALID');
   const pins=parsePinnedPRs(process.env.RC012_PR_PINS);
   const expectedTemp=process.env.RUNNER_TEMP;
-  if(!expectedTemp||!path.isAbsolute(expectedTemp)||!fs.existsSync(expectedTemp))
+  if(!expectedTemp||!path.isAbsolute(expectedTemp))
     fail('RUNNER_TEMP_REQUIRED');
   // Never derive an output file path from untrusted workflow inputs.
   // The trusted runner's OS temporary directory is the only allocation root;
   // mkdtemp atomically creates an unpredictable owner-private directory.
   const temporary=fs.realpathSync.native(os.tmpdir());
-  if(temporary!==fs.realpathSync.native(expectedTemp))fail('RUNNER_TEMP_MISMATCH');
+  // Compare only path spellings; never perform filesystem I/O on env-derived paths.
+  if(temporary!==path.resolve(expectedTemp))fail('RUNNER_TEMP_MISMATCH');
   const repoRoot=fs.realpathSync.native(git('rev-parse','--show-toplevel'));
   if(repoRoot.toLowerCase()!==fs.realpathSync.native(process.cwd()).toLowerCase())
     fail('WORKTREE_ROOT_REQUIRED');
