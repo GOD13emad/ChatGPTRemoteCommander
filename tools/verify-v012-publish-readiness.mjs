@@ -17,7 +17,7 @@ export function summarizeV012Readiness(manifest) {
  const expected=Array.isArray(scope.expectedHostIds)?scope.expectedHostIds:[];
  const accepted=Array.isArray(scope.acceptedHostIds)?scope.acceptedHostIds:[];
  const missingHosts=expected.filter(id=>!accepted.includes(id));
- const targetVersion=typeof manifest.sourceVersion==='string'&&/^0\.12\.(?:0|[1-9][0-9]*)$/.test(manifest.sourceVersion)?manifest.sourceVersion:'0.12.0';
+ const targetVersion=typeof manifest.sourceVersion==='string'&&/^0\.12\.[1-9][0-9]*$/.test(manifest.sourceVersion)?manifest.sourceVersion:manifest.firstStable;
  let eligibleByManifest=false;
  try{verifyV012Publication(targetVersion,'v'+targetVersion,manifest);eligibleByManifest=true;}catch{}
  return {
