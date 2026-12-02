@@ -30,7 +30,7 @@ test('exact stable-version build intent is separate from all promotion authority
  assert.deepEqual(verifyBuildIdentity(stable),{version:'0.12.1',buildIntent:'stable-version-no-promote',
    publicationApproved:false,installationApproved:false});
  assert.throws(()=>verifyV012Publication('0.12.1','v0.12.1',stable.train),/APPROVAL_DENIED/);
- for(const version of ['0.12.0-dev.01','0.12.0-rc.1','0.12.1','0.13.0','v0.12.1','0.12.0\n'])
+ for(const version of ['0.12.0-dev.01','0.12.0-rc.1','0.12.0','0.13.0','v0.12.0','0.12.1\n'])
    assert.throws(()=>verifyBuildIdentity(input(version,{nativeBuildIntent:'stable-version-no-promote'})),/IDENTITY_DENIED/);
  assert.throws(()=>verifyBuildIdentity(input('0.12.1')),/IDENTITY_DENIED/);
  assert.throws(()=>verifyBuildIdentity(input('0.12.0-dev.89',{nativeBuildIntent:'stable-version-no-promote'})),/IDENTITY_DENIED/);
