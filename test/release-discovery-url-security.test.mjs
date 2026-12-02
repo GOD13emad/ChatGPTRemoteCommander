@@ -28,6 +28,7 @@ test('release discovery rejects deceptive origin, path, URL decorations and cred
     'https://github.com/GOD13emad/ChatGPTRemoteCommander/releases/latest/../latest',
     'https://github.com/GOD13emad/ChatGPTRemoteCommander/releases/LATEST',
     'https://github.com/tandemvector-labs/ChatGPTRemoteCommander-v012/releases/latest',
+    'https://github.com/TandemVector-Labs/ChatGPTRemoteCommander/releases/latest',
     'https://GITHUB.COM/GOD13emad/ChatGPTRemoteCommander/releases/latest',
     'https://login:password@github.com/GOD13emad/ChatGPTRemoteCommander/releases/latest',
     'javascript:location.href',

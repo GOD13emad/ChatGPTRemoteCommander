@@ -1,4 +1,4 @@
-# Publisher and maintainers ظ¤ Remote Commander
+# Publisher and maintainers — Remote Commander
 
 **Project / installer brand:** TandemVector Labs. The canonical product and intended integrated release repository is [GOD13emad/ChatGPTRemoteCommander](https://github.com/GOD13emad/ChatGPTRemoteCommander) (GitHub repository ID `1374266155`, owner ID `94546844`; public). The [organization repository](https://github.com/TandemVector-Labs/ChatGPTRemoteCommander) (ID 1477266283; organization owner ID 334108004) is the intended first v0.12.0 public distribution destination, not a second product or currently admitted publisher. Repository-specific provenance and release admission must be verified before changing publication authority. GitHub account or organization branding does not establish registration as a legal company. The brand is not a trusted Authenticode Windows publisher identity.
 
