@@ -105,7 +105,10 @@ console.log(JSON.stringify({number,state:'open',head:{sha,repo},base:{sha:proces
       const result=spawnSync(process.execPath,[target],{
         cwd:checkout,env,encoding:'utf8',timeout:30000});
       assert.equal(result.status,0,result.stderr);
-      const out=path.join(temp,'rc012-one-run-fixture-1');
+      const dirs=fs.readdirSync(temp).filter(n=>/^rc012-one-run-[A-Za-z0-9]+$/.test(n));
+      assert.equal(dirs.length,1);
+      const out=path.join(temp,dirs[0]);
+      assert.equal(fs.statSync(out).mode&0o777,0o700);
       const report=JSON.parse(fs.readFileSync(path.join(out,'integration-manifest.json'),'utf8'));
       assert.equal(report.state,'CANDIDATE_PREPARED');
       assert.deepEqual(report.prs.map(p=>p.action),['MERGE','SKIP_TREE_EQUIVALENT']);
