@@ -3,11 +3,13 @@ import assert from 'node:assert/strict';
 import {
   createHash,generateKeyPairSync,createPublicKey,sign,verify
 } from 'node:crypto';
-import {mkdtemp,writeFile,chmod,symlink,rm,open} from 'node:fs/promises';
+import {mkdtemp,writeFile,chmod,symlink,rm,open,mkdir} from 'node:fs/promises';
+import {spawnSync} from 'node:child_process';
 import {constants as fsConstants} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {createSystemdWorkerKeyProvider,readPinnedSystemdCredentialFromDirectoryHandle}
+import {createSystemdWorkerKeyProvider,readPinnedSystemdCredentialFromDirectoryHandle,
+  createSystemdCredentialDirectoryLoader,openPinnedSystemdCredentialSubdirectory}
   from '../src/native-worker-key-provider-linux.mjs';
 
 const linuxTest = process.platform === 'linux' ? test : test.skip;
@@ -141,6 +143,56 @@ linuxTest('rejects a symlinked credential file and a symlinked credential direct
       });
       await assert.rejects(provider.loadPrivateKey(),/NATIVE_WORKER_KEY_CREDENTIAL_UNAVAILABLE/);
     });
+  });
+});
+
+linuxTest('credential directory walk is descriptor-bound and denies aliases and writable ancestors',async()=>{
+  await withCredentialDirectory(async root=>{
+    const real=join(root,'real'),leaf=join(real,'leaf'),alias=join(root,'alias');
+    await mkdir(real,{mode:0o700});
+    await mkdir(leaf,{mode:0o700});
+    await symlink(real,alias);
+    const handle=await open(root,fsConstants.O_RDONLY|fsConstants.O_DIRECTORY|fsConstants.O_NOFOLLOW);
+    try{
+      const admitted=await openPinnedSystemdCredentialSubdirectory(handle,['real','leaf']);
+      try{assert.equal((await admitted.stat()).isDirectory(),true);}
+      finally{await admitted.close();}
+      for(const components of [['alias','leaf'],['..'],['real/leaf']])
+        await assert.rejects(openPinnedSystemdCredentialSubdirectory(handle,components));
+      await chmod(real,0o777);
+      await assert.rejects(openPinnedSystemdCredentialSubdirectory(handle,['real','leaf']),
+        /NATIVE_WORKER_CREDENTIAL_DIRECTORY_UNTRUSTED/);
+    }finally{await handle.close();}
+  });
+});
+linuxTest('service credential loader refuses noncanonical systemd directory strings',()=>{
+  const uid=process.geteuid();
+  for(const directory of ['/run/credentials/../elsewhere','/run/credentials/./unit',
+    '/run/credentials/unit/','/run/credentials/','/run/user/'+uid+'/systemd/units/../unit'])
+    assert.throws(()=>createSystemdCredentialDirectoryLoader({credentialsDirectory:directory}),
+      /NATIVE_WORKER_CREDENTIAL_DIRECTORY_UNTRUSTED/);
+});
+linuxTest('FIFO credential is rejected promptly before any blocking read',async()=>{
+  await withCredentialDirectory(async directory=>{
+    const fifo=join(directory,'worker-ed25519-seed');
+    const make=spawnSync('/usr/bin/mkfifo',[fifo],{encoding:'utf8',timeout:2000});
+    assert.equal(make.status,0,make.stderr);
+    await chmod(fifo,0o400);
+    await chmod(directory,0o500);
+    // A separate child timeout makes this a bounded regression even if the
+    // implementation accidentally returns to a blocking FIFO open.
+    const source=String.raw`
+      import {open} from 'node:fs/promises';
+      import {constants} from 'node:fs';
+      import {readPinnedSystemdCredentialFromDirectoryHandle as read} from './src/native-worker-key-provider-linux.mjs';
+      const h=await open(process.argv[1],constants.O_RDONLY|constants.O_DIRECTORY|constants.O_NOFOLLOW);
+      try {await read(h);process.exitCode=9;}
+      catch(e){if(e.code!=='NATIVE_WORKER_KEY_CREDENTIAL_INVALID')process.exitCode=8;}
+      finally{await h.close();}
+    `;
+    const child=spawnSync(process.execPath,['--input-type=module','-e',source,directory],
+      {encoding:'utf8',timeout:3000});
+    assert.equal(child.status,0,child.error?.message??child.stderr);
   });
 });
 
