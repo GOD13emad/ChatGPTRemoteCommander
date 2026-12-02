@@ -9,6 +9,8 @@ const files = [
   "test/v2-worker-grant-registry.test.mjs",
   "test/v2-native-owner-session-bindings.test.mjs",
   "test/j01-binding-v101-bridge.test.mjs",
+  "test/j01-owner-snapshot.test.mjs",
+  "test/v101-j01-webauthn-standalone.test.mjs",
   "test/v101-owner-bound-router-bridge.test.mjs",
   "test/v101-worker-identity-grant-adapter.test.mjs",
   "test/workflow-store.test.mjs",
