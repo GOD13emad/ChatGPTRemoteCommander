@@ -1,3 +1,4 @@
+import './native-tunnel-supervisor-linux.test.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -80,7 +81,7 @@ function run(args, options = {}) {
 test('logger forwards only the verified credential and explicit profile environment references',async t=>{
  const dir=await mkdtemp(path.join(os.tmpdir(),'rc-tunnel-child-env-'));
  t.after(()=>rm(dir,{recursive:true,force:true}));
- const profile=path.join(dir,'owner.yaml'),envFile=path.join(dir,'child-env.json');
+ const profile=path.join(dir,'owner.yaml');
  const log=path.join(dir,'tunnel.log'),status=path.join(dir,'status.json');
  await import('node:fs/promises').then(({writeFile})=>writeFile(profile,
   'control_plane:\n  api_key: env:CONTROL_PLANE_API_KEY\n'+
@@ -93,9 +94,9 @@ test('logger forwards only the verified credential and explicit profile environm
   HTTP_PROXY:'http://ambient-proxy.example:8080',MCP_RUNTIME_HEADER_VALUE:'synthetic-profile-header'
  };
  const result=await run([runner,'--log-file',log,'--status-file',status,
-  '--profile-file',profile,'--',process.execPath,envFixture],{env,cwd:dir});
+  '--profile-file',profile,'--',process.execPath,envFixture],{env});
  assert.equal(result.code,0,result.stderr);
- const received=JSON.parse(await readFile(envFile,'utf8'));
+ const received=JSON.parse((await readFile(log,'utf8')).trim());
  assert.equal(received.CONTROL_PLANE_API_KEY,'synthetic-verified-control-key');
  assert.equal(received.HTTPS_PROXY,'http://explicit-proxy.example:8080');
  assert.equal(received.MCP_RUNTIME_HEADER_VALUE,'synthetic-profile-header');
