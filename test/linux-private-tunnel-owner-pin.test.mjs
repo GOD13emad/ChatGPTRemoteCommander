@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {activeHealthPort} from '../tools/enroll-owner-private-tunnel-linux.mjs';
 import {
-  normalizeLinuxOwnerTunnelPin,readLinuxOwnerTunnelPin,
+  normalizeLinuxOwnerTunnelPin,readLinuxOwnerTunnelPin,resolvePinnedOwnerTunnelDirectory,
   enrollLinuxOwnerTunnelPin,createPinnedLinuxPrivateTunnelIdentity
 } from '../src/linux-private-tunnel-owner-pin.mjs';
 
