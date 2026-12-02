@@ -23,8 +23,8 @@ test('exact stable-version build intent is separate from all promotion authority
  const input=(version,extra={})=>({coreVersion:version,guiVersion:version,lockVersion:version,
    lockRootVersion:version,runtimeVersion:version,train:{...train,sourceVersion:version,...extra}});
  assert.equal(inspectNativeBuildIdentity(repo).version,train.sourceVersion);
- const dev=input('0.12.0-dev.89');
- assert.deepEqual(verifyBuildIdentity(dev),{version:'0.12.0-dev.89',buildIntent:'development-no-promote',
+ const dev=input('0.12.0-dev.98');
+ assert.deepEqual(verifyBuildIdentity(dev),{version:'0.12.0-dev.98',buildIntent:'development-no-promote',
    publicationApproved:false,installationApproved:false});
  const stable=input('0.12.1',{nativeBuildIntent:'stable-version-no-promote'});
  assert.deepEqual(verifyBuildIdentity(stable),{version:'0.12.1',buildIntent:'stable-version-no-promote',
@@ -33,9 +33,9 @@ test('exact stable-version build intent is separate from all promotion authority
  for(const version of ['0.12.0-dev.01','0.12.0-rc.1','0.12.0','0.13.0','v0.12.0','0.12.1\n'])
    assert.throws(()=>verifyBuildIdentity(input(version,{nativeBuildIntent:'stable-version-no-promote'})),/IDENTITY_DENIED/);
  assert.throws(()=>verifyBuildIdentity(input('0.12.1')),/IDENTITY_DENIED/);
- assert.throws(()=>verifyBuildIdentity(input('0.12.0-dev.89',{nativeBuildIntent:'stable-version-no-promote'})),/IDENTITY_DENIED/);
+ assert.throws(()=>verifyBuildIdentity(input('0.12.0-dev.98',{nativeBuildIntent:'stable-version-no-promote'})),/IDENTITY_DENIED/);
  for(const field of ['guiVersion','lockVersion','lockRootVersion','runtimeVersion'])
-   assert.throws(()=>verifyBuildIdentity({...stable,[field]:'0.12.0-dev.89'}),/IDENTITY_DENIED/);
+   assert.throws(()=>verifyBuildIdentity({...stable,[field]:'0.12.0-dev.98'}),/IDENTITY_DENIED/);
  for(const patch of [{isStable:true},{publishApproved:true},{autoupdateApproved:true},
    {installedPromotionApproved:true},{releaseTag:'v0.12.1'},{channel:'stable'},
    {status:'RELEASE_APPROVED'},{firstStable:'0.12.0'},{schema:null}])
