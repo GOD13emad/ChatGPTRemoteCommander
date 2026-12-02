@@ -109,7 +109,17 @@ test('logger forwards only the verified credential and explicit profile environm
   SSH_AUTH_SOCK:'/run/user/1000/ssh-agent',HTTPS_PROXY:'http://explicit-proxy.example:8080',
   HTTP_PROXY:'http://ambient-proxy.example:8080',MCP_RUNTIME_HEADER_VALUE:'synthetic-profile-header'
  };
- const result=await run([runner,'--log-file',log,'--status-file',status,
+ // Foreign-writable YAML must fail before credential-bound child or log effects.
+ if(process.platform!=='win32'){
+   fs.chmodSync(profile,0o622);
+   const denied=await run([runner,'--log-file',log,'--status-file',status,
+     '--profile','owner','--',process.execPath,envFixture],
+     {env,testNativeOwnerHome:home});
+   assert.equal(denied.code,2);
+   assert.match(denied.stderr,/HOST_CONFIG_PERMISSIONS_UNTRUSTED/);
+   assert.equal(fs.existsSync(log),false,'denial must precede logger effects');
+   fs.chmodSync(profile,0o600);
+ } const result=await run([runner,'--log-file',log,'--status-file',status,
   '--profile','owner','--',process.execPath,envFixture],{env, testNativeOwnerHome:home});
  assert.equal(result.code,0,result.stderr);
  const received=JSON.parse((await readFile(log,'utf8')).trim());
