@@ -35,6 +35,37 @@ internal static class DashboardRoutingFiles
                                   or ArgumentException or NotSupportedException) { return null; }
     }
 
+
+    // The onboarding request is only a bounded notification, never an
+    // arbitrary path or authority to enroll a profile.  Deny linked
+    // directories/files and revalidate the path after opening one handle.
+    internal static bool HasPendingOnboardingRequest(string stateRoot)
+    {
+        const long maxRequestBytes = 32 * 1024;
+        try
+        {
+            if (!OrdinaryDirectory(stateRoot)) return false;
+            var directory = Path.Combine(stateRoot, "onboarding");
+            if (!OrdinaryDirectory(directory)) return false;
+            var queue = Path.Combine(directory, "requested-profiles.txt");
+            var info = new FileInfo(queue);
+            if (!info.Exists || info.Attributes.HasFlag(FileAttributes.ReparsePoint) ||
+                info.Length is < 1 or > maxRequestBytes) return false;
+            using var stream = new FileStream(info.FullName, FileMode.Open,
+                                               FileAccess.Read, FileShare.Read);
+            info.Refresh();
+            if (!OrdinaryDirectory(directory) || !info.Exists ||
+                info.Attributes.HasFlag(FileAttributes.ReparsePoint) ||
+                stream.Length != info.Length || stream.Length is < 1 or > maxRequestBytes)
+                return false;
+            using var reader = new StreamReader(stream);
+            return reader.ReadToEnd().Any(ch => !char.IsWhiteSpace(ch));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException
+                                  or ArgumentException or NotSupportedException)
+        { return false; }
+    }
+
     internal static JsonDocument? ReadJson(string directory, string file, long maxBytes = MaxMetadataBytes)
     {
         try

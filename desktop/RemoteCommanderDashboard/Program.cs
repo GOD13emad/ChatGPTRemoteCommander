@@ -466,13 +466,7 @@ internal sealed class DashboardForm : Form
     private void LaunchPendingProfileOnboarding()
     {
         if (onboardingLaunched || !ToolInstalled("profile-enrollment-windows.ps1")) return;
-        var queue = Path.Combine(stateRoot, "onboarding", "requested-profiles.txt");
-        if (!File.Exists(queue)) return;
-        try
-        {
-            if (!File.ReadLines(queue).Any(line => !string.IsNullOrWhiteSpace(line))) return;
-        }
-        catch { return; }
+        if (!DashboardRoutingFiles.HasPendingOnboardingRequest(stateRoot)) return;
         onboardingLaunched = true;
         LaunchPowerShellTool("profile-enrollment-windows.ps1", "Profile Setup");
     }
