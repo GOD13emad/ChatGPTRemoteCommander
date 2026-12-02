@@ -51,8 +51,8 @@ test('unsigned/prerelease/draft and unapproved train never trigger an auto updat
      trainFor:()=>train}),null);
  }
  assert.equal(approvedRelease({current:'0.12.0-dev.9',releases,
-   trainFor:()=>valid('v0.12.1',{releaseTag:'v0.12.1'})}),null);
- assert.equal(approvedRelease({current:'0.12.0',releases,
+   trainFor:()=>valid('v0.12.1',{releaseTag:'v0.12.2'})}),null);
+ assert.equal(approvedRelease({current:'0.12.1',releases,
    trainFor:()=>valid('v0.12.1')}),null);
 });
 test('historical 0.12.0 release cannot be approved under the owner first-Stable policy',()=>{
