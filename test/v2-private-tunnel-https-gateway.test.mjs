@@ -9,7 +9,8 @@ import path from 'node:path';
 import https from 'node:https';
 import tls from 'node:tls';
 import net from 'node:net';
-import {createHash,randomUUID} from 'node:crypto';
+import {createHash} from 'node:crypto';
+import {makeOwnerPrivateTestTemp} from './helpers/owner-private-temp.mjs';
 import {spawn,spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {createWindowsNativeOwnerSessionProvider} from '../src/native-owner-session-provider-windows.mjs';
@@ -724,14 +725,14 @@ test('v0.12 protected Core composition uses J01 and signed worker before real re
   let fixtureFiles;
   try{fixtureFiles=fixture();}catch{return t.skip('OpenSSL fixture unavailable');}
   const f=fixtureFiles;
-  // Windows CI's temp volume need not be an owner-private NTFS volume.
-  // Native lease tests must provision the same verified private owner root as production.
-  const root=process.platform==='win32'
-    ? path.join(fs.realpathSync.native(os.homedir()),'rc012-private-core-compose-'+randomUUID())
-    : fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(),'rc012-private-core-compose-')));
-  if(process.platform==='win32'){
-    const {ensureWindowsMonitorDirectories}=await import('../src/browser-companion-windows-private.mjs');
-    await ensureWindowsMonitorDirectories([root],{create:true});
+  // Both positive Windows roots must be fresh, canonical and native owner-private.
+  // Report only the bounded native failure category, never an ACL or private path.
+  let root;
+  try{root=await makeOwnerPrivateTestTemp('rc012-private-core-compose-');}
+  catch(error){
+    t.diagnostic('composition root: '+(error.monitorFailureCode??error.code??'UNKNOWN'));
+    f.dispose();
+    throw error;
   }
   const approved=path.join(root,'approved.txt');
   fs.writeFileSync(approved,'private-core-composition-verified\n');
@@ -829,10 +830,16 @@ test('v0.12 protected Core composition uses J01 and signed worker before real re
   try{
     // Windows and Linux both use a real OS-validated native host-global
     // SQLite lease, not a per-process mock, under a disposable owner path.
-    nativeRoot=linux?path.join(root,'shared-host-lease')
-      :path.join(os.tmpdir(),'rc012-private-native-'+randomUUID());
-    if(linux)fs.mkdirSync(nativeRoot,{mode:0o700});
-    else await ensureWindowsMonitorDirectories([nativeRoot],{create:true});
+    if(linux){
+      nativeRoot=path.join(root,'shared-host-lease');
+      fs.mkdirSync(nativeRoot,{mode:0o700});
+    }else{
+      try{nativeRoot=await makeOwnerPrivateTestTemp('rc012-private-native-');}
+      catch(error){
+        t.diagnostic('native lease root: '+(error.monitorFailureCode??error.code??'UNKNOWN'));
+        throw error;
+      }
+    }
     // GitHub-hosted Windows TMP may be exposed through a path alias.
     // Use its verified canonical path; never relax native owner/ACL checks.
     nativeRoot=fs.realpathSync.native(nativeRoot);
