@@ -1,52 +1,26 @@
-# Release Train 0.12 — 0.12.0-dev.89 source candidate (NoPromote)
+# Release Train 0.12 — one development candidate: 0.12.0.98
 
-> **Owner decision 2026-12-02 — PERSONAL-FIRST, NoPromote:** Public-facing development build `0.12.0.89` maps to npm/Electron-compatible `0.12.0-dev.89`; the **first planned Stable is `v0.12.1`**, not `v0.12.0`. All work/release acceptance occurs in `GOD13emad/ChatGPTRemoteCommander` first. The organization is README-only until personal Stable has been published and independently accepted. The prior 0.12.0 release admission/unsigned waiver is historical and does not authorize `v0.12.1`. See personal governance PR #798 and `docs/RELEASE_AUTHORITY.md`.
+**Status: NoPromote / `INTEGRATION_CANDIDATE_NOT_FINAL`.** No public Stable, installation promotion or unattended update is authorized. The sole source of development, merge and qualification is the [personal repository](https://github.com/GOD13emad/ChatGPTRemoteCommander). Organizational `main` is intended to contain a README only until accepted personal Stable.
 
-This is the planned first public Remote Commander release, not an admitted
-or published Stable package. The current source is 0.12.0-dev.89.
+## Numbering contract
 
-## Authoritative release state
+| Purpose | Current / next |
+|---|---|
+| Owner-facing development label | `0.12.0.98`; next `0.12.0.99` |
+| npm/Electron/Plugin SemVer | `0.12.0-dev.98`; next `0.12.0-dev.99` |
+| First Stable release | `v0.12.1` in personal first |
+| Future release train | `0.12.x` → `0.13.x` → qualified updates → `1.0.0` |
 
-The [canonical release manifest](release-train-0.12.json) remains
-INTEGRATION_CANDIDATE_NOT_FINAL, with release, installation promotion and
-automatic updates unapproved. The manifest is not publication authority.
-See [v0.12 release admission](RELEASE_0.12.0.md) for required evidence and
-the exact Windows publisher-signature exception.
+Both development labels represent one product, not two versions or two source branches. The machine-readable source-of-truth is [release-train-0.12.json](release-train-0.12.json).
 
-NoPromote: do not publish v0.12.0, retarget Latest, rewrite public history,
-or start unattended fleet updates until operational admission is complete.
+## Consolidation and acceptance queue
 
-## Single integration queue
+1. **Personal integration:** review [personal integration PR #797](https://github.com/GOD13emad/ChatGPTRemoteCommander/pull/797) and all still-active developer PRs; selectively forward-port unique tested organizational changes including [org PR #118](https://github.com/TandemVector-Labs/ChatGPTRemoteCommander/pull/118). No blind merge of old trees. Keep exactly one approved integration writer.
+2. **Security:** remediate CodeQL against exact integrated head; require official scanner verification and independent CODEOWNER review without dismissals or ruleset bypass.
+3. **Functional and release gates:** cross-platform Core/GUI/Browser/Control Center, Windows/Linux/headless native installer/updater R157; owner G01/J01, protected HTTPS/mTLS, Signed Worker, Release Provenance, compatible pinned dependencies, native credential isolation and qualified fleet/recovery.
+4. **Personal Stable:** freeze a single source commit, build and verify artifacts, publish and read back authorized first Stable `v0.12.1` in personal GitHub after independent gate acceptance.
+5. **Downstream organization:** verify README-only organization active tree; after personal Stable admission transfer precisely the accepted source/build and traceable provenance by protected review. Historical branches/repositories are not current update feeds.
 
-The organization `main` branch is the single source-integration authority for
-Remote Commander Core 0.12, after merging organization PR #4. Earlier MMZ track 1/2/3 branches and Emad
-feature branches are source/evidence history, not separate release trains.
-All future changes require one coordinated `main` writer, exact expected
-parent SHA, and source/CI/CodeQL and independent owner-native acceptance.
-This governance consolidation grants no deployment or publication approval.
+**Current objective is one 0.12.0.98 candidate, not claimed final integration.** Only a status supported by exact tests may be marked PASS. Historical tests never transfer to a new SHA. Earlier v0.12.0 release/unsigned-waiver material is historical and does not authorize v0.12.1.
 
-## Independent acceptance
-
-- Exact immutable source and native NSIS/DEB artifacts, SHA-256 and trusted
-  GitHub Sigstore provenance with a separate unsigned Windows disclosure.
-- Required hosted Windows/Linux CI, installer qualification and R157
-  candidate-first updater safety without early promotion.
-- Real owner-approved G1/J01 revocation and signed Worker renewal, mTLS
-  routing, authorized tools and correct credential/profile separation.
-- Protected ChatGPT system_status, GUI/desktop and headless positive and
-  negative outcomes, boot/login recovery and rollback.
-- Eight known host identities qualified individually, including offline
-  hosts only after independent installed evidence.
-- Separate explicit owner publication approval, then first public v0.12.0
-  package set and controlled migration; one local QA success is insufficient.
-
-## Installation
-
-See [native installer contract](UNIVERSAL_INSTALLER_V012.md),
-[onboarding](../START_HERE.md) and [Work/Plugin setup](../WORK_SETUP.md).
-Only the version-matched admitted Windows NSIS and Debian-family Linux DEB
-packages qualify. Do not use a legacy ZIP, unverified Latest script, or
-privileged permission bypass.
-
-Private engineering chronology and previous QA revisions are retained
-in the source archives, not presented as public release evidence.
+See the [single owner release authority](RELEASE_AUTHORITY.md).
