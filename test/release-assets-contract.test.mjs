@@ -6,8 +6,11 @@ const workflow = readFileSync('.github/workflows/release-sync.yml','utf8');
 // The first public tree must never masquerade as an older published build.
 if (!/^0\.12\.0(?:-dev\.[1-9][0-9]*)?$/.test(pkg.version))
   throw new Error('RC012_FIRST_RELEASE_VERSION_REQUIRED');
-if (!readFileSync('docs/RELEASE_0.12.0.md','utf8').includes('NoPromote'))
-  throw new Error('RC012_RELEASE_ADMISSION_DISCLOSURE_REQUIRED');
+const firstStableNotes = readFileSync('docs/RELEASE_0.12.1.md','utf8');
+if (!firstStableNotes.includes('NoPromote') ||
+    !firstStableNotes.includes('NOT PUBLISHED') ||
+    !firstStableNotes.includes('No unsigned waiver for v0.12.1'))
+  throw new Error('RC012_FIRST_STABLE_NOTES_DISCLOSURE_REQUIRED');
 
 const releaseSyncPathSection = workflow.replace(/\r\n/g, '\n').split('  pull_request:\n')[1]?.split('\npermissions:')[0] || '';
 if (!releaseSyncPathSection.includes("      - 'install.sh'"))
