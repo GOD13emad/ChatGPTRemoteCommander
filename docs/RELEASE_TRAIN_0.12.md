@@ -1,6 +1,6 @@
 # Release Train 0.12 — `0.12.0-dev.9` candidate (NoPromote)
 
-> **Current owner release routing (2026-12-02):** Personal-first. Complete all developer integration, security/CodeQL and Stable `v0.12.0` publication in [`GOD13emad/ChatGPTRemoteCommander`](https://github.com/GOD13emad/ChatGPTRemoteCommander) **before any source or release is pushed to the organization**. The organizational `dev.88/dev.89` branches remain NoPromote review inputs, not authority. See the [single authoritative release policy](RELEASE_AUTHORITY.md). Historical checkpoint statements below are provenance, not permission to promote.
+> **Latest owner release routing (2026-12-02):** Development labels `0.12.0.89`, `0.12.0.90`, ... map to build SemVer `0.12.0-dev.89`, `0.12.0-dev.90`, ... . First Stable is **`v0.12.1`**, not `v0.12.0`. Organization stays **README-only** until personal Stable admission. Complete all developer integration, security/CodeQL and Stable `v0.12.1` publication in [`GOD13emad/ChatGPTRemoteCommander`](https://github.com/GOD13emad/ChatGPTRemoteCommander) **before any source or release is pushed to the organization**. The organizational `dev.88/dev.89` branches remain NoPromote review inputs, not authority. See the [single authoritative release policy](RELEASE_AUTHORITY.md). Historical checkpoint statements below are provenance, not permission to promote.
 
 ## Current candidate checkpoint — 2026-11-22
 
