@@ -70,6 +70,15 @@ function assertMergedPipeBytes(actual, { chunks, chunkBytes, marker = Buffer.fro
 function run(args, options = {}) {
   return new Promise((resolve, reject) => {
     const { testNativeOwnerHome, ...childOptions } = options;
+    // The test harness owns the scratch directory. The child receives only
+    // numeric workload data and can create one fixed, exclusive PID receipt.
+    const fixtureIndex=args.indexOf(fixture);
+    if(fixtureIndex!==-1){
+      const pidFile=args[fixtureIndex+1];
+      assert.equal(path.basename(pidFile),'child.pid');
+      childOptions.cwd=fs.realpathSync.native(path.dirname(pidFile));
+      args=[...args.slice(0,fixtureIndex+1),...args.slice(fixtureIndex+2)];
+    }
     // The test-only preload emulates a native passwd/Windows profile result.
     // Production code never accepts an environment override for os.userInfo().
     const childArgs = testNativeOwnerHome
@@ -136,7 +145,7 @@ test('logger forwards only the verified credential and explicit profile environm
 test('tunnel child fixture rejects oversized allocation inputs before creating PID file',async t=>{
   const dir=await mkdtemp(path.join(os.tmpdir(),'rc-tunnel-fixture-limit-'));
   t.after(()=>rm(dir,{recursive:true,force:true}));
-  const pidFile=path.join(dir,'pid');
+  const pidFile=path.join(dir,'child.pid');
   for(const [chunks,chunkBytes] of [
     ['999999999','1'],['1','999999999'],['128','1048576']
   ]){
@@ -145,6 +154,16 @@ test('tunnel child fixture rejects oversized allocation inputs before creating P
     assert.match(result.stderr,/TUNNEL_FIXTURE_UNBOUNDED_INPUT/);
     assert.equal(fs.existsSync(pidFile),false);
   }
+});
+test('tunnel child cannot overwrite an existing PID receipt',async t=>{
+  const dir=await mkdtemp(path.join(os.tmpdir(),'rc-tunnel-fixture-receipt-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const pidFile=path.join(dir,'child.pid');
+  fs.writeFileSync(pidFile,'preserve',{mode:0o600});
+  const result=await run([fixture,pidFile,'1','1']);
+  assert.equal(result.code,2,result.stderr);
+  assert.match(result.stderr,/TUNNEL_FIXTURE_PID_RECEIPT_DENIED/);
+  assert.equal(fs.readFileSync(pidFile,'utf8'),'preserve');
 });
 test('logger refuses a symlinked output ancestor before any log or child effect',async t=>{
  const base=await mkdtemp(path.join(os.tmpdir(),'rc-tunnel-log-ancestor-'));
