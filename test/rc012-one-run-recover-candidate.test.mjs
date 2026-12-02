@@ -16,6 +16,8 @@ test('accepts only pinned source proof with explicit NoPromote boundary',()=>{
   assert.throws(()=>admitProof({...valid,sourceTree:'HEAD'}),/RECOVERY_PROOF_NOT_ADMITTED/);
   assert.throws(()=>admitProof({...valid,prPins:[{number:0,sha:A}]}),
     /RECOVERY_PROOF_NOT_ADMITTED/);
+  assert.throws(()=>admitProof({...valid,prPins:[{number:816,sha:B},{number:816,sha:A}]}),
+    /RECOVERY_DUPLICATE_PR_PINS/);
   assert.throws(()=>admitProof({...valid,deltaBundle:{name:'evil',sha256:C}}),
     /RECOVERY_BUNDLE_NOT_ADMITTED/);
 });
