@@ -106,7 +106,6 @@ function ownerTunnelProfilePath(profile) {
     if (typeof nativeHome !== 'string' || !path.isAbsolute(nativeHome))
       fail('TUNNEL_PROFILE_HOME_REQUIRED');
     const home = path.resolve(nativeHome);
-    assertPosixOwnerPrivateDirectory(home);
     const ambientHome = process.env.HOME;
     if (ambientHome && (typeof ambientHome !== 'string'
         || path.resolve(ambientHome) !== home)) fail('TUNNEL_PROFILE_HOME_REQUIRED');
@@ -120,6 +119,9 @@ function ownerTunnelProfilePath(profile) {
       fail('TUNNEL_PROFILE_CONFIG_ROOT_INVALID');
     const parts = relative.split(path.sep);
     if (parts.length > 16) fail('TUNNEL_PROFILE_CONFIG_ROOT_INVALID');
+    // Validate attacker-supplied syntax before checking owner directory metadata;
+    // owner admission still occurs before directory enumeration and child effects.
+    assertPosixOwnerPrivateDirectory(home);
     // Never use the environment-derived path for filesystem I/O. Select only
     // real direct-child directory entries under the trusted OS owner home.
     let cursor = home;
