@@ -148,8 +148,8 @@ test('Windows updater can target one named profile without changing default all-
 });
 
 test('workflow CLI opens a real store from full Commander config and expands environment roots',()=>{
-  const ownerHome=fs.realpathSync(os.userInfo().homedir);
-  const dir=fs.mkdtempSync(path.join(ownerHome,'rc-workflow-cli-'));
+  // Server bootstrap can run under a service account with no HOME directory.
+  const dir=fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()),'rc-workflow-cli-'));
   const workflows=path.join(dir,'workflows');
   const projectRoot=path.join(dir,'project');
   fs.mkdirSync(projectRoot,{recursive:true});
@@ -167,7 +167,7 @@ test('workflow CLI opens a real store from full Commander config and expands env
 
   const config=path.join(dir,'config.json');
   fs.writeFileSync(config,JSON.stringify({
-    allowedRoots:[path.join('%HOME%',path.relative(ownerHome,projectRoot))],
+    allowedRoots:['%RC_CLI_TEST_ROOT%'],
     powerMode:{enabled:false},
     capabilityProfile:{id:'default',tier:'STANDARD',explicitlyAuthorized:true},
     durableWorkflows:{
@@ -183,16 +183,23 @@ test('workflow CLI opens a real store from full Commander config and expands env
     const result=JSON.parse(run.stdout);
     assert.equal(result.scheduler,true);
     assert.equal(result.oneWriterPerRoot,true);
-    // Unknown caller-controlled environment variables must remain denied.
+    // A legacy RC_* variable may name a child of the bound config directory,
+    // but neither an external RC_* value nor a non-allowlisted variable is accepted.
     const unsupported=path.join(dir,'unsupported-config.json');
     const unsupportedConfig=JSON.parse(fs.readFileSync(config,'utf8'));
     unsupportedConfig.allowedRoots=['%RC_CLI_TEST_ROOT%'];
     fs.writeFileSync(unsupported,JSON.stringify(unsupportedConfig));
-    const rejected=spawnSync(process.execPath,[path.join(root,'tools','workflow-cli.mjs'),unsupported,'status'],{
-      encoding:'utf8',env:{...process.env,RC_CLI_TEST_ROOT:projectRoot}
-    });
-    assert.notEqual(rejected.status,0);
-    assert.match(rejected.stderr,/WORKFLOW_CONFIG_PATH_ENV_UNSUPPORTED/);
+    const rejectRoot=(env)=>{
+      const rejected=spawnSync(process.execPath,[path.join(root,'tools','workflow-cli.mjs'),unsupported,'status'],{
+        encoding:'utf8',env
+      });
+      assert.notEqual(rejected.status,0);
+      assert.match(rejected.stderr,/WORKFLOW_CONFIG_PATH_ENV_UNSUPPORTED/);
+    };
+    rejectRoot({...process.env,RC_CLI_TEST_ROOT:path.dirname(dir)});
+    unsupportedConfig.allowedRoots=['%UNAPPROVED_CLI_TEST_ROOT%'];
+    fs.writeFileSync(unsupported,JSON.stringify(unsupportedConfig));
+    rejectRoot({...process.env,UNAPPROVED_CLI_TEST_ROOT:projectRoot});
     // A caller-supplied config alias must not redirect workflow authority.
     const alias=path.join(dir,'config-alias.json');
     try{
