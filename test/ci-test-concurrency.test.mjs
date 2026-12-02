@@ -618,9 +618,18 @@ test('concurrency smoke reserves an OS-assigned port per run with unique owned r
  const src=read('test/concurrency-smoke.mjs');
  assert.match(src,/reservation\.listen\(0,'127\.0\.0\.1',resolve\)/);
  assert.match(src,/const instanceId = randomUUID\(\);/);
- assert.match(src,/const tempRoot = realpathSync\.native\(await mkdtemp\(path\.join\(tmpdir\(\), 'rc-concurrency-smoke-'\)\)\);/);
- assert.match(src,/import \{ realpathSync, rmSync \} from 'node:fs';/,
-   'root canonicalization is a required part of the Windows fixture');
+ assert.match(src,/import \{ makeOwnerPrivateTestTemp \} from '\.\/helpers\/owner-private-temp\.mjs';/);
+ assert.match(src,/const tempRoot = await makeOwnerPrivateTestTemp\('rc-concurrency-smoke-'\);/);
+ assert.match(src,/import \{ rmSync \} from 'node:fs';/);
+ const ownerPrivateHelper=read('test/helpers/owner-private-temp.mjs');
+ assert.match(ownerPrivateHelper,/const parent=fs\.realpathSync\.native\(process\.platform==='win32'/,
+   'Windows fixture root must be canonicalized');
+ assert.match(ownerPrivateHelper,/\?os\.userInfo\(\)\.homedir:os\.tmpdir\(\)\);/,
+   'Windows fixture root must use the native owner home, not ambient TEMP');
+ assert.match(ownerPrivateHelper,/await ensureWindowsMonitorDirectories\(\[target\],\{create:true\}\);/,
+   'Windows fixture must create a private directory via the native ACL constructor');
+ assert.match(ownerPrivateHelper,/if\(fs\.existsSync\(target\)\)throw/,
+   'an existing fixture root must be rejected, not repaired');
  assert.match(src,/const root = path\.join\(tempRoot, 'root-' \+ instanceId\);/);
  assert.match(src,/const isolatedApp = path\.join\(tempRoot, 'app-' \+ instanceId\);/);
  assert.match(src,/const configPath = path\.join\(tempRoot, 'config-' \+ instanceId \+ '\.json'\);/);
