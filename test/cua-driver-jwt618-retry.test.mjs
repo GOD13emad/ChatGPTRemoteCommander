@@ -122,8 +122,10 @@ test('Linux CUA HTTP618 recovery retries only the pinned asset and discards part
       linuxCuaHelper,
       'cua_release_fetch SHA256SUMS "$STAGE/download/SHA256SUMS"'
     ].join('\n');
-    const run=(mode,code=program)=>spawnSync('/bin/bash',['--noprofile','--norc','-c',code],{
-      encoding:'utf8',timeout:10000,
+    // The intentional source-controlled fixture travels on stdin, not in shell argv.
+    // Negative-origin cases alter the isolated QA program, not production paths.
+    const run=(mode,code=program)=>spawnSync('/bin/bash',['--noprofile','--norc','-s'],{
+      input:code+'\n',encoding:'utf8',timeout:10000,
       env:{...process.env,PATH:tmp+path.delimiter+process.env.PATH,
         RC_MODE:mode,RC_COUNTER:counter,RC_URLS:urls,RC_STAGE:tmp}
     });

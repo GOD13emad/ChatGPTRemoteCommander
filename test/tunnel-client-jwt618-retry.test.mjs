@@ -58,8 +58,10 @@ test('GitHub Release expired-618 retries are bounded, pinned and fail-closed',{
       helper,
       'curl_release_fetch "$BASE/SHA256SUMS.txt" "$TMP/SHA256SUMS.txt"'
     ].join('\n');
-    const run=(mode,code=program)=>spawnSync('/bin/bash',['--noprofile','--norc','-c',code],{
-      encoding:'utf8',timeout:10000,
+    // The intentional source-controlled fixture travels on stdin, not in shell argv.
+    // Negative-origin cases alter the isolated QA program, not production paths.
+    const run=(mode,code=program)=>spawnSync('/bin/bash',['--noprofile','--norc','-s'],{
+      input:code+'\n',encoding:'utf8',timeout:10000,
       env:{...process.env,PATH:tmp+path.delimiter+process.env.PATH,
         RC_MODE:mode,RC_COUNTER:counter,RC_URLS:urls,RC_TMP:tmp}
     });
