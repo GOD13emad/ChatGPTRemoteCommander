@@ -47,7 +47,7 @@ async function fixture(enabled,{forceNoCessation=false,forcedFirstBindError=null
  }
  let p=await port();const config={host:'127.0.0.1',port:p,deviceName:'WorkflowFixture',allowedRoots:[root],allowedPrograms:['node','git'],maxCommandMs:10000,maxReadBytes:524288,maxWriteBytes:524288,auditLog:'var/audit.jsonl',capabilityProfile:{tier:'STANDARD'},powerMode:{enabled:false,fullFilesystem:false,allowShell:false,allowProcessControl:false,backupRoot:path.join(root,'backups'),guiControl:{enabled:false}}};
  if(enabled)config.durableWorkflows={enabled:true,directory:path.join(root,'memory'),executionTools:['system_status','list_directory','read_text','write_text','run_project_command']};
- const cfg=path.join(root,'config.json');
+ const cfg=path.join(app,'config.json');
  const writeConfig=()=>{
   const raw=JSON.stringify(config);
   fs.writeFileSync(cfg,raw);
