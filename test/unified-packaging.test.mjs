@@ -309,6 +309,8 @@ test('unified preview fixture creates a private owner-admitted root before writi
  await assert.rejects(makeOwnerPrivateTestTemp('untrusted-prefix-'),{code:'OWNER_PRIVATE_TEST_TEMP_CLASS_INVALID'});
  const root=await makeOwnerPrivateTestTemp('rc-unified-');
  try{
+   if(process.platform==='win32')
+     assert.equal(path.dirname(root),fs.realpathSync.native(os.userInfo().homedir));
    const preview=path.join(root,'preview');
    fs.mkdirSync(preview,{recursive:true,mode:0o700});
    const file=path.join(preview,'preview-config.json');
