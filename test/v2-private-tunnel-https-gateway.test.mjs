@@ -1158,11 +1158,11 @@ test('real full-catalog 0.12 owner-local protected boot stays fail-closed withou
   }
   let f;
   try{f=fixture();}catch{return t.skip('OpenSSL fixture generator unavailable');}
-  // Windows Hosted CI may inherit shared temp ACLs or run beneath a runner
-  // junction. Create a fresh private fixture atomically beneath the actual
-  // native user profile instead; production owner-path checks remain intact.
+  // The protected canary explicitly permits the OS temp root, not an
+  // arbitrary home path. On Windows create this random child with its private
+  // owner DACL atomically, rather than inheriting the shared runner temp ACL.
   const dir=process.platform==='win32'
-    ?path.join(path.resolve(os.userInfo().homedir),
+    ?path.join(path.resolve(os.tmpdir()),
       'rc012-real-core-tls-ci-'+randomUUID().replaceAll('-',''))
     :fs.mkdtempSync(path.join(os.tmpdir(),'rc012-real-core-tls-ci-'));
   if(process.platform==='win32')
