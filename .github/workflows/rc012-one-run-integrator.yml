@@ -57,13 +57,21 @@ jobs:
           path: controller
           persist-credentials: false
           fetch-depth: 1
-      # Separate, disposable candidate checkout. No credentials persisted to its Git.
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          ref: ${{ inputs.base_sha }}
-          path: candidate
-          persist-credentials: false
-          fetch-depth: 0
+      # Never checkout a workflow input via actions/checkout; pin and verify
+      # the Git commit ourselves in a credential-free isolated directory.
+      - name: Fetch and verify exact base in disposable candidate checkout
+        shell: bash
+        env:
+          BASE_SHA: ${{ inputs.base_sha }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]]; then exit 2; fi
+          mkdir candidate
+          git -C candidate init -q
+          git -C candidate remote add origin https://github.com/GOD13emad/ChatGPTRemoteCommander.git
+          git -C candidate fetch --quiet --filter=blob:none --no-tags origin "$BASE_SHA"
+          git -C candidate checkout --quiet --detach "$BASE_SHA"
+          test "$(git -C candidate rev-parse HEAD)" = "$BASE_SHA"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "22"
@@ -79,23 +87,27 @@ jobs:
           RC012_ONE_RUN_NOPROMOTE: "1"
           RC012_BASE_SHA: ${{ inputs.base_sha }}
           RC012_PR_PINS: ${{ inputs.pr_refs }}
+          TMPDIR: ${{ runner.temp }}
         run: node ../controller/tools/rc012-one-run-integrator.mjs
       - name: Upload preview manifest, report and source TAR (never a release)
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: rc012-one-run-NOPROMOTE-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/rc012-one-run-${{ github.run_id }}-${{ github.run_attempt }}/
+          path: ${{ runner.temp }}/rc012-one-run-*/
           if-no-files-found: warn
           retention-days: 7
           compression-level: 1
       - name: Add scoped status to job summary
         if: always()
-        env:
-          RUN_DIR: ${{ runner.temp }}/rc012-one-run-${{ github.run_id }}-${{ github.run_attempt }}
         run: |
-          if [ -f "$RUN_DIR/final-report.md" ]; then
-            cat "$RUN_DIR/final-report.md" >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo "RC012 preview preflight blocked before manifest creation; NoPromote." >> "$GITHUB_STEP_SUMMARY"
+          found=0
+          for report in "$RUNNER_TEMP"/rc012-one-run-*/final-report.md; do
+            if [ -f "$report" ]; then
+              cat "$report" >> "$GITHUB_STEP_SUMMARY"
+              found=1
+            fi
+          done
+          if [ "$found" -eq 0 ]; then
+            echo "RC012 preview blocked before manifest creation; NoPromote." >> "$GITHUB_STEP_SUMMARY"
           fi
