@@ -101,7 +101,7 @@ console.log(JSON.stringify({number,state:'open',head:{sha,repo},base:{sha:proces
         GITHUB_REPOSITORY:repo,RC012_ONE_RUN_NOPROMOTE:'1',
         RC012_BASE_SHA:base,RC012_PR_PINS:'816@'+headA+',820@'+headB,
         FIXTURE_A:headA,FIXTURE_B:headB,FIXTURE_BASE:base,
-        GITHUB_RUN_ID:'fixture',GITHUB_RUN_ATTEMPT:'1',RUNNER_TEMP:temp};
+        GITHUB_RUN_ID:'fixture',GITHUB_RUN_ATTEMPT:'1',RUNNER_TEMP:temp,TMPDIR:temp};
       const result=spawnSync(process.execPath,[target],{
         cwd:checkout,env,encoding:'utf8',timeout:30000});
       assert.equal(result.status,0,result.stderr);
