@@ -15,6 +15,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 BUILDER = ROOT / "tools/build-linux-control-center-preview.py"
 SOURCES = {"control_center.py", "dashboard_ui.py", "notion_panel.py", "products.json"}
 OTHER = {"run-control-center.sh", "README.txt", "MANIFEST.json", "SHA256SUMS.txt", "manage-userlocal.py"}
+BUNDLE_NAME = "Remote-Commander-Linux-Control-Center-QA.zip"
 
 
 def build(output):
@@ -28,7 +29,9 @@ class LinuxGtkPreviewArchiveTests(unittest.TestCase):
     def test_build_repeatability_inventory_hashes_and_readonly_audit(self):
         with tempfile.TemporaryDirectory(prefix="rc-gtk-qa-") as t:
             root = pathlib.Path(t)
-            one, two = root / "one.zip", root / "two.zip"
+            (root / "one").mkdir(mode=0o700)
+            (root / "two").mkdir(mode=0o700)
+            one, two = root / "one" / BUNDLE_NAME, root / "two" / BUNDLE_NAME
             for dest in (one, two):
                 r = build(dest)
                 self.assertEqual(r.returncode, 0, r.stderr)
@@ -95,7 +98,7 @@ class LinuxGtkPreviewArchiveTests(unittest.TestCase):
         spec.loader.exec_module(module)
         original = module.checked_git
         with tempfile.TemporaryDirectory(prefix="rc-gtk-dirty-") as t:
-            output = pathlib.Path(t) / "no.zip"
+            output = pathlib.Path(t) / BUNDLE_NAME
             def simulated_git(*args):
                 if args[:2] == ("status", "--porcelain"):
                     return " M tools/build-linux-control-center-preview.py"
@@ -105,51 +108,64 @@ class LinuxGtkPreviewArchiveTests(unittest.TestCase):
                     module.pack(output)
             self.assertFalse(output.exists())
 
+    def test_refuse_symlinked_output_ancestor_without_creating_archive(self):
+        spec = importlib.util.spec_from_file_location("rc_gtk_preview_parent_guard", BUILDER)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        with tempfile.TemporaryDirectory(prefix="rc-gtk-ancestor-") as t:
+            root = pathlib.Path(t)
+            actual = root / "actual"
+            actual.mkdir()
+            alias = root / "alias"
+            alias.symlink_to(actual, target_is_directory=True)
+            original = module.checked_git
+            def clean_fixture_git(*args):
+                if args[:2] == ("status", "--porcelain"):
+                    return ""
+                return original(*args)
+            with patch.object(module, "checked_git", side_effect=clean_fixture_git):
+                # The parent guard must reject the alias before any ZIP write.
+                with self.assertRaisesRegex(ValueError, "OUTPUT_DIRECTORY_MISSING_OR_SYMLINK"):
+                    module.pack(alias / BUNDLE_NAME)
+            self.assertFalse((actual / BUNDLE_NAME).exists())
+
+    def test_reject_arbitrary_output_name_and_non_qa_root(self):
+        with tempfile.TemporaryDirectory(prefix="rc-gtk-scope-") as t:
+            root = pathlib.Path(t)
+            evil = root / "..unsafe.zip"
+            result = build(evil)
+            self.assertEqual(result.returncode, 2)
+            self.assertFalse(evil.exists())
+            self.assertIn("OUTPUT_FILENAME_NOT_CANONICAL", result.stderr)
+        # A non-QA project path must not be changed, even for the correct name.
+        outside = ROOT / BUNDLE_NAME
+        self.assertFalse(outside.exists())
+        result = build(outside)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("OUTPUT_OUTSIDE_QA_TEMP_SCOPE", result.stderr)
+        self.assertFalse(outside.exists())
+
     def test_refuse_existing_output_and_symlink(self):
         with tempfile.TemporaryDirectory(prefix="rc-gtk-negative-") as t:
             root = pathlib.Path(t)
-            dest = root / "existing.zip"
+            dest = root / BUNDLE_NAME
             dest.write_bytes(b"USER_WORK_MUST_REMAIN")
             r = build(dest)
             self.assertEqual(r.returncode, 2)
             self.assertEqual(dest.read_bytes(), b"USER_WORK_MUST_REMAIN")
-            sym = root / "alias.zip"
+            (root / "symlinks").mkdir(mode=0o700)
+            sym = root / "symlinks" / BUNDLE_NAME
             sym.symlink_to(dest)
             r = build(sym)
             self.assertEqual(r.returncode, 2)
             self.assertEqual(dest.read_bytes(), b"USER_WORK_MUST_REMAIN")
-            dangling = root / "dangling.zip"
+            (root / "dangling").mkdir(mode=0o700)
+            dangling = root / "dangling" / BUNDLE_NAME
             dangling.symlink_to(root / "no-file.zip")
             r = build(dangling)
             self.assertEqual(r.returncode, 2)
             self.assertTrue(dangling.is_symlink())
             self.assertFalse((root / "no-file.zip").exists())
-
-
-    def test_refuse_symlinked_parent_and_hold_exact_output_directory(self):
-        with tempfile.TemporaryDirectory(prefix="rc-gtk-dir-alias-") as t:
-            root = pathlib.Path(t)
-            trusted = root / "trusted"
-            trusted.mkdir(mode=0o700)
-            owner_data = trusted / "owner-work.txt"
-            owner_data.write_bytes(b"DO_NOT_CHANGE")
-            alias = root / "alias"
-            alias.symlink_to(trusted, target_is_directory=True)
-            denied = build(alias / "archive.zip")
-            self.assertEqual(denied.returncode, 2, denied.stdout)
-            # O_NOFOLLOW|O_DIRECTORY on Linux reports ENOTDIR for a symlink.
-            # The exact rejection is intentional and must not be softened.
-            self.assertIn("OUTPUT_DIRECTORY_MISSING_OR_SYMLINK", denied.stderr)
-            self.assertFalse((trusted / "archive.zip").exists())
-            self.assertEqual(owner_data.read_bytes(), b"DO_NOT_CHANGE")
-            # A canonical owner-selected directory remains valid. The output
-            # is created with conservative file mode and never overwritten.
-            created = build(trusted / "archive.zip")
-            self.assertEqual(created.returncode, 0, created.stderr)
-            self.assertEqual((trusted / "archive.zip").stat().st_mode & 0o077, 0)
-            again = build(trusted / "archive.zip")
-            self.assertEqual(again.returncode, 2)
-            self.assertEqual(owner_data.read_bytes(), b"DO_NOT_CHANGE")
 
 
     def test_pinned_output_directory_rejects_intermediate_alias_without_leaking_fd(self):
@@ -166,18 +182,18 @@ class LinuxGtkPreviewArchiveTests(unittest.TestCase):
             intermediate_alias = root / "alias"
             intermediate_alias.symlink_to(trusted, target_is_directory=True)
             with self.assertRaisesRegex(ValueError, "OUTPUT_DIRECTORY_"):
-                module.checked_native_preview_output(intermediate_alias / "deep" / "preview.zip")
+                module.checked_native_preview_output(intermediate_alias / "deep" / BUNDLE_NAME)
             with self.assertRaisesRegex(ValueError, "OUTPUT_DIRECTORY_"):
-                module.checked_native_preview_output(trusted / "not-present" / "preview.zip")
-            self.assertFalse((deep / "preview.zip").exists())
-            selected, directory_fd = module.checked_native_preview_output(deep / "preview.zip")
+                module.checked_native_preview_output(trusted / "not-present" / BUNDLE_NAME)
+            self.assertFalse((deep / BUNDLE_NAME).exists())
+            selected, directory_fd = module.checked_native_preview_output(deep / BUNDLE_NAME)
             try:
-                self.assertEqual(selected, deep / "preview.zip")
+                self.assertEqual(selected, deep / BUNDLE_NAME)
                 self.assertEqual(os.fstat(directory_fd).st_ino, deep.stat().st_ino)
             finally:
                 os.close(directory_fd)
             self.assertEqual(owner_data.read_bytes(), b"OWNER_UNCHANGED")
-            self.assertFalse((deep / "preview.zip").exists())
+            self.assertFalse((deep / BUNDLE_NAME).exists())
 
 
 if __name__ == "__main__":

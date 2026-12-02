@@ -12,11 +12,13 @@ import re
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+BUNDLE_NAME = 'Remote-Commander-Linux-Control-Center-QA.zip'
 SOURCES = (
     "desktop/linux-control-center/control_center.py",
     "desktop/linux-control-center/dashboard_ui.py",
@@ -38,6 +40,19 @@ def checked_git(*args):
     return result.stdout.strip()
 
 
+def _existing_output_entry(parent_fd: int, requested: str) -> str:
+    """Compare CLI path components to kernel-observed entries, not open text."""
+    if not requested or requested in (".", "..") or "/" in requested or len(requested) > 255:
+        raise ValueError("OUTPUT_DIRECTORY_COMPONENT_UNSAFE")
+    with os.scandir(parent_fd) as entries:
+        for index, entry in enumerate(entries):
+            if index >= 100000:
+                raise ValueError("OUTPUT_DIRECTORY_ENUMERATION_LIMIT")
+            if entry.name == requested:
+                return entry.name
+    raise FileNotFoundError("OUTPUT_DIRECTORY_COMPONENT_MISSING")
+
+
 def checked_native_preview_output(output: Path) -> tuple[Path, int]:
     # Bind every ancestor from the fixed root through descriptor-relative opens.
     # Reject symlinks in any path component (including intermediate parents),
@@ -45,20 +60,28 @@ def checked_native_preview_output(output: Path) -> tuple[Path, int]:
     if (not output.is_absolute() or output.name in ("", ".", "..")
             or ".." in output.parts or chr(0) in str(output)):
         raise ValueError("OUTPUT_PATH_UNTRUSTED")
+    if output.name != BUNDLE_NAME:
+        raise ValueError("OUTPUT_FILENAME_NOT_CANONICAL")
     parent = output.parent
+    allowed_roots = [os.path.abspath(tempfile.gettempdir())]
+    runner_temp = os.environ.get("RUNNER_TEMP", "")
+    if os.environ.get("GITHUB_ACTIONS") == "true" and runner_temp.startswith("/"):
+        allowed_roots.append(os.path.abspath(runner_temp))
+    if (parent == ROOT or ROOT in parent.parents or
+            not any(os.path.commonpath((str(parent), base)) == base for base in allowed_roots)):
+        raise ValueError("OUTPUT_OUTSIDE_QA_TEMP_SCOPE")
     dir_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
     directory_fd = None
     try:
         directory_fd = os.open("/", dir_flags)
         for component in parent.parts[1:]:
-            child_fd = os.open(component, dir_flags, dir_fd=directory_fd)
+            child_fd = os.open(_existing_output_entry(directory_fd, component),
+                               dir_flags, dir_fd=directory_fd)
             os.close(directory_fd)
             directory_fd = child_fd
         opened = os.fstat(directory_fd)
-        current = os.stat(parent, follow_symlinks=False)
-        if (not stat.S_ISDIR(opened.st_mode)
-                or (opened.st_dev, opened.st_ino) != (current.st_dev, current.st_ino)
-                or os.path.realpath(f"/proc/self/fd/{directory_fd}") != str(parent)):
+        if (not stat.S_ISDIR(opened.st_mode) or opened.st_nlink == 0
+                or os.readlink(f"/proc/self/fd/{directory_fd}") != str(parent)):
             raise ValueError("OUTPUT_DIRECTORY_CHANGED")
         pinned = directory_fd
         directory_fd = None
@@ -152,7 +175,7 @@ def pack(output: Path):
         # Open the leaf relative to the already pinned directory, not the
         # caller's path. Exclusive creation forbids replacement or overwrite.
         try:
-            fd = os.open(output.name, os.O_RDWR | os.O_CREAT | os.O_EXCL
+            fd = os.open(BUNDLE_NAME, os.O_RDWR | os.O_CREAT | os.O_EXCL
                          | os.O_NOFOLLOW | os.O_CLOEXEC,
                          0o600, dir_fd=directory_fd)
         except FileExistsError as exc:
@@ -172,13 +195,12 @@ def pack(output: Path):
             stream.seek(0)
             digest = hashlib.sha256(stream.read()).hexdigest()
             actual = os.fstat(stream.fileno())
-            current = os.stat(output.name, dir_fd=directory_fd, follow_symlinks=False)
+            current = os.stat(BUNDLE_NAME, dir_fd=directory_fd, follow_symlinks=False)
             if (actual.st_dev, actual.st_ino) != (current.st_dev, current.st_ino):
                 raise ValueError("OUTPUT_FILE_CHANGED")
         parent_now = os.fstat(directory_fd)
-        parent_actual = output.parent.lstat()
-        if (parent_now.st_dev, parent_now.st_ino) != (parent_actual.st_dev,
-                                                     parent_actual.st_ino):
+        if (not stat.S_ISDIR(parent_now.st_mode) or parent_now.st_nlink == 0
+                or os.readlink(f"/proc/self/fd/{directory_fd}") != str(output.parent)):
             raise ValueError("OUTPUT_DIRECTORY_CHANGED")
     finally:
         os.close(directory_fd)
