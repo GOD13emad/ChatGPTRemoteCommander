@@ -12,7 +12,6 @@ import {createHash,randomUUID} from 'node:crypto';
 import {spawn,spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {createWindowsNativeOwnerSessionProvider} from '../src/native-owner-session-provider-windows.mjs';
-import {ensureWindowsMonitorDirectories} from '../src/browser-companion-windows-private.mjs';
 import {createV2CandidatePrivateTunnelHttpsGateway} from '../src/v2-private-tunnel-https-gateway.mjs';
 import {createV2PlatformSessionProofAuthority} from '../src/v2-platform-session-proof.mjs';
 import {createV101G1PrivateTunnelRuntime,createV101G1PrivatePairRuntime} from '../src/v101-g1-loopback-runtime.mjs';
