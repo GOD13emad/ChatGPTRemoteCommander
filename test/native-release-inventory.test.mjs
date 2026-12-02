@@ -257,9 +257,9 @@ test('historical Windows rollback fetch and attestation share the actual public 
 test('tagged pair evidence requires two exact proofs and remains non-authorizing',async t=>{
  const directory=fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(),'rc012-tagged-pair-')));
  t.after(()=>fs.rmSync(directory,{recursive:true,force:true}));
- const version='0.12.0',tag='v0.12.0',expectedCommit='a'.repeat(40);
- const win='Remote-Commander-Unified-0.12.0-Windows-x64.exe';
- const lin='Remote-Commander-Unified-0.12.0-Linux-amd64.deb';
+ const version='0.12.1',tag='v0.12.1',expectedCommit='a'.repeat(40);
+ const win='Remote-Commander-Unified-0.12.1-Windows-x64.exe';
+ const lin='Remote-Commander-Unified-0.12.1-Linux-amd64.deb';
  for(const [i,name] of [win,lin].entries())fs.writeFileSync(path.join(directory,name),Buffer.alloc(1500+i,i+1));
  const args={version,tag,expectedCommit,directory};
  const repo='GOD13emad/ChatGPTRemoteCommander';
@@ -299,13 +299,13 @@ test('tagged pair evidence requires two exact proofs and remains non-authorizing
  const makeRun=({wrongRef=false,failLinux=false,mutateFirst=false}={})=>(_exe,argv)=>{
   if(argv[0]==='--version')return {status:0,stdout:'gh version 2.103.2 (2026-10-23)\n'};
   assert.deepEqual(argv.slice(0,2),['attestation','verify']);
-  assert.equal(argv[argv.indexOf('--source-ref')+1],'refs/tags/v0.12.0');
+  assert.equal(argv[argv.indexOf('--source-ref')+1],'refs/tags/v0.12.1');
   assert.equal(argv[argv.indexOf('--source-digest')+1],expectedCommit);
   const name=path.basename(argv[2]);
   calls.push(name);
   if(failLinux&&name===lin)return {status:1,stdout:''};
   const digest=createHash('sha256').update(fs.readFileSync(argv[2])).digest('hex');
-  const ref=wrongRef&&name===lin?'refs/heads/main':'refs/tags/v0.12.0';
+  const ref=wrongRef&&name===lin?'refs/heads/main':'refs/tags/v0.12.1';
   const san='https://github.com/'+repo+'/.github/workflows/unified-installer-pilot.yml@'+ref;
   if(mutateFirst&&name===lin)fs.writeFileSync(path.join(directory,win),Buffer.alloc(1500,7));
   return {status:0,stdout:JSON.stringify([{verificationResult:{
@@ -330,10 +330,10 @@ test('tagged pair evidence requires two exact proofs and remains non-authorizing
  assert.equal(receipt.tagResolutionVerified,false);
  assert.equal(receipt.liveCoreChanged,false);
  assert.deepEqual(receipt.assets.map(a=>a.name),[win,lin]);
- for(const a of receipt.assets)assert.equal(a.proof.sourceRef,'refs/tags/v0.12.0');
+ for(const a of receipt.assets)assert.equal(a.proof.sourceRef,'refs/tags/v0.12.1');
  await assert.rejects(verifyTaggedNativePair(args,{run:makeRun({wrongRef:true})}),/SIGSTORE_SUBJECT_MISMATCH/);
  await assert.rejects(verifyTaggedNativePair(args,{run:makeRun({failLinux:true})}),/SIGSTORE_VERIFICATION_FAILED/);
- for(const bad of [{version:'0.12.1'},{tag:'v0.12.1'},{expectedCommit:'a'.repeat(40)+'\n'}])
+ for(const bad of [{version:'0.12.0'},{tag:'v0.12.0'},{expectedCommit:'a'.repeat(40)+'\n'}])
   await assert.rejects(verifyTaggedNativePair({...args,...bad},{run:makeRun()}),/PAIR_PROVENANCE_DENIED/);
  fs.writeFileSync(path.join(directory,'extra.txt'),'not an asset');
  const count=calls.length;
@@ -346,7 +346,7 @@ test('tagged pair evidence requires two exact proofs and remains non-authorizing
 
 test('tagged pair CLI denies an invalid release identity without emitting evidence',()=>{
  const cli=fileURLToPath(new URL('../tools/universal-install/native-release-provenance-pair.mjs',import.meta.url));
- const result=spawnSync(process.execPath,[cli,'0.12.0','v0.12.1','a'.repeat(40),os.tmpdir()],
+ const result=spawnSync(process.execPath,[cli,'0.12.1','v0.12.0','a'.repeat(40),os.tmpdir()],
    {encoding:'utf8',timeout:10000,windowsHide:true});
  assert.equal(result.status,2);
  assert.equal(result.stdout,'');
