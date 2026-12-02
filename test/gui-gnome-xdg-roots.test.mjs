@@ -160,6 +160,9 @@ test('GNOME owner-default STOP and token ignore an inherited foreign or empty HO
 
 const screenshotProbeScript = String.raw`
 import os,sys,types,json,runpy
+pwd=types.ModuleType('pwd')
+pwd.getpwuid=lambda uid:types.SimpleNamespace(pw_dir=os.environ['RC012_TEST_OS_OWNER_HOME'])
+sys.modules['pwd']=pwd
 gi=types.ModuleType('gi')
 gi.require_version=lambda *a:None
 repo=types.ModuleType('gi.repository')
@@ -174,9 +177,14 @@ print(json.dumps(scope['convert_screenshot']({}, {'path':sys.argv[2]})))
 `;
 
 function photoProbe(runtime, filename) {
+  // Synthetic owner identity and HOME must agree, independent of Docker or
+  // a live desktop's inherited XDG environment/STOP marker.
+  const home=path.dirname(runtime);
+  const env={...process.env,HOME:home,RC012_TEST_OS_OWNER_HOME:home,RC012_TEST_RUNTIME:runtime};
+  delete env.XDG_STATE_HOME;
+  delete env.XDG_CONFIG_HOME;
   const p = spawnSync('python3', ['-c', screenshotProbeScript, helper, filename], {
-    env:{...process.env, RC012_TEST_RUNTIME:runtime},
-    encoding:'utf8', timeout:5000, maxBuffer:65536
+    env,encoding:'utf8', timeout:5000, maxBuffer:65536
   });
   assert.equal(p.status, 0, p.error?.message || p.stderr);
   return JSON.parse(p.stdout.trim());
