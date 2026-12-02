@@ -23,18 +23,25 @@ function requireSafePath(directory){
     ||directory.includes('\0')||directory.length>4096)
     fail('V012_NATIVE_LEASE_OWNER_DIRECTORY_REQUIRED');
   const absolute=path.resolve(directory);
-  let cursor=path.parse(absolute).root;
-  for(const component of absolute.slice(cursor.length).split(path.sep).filter(Boolean)){
-    cursor=path.join(cursor,component);
+  // Select existing directory entries instead of feeding a requested
+  // pathname directly to the lease database. Preserve the canonical
+  // physical path and owner-private checks for every participating Core.
+  let cursor='/';
+  for(const component of absolute.slice(1).split('/').filter(Boolean)){
+    const entries=fs.readdirSync(cursor,{withFileTypes:true});
+    const selected=entries.find(entry=>entry.name===component);
+    if(!selected||!selected.isDirectory()||selected.isSymbolicLink())
+      fail('V012_NATIVE_LEASE_DIRECTORY_ALIAS_DENIED');
+    cursor=path.join(cursor,selected.name);
     const entry=fs.lstatSync(cursor);
     if(!entry.isDirectory()||entry.isSymbolicLink())
       fail('V012_NATIVE_LEASE_DIRECTORY_ALIAS_DENIED');
   }
-  const s=fs.lstatSync(absolute);
-  if(s.uid!==process.getuid()||(s.mode&0o077)!==0
-    ||fs.realpathSync.native(absolute)!==absolute)
+  const s=fs.lstatSync(cursor);
+  if(cursor!==absolute||s.uid!==process.getuid()||(s.mode&0o077)!==0
+    ||fs.realpathSync.native(cursor)!==cursor)
     fail('V012_NATIVE_LEASE_DIRECTORY_NOT_PRIVATE');
-  return absolute;
+  return cursor;
 }
 function checkDatabaseFile(file,windows=false){
   for(const suffix of ['', '-journal', '-wal', '-shm']){

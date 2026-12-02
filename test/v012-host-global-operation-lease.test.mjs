@@ -241,3 +241,20 @@ test('real host-global lease releases only a persisted preflight denial; denied 
     services(b),'read_text'),{code:'V012_NATIVE_LEASE_OCCUPIED'});
   assert.equal(effects,2);
 });
+
+test('lease directory selection refuses a symlink ancestor before creating a database', {skip:!LINUX},t=>{
+  const root=setup(t);
+  const target=path.join(root,'actual');
+  const nested=path.join(target,'private');
+  fs.mkdirSync(target,{mode:0o700});
+  fs.mkdirSync(nested,{mode:0o700});
+  const alias=path.join(root,'alias');
+  fs.symlinkSync(target,alias,'dir');
+  assert.throws(()=>createV012HostGlobalOperationLease({
+    directory:path.join(alias,'private'),hostId:host
+  }),{code:'V012_NATIVE_LEASE_DIRECTORY_ALIAS_DENIED'});
+  assert.equal(fs.existsSync(path.join(nested,'v012-native-operation-leases.sqlite')),false);
+  const lease=createV012HostGlobalOperationLease({directory:nested,hostId:host});
+  lease.close();
+  assert.equal(fs.statSync(path.join(nested,'v012-native-operation-leases.sqlite')).mode&0o777,0o600);
+});
