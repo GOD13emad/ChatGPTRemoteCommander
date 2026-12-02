@@ -46,6 +46,10 @@ export function recoverCurrentDirectory(){
   fs.mkdirSync(target,{mode:0o700});
   git(target,'init','-q');
   git(target,'config','core.autocrlf','false');
+  // A stalled remote must fail promptly rather than leave an unattended
+  // index-pack / remote-https child after the shell's outer timeout.
+  git(target,'config','http.lowSpeedLimit','1024');
+  git(target,'config','http.lowSpeedTime','40');
   git(target,'remote','add','origin',
     'https://github.com/GOD13emad/ChatGPTRemoteCommander.git');
   git(target,'fetch','--no-tags','--filter=blob:none','origin',proof.baseSha);
