@@ -1,4 +1,4 @@
-# Release Train 0.12 — one development candidate: 0.12.0.98
+# Release Train 0.12 — one development candidate: 0.12.0.98 (`0.12.0-dev.98`)
 
 **Status: NoPromote / `INTEGRATION_CANDIDATE_NOT_FINAL`.** No public Stable, installation promotion or unattended update is authorized. The sole source of development, merge and qualification is the [personal repository](https://github.com/GOD13emad/ChatGPTRemoteCommander). Organizational `main` is intended to contain a README only until accepted personal Stable.
 
