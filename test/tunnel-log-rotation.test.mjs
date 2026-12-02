@@ -8,6 +8,7 @@ import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { gunzipSync } from 'node:zlib';
 import { createHash } from 'node:crypto';
+import { ensureWindowsMonitorDirectories } from '../src/browser-companion-windows-private.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const runner = path.join(root, 'tools', 'tunnel-log-runner.mjs');
@@ -98,6 +99,7 @@ function run(args, options = {}) {
 
 test('logger forwards only the verified credential and explicit profile environment references',async t=>{
  const dir=await mkdtemp(path.join(fs.realpathSync.native(os.tmpdir()),'rc-tunnel-child-env-'));
+ if(process.platform==='win32')await ensureWindowsMonitorDirectories([dir],{create:true});
  t.after(()=>rm(dir,{recursive:true,force:true}));
  const home=path.join(dir,'home');
  const configRoot=process.platform==='win32'
@@ -378,6 +380,7 @@ test('binary failure diagnostics stay bounded while rejecting a one-byte mutatio
 
 test('tunnel logger preserves required control-plane credential but excludes unrelated OpenAI credential before child spawn', async t => {
   const dir = await mkdtemp(path.join(fs.realpathSync.native(os.tmpdir()), 'rc-tunnel-env-'));
+  if(process.platform==='win32')await ensureWindowsMonitorDirectories([dir],{create:true});
   t.after(() => rm(dir, { recursive: true, force: true }));
   const log = path.join(dir, 'tunnel.log');
   const status = path.join(dir, 'status.json');
