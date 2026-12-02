@@ -15,7 +15,7 @@ export function resolveLinuxNativeOwnerWitnessPaths(options={}){
   const {home,profile,uid,qa=false}=options;
   if(process.platform!=='linux'||typeof home!=='string'
     ||!path.isAbsolute(home)||path.normalize(home)!==home
-    ||!Number.isSafeInteger(uid)||uid<1
+    ||!Number.isSafeInteger(uid)||uid<1||uid!==process.getuid()
     ||typeof profile!=='string'||!SEGMENT.test(profile)
     ||profile==='.'||profile==='..'||typeof qa!=='boolean')
     fail('RC012_OWNER_WITNESS_PATHS_SCOPE_INVALID');

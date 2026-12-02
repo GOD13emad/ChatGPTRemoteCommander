@@ -42,6 +42,7 @@ export function classifyNativeSignerStageFailure(stage,error){
   const code=error?.code;
   if(typeof code==='string'&&(SAFE_CODE.test(code)
     ||(stage==='PRECHECK'&&SAFE_PRECHECK_CODE.test(code))
+    ||(stage==='TRANSPORT_BOOTSTRAP'&&code==='RC012_NATIVE_WITNESS_DIRECTORY_UNSAFE')
     ||(stage==='DEVICE_EVIDENCE'&&SAFE_DEVICE_CODE.test(code))))return code;
  }catch{}
  return 'RC012_NATIVE_SIGNER_'+stage+'_UNCLASSIFIED';
