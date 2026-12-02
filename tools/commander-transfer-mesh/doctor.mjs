@@ -129,9 +129,12 @@ try {
  const root=checkedCanonicalPath(selectedRoot,'DOCTOR_OWNER_ROOT_ALIAS_DENIED');
  if(!fs.lstatSync(root).isDirectory())throw Error('DOCTOR_OWNER_ROOT_INVALID');
  const nodePath=checkedCanonicalPath(path.join(root,'node.json'),'DOCTOR_NODE_FILE_ALIAS_DENIED');
- const node=JSON.parse(fs.readFileSync(nodePath,'utf8'));
+ let node;
+ try{node=JSON.parse((await readPinnedPowerFile(nodePath,64*1024)).toString('utf8'));}
+ catch{throw Error('DOCTOR_NODE_RECORD_UNSAFE');}
+ if(!node||typeof node!=='object'||Array.isArray(node)||typeof node.alias!=='string'
+   ||!Object.hasOwn(IDS,node.alias)||node.deviceID!==IDS[node.alias])throw new Error('Node identity mismatch');
  output.alias=node.alias;
- if(!Object.hasOwn(IDS,node.alias)||node.deviceID!==IDS[node.alias])throw new Error('Node identity mismatch');
  const configPath=checkedCanonicalPath(path.join(root,'state','config.xml'),'DOCTOR_CONFIG_FILE_ALIAS_DENIED');
  // An owner-selected config must not become an unbounded or aliased input
  // to outbound authentication, even on an otherwise loopback-only doctor.

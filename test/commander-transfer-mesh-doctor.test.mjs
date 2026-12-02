@@ -243,3 +243,48 @@ test('Syncthing diagnostic authenticates only reviewed loopback routes and never
    }});
  assert.deepEqual(result,{status:'OK'});
 });
+
+
+function doctorNodeRecordFixture(record,verify){
+ const root=fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()),'ctmesh-doctor-node-record-'));
+ try{
+  fs.writeFileSync(path.join(root,'node.json'),record,{mode:0o600});
+  const script=fileURLToPath(new URL('../tools/commander-transfer-mesh/doctor.mjs',import.meta.url));
+  const result=spawnSync(process.execPath,[script],{
+   env:{...process.env,COMMANDER_TRANSFER_HOME:root},encoding:'utf8',timeout:5000
+  });
+  assert.equal(result.error,undefined);
+  assert.equal(result.status,1,result.stderr);
+  const report=JSON.parse(result.stdout);
+  assert.equal(report.ok,false);
+  assert.equal(report.apiStatus,'unavailable');
+  verify(report,result.stdout);
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+}
+
+test('doctor node record denies oversized valid JSON before accepting an identity',()=>{
+ doctorNodeRecordFixture(JSON.stringify({alias:'PC',deviceID:peers.PC,padding:'x'.repeat(65536)}),report=>{
+  assert.equal(report.alias,null);
+  assert.deepEqual(report.errors,['DOCTOR_NODE_RECORD_UNSAFE']);
+ });
+});
+test('doctor node record reports malformed JSON without echoing its contents',()=>{
+ doctorNodeRecordFixture('synthetic-private-marker-invalid-json',(report,stdout)=>{
+  assert.deepEqual(report.errors,['DOCTOR_NODE_RECORD_UNSAFE']);
+  assert.ok(!stdout.includes('synthetic-private-marker'));
+ });
+});
+test('doctor node record never emits an unvalidated alias',()=>{
+ doctorNodeRecordFixture(JSON.stringify({alias:'synthetic-untrusted-alias',deviceID:peers.PC}),(report,stdout)=>{
+  assert.equal(report.alias,null);
+  assert.deepEqual(report.errors,['Node identity mismatch']);
+  assert.ok(!stdout.includes('synthetic-untrusted-alias'));
+ });
+});
+test('doctor node record accepts a bounded valid identity before missing configuration fails closed',()=>{
+ doctorNodeRecordFixture(JSON.stringify({alias:'PC',deviceID:peers.PC}),report=>{
+  assert.equal(report.alias,'PC');
+  assert.ok(report.errors.length>0);
+  assert.ok(!report.errors.includes('DOCTOR_NODE_RECORD_UNSAFE'));
+ });
+});
