@@ -1158,7 +1158,13 @@ test('real full-catalog 0.12 owner-local protected boot stays fail-closed withou
   }
   let f;
   try{f=fixture();}catch{return t.skip('OpenSSL fixture generator unavailable');}
-  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-real-core-tls-ci-'));
+  // Windows Hosted CI may inherit shared temp ACLs or run beneath a runner
+  // junction. Create a fresh private fixture atomically beneath the actual
+  // native user profile instead; production owner-path checks remain intact.
+  const dir=process.platform==='win32'
+    ?path.join(path.resolve(os.userInfo().homedir),
+      'rc012-real-core-tls-ci-'+randomUUID().replaceAll('-',''))
+    :fs.mkdtempSync(path.join(os.tmpdir(),'rc012-real-core-tls-ci-'));
   if(process.platform==='win32')
     await ensureWindowsMonitorDirectories([dir],{create:true});
   try{
