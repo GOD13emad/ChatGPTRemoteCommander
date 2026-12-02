@@ -26,6 +26,10 @@ test('off by default and Windows only, with strict explicit loopback endpoint co
  assert.throws(()=>createOwnerWorkspaceReadOnlyProxy({config:cfg(),platform:'linux'}),/WINDOWS_ONLY/);
  const c=cfg();c.ownerWorkspaceDelegation.port=0;
  assert.throws(()=>createOwnerWorkspaceReadOnlyProxy({config:c,platform:'win32'}),/PORT_INVALID/);
+ for(const port of [48837,48840,65535,'48838']){
+  const incompatible=cfg();incompatible.ownerWorkspaceDelegation.port=port;
+  assert.throws(()=>createOwnerWorkspaceReadOnlyProxy({config:incompatible,platform:'win32',primaryStatus:healthyDenied}),/PORT_INVALID/);
+ }
 });
 test('authorized, native owner CUA list is sanitized and precisely Firefox filtered',async()=>{
  const {broker,calls}=fixture();
@@ -86,4 +90,12 @@ test('read-only owner delegation rejects an oversized stream before fully buffer
  });
  await assert.rejects(()=>broker.execute('workspace_target_list',{}),/OWNER_WORKSPACE_RESPONSE_TOO_LARGE/);
  assert.ok(pushed<total,'all chunks were buffered before rejection: '+pushed);
+});
+
+test('candidate read-only proxy uses only reviewed literal port 48839',async()=>{
+ const {broker,calls}=fixture({port:48839});
+ const result=await broker.execute('workspace_target_list',{application:'firefox'});
+ assert.equal(result.handled,true);
+ assert.equal(calls.length,1);
+ assert.equal(calls[0].url,'http://127.0.0.1:48839/mcp');
 });
