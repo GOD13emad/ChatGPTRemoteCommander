@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
-import { runInNewContext } from 'node:vm';
+import { registerHooks } from 'node:module';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync, symlinkSync, existsSync, readFileSync, lstatSync } from 'node:fs';
 
 const helper = fileURLToPath(new URL('../tools/gui-control-linux.py', import.meta.url));
@@ -293,11 +293,10 @@ print('PASS: observation STOP boundary')
 });
 
 
-test('GNOME extension distinguishes absent STOP from unsafe path or filesystem errors', {skip: process.platform !== 'linux'}, () => {
-  // Execute the actual Service implementation in a synthetic context only:
-  // no Shell/DBus/desktop operation is possible.
-  const source=readFileSync(new URL('../gnome-extension/chatgpt-remote-commander-linux-safe-v2@god13emad/extension.js',import.meta.url),'utf8')
-    .replace(/^import .*;$/gm,'').replace(/^export default class .*$/m,'');
+test('GNOME extension distinguishes absent STOP from unsafe path or filesystem errors', {skip: process.platform !== 'linux'}, async () => {
+  // Load the real module via normal ESM resolution. Only its six GNOME
+  // dependencies are replaced with fixed synthetic modules, so there is no
+  // source-text evaluation and no real Shell/DBus/desktop operation.
   const root=mkdtempSync(path.join(os.tmpdir(),'rc012-ext-stop-'));
   const stop=path.join(root,'chatgpt-remote-commander','GUI_STOP');
   const ownerDir=path.dirname(stop);
@@ -313,10 +312,44 @@ test('GNOME extension distinguishes absent STOP from unsafe path or filesystem e
       }
     };}
   }};
-  const GLib={build_filenamev:parts=>path.join(...parts),get_user_state_dir:()=>root,get_user_config_dir:()=>root};
+  Gio.DBusExportedObject={wrapJSObject:()=>({export(){},unexport(){}})};
+  Gio.DBus={session:{}};
+  const GLib={build_filenamev:parts=>path.join(...parts),get_user_state_dir:()=>root,
+    get_user_config_dir:()=>root,file_get_contents:()=>[false,new Uint8Array()]};
+  const key=Symbol.for('rc012.gnome-stop-fixture');
+  assert.equal(globalThis[key],undefined);
+  globalThis[key]={Gio,GLib};
+  let hooks,instance;
   try {
-    const service=runInNewContext(source+'\nObject.create(Service.prototype);',{Gio,GLib});
-    service._destroyed=false;
+    const mappings=new Map([
+      ['gi://Gio','rc012-gnome-fixture:gio'],
+      ['gi://GLib','rc012-gnome-fixture:glib'],
+      ['gi://Meta','rc012-gnome-fixture:empty'],
+      ['gi://Shell','rc012-gnome-fixture:empty'],
+      ['resource:///org/gnome/shell/ui/main.js','rc012-gnome-fixture:main'],
+      ['resource:///org/gnome/shell/extensions/extension.js','rc012-gnome-fixture:extension']
+    ]);
+    hooks=registerHooks({
+      resolve(specifier,context,nextResolve){
+        const url=mappings.get(specifier);
+        return url?{url,shortCircuit:true}:nextResolve(specifier,context);
+      },
+      load(url,context,nextLoad){
+        switch(url){
+          case 'rc012-gnome-fixture:gio':return {format:'module',source:'export default globalThis[Symbol.for("rc012.gnome-stop-fixture")].Gio;',shortCircuit:true};
+          case 'rc012-gnome-fixture:glib':return {format:'module',source:'export default globalThis[Symbol.for("rc012.gnome-stop-fixture")].GLib;',shortCircuit:true};
+          case 'rc012-gnome-fixture:empty':return {format:'module',source:'export default {};',shortCircuit:true};
+          case 'rc012-gnome-fixture:main':return {format:'module',source:'export {};',shortCircuit:true};
+          case 'rc012-gnome-fixture:extension':return {format:'module',source:'export class Extension {}',shortCircuit:true};
+          default:return nextLoad(url,context);
+        }
+      }
+    });
+    const {default:Extension}=await import('../gnome-extension/chatgpt-remote-commander-linux-safe-v2@god13emad/extension.js');
+    instance=new Extension();
+    instance.enable();
+    const service=instance._service;
+    assert.equal(service._destroyed,false);
     assert.equal(service._stopped({}),false,'missing STOP is not a stop');
     writeFileSync(ownerDir,'synthetic non-directory parent');
     assert.equal(service._stopped({}),true,'ENOTDIR must fail closed');
@@ -329,6 +362,13 @@ test('GNOME extension distinguishes absent STOP from unsafe path or filesystem e
     failure='EACCES';assert.equal(service._stopped({}),true,'permission errors must fail closed');
     failure='EIO';assert.equal(service._stopped({}),true,'I/O errors must fail closed');
     failure=null;assert.equal(service._stopped({}),false);
-    service._destroyed=true;assert.equal(service._stopped({}),true);
-  } finally {rmSync(root,{recursive:true,force:true});}
+    instance.disable();assert.equal(service._stopped({}),true);
+    instance=undefined;
+  } finally {
+    try {instance?.disable();} finally {
+      hooks?.deregister();
+      delete globalThis[key];
+      rmSync(root,{recursive:true,force:true});
+    }
+  }
 });
