@@ -17,10 +17,14 @@ test('RC012 owner-facing four-component development label maps to valid three-co
   const lock = json('packaging/unified/package-lock.json');
   const plugin = json('plugin-template/plugin.json');
   const codex = json('plugin-template/.codex-plugin/plugin.json');
+  const dashboard = readFileSync(join(root, 'desktop/RemoteCommanderDashboard/RemoteCommanderDashboard.csproj'), 'utf8');
 
   assert.match(manifest.displayVersion, /^\d+\.\d+\.\d+\.\d+$/, 'four-component owner-facing build label');
   assert.match(manifest.sourceVersion, /^\d+\.\d+\.\d+-dev\.\d+$/, 'SemVer-compatible internal version');
   assert.equal(manifest.displayVersion, manifest.sourceVersion.replace('-dev.', '.'));
+  assert.ok(dashboard.includes('<Version>'+manifest.sourceVersion+'</Version>'), 'Windows Dashboard version must match Core');
+  for (const tag of ['FileVersion','AssemblyVersion'])
+    assert.ok(dashboard.includes('<'+tag+'>'+manifest.displayVersion+'</'+tag+'>'), tag+' must match owner-facing build number');
   for (const [name, version] of [
     ['Core', core.version],
     ['Electron', gui.version],
