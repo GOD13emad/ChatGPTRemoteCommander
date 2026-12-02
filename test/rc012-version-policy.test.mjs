@@ -2,10 +2,13 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, resolve } from 'node:path';
+import { createRequire } from 'node:module';
 import test from 'node:test';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const json = path => JSON.parse(readFileSync(join(root, path), 'utf8'));
+const require = createRequire(import.meta.url);
+const { verifyBuildIdentity, inspectNativeBuildIdentity } = require('../packaging/unified/native-build-identity.cjs');
 
 test('RC012 owner-facing four-component development label maps to valid three-component package SemVer', () => {
   const manifest = json('docs/release-train-0.12.json');
@@ -38,4 +41,22 @@ test('RC012 owner-facing four-component development label maps to valid three-co
   assert.equal(manifest.releaseTag, null);
   assert.ok(manifest.components.every(component => component.verified === false));
   assert.deepEqual(manifest.fleetCoverage?.acceptedHostIds ?? [], []);
+});
+
+test('native build and runtime identities are exactly pinned and old stable is denied', async () => {
+  const manifest = json('docs/release-train-0.12.json');
+  const runtime = readFileSync(join(root, 'src/runtime-version.mjs'), 'utf8');
+  assert.ok(runtime.includes("CORE_VERSION='" + manifest.sourceVersion + "'"));
+  assert.equal(inspectNativeBuildIdentity(root).version, manifest.sourceVersion);
+  const same = version => ({coreVersion:version, guiVersion:version, lockVersion:version,
+    lockRootVersion:version, runtimeVersion:version,
+    train:{...manifest, sourceVersion:version}});
+  assert.equal(verifyBuildIdentity(same(manifest.sourceVersion)).buildIntent, 'development-no-promote');
+  assert.throws(() => verifyBuildIdentity(same('0.12.0')), /RC012_NATIVE_BUILD_IDENTITY_DENIED/);
+  const stable = same('0.12.1');
+  stable.train.nativeBuildIntent = 'stable-version-no-promote';
+  assert.deepEqual(verifyBuildIdentity(stable), {version:'0.12.1', buildIntent:'stable-version-no-promote',
+    publicationApproved:false, installationApproved:false});
+  const { verifyV012Publication } = await import('../tools/universal-install/release-admission-0.12.mjs');
+  assert.throws(() => verifyV012Publication('0.12.1', 'v0.12.1', stable.train), /APPROVAL_DENIED/);
 });
