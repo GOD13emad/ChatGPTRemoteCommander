@@ -31,6 +31,8 @@ test('RC012 owner-facing four-component development label maps to valid three-co
   ]) {
     assert.equal(version, manifest.sourceVersion, name + ' version must match exactly');
   }
+  assert.equal(manifest.displayVersion, '0.12.0.98');
+  assert.equal(manifest.sourceVersion, '0.12.0-dev.98');
   assert.equal(manifest.firstStable, '0.12.1');
   assert.equal(manifest.status, 'INTEGRATION_CANDIDATE_NOT_FINAL');
   assert.equal(manifest.channel, 'development');
