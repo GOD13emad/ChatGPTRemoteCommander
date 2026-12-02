@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {parsePinnedPRs,admitPinnedPR,decideMerge}
+import {parsePinnedPRs,admitPinnedPR,decideMerge,writeBoundedGitArchive}
   from '../tools/rc012-one-run-integrator.mjs';
 
 const A='a'.repeat(40),B='b'.repeat(40),C='c'.repeat(40);
@@ -118,6 +118,39 @@ console.log(JSON.stringify({number,state:'open',head:{sha,repo},base:{sha:proces
       assert.equal(createHash('sha256').update(archive).digest('hex'),
         report.candidate.archiveSha256);
       assert.equal(report.candidate.tree,git(checkout,'rev-parse','HEAD^{tree}'));
+    }finally{
+      fs.rmSync(root,{recursive:true,force:true});
+      assert.equal(fs.existsSync(root),false);
+    }
+  });
+
+test('archive writer stops before the limit and removes rejected payload from upload surface',
+  {timeout:30000},async()=>{
+    const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-bounded-archive-'));
+    const stage=path.join(root,'upload');
+    fs.mkdirSync(stage);
+    try{
+      const execute=(...args)=>{
+        const x=spawnSync('git',args,{cwd:root,encoding:'utf8',timeout:12000});
+        assert.equal(x.status,0,x.stderr);
+      };
+      execute('init','-q');
+      execute('config','user.name','RC012 QA');
+      execute('config','user.email','qa@example.invalid');
+      fs.writeFileSync(path.join(root,'source.mjs'),'export const example=true;\n');
+      execute('add','source.mjs');execute('commit','-qm','QA source');
+      const archive=path.join(stage,'candidate-source.tar');
+      await assert.rejects(writeBoundedGitArchive({cwd:root,output:archive,maxBytes:512}),
+        /SOURCE_ARCHIVE_EXCEEDS_BUDGET/);
+      assert.equal(fs.existsSync(archive),false,'Rejected TAR must not remain in upload scope');
+      fs.writeFileSync(path.join(stage,'integration-manifest.json'),'{"state":"BLOCKED"}\n');
+      fs.writeFileSync(path.join(stage,'final-report.md'),'BLOCKED\n');
+      assert.deepEqual(fs.readdirSync(stage).sort(),
+        ['final-report.md','integration-manifest.json']);
+      const validSize=await writeBoundedGitArchive({cwd:root,output:archive,
+        maxBytes:1024*1024});
+      assert.ok(validSize>512);
+      assert.equal(fs.statSync(archive).size,validSize);
     }finally{
       fs.rmSync(root,{recursive:true,force:true});
       assert.equal(fs.existsSync(root),false);
