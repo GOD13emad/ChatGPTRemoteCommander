@@ -23,6 +23,8 @@ export function admitProof(proof){
     proof.prPins.length<1||proof.prPins.length>12||
     proof.prPins.some(p=>!Number.isInteger(p.number)||p.number<1||p.number>999999||
       !SHA.test(p.sha??'')))deny('RECOVERY_PROOF_NOT_ADMITTED');
+  if(new Set(proof.prPins.map(p=>p.number)).size!==proof.prPins.length)
+    deny('RECOVERY_DUPLICATE_PR_PINS');
   if(proof.deltaBundle!==null&&
     (proof.deltaBundle?.name!=='candidate-delta.bundle'||
       !/^[a-f0-9]{64}$/.test(proof.deltaBundle.sha256??'')))
