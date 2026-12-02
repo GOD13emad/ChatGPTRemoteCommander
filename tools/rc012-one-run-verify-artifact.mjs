@@ -82,7 +82,7 @@ export function inspectGitTar(archive){
       if(local?.has('path'))name=local.get('path');
       local=null;
       const normalized=name.replace(/\/$/,'');
-      if(!normalized||/[\\u0000-\\u001f\\u007f]/.test(normalized)||
+      if(!normalized||/[\u0000-\u001f\u007f]/.test(normalized)||
         name.startsWith('/')||name.includes('\\')||
         /^[a-zA-Z]:/.test(name)||normalized.split('/').some(s=>!s||s==='.'||s==='..')||
         normalized.split('/').includes('.git'))die('TAR_UNSAFE_MEMBER_PATH');
