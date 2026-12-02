@@ -127,6 +127,7 @@ class LinuxGtkPreviewArchiveTests(unittest.TestCase):
                 # The parent guard must reject the alias before any ZIP write.
                 with self.assertRaisesRegex(ValueError, "OUTPUT_DIRECTORY_MISSING_OR_SYMLINK"):
                     module.pack(alias / BUNDLE_NAME)
+            self.assertTrue(alias.is_symlink())
             self.assertFalse((actual / BUNDLE_NAME).exists())
 
     def test_reject_arbitrary_output_name_and_non_qa_root(self):
