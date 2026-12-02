@@ -67,6 +67,9 @@ export function createOptionalEventHook(config = {}, deps = {}) {
       return true;
     } catch { return false; }
   };
+  // A cold Node worker under isolated Windows standard-user CI may require
+  // longer startup; this remains a fixed, single-child fail-closed deadline.
+  const childDeadlineMs = platform === 'win32' ? 6000 : 2000;
   const sessionId = uuid();
   let inFlight = false, attempts = 0, relayProcessExitedZero = 0, dropped = 0;
   function emitTool(name, outcome = {}) {
@@ -84,7 +87,9 @@ export function createOptionalEventHook(config = {}, deps = {}) {
     };
     try {
       child = spawn(execPath, ['--import', relayPreload, script], {
-        cwd: p.parse(script).root,
+        // Keep the child inside the pinned adapter's owner-controlled directory;
+        // the volume root may be inaccessible in a restricted standard-user token.
+        cwd: p.dirname(script),
         shell: false, windowsHide: true,
         stdio: ['pipe', 'ignore', 'ignore'], env: { ...safeEnvironment(env), [RELAY_DIGEST_ENV]: sha }
       });
@@ -94,7 +99,7 @@ export function createOptionalEventHook(config = {}, deps = {}) {
       timer = setTimeout(() => { if (!settled) {
         try { child.kill(); } catch {}
         settle(-1);
-      } }, 2000);
+      } }, childDeadlineMs);
       timer.unref?.();
       child.stdin?.end?.(JSON.stringify({
         schemaVersion: 1, kind: 'tool_outcome', extensionId,
