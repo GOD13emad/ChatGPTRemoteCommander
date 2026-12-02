@@ -407,3 +407,34 @@ test('stable updater refuses a group-readable download staging directory before 
   assert.deepEqual(fs.readdirSync(root),[]);
  }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
+
+test('release download validates redirect destinations before making the next request',async()=>{
+ const os=await import('node:os'),path=await import('node:path'),crypto=await import('node:crypto');
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-asset-redirect-'));
+ const name='Remote-Commander-Unified-0.12.1-Linux-amd64.deb';
+ const dest=path.join(dir,name),bytes=Buffer.alloc(1500,42);
+ const digest=crypto.createHash('sha256').update(bytes).digest('hex');
+ const request=async fetcher=>downloadPublicReleaseAsset({tag:'v0.12.1',name,
+   destination:dest,expectedSha256:digest,expectedBytes:bytes.length,fetcher});
+ const redirect=location=>({status:302,headers:{get:()=>location}});
+ try{
+  for(const location of ['https://example.invalid/file','http://github.com/file',
+   'https://github.com:8443/file','https://user@github.com/file']){
+   let calls=0;
+   await assert.rejects(request(async(_url,opts)=>{
+    calls++;assert.equal(opts.redirect,'manual');return redirect(location);
+   }),/REDIRECT_DENIED/);
+   assert.equal(calls,1);assert.deepEqual(fs.readdirSync(dir),[]);
+  }
+  let calls=0;
+  await assert.rejects(request(async()=>{calls++;return redirect('/loop');}),/REDIRECT_DENIED/);
+  assert.equal(calls,6);assert.deepEqual(fs.readdirSync(dir),[]);
+  const seen=[];
+  await request(async(url,opts)=>{
+   assert.equal(opts.redirect,'manual');seen.push(url);
+   if(seen.length===1)return redirect('https://release-assets.githubusercontent.com/fixture');
+   return {status:200,url,body:(async function*(){yield bytes;})()};
+  });
+  assert.equal(seen.length,2);assert.deepEqual(fs.readFileSync(dest),bytes);
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});

@@ -307,18 +307,29 @@ export async function downloadPublicReleaseAsset({
     fail('RC012_AUTO_UPDATE_ASSET_DOWNLOAD_ARGS_INVALID');
   const url='https://github.com/'+REPO+'/releases/download/'+
     encodeURIComponent(tag)+'/'+encodeURIComponent(name);
-  let response;
-  try{
-    response=await fetcher(url,{signal:AbortSignal.timeout(180000)});
-  }catch{fail('RC012_AUTO_UPDATE_ASSET_DOWNLOAD_UNAVAILABLE');}
-  const finalUrl=typeof response?.url==='string'&&response.url
-    ?response.url:url;
-  let host;
-  try{const u=new URL(finalUrl);if(u.protocol!=='https:')throw Error();
-    host=u.hostname;}catch{fail('RC012_AUTO_UPDATE_ASSET_REDIRECT_DENIED');}
-  if(!['github.com','release-assets.githubusercontent.com',
-    'objects.githubusercontent.com'].includes(host))
-    fail('RC012_AUTO_UPDATE_ASSET_REDIRECT_DENIED');
+  // Validate every hop BEFORE making a request, not just the final response.
+  const approvedUrl=(value,base)=>{
+    let target;
+    try{target=new URL(value,base);}catch{fail('RC012_AUTO_UPDATE_ASSET_REDIRECT_DENIED');}
+    if(target.protocol!=='https:'||target.username||target.password||target.port
+      ||!['github.com','release-assets.githubusercontent.com',
+        'objects.githubusercontent.com'].includes(target.hostname))
+      fail('RC012_AUTO_UPDATE_ASSET_REDIRECT_DENIED');
+    return target.href;
+  };
+  let response,current=approvedUrl(url);
+  const signal=AbortSignal.timeout(180000);
+  for(let hop=0;;hop++){
+    try{response=await fetcher(current,{signal,redirect:'manual'});}
+    catch{fail('RC012_AUTO_UPDATE_ASSET_DOWNLOAD_UNAVAILABLE');}
+    if(typeof response?.url==='string'&&response.url)approvedUrl(response.url);
+    if(![301,302,303,307,308].includes(response?.status))break;
+    const location=response.headers?.get?.('location');
+    if(typeof response.body?.cancel==='function')await response.body.cancel();
+    if(hop>=5||typeof location!=='string'||!location)
+      fail('RC012_AUTO_UPDATE_ASSET_REDIRECT_DENIED');
+    current=approvedUrl(location,current);
+  }
   if(response?.status!==200||!response.body)
     fail('RC012_AUTO_UPDATE_ASSET_DOWNLOAD_UNAVAILABLE');
   // The downloaded bytes are quarantined until the exact signed-release
