@@ -2,6 +2,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { constants } from 'node:fs';
 import { lstat, realpath, open, readdir } from 'node:fs/promises';
+import { ensureWindowsMonitorDirectories } from './browser-companion-windows-private.mjs';
 
 const key = value => process.platform === 'win32' ? path.resolve(value).toLowerCase() : path.resolve(value);
 const sameIdentity = (a, b) => a.dev === b.dev && a.ino === b.ino && a.mode === b.mode;
@@ -127,8 +128,10 @@ async function ownerSelectedConfigFromDisk(requested,{optionalMissing=false,exte
   let home;
   try{home=path.resolve(os.userInfo().homedir);}catch{fail('HOST_CONFIG_OWNER_HOME_UNAVAILABLE');}
   const uid=process.getuid?.();
-  const roots=process.platform==='win32'?[home]:
-    [home,'/tmp','/var/tmp',...(Number.isSafeInteger(uid)&&uid>0?[path.join('/run/user',String(uid))]:[])];
+  const tempRoot=path.resolve(os.tmpdir());
+  const roots=process.platform==='win32'
+    ?(key(tempRoot)===key(home)?[home]:[tempRoot,home])
+    :[home,'/tmp','/var/tmp',...(Number.isSafeInteger(uid)&&uid>0?[path.join('/run/user',String(uid))]:[])];
   for(const root of roots){
     const relative=path.relative(root,target);
     if(!relative||relative==='..'||relative.startsWith('..'+path.sep)
@@ -158,6 +161,13 @@ async function ownerSelectedConfigFromDisk(requested,{optionalMissing=false,exte
       if(i+1<components.length&&!info.isDirectory())fail('HOST_CONFIG_PATH_UNTRUSTED');
       if(i+1===components.length&&(!info.isFile()||info.nlink!==1n))
         fail('HOST_CONFIG_PATH_UNTRUSTED');
+      // A Windows alternate config is accepted only beneath a verified
+      // owner-private first directory. Never repair or widen its existing DACL.
+      if(process.platform==='win32'&&i===0){
+        if(!info.isDirectory())fail('HOST_CONFIG_PATH_UNTRUSTED');
+        try{await ensureWindowsMonitorDirectories([cursor],{create:false});}
+        catch{fail('HOST_CONFIG_PATH_UNTRUSTED');}
+      }
       if((root==='/tmp'||root==='/var/tmp')&&i===0
         &&(!info.isDirectory()||info.uid!==BigInt(uid)
           ||(info.mode&0o077n)!==0n))fail('HOST_CONFIG_PATH_UNTRUSTED');
