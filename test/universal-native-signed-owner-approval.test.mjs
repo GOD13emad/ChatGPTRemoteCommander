@@ -558,7 +558,7 @@ test('artifact drift is denied even when file metadata has coarse resolution',as
       expectedCommit:head,platform:'linux'};
     const originalLstat=fs.lstatSync;
     const originalFstat=fs.fstatSync;
-    const initial=originalLstat(candidate,{bigint:true});
+    const initial=originalFstat(candidateFd,{bigint:true});
     const sameFixture=st=>st.dev===initial.dev&&st.ino===initial.ino;
     // Freeze only timestamps of this disposable fixture. Real bytes and all
     // other identity/size checks remain active.
@@ -580,7 +580,13 @@ test('artifact drift is denied even when file metadata has coarse resolution',as
     };
     assert.throws(()=>verifySignedNativeRelease(input,{run:changeDuringVerify}),
       /UNIVERSAL_NATIVE_SIGSTORE_CANDIDATE_CHANGED/);
+    // Verify the same opened inode before restoration; no pathname re-open.
+    const observed=originalFstat(candidateFd,{bigint:true});
+    assert.equal(observed.dev,initial.dev);
+    assert.equal(observed.ino,initial.ino);
+    assert.equal(observed.size,BigInt(bytes.length));
     mutateFixture(bytes);
+    fs.fsyncSync(candidateFd);
     let verifierCalls=0;
     const fetcher=async()=>{
       mutateFixture(Buffer.alloc(bytes.length,76));
