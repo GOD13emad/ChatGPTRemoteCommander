@@ -12,7 +12,7 @@ import { once } from 'node:events';
 const wait = ms => new Promise(r=>setTimeout(r,ms));
 
 test('privileged candidate blocks anonymous/forged legacy JSON RPC and browser-origin attacks', async () => {
-  const root=await fs.mkdtemp(path.join(os.tmpdir(),'rc-http-test-'));
+  const root=await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()),'rc-http-test-'));
   const listener=net.createServer();listener.listen(0,'127.0.0.1');await once(listener,'listening');
   const port=listener.address().port;await new Promise(r=>listener.close(r));
   let child;

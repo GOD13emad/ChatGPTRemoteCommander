@@ -10,7 +10,7 @@ import { requireNonElevatedLegacyHttp } from './fixtures/legacy-http-token-admis
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
 
 test('agent extension tools are exposed read-only and return validated manifests',async t=>{
-  const root=await fs.mkdtemp(path.join(os.tmpdir(),'rc-agent-http-'));
+  const root=await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()),'rc-agent-http-'));
   const extensionRoot=path.join(root,'extensions');
   const extensionDir=path.join(extensionRoot,'fixture-extension');
   const listener=net.createServer();listener.listen(0,'127.0.0.1');await once(listener,'listening');

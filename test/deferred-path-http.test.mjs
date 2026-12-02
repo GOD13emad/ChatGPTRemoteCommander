@@ -86,7 +86,7 @@ test('fixture readiness rejects healthy but unrelated local listeners', () => {
 });
 
 test('untrusted FULL_POWER legacy HTTP cannot copy, move, delete or start detached mutations', async () => {
-  const root=await fs.mkdtemp(path.join(os.tmpdir(),'rc-deferred-legacy-denied-'));
+  const root=await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()),'rc-deferred-legacy-denied-'));
   const serverRoot=path.join(root,'server'),dataRoot=path.join(root,'data');
   const port=await freePort();let running;
   try{
@@ -147,7 +147,7 @@ test('untrusted FULL_POWER legacy HTTP cannot copy, move, delete or start detach
 });
 
 test('Host-authorized native copy, move and recoverable delete still execute with receipts', async () => {
-  const root=await fs.mkdtemp(path.join(os.tmpdir(),'rc-deferred-native-host-'));
+  const root=await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()),'rc-deferred-native-host-'));
   try {
     const canonical=await fs.realpath(root);
     const source=path.join(canonical,'source');

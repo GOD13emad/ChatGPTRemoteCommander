@@ -48,7 +48,7 @@ async function stopServer(child) {
 }
 
 test('direct mutation requestId prevents duplicate append across lost ack and restart', async t => {
-  const root=await fs.mkdtemp(path.join(os.tmpdir(),'rc-mut-http-'));
+  const root=await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()),'rc-mut-http-'));
   const serverRoot=path.join(root,'server');
   const dataRoot=path.join(root,'data');
   const deliveryRoot=path.join(root,'private-delivery');
@@ -112,7 +112,7 @@ test('direct mutation requestId prevents duplicate append across lost ack and re
 
 
 test('legacy cached client derives durable mutation idempotency from x-request-id', async t => {
-  const root=await fs.mkdtemp(path.join(os.tmpdir(),'rc-mut-legacy-xreq-'));
+  const root=await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()),'rc-mut-legacy-xreq-'));
   const serverRoot=path.join(root,'server');
   const dataRoot=path.join(root,'data');
   const deliveryRoot=path.join(root,'private-delivery');
@@ -179,7 +179,7 @@ test('legacy cached client derives durable mutation idempotency from x-request-i
 });
 
 test('full-power legacy HTTP denies anonymous and forged access before mutation catalog or effects', async () => {
-  const root=await fs.mkdtemp(path.join(os.tmpdir(),'rc-mut-catalog-'));
+  const root=await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()),'rc-mut-catalog-'));
   const serverRoot=path.join(root,'server');
   const dataRoot=path.join(root,'data');
   const deliveryRoot=path.join(root,'private-delivery');

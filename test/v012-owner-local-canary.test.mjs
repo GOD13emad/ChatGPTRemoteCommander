@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
-import {mkdtemp,readFile,writeFile,rm} from 'node:fs/promises';
+import {mkdtemp,readFile,writeFile,rm,realpath} from 'node:fs/promises';
 import {createServer} from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -17,7 +17,7 @@ async function portAvailable(){
   return port;
 }
 test('owner-local 0.12 canary boots with full-capability intent while legacy privileged HTTP remains quarantined', {timeout:30000},async()=>{
-  const temp=await mkdtemp(path.join(os.tmpdir(),'rc-v012-canary-'));
+  const temp=await mkdtemp(path.join(await realpath(os.tmpdir()),'rc-v012-canary-'));
   let child,stderr='';
   try{
     const config=JSON.parse(await readFile(path.join(root,'config.json'),'utf8'));
@@ -78,7 +78,7 @@ test('owner-local 0.12 canary boots with full-capability intent while legacy pri
 });
 
 test('explicit broken private bootstrap never downgrades to anonymous STANDARD MCP',{timeout:30000},async()=>{
-  const temp=await mkdtemp(path.join(os.tmpdir(),'rc-v012-protected-failclosed-'));
+  const temp=await mkdtemp(path.join(await realpath(os.tmpdir()),'rc-v012-protected-failclosed-'));
   let child,stderr='';
   try{
     const config=JSON.parse(await readFile(path.join(root,'config.json'),'utf8'));
