@@ -132,9 +132,12 @@ linuxOnlyTest('native pinned Node downloader retries only expired 618 and preser
     const base='https://nodejs.org/dist/v26.14.0';
     const prelude=['set -euo pipefail','BASE='+base,
       'NODE_ASSET=node-v26.14.0-linux-x64.tar.xz',helper];
-    const run=(mode,url)=>spawnSync('bash',['-c',[...prelude,
-      'download_pinned_node "$RC_INPUT_URL" "$RC_OUTPUT" 3'].join('\n')],{
-      encoding:'utf8',timeout:6000,
+    // Exact fixture script travels on stdin; bash argv is constant.
+    // The untrusted URL remains process environment data and cannot execute.
+    const scriptInput=[...prelude,
+      'download_pinned_node "$RC_INPUT_URL" "$RC_OUTPUT" 3'].join('\n')+'\n';
+    const run=(mode,url)=>spawnSync('bash',['--noprofile','--norc','-s'],{
+      input:scriptInput,encoding:'utf8',timeout:6000,
       env:{...process.env,PATH:bin+path.delimiter+process.env.PATH,
         RC_MODE:mode,RC_COUNTER:counter,RC_OUTPUT:output,
         RC_INPUT_URL:url,RC_SENTINEL:path.join(tmp,'unexpected-command-side-effect')}
