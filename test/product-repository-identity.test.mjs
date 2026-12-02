@@ -47,9 +47,13 @@ test('one product version and original project authority survive source consolid
  assert.match(policy,/one product/);
  assert.ok(policy.includes('v0.12.0'));
  assert.ok(policy.includes('NoPromote'));
- assert.ok(policy.includes('Draft/NoPromote'));
- assert.ok(policy.includes('integration/v012-unified-product'));
- assert.ok(policy.includes(retiredStaging),'historical staging provenance must remain recoverable');
+ // Do not demand superseded release authority text in the current policy.
+ // The historical project Brain retains older staging provenance.
+ assert.ok(policy.includes('INTEGRATION_CANDIDATE_NOT_FINAL'));
+ assert.ok(policy.includes('0.12.0.98'));
+ assert.ok(policy.includes('v0.12.1'));
+ assert.ok(policy.includes('README-only before acceptance of the personal Stable'));
+ assert.ok(policy.includes(releaseRepo));
  const brain=file('docs/PROJECT_BRAIN.md');
  assert.ok(brain.includes('RC012-20261201-UNIFIED-PRODUCT-CONTINUITY'));
  assert.ok(brain.includes('historical records below'));
