@@ -1,13 +1,26 @@
-# Unified 0.12 release authority
+# Remote Commander — active owner release authority
 
-The first integrated Stable target is **v0.12.0**. Remote Commander is one product, with one native Core, one installer/update authority and one installed version per host. **Canonical product and release repository:** [GOD13emad/ChatGPTRemoteCommander](https://github.com/GOD13emad/ChatGPTRemoteCommander), verified immutable GitHub repository ID `1374266155`, owner ID `94546844`. The separate [TandemVector-Labs/ChatGPTRemoteCommander](https://github.com/TandemVector-Labs/ChatGPTRemoteCommander) repository (ID `1477266283`, organization owner ID `334108004`) is historical 0.12 development staging, **not a second product or release authority**. The first public *integrated Stable* is targeted as `v0.12.0`, without rewriting or deleting older product releases.
+**Effective 2026-12-02 — single authoritative product and release policy.**
 
-The [release train](RELEASE_TRAIN_0.12.md) and [machine-readable manifest](release-train-0.12.json) govern candidate identity and acceptance. The exact staging Git tree was imported without altering original `main` via two-parent bridge commit `b08bc722c44f292e545c548c18888cd4c35a6b3a` into `integration/v012-unified-product` ([PR #787](https://github.com/GOD13emad/ChatGPTRemoteCommander/pull/787), Draft/NoPromote). This records source and history unification only: the personal release-repository binding, tag-specific provenance, hosted CI, installed owner authorization and fleet remain independently unapproved. The active unified development candidate is [PR #797](https://github.com/GOD13emad/ChatGPTRemoteCommander/pull/797). The organization repository is the intended first v0.12.0 distribution destination, pending exact-source CI, provenance, repository-bound publication and installed acceptance. Until those gates are met, retain the existing personal repository trust pins; no second installer/update authority is admitted.
+## Canonical line
 
-## Product lineage consolidation
+The sole development, contributor integration, CodeQL remediation, source-build, review, validation and release repository is [`GOD13emad/ChatGPTRemoteCommander`](https://github.com/GOD13emad/ChatGPTRemoteCommander). Submit new developer work here. Integrate exact-SHA reviewed deltas in one coordinated source line; do not overwrite concurrent work or force-update protected `main`.
 
-The historical organizational repository [ChatGPTRemoteCommander-legacy](https://github.com/TandemVector-Labs/ChatGPTRemoteCommander-legacy) (ID 1418018431) preserves the prior 0.10.23 development lineage. Historical main d946e4440c5743216f5f2ba7a8a315b5475ef7ab and 0.12 main 1b20e11d375b2b4107645da60a4d3fb1b0d6a6ca are the parents of history merge 19ee60e9d146128c39e801d705a0ebff316af80a; candidate merge 29cf7f1845f5c0a5859935c445d78c9e88033078 preserves that history without changing the active tree. Legacy PRs require patch-equivalence or targeted forward-port review; history preservation does not prove acceptance. The former repository name `TandemVector-Labs/ChatGPTRemoteCommander-v012` is retained here solely as historical staging provenance. The organization rename retains repository ID 1477266283, and a publication cutover requires coordinated installer, updater, plugin and provenance endpoint verification.
+The organizational [`TandemVector-Labs/ChatGPTRemoteCommander`](https://github.com/TandemVector-Labs/ChatGPTRemoteCommander) must be **README-only before acceptance of the personal Stable**. It is not a second development or prerelease publisher. Historical organization PRs and refs are review inputs only. After publication and independent verification of the personal Stable, transfer only that accepted release snapshot to the organization through non-force protected review.
 
-All source, security, native build, signed provenance, installation/upgrade, profile and owner authorization, runtime, recovery and fleet gates remain mandatory. Never promote a CI artifact by relabeling it, disable protections, overwrite another developer's work or delete the only functioning installation. Preserve private recovery evidence and user state until exact replacement and retirement are independently accepted.
+## Version and release contract
 
-NoPromote remains in effect. See [release admission](RELEASE_0.12.0.md).
+- **Current sole development candidate:** owner-facing `0.12.0.98`, with valid npm/Electron/Core/Plugin SemVer `0.12.0-dev.98`. Increment future development numbers consistently (`0.12.0.99` and `0.12.0-dev.99`). Both labels identify **one product build**.
+- **First planned Stable:** `v0.12.1`, first published and independently accepted in personal GitHub. Historical v0.12.0 Stable plans and any version-specific unsigned waiver are **not approval** for v0.12.1.
+- **Future product roadmap:** qualified `0.12.x` maintenance → `0.13.x` → successive validated updates → final `1.0.0`.
+- **Current state:** `INTEGRATION_CANDIDATE_NOT_FINAL` / NoPromote. No automatic update, installed promotion, release tag or public stable authorization.
+
+## Required acceptance
+
+1. Inspect and reconcile every relevant active personal and organizational developer contribution by exact SHA/patch equivalence, retaining unique accepted security and functional changes. Preserve uncommitted changes and distinct history until verified replacement.
+2. Run exact-head Windows, Linux and headless CI, source/build/integration tests, official CodeQL with no suppressed real findings, and independent CODEOWNER/security review.
+3. Build from the latest **compatible, security-reviewed and pinned** dependencies; qualify Core, Browser/GUI, Control Center, transfer, installer/update/R157, native owner G01/J01, protected HTTPS/mTLS, Signed Worker, Release Provenance and credential isolation.
+4. Verify authenticated installed profiles across all known authorized hosts, positive/negative access control, revocation, actual boot/login health and reversible recovery.
+5. Freeze exact approved source tree, build and attest matching Windows/Linux artifacts, publish and read back personal Stable v0.12.1 only when all required gates pass. Synchronize exact accepted artifacts to the organization afterward.
+
+The [release-train manifest](release-train-0.12.json) is the authoritative *machine-readable current state*; [Release Train 0.12](RELEASE_TRAIN_0.12.md) is the human-readable roadmap. Historical PRs/tags/CI receipts are not current install/update authority. Retire obsolete branches or pages only after all unique changes and evidence have been reconciled and removal cannot disrupt dependent systems; immutable Git history is not rewritten merely to reduce UI clutter.
