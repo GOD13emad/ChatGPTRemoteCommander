@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, readFileSync, existsSync, rmSync, appendFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, appendFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
@@ -16,7 +16,10 @@ async function until(check) {
 }
 
 test('real private adapter child receives only opted-in bounded outcome and remains uninstallable', async () => {
-  const dir = mkdtempSync(path.join(os.tmpdir(), 'rc-relay-process-'));
+  const home = mkdtempSync(path.join(os.tmpdir(), 'rc-relay-process-'));
+  const dir = path.join(home, '.local', 'share', 'chatgpt-remote-commander', 'extensions');
+  mkdirSync(dir, { recursive: true });
+  const deps = { home, env: { ...process.env, HOME: home, USERPROFILE: home } };
   const script = path.join(dir, 'synthetic-observer.mjs');
   const receipt = path.join(dir, 'receipt.json');
   writeFileSync(script, [
@@ -28,10 +31,16 @@ test('real private adapter child receives only opted-in bounded outcome and rema
   const sha = createHash('sha256').update(readFileSync(script)).digest('hex');
   const config = { enabled: true, extensionId: 'test-owner-opt-in', adapterPath: script, adapterSha256: sha };
   try {
-    const disabled = createOptionalEventHook({ ...config, enabled: false });
+    const foreign = path.join(home, 'outside-extension-root.mjs');
+    writeFileSync(foreign, readFileSync(script));
+    const denied = createOptionalEventHook({ ...config, adapterPath: foreign }, deps);
+    assert.equal(denied.status().ready, false);
+    assert.equal(denied.emitTool('workflow_checkpoint'), false);
+    assert.equal(denied.status().attempts, 0);
+    const disabled = createOptionalEventHook({ ...config, enabled: false }, deps);
     assert.equal(disabled.emitTool('workflow_create'), false);
     assert.equal(existsSync(receipt), false);
-    const live = createOptionalEventHook(config);
+    const live = createOptionalEventHook(config, deps);
     assert.equal(live.status().ready, true);
     assert.equal(live.emitTool('workflow_checkpoint', { failed: true, project: 'must-not-leak' }), true);
     await until(() => existsSync(receipt) && live.status().relayProcessExitedZero === 1);
@@ -48,9 +57,9 @@ test('real private adapter child receives only opted-in bounded outcome and rema
     assert.equal(live.status().ready, false);
     assert.equal(live.emitTool('workflow_resume'), false);
     rmSync(script);
-    assert.equal(createOptionalEventHook(config).status().ready, false);
+    assert.equal(createOptionalEventHook(config, deps).status().ready, false);
     assert.equal(existsSync(receipt), true);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(home, { recursive: true, force: true });
   }
 });
