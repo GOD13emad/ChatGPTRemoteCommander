@@ -24,29 +24,38 @@ function fixture(t){
   fs.writeFileSync(path.join(root,'src','server.mjs'),'console.log("fixture");\n');
   git(root,'add','.');
   git(root,'commit','-qm','single source fixture');
+  const base=git(root,'rev-parse','HEAD');
+  fs.writeFileSync(path.join(root,'src','extra.mjs'),'export const example=true;\n');
+  git(root,'add','.');
+  git(root,'commit','-qm','candidate commit');
   const commit=git(root,'rev-parse','HEAD');
   const tree=git(root,'rev-parse','HEAD^{tree}');
   const tar=path.join(root,'test.tar');
   git(root,'archive','--format=tar','--output='+tar,'HEAD');
   const bytes=fs.readFileSync(tar);
+  const bundlePath=path.join(root,'delta.bundle');
+  git(root,'bundle','create',bundlePath,'HEAD','^'+base);
+  const bundle=fs.readFileSync(bundlePath);
   const record={schema:'rc012-one-run-preview/v1',
     repository:'GOD13emad/ChatGPTRemoteCommander',
     state:'CANDIDATE_PREPARED',mode:'NO_PROMOTE',
     releaseAllowed:false,remoteWritesAllowed:false,failureCode:null,
-    baseSha:SHA,prs:[{number:816,sha:SHA,tree,action:'MERGE'}],
+    baseSha:base,prs:[{number:816,sha:commit,tree,action:'MERGE'}],
     gates:{windowsCI:'NOT_RUN',linuxCI:'NOT_RUN',codeQL:'NOT_RUN'},
     candidate:{commit,tree,name:'candidate-source.tar',
       archiveBytes:bytes.length,archiveSha256:createHash('sha256').update(bytes).digest('hex'),
+      deltaBundle:{name:'candidate-delta.bundle',bytes:bundle.length,
+        sha256:createHash('sha256').update(bundle).digest('hex')},
       acceptance:'SOURCE_PREVIEW_ONLY'}};
-  return {bytes,record,commit,tree};
+  return {bytes,bundle,record,commit,tree};
 }
 
 test('reconstructs trusted archive identity from PAX commit, not names alone',t=>{
-  const {bytes,record,commit,tree}=fixture(t);
+  const {bytes,bundle,record,commit,tree}=fixture(t);
   const contents=inspectGitTar(bytes);
   assert.equal(contents.commit,commit);
   assert.ok(contents.fileCount>=2);
-  const proof=verifySourceRecord(record,bytes);
+  const proof=verifySourceRecord(record,bytes,bundle);
   assert.equal(proof.sourceTree,tree);
   assert.equal(proof.sourceCommit,commit);
   assert.equal(proof.state,'SOURCE_VERIFIED_ONLY');
@@ -55,15 +64,15 @@ test('reconstructs trusted archive identity from PAX commit, not names alone',t=
 });
 
 test('rejects tampered bytes, misleading gate status, and mismatched commit',t=>{
-  const {bytes,record}=fixture(t);
+  const {bytes,bundle,record}=fixture(t);
   const changed=Buffer.from(bytes);
   changed[changed.length-1200]^=1;
-  assert.throws(()=>verifySourceRecord(record,changed),/SOURCE_ARCHIVE_SHA256_MISMATCH/);
-  assert.throws(()=>verifySourceRecord({...record,releaseAllowed:true},bytes),
+  assert.throws(()=>verifySourceRecord(record,changed,bundle),/SOURCE_ARCHIVE_SHA256_MISMATCH/);
+  assert.throws(()=>verifySourceRecord({...record,releaseAllowed:true},bytes,bundle),
     /SOURCE_MANIFEST_SCOPE_INVALID/);
-  assert.throws(()=>verifySourceRecord({...record,gates:{windowsCI:'SUCCESS'}},bytes),
+  assert.throws(()=>verifySourceRecord({...record,gates:{windowsCI:'SUCCESS'}},bytes,bundle),
     /SOURCE_MANIFEST_GATE_FORGERY/);
-  assert.throws(()=>verifySourceRecord({...record,candidate:{...record.candidate,commit:SHA}},bytes),
+  assert.throws(()=>verifySourceRecord({...record,candidate:{...record.candidate,commit:SHA}},bytes,bundle),
     /SOURCE_TAR_COMMIT_IDENTITY_MISMATCH/);
 });
 
@@ -87,4 +96,16 @@ test('refuses traversal TAR members and unsupported link types before extraction
     assert.throws(()=>inspectGitTar(altered),
       mode==='traversal'?/TAR_UNSAFE_MEMBER_PATH/:/TAR_UNSAFE_MEMBER_TYPE/);
   }
+});
+
+test('rejects missing and modified Git delta bundles',t=>{
+  const {bytes,bundle,record}=fixture(t);
+  assert.throws(()=>verifySourceRecord(record,bytes),/SOURCE_DELTA_BUNDLE_MANIFEST_INVALID/);
+  const changed=Buffer.from(bundle);
+  changed[Math.floor(changed.length/2)]^=1;
+  assert.throws(()=>verifySourceRecord(record,bytes,changed),
+    /SOURCE_DELTA_BUNDLE_SHA256_MISMATCH/);
+  const proof=verifySourceRecord(record,bytes,bundle);
+  assert.equal(proof.deltaBundle.bytes,bundle.length);
+  assert.equal(proof.prPins[0].number,816);
 });
