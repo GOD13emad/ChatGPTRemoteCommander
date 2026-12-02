@@ -34,7 +34,9 @@ function fixture(){
   }};
 }
 function timeout(ms){return new Promise((_,reject)=>setTimeout(()=>reject(new Error('TEST_TIMEOUT')),ms));}
-async function waitTerminal(api,operationId,timeoutMs=2000){
+// The detached worker has a 3 s execution budget, plus startup and durable
+// terminal receipt publication. Do not give the polling test a shorter budget.
+async function waitTerminal(api,operationId,timeoutMs=8000){
   const deadline=Date.now()+timeoutMs;
   while(Date.now()<deadline){
     const state=await api.execute('operation_status',{operationId});
