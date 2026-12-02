@@ -87,8 +87,14 @@ test('future tagged release workflow remains guarded and no automatic publisher 
   for(const part of ['--verify-tag','--draft','--source-ref','--source-digest',
                      '--signer-workflow','refs/tags/$tag^{commit}'])
     assert.ok(workflow.includes(part),part);
-  assert.ok(read('test/release-assets-contract.test.mjs').includes('RELEASE_0.12.0.md'));
-  assert.ok(read('docs/RELEASE_0.12.0.md').includes('NoPromote'));
+  // The old exact-version unsigned waiver remains historical. The first
+  // Stable publisher contract now requires distinct v0.12.1 notes instead.
+  assert.ok(read('test/release-assets-contract.test.mjs').includes('RELEASE_0.12.1.md'));
+  const firstStable=read('docs/RELEASE_0.12.1.md');
+  for(const marker of ['NoPromote','NOT PUBLISHED','No unsigned waiver for v0.12.1'])
+    assert.ok(firstStable.includes(marker),'first Stable disclosure missing: '+marker);
+  assert.ok(read('docs/RELEASE_0.12.0.md').includes('NoPromote'),
+    'the historical v0.12.0 exception must remain version-scoped');
 });
 
 test('candidate rollback failure uploads bounded sanitized diagnostics, never raw qualification log',()=>{
