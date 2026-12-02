@@ -8,7 +8,7 @@ import net from 'node:net';
 import {spawn} from 'node:child_process';
 import {createRequire} from 'node:module';
 import {fileURLToPath} from 'node:url';
-import {makePrivatePreviewTemp} from './helpers/private-preview-temp.mjs';
+import {makeOwnerPrivateTestTemp} from './helpers/owner-private-temp.mjs';
 const repo=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const require=createRequire(import.meta.url);
 const {preparePreviewCore,previewConfig}=require('../packaging/unified/pilot-runtime.cjs');
@@ -24,7 +24,7 @@ function freePort(){
   });
 }
 test('bundled Electron Node starts exact Core via isolated loopback health', {skip:!available},async()=>{
- const temp=await makePrivatePreviewTemp('rc-electron-runtime-');
+ const temp=await makeOwnerPrivateTestTemp('rc-electron-runtime-');
  let child=null;
  try{
    const {target,head}=preparePreviewCore(resources,temp);

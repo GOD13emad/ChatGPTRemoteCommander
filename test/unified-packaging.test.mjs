@@ -10,7 +10,7 @@ import {createV2PrivatePairMcpIngress} from '../src/v2-private-pair-mcp-http-ing
 import {createHash} from 'node:crypto';
 import {createRequire} from 'node:module';
 import {fileURLToPath,pathToFileURL} from 'node:url';
-import {makePrivatePreviewTemp} from './helpers/private-preview-temp.mjs';
+import {makeOwnerPrivateTestTemp} from './helpers/owner-private-temp.mjs';
 import {readBoundHostConfiguration} from '../src/file-write-guard.mjs';
 const require=createRequire(import.meta.url);
 const {validateCore,preparePreviewCore,previewConfig}=require('../packaging/unified/pilot-runtime.cjs');
@@ -306,8 +306,8 @@ test('public Core embeds owner cutover and recovery dependencies only under audi
 });
 
 test('unified preview fixture creates a private owner-admitted root before writing',async()=>{
- await assert.rejects(makePrivatePreviewTemp('untrusted-prefix-'),{code:'UNIFIED_PREVIEW_TEMP_CLASS_INVALID'});
- const root=await makePrivatePreviewTemp('rc-unified-');
+ await assert.rejects(makeOwnerPrivateTestTemp('untrusted-prefix-'),{code:'OWNER_PRIVATE_TEST_TEMP_CLASS_INVALID'});
+ const root=await makeOwnerPrivateTestTemp('rc-unified-');
  try{
    const preview=path.join(root,'preview');
    fs.mkdirSync(preview,{recursive:true,mode:0o700});
@@ -324,7 +324,7 @@ test('unified preview fixture creates a private owner-admitted root before writi
 test('immutable packaged source and restricted preview boot',async()=>{
  const manifest=validateCore(resource);
  assert.match(manifest.head,/^[0-9a-f]{40}$/);
- const dir=await makePrivatePreviewTemp('rc-unified-');
+ const dir=await makeOwnerPrivateTestTemp('rc-unified-');
  try{
    const one=preparePreviewCore(resource,dir);
    assert.equal(one.existing,false);
