@@ -21,7 +21,11 @@ const envFixture = path.join(root, 'test', 'tunnel-child-environment-fixture.mjs
 async function isolatedOwnerPrivateFixture(prefix) {
   const parent=fs.realpathSync.native(os.tmpdir());
   if(process.platform!=='win32')return mkdtemp(path.join(parent,prefix));
-  const selected=path.join(parent,prefix+randomUUID().replaceAll('-',''));
+  // Hosted Windows CI may mount os.tmpdir() beneath a runner junction;
+  // the source guard must continue denying aliased host-config ancestry.
+  // Use only the actual native owner's profile root, not the runner Temp mount.
+  const nativeHome=path.resolve(os.userInfo().homedir);
+  const selected=path.join(nativeHome,prefix+randomUUID().replaceAll('-',''));
   await ensureWindowsMonitorDirectories([selected],{create:true});
   return selected;
 }
