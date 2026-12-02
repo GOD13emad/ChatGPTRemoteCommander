@@ -88,7 +88,7 @@ function run(args, options = {}) {
 }
 
 test('logger forwards only the verified credential and explicit profile environment references',async t=>{
- const dir=await mkdtemp(path.join(os.tmpdir(),'rc-tunnel-child-env-'));
+ const dir=await mkdtemp(path.join(fs.realpathSync.native(os.tmpdir()),'rc-tunnel-child-env-'));
  t.after(()=>rm(dir,{recursive:true,force:true}));
  const home=path.join(dir,'home');
  const configRoot=process.platform==='win32'
@@ -358,7 +358,7 @@ test('binary failure diagnostics stay bounded while rejecting a one-byte mutatio
 });
 
 test('tunnel logger preserves required control-plane credential but excludes unrelated OpenAI credential before child spawn', async t => {
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'rc-tunnel-env-'));
+  const dir = await mkdtemp(path.join(fs.realpathSync.native(os.tmpdir()), 'rc-tunnel-env-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const log = path.join(dir, 'tunnel.log');
   const status = path.join(dir, 'status.json');

@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {spawn} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
 import {createV012HostGlobalOperationLease} from '../src/v012-host-global-operation-lease.mjs';
 import {createV012SharedPhysicalRootFence}
   from '../src/v012-shared-physical-root-fence.mjs';
@@ -81,7 +82,9 @@ function waitExit(child,timeoutMs=10000){
   });
 }
 if(process.argv[2]==='--holder'){
-  const f=fixture();
+  // The parent owns the disposable fixture for the entire contention test.
+  const top=process.argv[3];
+  const f={top,owner:path.join(top,'owner'),data:path.join(top,'data'),root:path.join(top,'project')};
   const lease=createV012HostGlobalOperationLease({directory:f.owner,hostId:HOST});
   const native={hostId:HOST,withLease:(resource,work)=>lease.withLease(resource,work)};
   const fence=createV012SharedPhysicalRootFence({
@@ -95,12 +98,13 @@ if(process.argv[2]==='--holder'){
       });
     });
     process.stdout.write('HOLDER_RELEASED\n');
-  }finally{lease.close();f.cleanup();}
+  }finally{lease.close();}
 }else{
   test('two physical OS processes contend for the same canonical root and resume after release', {skip:process.platform==='win32'?'Linux native factory; Windows native ACL suite is separate':false},async()=>{
     let f,child=null,holder,worker,store;
     try{
-      child=spawn(process.execPath,[new URL(import.meta.url).pathname,'--holder'],{
+      f=fixture();
+      child=spawn(process.execPath,[fileURLToPath(import.meta.url),'--holder',f.top],{
         stdio:['pipe','pipe','pipe']});
       let childErr='';
       child.stderr.on('data',v=>childErr+=v);
@@ -108,11 +112,8 @@ if(process.argv[2]==='--holder'){
       const readyLine=output.split(/\r?\n/).find(line=>line.startsWith('HOLDER_READY:'));
       if(!readyLine)throw Error('CHILD_ROOT_NOT_PUBLISHED');
       const info=JSON.parse(readyLine.slice('HOLDER_READY:'.length));
-      const top=path.resolve(info.top),tmp=path.resolve(os.tmpdir());
-      const inside=value=>{const resolved=path.resolve(value);return resolved.startsWith(top+path.sep);};
-      if(!top.startsWith(tmp+path.sep)||![info.owner,info.data,info.root].every(inside))
-        throw Error('CHILD_ROOT_SCOPE_INVALID');
-      f={...info,top,cleanup:()=>fs.rmSync(top,{recursive:true,force:true})};
+      assert.deepEqual(info,{top:f.top,owner:f.owner,data:f.data,root:f.root},
+        'holder must use the exact parent-owned disposable root');
       holder=newFence(f);worker=newFence(f);store=newStore(f,worker.fence);
       let dispatched=0;
       await assert.rejects(
