@@ -67,3 +67,19 @@ test('native fallback imports its co-located pinned core, not RC_BROWSER_CORE',(
  assert.doesNotMatch(cli,/import\(corePath\)/);
  assert.doesNotMatch(cli,/createRequire\(.*RC_BROWSER_DEPS/);
 });
+
+test('ambient HOME cannot select a forged owner-local geckodriver',t=>{
+ const stage=fs.mkdtempSync(path.join(os.tmpdir(),'rc-browser-home-custody-'));
+ t.after(()=>fs.rmSync(stage,{recursive:true,force:true}));
+ const fake=path.join(stage,'.local','bin','geckodriver');
+ fs.mkdirSync(path.dirname(fake),{recursive:true});
+ fs.writeFileSync(fake,'#!/bin/sh\nexit 42\n',{mode:0o755,flag:'wx'});
+ const ownerHome=os.userInfo().homedir;
+ const input=JSON.stringify({action:'status'});
+ const base=probe('tools/browser-control-firefox.mjs',[],{...process.env,HOME:ownerHome},input);
+ const observed=probe('tools/browser-control-firefox.mjs',[],{...process.env,HOME:stage},input);
+ assert.notEqual(observed.driverExecutable,fake,
+  'environment-selected HOME must not authorize an executable');
+ assert.equal(observed.driverExecutable,base.driverExecutable,
+  'automatic geckodriver discovery must use the OS owner identity');
+});

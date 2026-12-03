@@ -49,15 +49,23 @@ function detectFirefox(explicit){
 function detectGecko(){
  // PATH and LOCALAPPDATA are ambient input, not executable authorization.
  // Use only owner-installed adapter locations or known OS package paths.
- const home=os.homedir();
- const ownerLocal=path.join(home,'.local','share','chatgpt-remote-commander','adapters','geckodriver','geckodriver');
- const ownerBin=path.join(home,'.local','bin','geckodriver');
- const ownerLocalWin=path.join(home,'AppData','Local','ChatGPTRemoteCommander','adapters','geckodriver','geckodriver.exe');
+ // HOME/USERPROFILE can be changed by a caller and are not executable
+ // provenance. Use the OS-registered owner home, or fail closed for the
+ // owner-local discovery candidates.
+ let home=null;
+ try{
+  const ownerHome=os.userInfo().homedir;
+  if(typeof ownerHome==='string'&&path.isAbsolute(ownerHome))
+    home=path.resolve(ownerHome);
+ }catch{/* no ambient HOME fallback */}
+ const ownerLocal=home?path.join(home,'.local','share','chatgpt-remote-commander','adapters','geckodriver','geckodriver'):null;
+ const ownerBin=home?path.join(home,'.local','bin','geckodriver'):null;
+ const ownerLocalWin=home?path.join(home,'AppData','Local','ChatGPTRemoteCommander','adapters','geckodriver','geckodriver.exe'):null;
  const candidates=process.platform==='win32'
    ?[ownerLocalWin,'C:\\Program Files\\Mozilla Firefox\\geckodriver.exe',
      'C:\\Program Files (x86)\\Mozilla Firefox\\geckodriver.exe']
    :[ownerLocal,ownerBin,'/snap/bin/geckodriver','/usr/bin/geckodriver','/usr/local/bin/geckodriver'];
- for(const file of candidates)if(exists(file))return path.resolve(file);
+ for(const file of candidates)if(file&&exists(file))return path.resolve(file);
  return null;
 }
 async function freePort(){
