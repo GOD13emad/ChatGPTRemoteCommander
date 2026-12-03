@@ -31,19 +31,33 @@ const regular=(file,maxBytes=4096)=>{
     fail('RC012_WINDOWS_OWNER_WORKER_FILE_UNTRUSTED');
   return readPinnedFileSync(file,maxBytes,s,'RC012_WINDOWS_OWNER_WORKER_FILE_UNTRUSTED');
 };
-function trustRecord(appData,profile,seat){
+// A profile is a selector for an existing, canonical OS-owner directory,
+// never an input to a filesystem pathname. This must precede any pin reads
+// or DPAPI effect and never creates/adopts a private-pair directory.
+export function resolveWindowsOwnerWorkerPairRoot(appData,profile){
   if(typeof appData!=='string'||!path.isAbsolute(appData)
     ||typeof profile!=='string'||!PROFILE.test(profile)||profile.includes('..'))
     fail('RC012_WINDOWS_OWNER_WORKER_PAIR_INVALID');
-  const pair=profile==='chatgpt-remote-commander'?'default':profile;
+  const selected=profile==='chatgpt-remote-commander'?'default':profile;
   const pairRoot=path.resolve(appData,'ChatGPTRemoteCommander','private-pair');
-  const root=path.resolve(pairRoot,pair);
-  if(!root.startsWith(pairRoot+path.sep))
-    fail('RC012_WINDOWS_OWNER_WORKER_PAIR_INVALID');
-  const dir=fs.lstatSync(root);
-  if(!dir.isDirectory()||dir.isSymbolicLink()
-    ||path.relative(fs.realpathSync.native(root),root)!=='')
-    fail('RC012_WINDOWS_OWNER_WORKER_PAIR_INVALID');
+  try{
+    const parent=fs.lstatSync(pairRoot);
+    if(!parent.isDirectory()||parent.isSymbolicLink()
+      ||fs.realpathSync.native(pairRoot)!==pairRoot)
+      fail('RC012_WINDOWS_OWNER_WORKER_PAIR_INVALID');
+    const entry=fs.readdirSync(pairRoot,{withFileTypes:true}).find(item=>
+      item.name===selected&&item.isDirectory()&&!item.isSymbolicLink());
+    if(!entry)fail('RC012_WINDOWS_OWNER_WORKER_PAIR_INVALID');
+    const root=path.join(pairRoot,entry.name);
+    const dir=fs.lstatSync(root);
+    if(!dir.isDirectory()||dir.isSymbolicLink()
+      ||fs.realpathSync.native(root)!==root)
+      fail('RC012_WINDOWS_OWNER_WORKER_PAIR_INVALID');
+    return root;
+  }catch{fail('RC012_WINDOWS_OWNER_WORKER_PAIR_INVALID');}
+}
+function trustRecord(appData,profile,seat){
+  const root=resolveWindowsOwnerWorkerPairRoot(appData,profile);
   const pin=JSON.parse(regular(path.join(root,
     'owner-tunnel-trust.json')).toString('utf8'));
   const cert=new X509Certificate(regular(path.join(root,'client.crt'),65536));
