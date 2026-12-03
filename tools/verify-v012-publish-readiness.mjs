@@ -39,11 +39,6 @@ export function summarizeV012Readiness(manifest) {
 
 if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url)){
  try{
-   if(process.argv.length===3 && process.argv[2]==='--report') {
-     const manifest=JSON.parse(readFileSync('docs/release-train-0.12.json','utf8'));
-     console.log(JSON.stringify(summarizeV012Readiness(manifest)));
-     process.exit(0);
-   }
    if(process.argv.length!==4)throw Error('EXPECTED_VERSION_AND_TAG');
    const [version,tag]=process.argv.slice(2);
    const manifest=JSON.parse(readFileSync('docs/release-train-0.12.json','utf8'));

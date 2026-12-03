@@ -118,12 +118,16 @@ test('0.12 readiness report exposes all blockers read-only without claiming inst
  assert.equal(report.mappingVerified,false);
  assert.equal(report.bootLoginAndRollbackVerified,false);
  const cli=spawnSync(process.execPath,[
-   path.join(root,'tools/verify-v012-publish-readiness.mjs'),'--report'
+   path.join(root,'tools/report-v012-publish-readiness.mjs')
  ],{cwd:root,encoding:'utf8',timeout:9000});
  assert.equal(cli.status,0,cli.stderr);
  assert.deepEqual(JSON.parse(cli.stdout),report);
+ const forbiddenMode=spawnSync(process.execPath,[
+   path.join(root,'tools/verify-v012-publish-readiness.mjs'),'--report'
+ ],{cwd:root,encoding:'utf8',timeout:9000});
+ assert.equal(forbiddenMode.status,2,'publication gate must not admit report mode');
  const invalid=spawnSync(process.execPath,[
-   path.join(root,'tools/verify-v012-publish-readiness.mjs'),'--report','v0.12.0'
+   path.join(root,'tools/report-v012-publish-readiness.mjs'),'v0.12.0'
  ],{cwd:root,encoding:'utf8',timeout:9000});
  assert.equal(invalid.status,2);
 });
@@ -251,7 +255,7 @@ test('release-sync PR path guard tolerates hosted Windows CRLF checkout',()=>{
  const normalized=normalizeNewlines(windowsText);
  const pr=normalized.split('  pull_request:\n')[1]?.split('\npermissions:')[0];
  assert.ok(pr,'Windows CRLF must not hide release-sync pull_request triggers');
- for(const f of ['docs/release-train-0.12.json','tools/verify-v012-publish-readiness.mjs','test/release-sync-posttag-guard.test.mjs'])
+ for(const f of ['docs/release-train-0.12.json','tools/verify-v012-publish-readiness.mjs','tools/report-v012-publish-readiness.mjs','test/release-sync-posttag-guard.test.mjs'])
    assert.ok(pr.includes("      - '"+f+"'"),f);
 });
 test('release-sync PR scope includes development-train admission policy and regression test',()=>{
@@ -260,6 +264,7 @@ test('release-sync PR scope includes development-train admission policy and regr
  for(const path of [
   'docs/release-train-0.11.json','docs/release-train-0.12.json',
   'tools/verify-v012-publish-readiness.mjs',
+  'tools/report-v012-publish-readiness.mjs',
   'test/release-sync-posttag-guard.test.mjs'
  ])assert.ok(pr.includes("      - '"+path+"'"),'missing release-sync PR trigger '+path);
 });
