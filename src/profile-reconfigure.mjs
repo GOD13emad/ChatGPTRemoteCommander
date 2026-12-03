@@ -59,10 +59,14 @@ export function reconfigureProfileInstance({
   }
   if (built.config.runtimeState !== oldConfig.runtimeState) throw new Error('PROFILE_RECONFIGURE_RUNTIME_PATH_CHANGED');
 
-  const backupDir = path.join(stateDirectory, 'backups', 'reconfigure-' + stamp());
   if(!readInput(configFile).equals(beforeConfig)||!readInput(recordFile).equals(beforeRecord))
     throw Error('PROFILE_RECONFIGURE_STALE_CONFIG_HASH');
-  fs.mkdirSync(backupDir, { recursive: true, mode: 0o700 });
+  const backupRoot = path.join(stateDirectory, 'backups');
+  fs.mkdirSync(backupRoot, { recursive: true, mode: 0o700 });
+  // The timestamp + pid is diagnostic, not a unique filename. Reserve a
+  // fresh private directory atomically so same-millisecond reconfigurations
+  // cannot overwrite or collide with each other's exclusive snapshots.
+  const backupDir = fs.mkdtempSync(path.join(backupRoot, 'reconfigure-' + stamp() + '-'));
   fs.writeFileSync(path.join(backupDir, 'config.json'),beforeConfig,{flag:'wx',mode:0o600});
   fs.writeFileSync(path.join(backupDir, 'instance.json'),beforeRecord,{flag:'wx',mode:0o600});
   try {

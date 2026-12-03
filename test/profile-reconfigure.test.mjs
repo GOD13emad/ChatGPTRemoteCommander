@@ -135,3 +135,29 @@ test('reconfigure rejects aliased or oversized authority inputs before backup or
   assert.equal(fs.existsSync(path.join(f.state,'backups')),false);
  }finally{f.dispose();}
 });
+
+
+test('two reconfigurations in the same clock tick reserve distinct private backups',t=>{
+ const f=fixture();
+ const nativeDate=globalThis.Date,instant='2026-12-03T06:00:00.000Z';
+ t.mock.method(globalThis,'Date',class FrozenDate extends nativeDate{
+  constructor(...args){super(...(args.length?args:[instant]));}
+  static now(){return nativeDate.parse(instant);}
+ });
+ try{
+  const config=path.join(f.state,'config.json');
+  const original=fs.readFileSync(config);
+  const options={profile:'secondary',stateDirectory:f.state,baseConfigPath:f.baseFile};
+  const first=reconfigureProfileInstance({...options,powerMode:true,guiControl:true});
+  const intermediate=fs.readFileSync(config);
+  const second=reconfigureProfileInstance({...options,powerMode:false,guiControl:false});
+  assert.notEqual(first.backupDir,second.backupDir);
+  assert.deepEqual(fs.readFileSync(path.join(first.backupDir,'config.json')),original);
+  assert.deepEqual(fs.readFileSync(path.join(second.backupDir,'config.json')),intermediate);
+  assert.equal(fs.readdirSync(path.join(f.state,'backups')).length,2);
+  for(const entry of [first.backupDir,second.backupDir]){
+   assert.deepEqual(fs.readdirSync(entry).sort(),['config.json','instance.json']);
+   if(process.platform!=='win32')assert.equal(fs.statSync(entry).mode&0o077,0);
+  }
+ }finally{t.mock.restoreAll();f.dispose();}
+});

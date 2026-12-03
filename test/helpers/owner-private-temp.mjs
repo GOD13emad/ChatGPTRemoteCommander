@@ -5,7 +5,7 @@ import {randomUUID} from 'node:crypto';
 import {ensureWindowsMonitorDirectories} from '../../src/browser-companion-windows-private.mjs';
 
 const allowedPrefixes=new Set(['rc-electron-runtime-','rc-unified-','rc-async-worker-config-',
-  'rc-async-continuation-','rc-workflow-cli-','rc-profile-http-','rc-concurrency-smoke-',
+  'rc-r205-retire-','rc-async-continuation-','rc-workflow-cli-','rc-profile-http-','rc-concurrency-smoke-',
   'rc012-private-core-compose-','rc012-private-native-',
   'rc-v102-worker-project-','rc-v102-worker-',
   'rc-v012-canary-','rc-v012-protected-failclosed-']);
