@@ -1,15 +1,8 @@
 #!/usr/bin/env node
-// Native package verifier delegates to the exact contract used by the GUI.
-import path from 'node:path';
-import {fileURLToPath} from 'node:url';
-import integrity from '../packaging/unified/companion-integrity.cjs';
-const fail=(ok,code)=>{if(!ok)throw Error(code);};
-export function verifyCompiledCompanion(options){
-  fail(typeof options?.sourceManifest==='string','COMPANION_ARGUMENTS_INVALID');
-  return integrity.verifyCompanion(options);
-}
-if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url)){
-  try{
+// Dedicated companion verification CLI; imported verification logic has no CLI dispatch.
+import {verifyCompiledCompanion} from './verify-compiled-companion-core.mjs';
+
+try{
     const args=process.argv.slice(2),map=new Map();
     for(let i=0;i<args.length;i+=2){
       fail(i+1<args.length&&['--companion-root','--source-manifest','--expected-commit'].includes(args[i])
@@ -27,4 +20,3 @@ if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.ur
       code:String(err?.message||err)}));
     process.exitCode=2;
   }
-}

@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
-import {verifyCompiledCompanion} from './verify-compiled-companion.mjs';
+import {verifyCompiledCompanion} from './verify-compiled-companion-core.mjs';
 import integrity from '../packaging/unified/companion-integrity.cjs';
 
 const HEAD='c'.repeat(40), TREE='d'.repeat(40);
