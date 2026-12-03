@@ -6,6 +6,7 @@ import path from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {ensureWindowsMonitorDirectories} from '../src/browser-companion-windows-private.mjs';
+import {readPinnedFileSync} from '../src/pinned-file-read-sync.mjs';
 
 const helper=path.resolve(import.meta.dirname,'../tools/owner-policy-private-root.mjs');
 const TRUSTED_WINDOWS_POWERSHELL='C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe';
@@ -28,26 +29,31 @@ test('Windows owner-private policy root is created with native ACL and never rep
   const stateRoot=path.join(local,'ChatGPTRemoteCommander');
   await ensureWindowsMonitorDirectories([stateRoot],{create:true});
   const ownerPrivate=path.join(stateRoot,'owner-policy-private');
-  const run=()=>spawnSync(process.execPath,[helper],{
+  // Injecting a fake LOCALAPPDATA may not direct the production helper to an
+  // arbitrary filesystem location, even when the location looks owner-private.
+  const poisoned=spawnSync(process.execPath,[helper],{
     env:{...process.env,LOCALAPPDATA:local},
     encoding:'utf8',timeout:45000,windowsHide:true
   });
-  // An existing non-directory at the fixed destination cannot be repaired.
-  fs.writeFileSync(ownerPrivate,'preserve-denied-object',{mode:0o600});
-  const refused=run();
-  assert.notEqual(refused.status,0,'untrusted leaf must be refused');
-  assert.match(refused.stderr,/PRIMARY_POLICY_PRIVATE_ROOT_UNTRUSTED/);
-  assert.equal(fs.readFileSync(ownerPrivate,'utf8'),'preserve-denied-object');
-  fs.unlinkSync(ownerPrivate);
+  assert.notEqual(poisoned.status,0,'poisoned local root must be denied');
+  assert.match(poisoned.stderr,/PRIMARY_POLICY_PRIVATE_ROOT_UNTRUSTED/);
+  // Compare the trusted parent inventory after the attempted spoof rather
+  // than check-then-create a named child (a filesystem TOCTOU pattern).
+  assert.deepEqual(fs.readdirSync(stateRoot),[]);
 
-  const first=run();
-  assert.equal(first.status,0,first.stderr||first.stdout);
-  assert.match(first.stdout,/PRIMARY_POLICY_PRIVATE_ROOT_READY/);
-  await ensureWindowsMonitorDirectories([ownerPrivate],{create:false});
-  const second=run();
-  assert.equal(second.status,0,second.stderr||second.stdout);
-  assert.ok(fs.statSync(ownerPrivate).isDirectory());
-  await ensureWindowsMonitorDirectories([ownerPrivate],{create:false});
+  // The isolated native ACL primitive still supports exact trusted caller
+  // paths and never repairs a substituted leaf object.
+  const markerFd=fs.openSync(ownerPrivate,
+    fs.constants.O_WRONLY|fs.constants.O_CREAT|fs.constants.O_EXCL,0o600);
+  try{fs.writeSync(markerFd,'preserve-denied-object');}
+  finally{fs.closeSync(markerFd);}
+  await assert.rejects(ensureWindowsMonitorDirectories([ownerPrivate],{create:true}),
+    /BROWSER_COMPANION_WINDOWS_PRIVATE_ROOT_UNPROVEN/);
+  assert.equal(readPinnedFileSync(ownerPrivate,128,undefined,
+    'PRIMARY_POLICY_PRIVATE_ROOT_UNTRUSTED').toString('utf8'),'preserve-denied-object');
+  // Retain the deliberately substituted *file* until fixture teardown.
+  // Never perform a check-then-unlink on that pathname. A separate Windows
+  // test proves positive protected-directory provisioning and inheritance.
 });
 
 test('Windows native policy parent guard executes as PowerShell, not a syntax-only check',
@@ -106,11 +112,9 @@ test('native protected policy child does not inherit foreign read access from ap
   await assert.rejects(ensureWindowsMonitorDirectories([stateRoot],{create:false}),
     /BROWSER_COMPANION_WINDOWS_PRIVATE_ROOT_UNPROVEN/);
   const ownerPrivate=path.join(stateRoot,'owner-policy-private');
-  const created=spawnSync(process.execPath,[helper],{
-    env:{...process.env,LOCALAPPDATA:local},
-    encoding:'utf8',timeout:45000,windowsHide:true
-  });
-  assert.equal(created.status,0,created.stderr||created.stdout);
+  // Isolated fixture invokes the same native protected-DACL primitive.
+  // The production helper must never accept this test-selected LOCALAPPDATA.
+  await ensureWindowsMonitorDirectories([ownerPrivate],{create:true});
   await ensureWindowsMonitorDirectories([ownerPrivate],{create:false});
   assert.equal(fs.statSync(ownerPrivate).isDirectory(),true);
   const mergeTool=path.resolve(import.meta.dirname,'../tools/merge-primary-policy.mjs');

@@ -4,7 +4,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { ensureWindowsMonitorDirectories } from '../src/browser-companion-windows-private.mjs';
 import { mergeExplicitOwnerRunnerPolicy } from '../src/project-runner-config.mjs';
 import { mergeExplicitOwnerGuiPolicy } from '../src/owner-gui-policy.mjs';
-import { readPinnedConfigInputSync } from '../src/pinned-file-read-sync.mjs';
+import { readPinnedConfigInputSync, readPinnedFileSync } from '../src/pinned-file-read-sync.mjs';
 
 function parse(argv) {
   const out = {};
@@ -123,15 +123,17 @@ async function atomicWrite(file,text){
     if(!published.isFile()||published.isSymbolicLink()
       ||published.dev!==created.dev||published.ino!==created.ino
       ||published.nlink!==1n||published.size!==BigInt(bytes.length)
-      ||createHash('sha256').update(fs.readFileSync(file)).digest('hex')
-        !==createHash('sha256').update(bytes).digest('hex'))outputDeny();
+      ||createHash('sha256').update(readPinnedFileSync(
+        file,MAX_OVERLAY_BYTES,published,'PRIMARY_POLICY_OUTPUT_UNTRUSTED'
+      )).digest('hex')!==createHash('sha256').update(bytes).digest('hex'))
+      outputDeny();
   }finally{
     if(fd!==undefined)try{fs.closeSync(fd);}catch{}
-    // Never clean up an object that another actor has substituted.
-    const remain=fs.lstatSync(temp,{bigint:true,throwIfNoEntry:false});
-    if(created&&remain?.isFile()&&!remain.isSymbolicLink()
-      &&remain.dev===created.dev&&remain.ino===created.ino)
-      fs.unlinkSync(temp);
+    // The successful atomic rename consumes the stage. On any failure, retain
+    // an owner-private stage for explicit owner-bound recovery rather than
+    // lstat(path) then unlink(path): the name could change between those calls.
+    // The stage is bounded by MAX_OVERLAY_BYTES and created O_EXCL with mode 0600.
+    // Never delete a possibly substituted object based on a stale inode check.
   }
 }
 const args = parse(process.argv.slice(2));
