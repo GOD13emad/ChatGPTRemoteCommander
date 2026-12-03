@@ -149,7 +149,7 @@ export function readDeliveryHealth({stateRoot,profile,expectedActiveCommit,now=D
 }
 function main(args) {
   if(args.length!==6)fail('DELIVERY_HEALTH_ARGUMENT');
-  const values={};
+  const values=Object.create(null);
   for(let i=0;i<args.length;i+=2){
     const key=args[i];
     if(!['--state-root','--profile','--expected-active-commit'].includes(key)||key in values)

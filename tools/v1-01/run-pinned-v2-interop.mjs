@@ -20,17 +20,17 @@ const TEST=fileURLToPath(new URL('../v101-v2-protected-ingress-interop.test.mjs'
 function fail(code){throw Object.assign(new Error(code),{code});}
 export function parseArgs(args){
   if(!Array.isArray(args)||args.length!==2)fail('V101_INTEROP_EXACT_SOURCE_AND_SHA_REQUIRED');
-  const result=Object.create(null);
+  const result=new Map();
   for(const input of args){
     if(typeof input!=='string')fail('V101_INTEROP_ARGUMENT_INVALID');
     const at=input.indexOf('='),key=input.slice(0,at),value=input.slice(at+1);
     if(at<=0||!value||!['--v2-repo','--commit'].includes(key)
-      ||Object.hasOwn(result,key))fail('V101_INTEROP_ARGUMENT_INVALID');
-    result[key]=value;
+      ||result.has(key))fail('V101_INTEROP_ARGUMENT_INVALID');
+    result.set(key,value);
   }
-  if(!path.isAbsolute(result['--v2-repo'])||!SHA.test(result['--commit']))
+  if(!path.isAbsolute(result.get('--v2-repo'))||!SHA.test(result.get('--commit')))
     fail('V101_INTEROP_PIN_REQUIRED');
-  return {repository:path.resolve(result['--v2-repo']),commit:result['--commit']};
+  return {repository:path.resolve(result.get('--v2-repo')),commit:result.get('--commit')};
 }
 function run(program,args,options={}){
   const result=spawnSync(program,args,{
@@ -108,28 +108,28 @@ export function isVersionAtLeast(actual,required){
 }
 export function parseCandidateArgs(args){
   if(!Array.isArray(args)||args.length<2||args.length>3)fail('V101_CANDIDATE_ARGUMENTS_INVALID');
-  const values=Object.create(null);
+  const values=new Map();
   for(const s of args){
     if(typeof s!=='string')fail('V101_CANDIDATE_ARGUMENTS_INVALID');
     if(s==='--inspect'){
-      if(Object.hasOwn(values,'--inspect'))fail('V101_CANDIDATE_ARGUMENTS_INVALID');
-      values['--inspect']=true;continue;
+      if(values.has('--inspect'))fail('V101_CANDIDATE_ARGUMENTS_INVALID');
+      values.set('--inspect',true);continue;
     }
     const k=s.slice(0,s.indexOf('=')),v=s.slice(s.indexOf('=')+1);
     if(!['--candidate-root','--minimum-version','--source-sha256'].includes(k)
-       ||s.indexOf('=')<1||!v||Object.hasOwn(values,k))fail('V101_CANDIDATE_ARGUMENTS_INVALID');
-    values[k]=v;
+       ||s.indexOf('=')<1||!v||values.has(k))fail('V101_CANDIDATE_ARGUMENTS_INVALID');
+    values.set(k,v);
   }
-  if(!path.isAbsolute(values['--candidate-root']??''))fail('V101_CANDIDATE_ROOT_ABSOLUTE_REQUIRED');
-  versionParts(values['--minimum-version']);
-  if(values['--inspect']){
-    if(Object.hasOwn(values,'--source-sha256'))fail('V101_CANDIDATE_ARGUMENTS_INVALID');
-  }else if(!PIN_SHA.test(values['--source-sha256']??''))fail('V101_CANDIDATE_DIGEST_REQUIRED');
+  if(!path.isAbsolute(values.get('--candidate-root')??''))fail('V101_CANDIDATE_ROOT_ABSOLUTE_REQUIRED');
+  versionParts(values.get('--minimum-version'));
+  if(values.get('--inspect')){
+    if(values.has('--source-sha256'))fail('V101_CANDIDATE_ARGUMENTS_INVALID');
+  }else if(!PIN_SHA.test(values.get('--source-sha256')??''))fail('V101_CANDIDATE_DIGEST_REQUIRED');
   return {
-    root:path.resolve(values['--candidate-root']),
-    minimumVersion:values['--minimum-version'],
-    digest:values['--source-sha256']??null,
-    inspect:values['--inspect']===true
+    root:path.resolve(values.get('--candidate-root')),
+    minimumVersion:values.get('--minimum-version'),
+    digest:values.get('--source-sha256')??null,
+    inspect:values.get('--inspect')===true
   };
 }
 function candidateSource(root){
