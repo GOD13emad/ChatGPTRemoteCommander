@@ -14,7 +14,7 @@ const bounded = (raw, fallback, min, max) => {
   return Math.max(min, Math.min(max, n));
 };
 if (mode === 'sleep') {
-  await new Promise((resolve) => setTimeout(resolve, bounded(arg1, 100, 0, 120000)));
+  await new Promise((resolve) => setTimeout(resolve, Math.min(120000, bounded(arg1, 100, 0, 120000))));
   process.stdout.write(arg2 || 'done');
 } else if (mode === 'linger-stdio') {
   const holdMs = bounded(arg3, 10000, 0, 120000);
@@ -41,10 +41,10 @@ if (mode === 'sleep') {
   process.exit(0);
 } else if (mode === 'large') {
   const bytes = bounded(arg1, 1024, 0, 1048576);
-  process.stdout.write('x'.repeat(bytes));
+  process.stdout.write('x'.repeat(Math.min(1048576, bytes)));
 } else if (mode === 'effect') {
   await appendFile(arg1, 'x', 'utf8');
-  await new Promise((resolve) => setTimeout(resolve, bounded(arg2, 100, 0, 120000)));
+  await new Promise((resolve) => setTimeout(resolve, Math.min(120000, bounded(arg2, 100, 0, 120000))));
   process.stdout.write('effect-done');
 } else if (mode === 'write') {
   await writeFile(arg1, arg2 || 'ok', 'utf8');

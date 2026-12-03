@@ -18,7 +18,7 @@ if (chunks * chunkBytes > 16777216) {
 fs.writeFileSync(pidFile, String(process.pid) + '\n');
 for (let i = 0; i < chunks; i += 1) {
   const byte = 65 + (i % 26);
-  const chunk = Buffer.alloc(chunkBytes, byte);
+  const chunk = Buffer.alloc(Math.min(1048576, chunkBytes), byte);
   await new Promise((resolve, reject) => {
     const stream = i % 5 === 4 ? process.stderr : process.stdout;
     if (stream.write(chunk)) resolve();
