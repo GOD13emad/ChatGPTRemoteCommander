@@ -53,7 +53,10 @@ async function readBounded(response) {
 
 async function requestJson(url, init, timeoutMs) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 500 || timeoutMs > 30000)
+    throw new Error('doctor timeout must be a bounded integer');
+  const boundedTimeout = Math.max(500, Math.min(30000, timeoutMs));
+  const timer = setTimeout(() => controller.abort(), boundedTimeout);
   try {
     const response = await fetch(url, { ...init, signal: controller.signal, redirect: 'error' });
     const text = await readBounded(response);
