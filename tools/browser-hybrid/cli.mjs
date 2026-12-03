@@ -7,9 +7,9 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import {once} from 'node:events';
-import {fileURLToPath,pathToFileURL} from 'node:url';
+import {fileURLToPath} from 'node:url';
 import {createRequire} from 'node:module';
-import {findTrustedSystemBrowserExecutable as which} from '../../src/browser-trusted-executable-search.mjs';
+import {findTrustedSystemBrowserExecutable as which,windowsOwnerBrowserRoots} from '../../src/browser-trusted-executable-search.mjs';
 
 const FLAGS=new Set(['--engine','--url','--steps','--screenshot','--profile','--ai-model','--allow-origin']);
 const SAFE_ENGINE=new Set(['auto','playwright','chromium','firefox','stagehand']);
@@ -36,29 +36,33 @@ function parse(argv){
 function statFile(p){try{return fs.statSync(p).isFile()?p:null;}catch{return null;}}
 
 function installed(){
- const home=os.homedir(),win=process.platform==='win32';
- const winPaths=win?[
-  path.join(process.env.ProgramFiles||'C:\\Program Files','Google','Chrome','Application','chrome.exe'),
-  path.join(process.env['ProgramFiles(x86)']||'C:\\Program Files (x86)','Microsoft','Edge','Application','msedge.exe'),
-  path.join(process.env.ProgramFiles||'C:\\Program Files','Microsoft','Edge','Application','msedge.exe'),
-  path.join(process.env.LOCALAPPDATA||path.join(home,'AppData','Local'),'Google','Chrome','Application','chrome.exe'),
-  path.join(process.env.ProgramFiles||'C:\\Program Files','Mozilla Firefox','firefox.exe'),
-  path.join(process.env['ProgramFiles(x86)']||'C:\\Program Files (x86)','Mozilla Firefox','firefox.exe')
+ const win=process.platform==='win32';
+ const roots=windowsOwnerBrowserRoots();
+ const home=process.platform==='win32'?roots?.home:os.userInfo().homedir;
+ const winPaths=roots?[
+  path.join(roots.programFiles,'Google','Chrome','Application','chrome.exe'),
+  path.join(roots.programFilesX86,'Microsoft','Edge','Application','msedge.exe'),
+  path.join(roots.programFiles,'Microsoft','Edge','Application','msedge.exe'),
+  path.join(roots.localAppData,'Google','Chrome','Application','chrome.exe'),
+  path.join(roots.programFiles,'Mozilla Firefox','firefox.exe'),
+  path.join(roots.programFilesX86,'Mozilla Firefox','firefox.exe')
  ]:[];
- const chrome=[process.env.RC_BROWSER_EXECUTABLE,which('google-chrome'),which('chromium'),which('brave-browser'),which('msedge'),
+ const chrome=[which('google-chrome'),which('chromium'),which('brave-browser'),which('msedge'),
   ...winPaths.filter(x=>/^(?:chrome|msedge)\.exe$/i.test(path.basename(x)))].filter(Boolean).map(statFile).find(Boolean)||null;
  const firefox=[which(win?'firefox.exe':'firefox'),...winPaths.filter(x=>/firefox.exe$/i.test(x)),
   '/usr/bin/firefox','/snap/bin/firefox'].filter(Boolean).map(statFile).find(Boolean)||null;
  const gecko=[which(win?'geckodriver.exe':'geckodriver'),
   path.join(home,'.local','bin','geckodriver'),
   path.join(home,'.local','share','chatgpt-remote-commander','adapters','geckodriver','geckodriver'),
-  path.join(process.env.LOCALAPPDATA||path.join(home,'AppData','Local'),'ChatGPTRemoteCommander','adapters','geckodriver','geckodriver.exe')
+  ...(roots?[path.join(roots.localAppData,'ChatGPTRemoteCommander','adapters','geckodriver','geckodriver.exe')]:[])
  ].filter(Boolean).map(statFile).find(Boolean)||null;
  return {chromium:chrome,firefox,geckodriver:gecko};
 }
 async function playwrightAvailable(){
  for(const name of ['playwright-core','playwright'])try{return await import(name);}catch{}
- for(const candidate of [process.env.RC_BROWSER_DEPS,path.resolve(parent,'..','v1')]){
+ // Only the adjacent, version-controlled fallback dependency tree is loadable.
+ // Ambient RC_BROWSER_DEPS must not select arbitrary JavaScript to require.
+ for(const candidate of [path.resolve(parent,'..','v1')]){
   if(!candidate)continue;
   const manifest=path.join(path.resolve(candidate),'package.json');
   if(statFile(manifest))try{
@@ -262,8 +266,9 @@ async function driver(kind,engines,pw,selenium,stagehand,options){
  }
  const executable=kind==='firefox-webdriver'?engines.firefox:engines.chromium;
  if(kind==='firefox-webdriver'&&engines.geckodriver){const gdir=path.dirname(engines.geckodriver);process.env.PATH=gdir+path.delimiter+(process.env.PATH||'');}
- const corePath=process.env.RC_BROWSER_CORE?pathToFileURL(path.resolve(process.env.RC_BROWSER_CORE)).href:new URL('../../src/browser-tools.mjs',import.meta.url).href;
- const {createBrowserController}=await import(corePath);
+ // Never dynamically import code from an ambient RC_BROWSER_CORE path.
+ // Native backend requires the source module co-located in the pinned package.
+ const {createBrowserController}=await import('../../src/browser-tools.mjs');
  const ctl=createBrowserController(),ctx=config(executable);
  let lease;
  try{

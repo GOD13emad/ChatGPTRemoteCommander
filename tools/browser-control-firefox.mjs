@@ -8,7 +8,7 @@ import { createInterface } from 'node:readline';
 import { resolveBrowserStagedUpload } from '../src/browser-file-transfer-guard.mjs';
 import { downloadSameOriginCdp } from './browser-transfer-native.mjs';
 import { validateWebDriverSessionId } from '../src/browser-local-endpoint-guard.mjs';
-import { findTrustedSystemBrowserExecutable as which } from '../src/browser-trusted-executable-search.mjs';
+import { findTrustedSystemBrowserExecutable as which, windowsOwnerBrowserRoots } from '../src/browser-trusted-executable-search.mjs';
 
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const safeCode=e=>/^[A-Z][A-Z0-9_]{1,79}$/.test(e?.browserCode??e?.message??'')?(e.browserCode??e.message):'BROWSER_NATIVE_FAILED';
@@ -37,10 +37,11 @@ const exists=p=>{try{return fs.statSync(p).isFile();}catch{return false;}};
 
 function detectFirefox(explicit){
  if(typeof explicit==='string'&&explicit&&exists(explicit)&&/firefox/i.test(path.basename(explicit)))return path.resolve(explicit);
- const winCandidates=process.platform==='win32'?[
-  path.join(process.env['ProgramFiles(x86)']||'C:\\Program Files (x86)','Mozilla Firefox','firefox.exe'),
-  path.join(process.env.ProgramFiles||'C:\\Program Files','Mozilla Firefox','firefox.exe'),
-  path.join(process.env.LOCALAPPDATA||path.join(os.homedir(),'AppData','Local'),'Mozilla Firefox','firefox.exe')
+ const roots=windowsOwnerBrowserRoots();
+ const winCandidates=roots?[
+  path.join(roots.programFilesX86,'Mozilla Firefox','firefox.exe'),
+  path.join(roots.programFiles,'Mozilla Firefox','firefox.exe'),
+  path.join(roots.localAppData,'Mozilla Firefox','firefox.exe')
  ]:[];
  for(const p of [which('firefox.exe'),which('firefox'),...winCandidates,'/usr/bin/firefox','/snap/bin/firefox'])if(p&&exists(p))return path.resolve(p);
  return null;
