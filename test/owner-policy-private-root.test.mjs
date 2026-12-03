@@ -6,6 +6,7 @@ import path from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {ensureWindowsMonitorDirectories} from '../src/browser-companion-windows-private.mjs';
+import {readPinnedFileSync} from '../src/pinned-file-read-sync.mjs';
 
 const helper=path.resolve(import.meta.dirname,'../tools/owner-policy-private-root.mjs');
 const TRUSTED_WINDOWS_POWERSHELL='C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe';
@@ -48,7 +49,8 @@ test('Windows owner-private policy root is created with native ACL and never rep
   finally{fs.closeSync(markerFd);}
   await assert.rejects(ensureWindowsMonitorDirectories([ownerPrivate],{create:true}),
     /BROWSER_COMPANION_WINDOWS_PRIVATE_ROOT_UNPROVEN/);
-  assert.equal(fs.readFileSync(ownerPrivate,'utf8'),'preserve-denied-object');
+  assert.equal(readPinnedFileSync(ownerPrivate,128,undefined,
+    'PRIMARY_POLICY_PRIVATE_ROOT_UNTRUSTED').toString('utf8'),'preserve-denied-object');
   // Retain the deliberately substituted *file* until fixture teardown.
   // Never perform a check-then-unlink on that pathname. A separate Windows
   // test proves positive protected-directory provisioning and inheritance.
