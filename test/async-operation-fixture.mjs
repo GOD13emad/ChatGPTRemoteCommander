@@ -70,18 +70,10 @@ function writeFixture(file,bytes,append){
 
 const [mode, arg1, arg2, arg3] = process.argv.slice(2);
 if (mode === 'sleep') {
+  // A single fixed maximum is enforced before scheduling any timer.
   const delay=boundedFixtureInteger(arg1,100,120000);
-  // The accepted branch carries the explicit upper-bound invariant all the
-  // way to the timer sink. A rejected duration creates no effects.
-  if (delay <= 120000) {
-    await new Promise((resolve, reject) => {
-      // This closure executes later: enforce the bound again at the actual
-      // timer sink instead of relying on a distant outer branch.
-      if (delay <= 120000) setTimeout(resolve, delay);
-      else reject(new RangeError('QA_FIXTURE_INTEGER_OUT_OF_RANGE'));
-    });
-    process.stdout.write(arg2 || 'done');
-  } else process.exit(2);
+  await new Promise(resolve=>setTimeout(resolve,delay));
+  process.stdout.write(arg2 || 'done');
 } else if (mode === 'linger-stdio') {
   const holdMs = boundedFixtureInteger(arg3,10000,120000);
   const ready=arg2?fixtureTarget(arg2,['linger-stdio.ready']):null;
@@ -108,22 +100,15 @@ if (mode === 'sleep') {
   fs.writeSync(1, arg1 || 'parent-done');
   process.exit(0);
 } else if (mode === 'large') {
-  const bytes = boundedFixtureInteger(arg1,1024,4*1024*1024);
-  if (bytes <= 4194304) {
-    process.stdout.write('x'.repeat(bytes));
-  } else process.exit(2);
+  // Reject oversized output before allocating a buffer.
+  const bytes=boundedFixtureInteger(arg1,1024,4*1024*1024);
+  process.stdout.write('x'.repeat(bytes));
 } else if (mode === 'effect') {
+  // Authorization of the effect path is independent of the bounded delay.
   const delay=boundedFixtureInteger(arg2,100,120000);
-  if (delay <= 120000) {
-    writeFixture(fixtureTarget(arg1,effectNames),'x',true);
-    await new Promise((resolve, reject) => {
-      // This closure executes later: enforce the bound again at the actual
-      // timer sink instead of relying on a distant outer branch.
-      if (delay <= 120000) setTimeout(resolve, delay);
-      else reject(new RangeError('QA_FIXTURE_INTEGER_OUT_OF_RANGE'));
-    });
-    process.stdout.write('effect-done');
-  } else process.exit(2);
+  writeFixture(fixtureTarget(arg1,effectNames),'x',true);
+  await new Promise(resolve=>setTimeout(resolve,delay));
+  process.stdout.write('effect-done');
 } else if (mode === 'write') {
   writeFixture(fixtureTarget(arg1,effectNames),arg2||'ok',false);
 } else {
