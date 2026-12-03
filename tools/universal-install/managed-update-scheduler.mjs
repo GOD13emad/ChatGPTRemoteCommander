@@ -10,7 +10,8 @@ import {createHash} from 'node:crypto';
 import {assertUnaliasedDirectoryChain,nativeUpdaterOwnerHome,nativeUpdaterWindowsLocal} from './managed-updates.mjs';
 
 const me=path.dirname(fileURLToPath(import.meta.url));
-const sourceNames=['release-admission-0.12.mjs','signed-native-provenance.mjs','managed-updates.mjs'];
+const sourceNames=['release-admission-0.12.mjs','signed-native-provenance.mjs','managed-updates.mjs',
+  'sigstore-tuf-bootstrap-root.json'];
 const fail=c=>{throw Object.assign(new Error(c),{code:c});};
 function sha(data){return createHash('sha256').update(data).digest('hex');}
 function cp(binary,argv){

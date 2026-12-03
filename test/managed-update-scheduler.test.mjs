@@ -26,9 +26,12 @@ test('one cross-platform source refresh is atomic, rerunnable and retains one pr
  const source=path.join(tmp,'reviewed'),destination=path.join(tmp,'deployed');
  fs.mkdirSync(source,{mode:0o700});
  try{
-   const names=['managed-updates.mjs','signed-native-provenance.mjs','release-admission-0.12.mjs'];
-   for(const name of names)fs.writeFileSync(path.join(source,name),'initial-safe-source:'.repeat(15),
-     {mode:0o600});
+   const names=['managed-updates.mjs','signed-native-provenance.mjs','release-admission-0.12.mjs',
+     'sigstore-tuf-bootstrap-root.json'];
+   for(const name of names)fs.writeFileSync(path.join(source,name),
+     name==='sigstore-tuf-bootstrap-root.json'
+       ?fs.readFileSync(new URL('../tools/universal-install/sigstore-tuf-bootstrap-root.json',import.meta.url))
+       :'initial-safe-source:'.repeat(15),{mode:0o600});
    const runner=deployManagedUpdaterSources({sourceDir:source,destinationDir:destination});
    assert.equal(runner,path.join(destination,'managed-updates.mjs'));
    assert.equal(deployManagedUpdaterSources({sourceDir:source,destinationDir:destination}),runner);
@@ -39,6 +42,10 @@ test('one cross-platform source refresh is atomic, rerunnable and retains one pr
    assert.equal(fs.readFileSync(runner,'utf8'),'revised-safe-source:'.repeat(15));
    assert.equal(fs.readFileSync(runner+'.previous','utf8'),'initial-safe-source:'.repeat(15));
    assert.equal(fs.existsSync(path.join(destination,'signed-native-provenance.mjs.previous')),false);
+   const tufRoot=fs.readFileSync(new URL('../tools/universal-install/sigstore-tuf-bootstrap-root.json',import.meta.url));
+   assert.deepEqual(fs.readFileSync(path.join(destination,'sigstore-tuf-bootstrap-root.json')),tufRoot,
+     'isolated deployed signed verifier must retain its adjacent pinned TUF bootstrap');
+   assert.equal(fs.existsSync(path.join(destination,'sigstore-tuf-bootstrap-root.json.previous')),false);
    fs.writeFileSync(path.join(tmp,'non-directory'),'not a directory');
    assert.throws(()=>deployManagedUpdaterSources({
      sourceDir:source,destinationDir:path.join(tmp,'non-directory')}),/ALIAS_DENIED/);
@@ -54,7 +61,8 @@ test('updater source deployment rejects aliased parents before any outside-root 
  try{
   const src=path.join(tmp,'source'),outside=path.join(tmp,'outside');
   fs.mkdirSync(src);fs.mkdirSync(outside);
-  for(const name of ['release-admission-0.12.mjs','signed-native-provenance.mjs','managed-updates.mjs'])
+  for(const name of ['release-admission-0.12.mjs','signed-native-provenance.mjs',
+   'managed-updates.mjs','sigstore-tuf-bootstrap-root.json'])
     fs.writeFileSync(path.join(src,name),'safe content'.repeat(32));
   const alias=path.join(tmp,'alias');
   fs.symlinkSync(outside,alias,process.platform==='win32'?'junction':'dir');
