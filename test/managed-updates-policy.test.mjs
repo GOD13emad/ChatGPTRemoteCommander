@@ -23,7 +23,7 @@ test('signed update staging validates ancestor aliases and dot components before
  const base=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-stage-alias-'));
  try{
   const actual=path.join(base,'real');
-  fs.mkdirSync(actual);
+  fs.mkdirSync(actual,{mode:0o700});
   const alias=path.join(base,'alias');
   fs.symlinkSync(actual,alias,process.platform==='win32'?'junction':'dir');
   assert.doesNotThrow(()=>assertUnaliasedDirectoryChain(actual));
@@ -33,6 +33,41 @@ test('signed update staging validates ancestor aliases and dot components before
   assert.equal(fs.existsSync(path.join(base,'candidate')),false);
  }finally{fs.rmSync(base,{recursive:true,force:true});}
 });
+test('managed updater refuses replaceable POSIX staging ancestry before writes',async t=>{
+ if(process.platform==='win32')return t.skip('POSIX owner and mode check');
+ const os=await import('node:os'),path=await import('node:path');
+ const {createHash}=await import('node:crypto');
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-stage-owner-'));
+ t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ const parent=path.join(root,'ancestor'),dir=path.join(parent,'private');
+ fs.mkdirSync(parent,{mode:0o700});
+ fs.mkdirSync(dir,{mode:0o700});
+ const name='Remote-Commander-Unified-0.12.1-Linux-amd64.deb';
+ const dest=path.join(dir,name),bytes=Buffer.alloc(1500,42);
+ const digest=createHash('sha256').update(bytes).digest('hex');
+ let consumed=0;
+ const download=()=>downloadPublicReleaseAsset({tag:'v0.12.1',name,
+   destination:dest,expectedSha256:digest,expectedBytes:bytes.length,
+   fetcher:async()=>({status:200,url:'https://release-assets.githubusercontent.com/fixture',
+     body:(async function*(){consumed++;yield bytes;})()})
+ });
+ for(const mode of [0o770,0o777]){
+   fs.chmodSync(parent,mode);
+   try{
+     await assert.rejects(download(),/STAGE_UNTRUSTED/);
+     assert.equal(consumed,0);
+     assert.deepEqual(fs.readdirSync(dir),[]);
+     assert.throws(()=>assertUnaliasedDirectoryChain(path.join(dir,'missing')),
+       /STAGE_UNTRUSTED/);
+   }finally{fs.chmodSync(parent,0o700);}
+ }
+ // Root-owned /tmp and owner-controlled sticky ancestors remain supported.
+ fs.chmodSync(parent,0o1777);
+ await download();
+ assert.deepEqual(fs.readFileSync(dest),bytes);
+ assert.equal(consumed,1);
+});
+
 test('stable semver strictly advances and never downgrades native dev.9',()=>{
  assert.equal(compareReleaseVersions('0.12.0','0.12.0-dev.9'),1);
  assert.equal(compareReleaseVersions('0.12.0-dev.10','0.12.0-dev.9'),1);

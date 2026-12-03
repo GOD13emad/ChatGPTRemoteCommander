@@ -257,11 +257,20 @@ export function assertUnaliasedDirectoryChain(directory,code='RC012_AUTO_UPDATE_
  const parts=directory.slice(cursor.length).split(process.platform==='win32'?/[\\/]/:/\//).filter(Boolean);
  if(parts.some(part=>part==='.'||part==='..'))
    fail(code);
+ const uid=process.platform==='win32'?null:process.getuid();
+ const check=item=>{
+   if(!item.isDirectory()||item.isSymbolicLink())fail(code);
+   // A private final directory is not sufficient if another OS account
+   // can replace its parents. Root/current-owner sticky shared directories
+   // are allowed, with each existing child independently checked.
+   if(uid!==null&&((item.uid!==0&&item.uid!==uid)||
+     ((item.mode&0o022)!==0&&(item.mode&0o1000)===0)))fail(code);
+ };
+ if(uid!==null)check(fs.lstatSync(cursor));
  for(const part of parts){
    cursor=path.join(cursor,part);
    const item=fs.lstatSync(cursor,{throwIfNoEntry:false});
-   if(item&&(!item.isDirectory()||item.isSymbolicLink()))
-     fail(code);
+   if(item)check(item);
  }
 }
 // Shared native-owner authority for the updater and scheduler. Do not
