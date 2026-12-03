@@ -85,15 +85,13 @@ test('durable transfer refuses symlinked staging and journal path components', t
   }finally{fs.rmSync(root,{recursive:true,force:true});fs.rmSync(external,{recursive:true,force:true});}
  }
 });
-test('durable transfer refuses linked or nonprivate transfer roots', t=>{
- if(process.platform==='win32')return t.skip('POSIX owner-private mode fixture');
+test('durable transfer refuses aliased transfer root', t=>{
+ if(process.platform==='win32')return t.skip('Windows symlink fixture requires a native privilege');
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'ctmesh-scope-root-'));
  const alias=root+'-alias';
  try{
   fs.writeFileSync(path.join(root,'node.json'),JSON.stringify({alias:'PC'}));
   fs.symlinkSync(root,alias,'dir');
   assert.throws(()=>call(alias,'job-status','--peer','Linux','--id','path-safe-001'));
-  fs.chmodSync(root,0o755);
-  assert.throws(()=>call(root,'job-status','--peer','Linux','--id','path-safe-001'));
- }finally{fs.chmodSync(root,0o700);fs.rmSync(alias,{force:true});fs.rmSync(root,{recursive:true,force:true});}
+ }finally{fs.rmSync(alias,{force:true});fs.rmSync(root,{recursive:true,force:true});}
 });

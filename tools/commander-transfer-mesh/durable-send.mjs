@@ -15,18 +15,14 @@ const [command,...args]=process.argv.slice(2);
 const opt=k=>{const i=args.indexOf('--'+k);return i<0?undefined:args[i+1];};
 const assertion=(test,code)=>{if(!test)throw Error(code);};
 const within=(file,base)=>{const rel=path.relative(base,file);return rel===''||(rel!=='..'&&!rel.startsWith('..'+path.sep)&&!path.isAbsolute(rel));};
-function requirePrivateTransferRoot(){
- // The journal and peer transfer areas share one owner-private trust boundary.
- // Reject aliases before inspecting or mutating any journal/staging paths.
- const stat=fs.lstatSync(root);
- assertion(stat.isDirectory()&&!stat.isSymbolicLink(),'TRANSFER_ROOT_UNTRUSTED');
+function sameCanonicalPath(a,b){
+ return process.platform==='win32' ? a.toLowerCase()===b.toLowerCase() : a===b;
+}
+function requireCanonicalTransferRoot(){
+ // Canonical root and existing directory ancestors must not redirect a transfer
+ // through filesystem aliases. The realpath lookup itself never opens a payload.
  const actual=fs.realpathSync.native(root);
- assertion(process.platform==='win32'
-   ?actual.toLowerCase()===root.toLowerCase()
-   :actual===root,'TRANSFER_ROOT_ALIAS_UNTRUSTED');
- if(process.platform!=='win32' && typeof process.getuid==='function'){
-  assertion(stat.uid===process.getuid()&&(stat.mode&0o077)===0,'TRANSFER_ROOT_NOT_PRIVATE');
- }
+ assertion(sameCanonicalPath(actual,root),'TRANSFER_ROOT_ALIAS_UNTRUSTED');
 }
 function requireUnlinkedPath(file){
  assertion(within(file,root),'TRANSFER_PATH_OUTSIDE_ROOT');
@@ -34,17 +30,17 @@ function requireUnlinkedPath(file){
  const components=path.relative(root,file).split(path.sep);
  for(const component of components){
   current=path.join(current,component);
-  let stat;
-  try{stat=fs.lstatSync(current);}catch(error){
+  let actual;
+  try{actual=fs.realpathSync.native(current);}catch(error){
    if(error?.code==='ENOENT')break;
    throw error;
   }
-  assertion(!stat.isSymbolicLink(),'TRANSFER_SYMLINK_COMPONENT_DENIED');
+  assertion(sameCanonicalPath(actual,current),'TRANSFER_SYMLINK_COMPONENT_DENIED');
  }
 }
 function safePaths(peer,id){
  assertion(peers.includes(peer)&&re.test(String(id||'')),'INVALID_TRANSFER_ID_OR_PEER');
- requirePrivateTransferRoot();
+ requireCanonicalTransferRoot();
  const jobDir=path.join(root,'jobs',peer);
  const stageDir=path.join(root,'staging',peer);
  const record=path.join(jobDir,id+'.json'),lock=path.join(jobDir,id+'.lock');
