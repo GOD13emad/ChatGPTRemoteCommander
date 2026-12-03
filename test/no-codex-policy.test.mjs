@@ -92,6 +92,8 @@ test('run-project preflight rejects scripts that launch Codex', async t => {
   const bad=path.join(dir,'worker.py');
   const indirect=path.join(dir,'indirect.py');
   const good=path.join(dir,'safe.py');
+  const lookalike=path.join(dir,'lookalike.py');
+  fs.writeFileSync(lookalike,'import subprocess\nCODEX=\"codex\"\nsubprocess.Popen([CODEX_HELPER])\n');
   fs.writeFileSync(bad,'import subprocess\nsubprocess.run(["codex","exec","-"])\n');
   fs.writeFileSync(indirect,'import subprocess\nCODEX=r"C:\\\\state\\\\tools\\\\codex-cli\\\\0.156.1\\\\bin\\\\codex.exe"\nsubprocess.Popen([CODEX,"exec","-"])\n');
   fs.writeFileSync(good,'print("safe")\n');
@@ -102,6 +104,7 @@ test('run-project preflight rejects scripts that launch Codex', async t => {
     );
   }
   await assert.doesNotReject(assertNoCodexDelegatingScript(process.platform==='win32'?'python.exe':'python',[good],dir));
+  await assert.doesNotReject(assertNoCodexDelegatingScript(process.platform==='win32'?'python.exe':'python',[lookalike],dir));
 });
 
 test('shell preflight rejects script-mediated and package-manager Codex launches', async t => {

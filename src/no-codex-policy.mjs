@@ -143,12 +143,14 @@ function scriptLaunchesCodex(text) {
   for (const match of text.matchAll(/(?:^|[;\r\n])\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?:r|u|f|fr|rf)?["'][^"'\r\n]*(?:codex(?:\.exe)?|codex-cli|@openai[\\/]codex)[^"'\r\n]*["']/ig)) {
     variableNames.add(match[1]);
   }
-  for (const name of variableNames) {
-    const pattern = new RegExp(
-      '(?:subprocess\\.(?:Popen|run|call|check_call|check_output)|spawn|spawnSync|exec|execFile|execSync|execFileSync)\\s*\\([^\\r\\n]{0,700}\\b' + name + '\\b',
-      'i'
-    );
-    if (pattern.test(text)) return true;
+  // Static invocation matcher avoids constructing a RegExp from script-defined names.
+  // Match complete identifier tokens so CODEX does not match CODEX_HELPER.
+  if (variableNames.size > 0) {
+    const calls = /(?:subprocess\.(?:Popen|run|call|check_call|check_output)|spawn|spawnSync|exec|execFile|execSync|execFileSync)\s*\([^\r\n]{0,700}/ig;
+    for (const call of text.matchAll(calls)) {
+      const identifiers = call[0].match(/[A-Za-z_][A-Za-z0-9_]*/g) ?? [];
+      if (identifiers.some(identifier => variableNames.has(identifier))) return true;
+    }
   }
   return false;
 }
