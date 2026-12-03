@@ -355,14 +355,40 @@ test('anonymous secondary limit enforces bounded Retry-After and 403 without quo
  }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
 
-test('quota store is a private regular file; a symlink cannot control staged release discovery',async()=>{
+test('quota store rejects symlink aliases before any release discovery',async t=>{
  const os=await import('node:os'),path=await import('node:path');
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-api-unsafe-'));
  const original=path.join(root,'real.json'),link=path.join(root,'quota.json');
- fs.writeFileSync(original,'{"schema":1,"until":2000000400000}');
- fs.symlinkSync(original,link);
- const quota=publicGitHubBackoffStore({file:link}),now=2000000000000;
  try{
+   fs.writeFileSync(original,'{"schema":1,"until":2000000400000}');
+   try{fs.symlinkSync(original,link);}
+   catch(error){
+     // The Windows Server symlink privilege can be disabled. Never silently
+     // interpret a fixture-creation failure as a product security failure or
+     // claim that the symlink check passed on an untested OS policy.
+     if(process.platform==='win32'&&error?.code==='EPERM'){
+       t.skip('Windows policy denies creating a file symlink fixture');
+       return;
+     }
+     throw error;
+   }
+   const quota=publicGitHubBackoffStore({file:link}),now=2000000000000;
+   let queried=false;
+   await assert.rejects(publicGitHubJson('releases?per_page=30',{
+     quota,now:()=>now,fetcher:async()=>{queried=true;return {status:200,text:async()=>JSON.stringify([])};}
+   }),/PUBLIC_API_BACKOFF_STATE_UNTRUSTED/);
+   assert.equal(queried,false);
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
+test('quota store rejects hardlinked aliases independently of symlink privilege',async()=>{
+ const os=await import('node:os'),path=await import('node:path');
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-api-hardlink-'));
+ const original=path.join(root,'real.json'),link=path.join(root,'quota.json');
+ try{
+   fs.writeFileSync(original,'{"schema":1,"until":2000000400000}');
+   fs.linkSync(original,link);
+   const quota=publicGitHubBackoffStore({file:link}),now=2000000000000;
    let queried=false;
    await assert.rejects(publicGitHubJson('releases?per_page=30',{
      quota,now:()=>now,fetcher:async()=>{queried=true;return {status:200,text:async()=>JSON.stringify([])};}
