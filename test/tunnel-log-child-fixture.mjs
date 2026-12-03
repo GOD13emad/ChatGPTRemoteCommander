@@ -1,12 +1,22 @@
 import fs from 'node:fs';
 
 const pidFile = process.argv[2];
-const chunks = Number(process.argv[3] ?? 12);
-const chunkBytes = Number(process.argv[4] ?? 65536);
+const bounded = (raw, fallback, min, max) => {
+  const n = raw === undefined ? fallback : Number(raw);
+  if (!Number.isSafeInteger(n) || n < min || n > max) {
+    throw new RangeError('TUNNEL_FIXTURE_RESOURCE_LIMIT');
+  }
+  return Math.max(min, Math.min(max, n));
+};
+const chunks = bounded(process.argv[3], 12, 1, 64);
+const chunkBytes = bounded(process.argv[4], 65536, 1, 1048576);
+if (chunks * chunkBytes > 16777216) {
+  throw new RangeError('TUNNEL_FIXTURE_TOTAL_LIMIT');
+}
 fs.writeFileSync(pidFile, String(process.pid) + '\n');
 for (let i = 0; i < chunks; i += 1) {
   const byte = 65 + (i % 26);
-  const chunk = Buffer.alloc(chunkBytes, byte);
+  const chunk = Buffer.alloc(Math.min(1048576, chunkBytes), byte);
   await new Promise((resolve, reject) => {
     const stream = i % 5 === 4 ? process.stderr : process.stdout;
     if (stream.write(chunk)) resolve();
