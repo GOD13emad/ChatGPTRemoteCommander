@@ -9,6 +9,7 @@ import http from 'node:http';
 import {once} from 'node:events';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {createRequire} from 'node:module';
+import {findTrustedSystemBrowserExecutable as which} from '../../src/browser-trusted-executable-search.mjs';
 
 const FLAGS=new Set(['--engine','--url','--steps','--screenshot','--profile','--ai-model','--allow-origin']);
 const SAFE_ENGINE=new Set(['auto','playwright','chromium','firefox','stagehand']);
@@ -33,12 +34,7 @@ function parse(argv){
  return {command,options};
 }
 function statFile(p){try{return fs.statSync(p).isFile()?p:null;}catch{return null;}}
-function which(name){
- for(const p of String(process.env.PATH||'').split(path.delimiter).filter(Boolean)){
-  const found=statFile(path.join(p,name));if(found)return found;
- }
- return null;
-}
+
 function installed(){
  const home=os.homedir(),win=process.platform==='win32';
  const winPaths=win?[

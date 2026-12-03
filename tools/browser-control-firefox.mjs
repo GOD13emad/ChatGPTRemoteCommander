@@ -8,6 +8,7 @@ import { createInterface } from 'node:readline';
 import { resolveBrowserStagedUpload } from '../src/browser-file-transfer-guard.mjs';
 import { downloadSameOriginCdp } from './browser-transfer-native.mjs';
 import { validateWebDriverSessionId } from '../src/browser-local-endpoint-guard.mjs';
+import { findTrustedSystemBrowserExecutable as which } from '../src/browser-trusted-executable-search.mjs';
 
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const safeCode=e=>/^[A-Z][A-Z0-9_]{1,79}$/.test(e?.browserCode??e?.message??'')?(e.browserCode??e.message):'BROWSER_NATIVE_FAILED';
@@ -33,12 +34,7 @@ const redactUrl=value=>{
  }catch{return {url:null,queryRedacted:false,fragmentRedacted:false,schemeRedacted:false};}
 };
 const exists=p=>{try{return fs.statSync(p).isFile();}catch{return false;}};
-function which(name){
- for(const dir of String(process.env.PATH??'').split(path.delimiter).filter(Boolean)){
-  const p=path.join(dir,name);if(exists(p))return p;
- }
- return null;
-}
+
 function detectFirefox(explicit){
  if(typeof explicit==='string'&&explicit&&exists(explicit)&&/firefox/i.test(path.basename(explicit)))return path.resolve(explicit);
  const winCandidates=process.platform==='win32'?[
