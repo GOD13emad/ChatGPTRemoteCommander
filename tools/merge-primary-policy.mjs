@@ -127,11 +127,11 @@ async function atomicWrite(file,text){
         !==createHash('sha256').update(bytes).digest('hex'))outputDeny();
   }finally{
     if(fd!==undefined)try{fs.closeSync(fd);}catch{}
-    // Never clean up an object that another actor has substituted.
-    const remain=fs.lstatSync(temp,{bigint:true,throwIfNoEntry:false});
-    if(created&&remain?.isFile()&&!remain.isSymbolicLink()
-      &&remain.dev===created.dev&&remain.ino===created.ino)
-      fs.unlinkSync(temp);
+    // The successful atomic rename consumes the stage. On any failure, retain
+    // an owner-private stage for explicit owner-bound recovery rather than
+    // lstat(path) then unlink(path): the name could change between those calls.
+    // The stage is bounded by MAX_OVERLAY_BYTES and created O_EXCL with mode 0600.
+    // Never delete a possibly substituted object based on a stale inode check.
   }
 }
 const args = parse(process.argv.slice(2));
