@@ -17,6 +17,30 @@ function nativeOwnerLocal(){
     throw Error('PROFILE_RECONFIGURE_OWNER_LOCALAPPDATA_UNTRUSTED');
   return local;
 }
+// The native home is an OS-identity root, not a path chosen by argv or
+// LOCALAPPDATA. Check every existing directory component before permitting
+// the core reconfigure writer to create backups or replace config files.
+// This is an admission precondition; it does not claim race-free isolation
+// from another process already running with the same OS identity.
+function assertNativeOwnerDirectoryChain(home,target,code){
+  const relative=path.win32.relative(home,target);
+  if(!relative||relative==='..'||relative.startsWith('..'+path.win32.sep)
+    ||path.win32.isAbsolute(relative))throw Error(code);
+  let cursor=home;
+  for(const name of [null,...relative.split(path.win32.sep).filter(Boolean)]){
+    if(name!==null)cursor=path.win32.join(cursor,name);
+    let entry;
+    try{entry=fs.lstatSync(cursor);}
+    catch(error){
+      if(error?.code==='ENOENT')return;
+      throw Error(code);
+    }
+    if(!entry.isDirectory()||entry.isSymbolicLink())throw Error(code);
+    let real;
+    try{real=fs.realpathSync.native(cursor);}catch{throw Error(code);}
+    if(!sameWindowsPath(real,cursor))throw Error(code);
+  }
+}
 function parse(args){
   const o={roots:[],powerMode:undefined,guiControl:undefined,disableCapabilities:[],enableCapabilities:[]};
   for(let i=0;i<args.length;i++){
@@ -49,6 +73,13 @@ function parse(args){
   if(o.baseConfigPath!==undefined&&!sameWindowsPath(o.baseConfigPath,local)
     &&!sameWindowsPath(o.baseConfigPath,pub))
     throw Error('PROFILE_RECONFIGURE_BASE_CONFIG_UNTRUSTED');
+  const nativeHome=path.win32.dirname(path.win32.dirname(nativeLocal));
+  assertNativeOwnerDirectoryChain(nativeHome,state,
+    'PROFILE_RECONFIGURE_STATE_PATH_UNTRUSTED');
+  assertNativeOwnerDirectoryChain(nativeHome,path.win32.join(state,'backups'),
+    'PROFILE_RECONFIGURE_STATE_PATH_UNTRUSTED');
+  assertNativeOwnerDirectoryChain(nativeHome,app,
+    'PROFILE_RECONFIGURE_BASE_CONFIG_UNTRUSTED');
   o.stateDirectory=state;
   // Even an explicitly supplied path is a selector for source-defined files,
   // never a writable arbitrary filesystem destination.

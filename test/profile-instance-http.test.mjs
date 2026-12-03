@@ -21,11 +21,11 @@ test('isolated profile server owns separate marker, private memory and conservat
  const temp=await makeOwnerPrivateTestTemp('rc-profile-http-');
  if(process.platform==='win32')
    assert.equal(path.dirname(temp),fs.realpathSync.native(os.userInfo().homedir));
- const project=path.join(temp,'project'),state=path.join(temp,'private-state');fs.mkdirSync(project);fs.mkdirSync(state);
+ const project=path.join(temp,'project'),state=path.join(temp,'private-state');fs.mkdirSync(project,{mode:0o700});fs.mkdirSync(state,{mode:0o700});
  const p=await freePort();
  const base={host:'127.0.0.1',port:47831,allowedRoots:[project],allowedPrograms:['node','git'],maxReadBytes:524288,maxWriteBytes:524288,maxCommandMs:10000,auditLog:'var/audit.jsonl',powerMode:{enabled:true,fullFilesystem:true,allowShell:true,allowProcessControl:true,allowPermanentDelete:false,guiControl:{enabled:true}}};
  const built=buildProfileInstance({baseConfig:base,profile:'fixture-account',port:p,stateDirectory:state});
- const cfg=path.join(state,'config.json');fs.writeFileSync(cfg,built.json);
+ const cfg=path.join(state,'config.json');fs.writeFileSync(cfg,built.json,{mode:0o600});
  const liveMarker=path.join(repo,'var','mcp-runtime.json'),before=shaIf(liveMarker);
  let child,output='';
  try{

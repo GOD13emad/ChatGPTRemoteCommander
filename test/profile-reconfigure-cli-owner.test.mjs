@@ -66,3 +66,73 @@ test('native CLI admits exact native owner roots but refuses a missing profile w
   assert.equal(result.stdout,'');
   assert.equal(fs.existsSync(state),false);
 });
+
+
+// Synthetic owner HOME lives entirely below a disposable private QA root.
+// A test-only preload changes os.userInfo only in the child process; it never
+// touches the real installed profile or the user's AppData ACL.
+function syntheticAliasCase(t,kind){
+  const parent=fs.realpathSync.native(os.tmpdir());
+  const root=fs.realpathSync.native(fs.mkdtempSync(path.join(parent,'rc012-reconfigure-alias-')));
+  t.after(()=>{
+    assert.equal(path.dirname(root),parent);
+    assert.equal(fs.realpathSync.native(root),root);
+    fs.rmSync(root,{recursive:true,force:true});
+  });
+  const home=path.join(root,'native-owner');
+  const installed=path.join(home,'AppData','Local','ChatGPTRemoteCommander');
+  const instanceParent=path.join(installed,'instances');
+  const app=path.join(installed,'app');
+  fs.mkdirSync(instanceParent,{recursive:true});
+  const external=path.join(root,'unrelated');fs.mkdirSync(external);
+  if(kind==='state'){
+    fs.mkdirSync(app);
+    fs.symlinkSync(external,path.join(instanceParent,id),'junction');
+  }else if(kind==='base'){
+    fs.symlinkSync(external,app,'junction');
+    fs.writeFileSync(path.join(external,'config.local.json'),'{}');
+  }else if(kind==='backup'){
+    const state=path.join(instanceParent,id);fs.mkdirSync(state);
+    fs.mkdirSync(app);
+    fs.symlinkSync(external,path.join(state,'backups'),'junction');
+  }else{throw Error('UNSUPPORTED_QA_CASE');}
+  const nativeLocal=path.join(home,'AppData','Local');
+  const preload=`import os from 'node:os';const original=os.userInfo.bind(os);os.userInfo=(...args)=>({...original(...args),homedir:${JSON.stringify(home)}});`;
+  const result=spawnSync(process.execPath,['--import','data:text/javascript,'+encodeURIComponent(preload),
+    cli,'--profile',id],{
+    encoding:'utf8',timeout:12000,maxBuffer:8192,windowsHide:true,
+    env:{...process.env,LOCALAPPDATA:nativeLocal}
+  });
+  return {result,root,external};
+}
+
+test('native reconfigure refuses a junction in the exact owner state path before effects',{
+  skip:!win?'native Windows alias guard':false
+},t=>{
+  const {result,external}=syntheticAliasCase(t,'state');
+  assert.equal(result.status,1);
+  assert.match(result.stderr,/PROFILE_RECONFIGURE_STATE_PATH_UNTRUSTED/);
+  assert.equal(result.stdout,'');
+  assert.deepEqual(fs.readdirSync(external),[]);
+});
+
+test('native reconfigure refuses a junctioned installed app directory before config selection',{
+  skip:!win?'native Windows alias guard':false
+},t=>{
+  const {result,external}=syntheticAliasCase(t,'base');
+  assert.equal(result.status,1);
+  assert.match(result.stderr,/PROFILE_RECONFIGURE_BASE_CONFIG_UNTRUSTED/);
+  assert.equal(result.stdout,'');
+  assert.deepEqual(fs.readdirSync(external),['config.local.json']);
+});
+
+
+test('native reconfigure refuses an existing linked backup directory before any snapshot',{
+  skip:!win?'native Windows alias guard':false
+},t=>{
+  const {result,external}=syntheticAliasCase(t,'backup');
+  assert.equal(result.status,1);
+  assert.match(result.stderr,/PROFILE_RECONFIGURE_STATE_PATH_UNTRUSTED/);
+  assert.equal(result.stdout,'');
+  assert.deepEqual(fs.readdirSync(external),[]);
+});
