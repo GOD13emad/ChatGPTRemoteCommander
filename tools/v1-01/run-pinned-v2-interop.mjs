@@ -7,7 +7,7 @@ import {createHash} from 'node:crypto';
 import {mkdtempSync,rmSync,lstatSync,realpathSync,readFileSync,mkdirSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
-import {fileURLToPath} from 'node:url';
+import {fileURLToPath,pathToFileURL} from 'node:url';
 
 const SHA=/^[a-f0-9]{40}$/;
 const FILES=Object.freeze([
@@ -53,6 +53,24 @@ function safeEnv(extra={}){
       out[key]=process.env[key];
   return {...out,...extra};
 }
+function runVerifiedInteropStage(stage){
+  // The trusted wrapper verifies an exact Git commit or an explicit
+  // content SHA-256 BEFORE this entrypoint is assembled. This runner never
+  // accepts an environment-selected source root.
+  const runner=path.join(stage,'pinned-source-interop.test.mjs');
+  const source=[
+    "import {createV2CandidateHttpIngress} from './src/v2-mcp-http-ingress.mjs';",
+    'import {registerPinnedV101V2InteropTests} from '+JSON.stringify(pathToFileURL(TEST).href)+';',
+    'registerPinnedV101V2InteropTests({createV2CandidateHttpIngress});',
+    ''
+  ].join('\n');
+  writeFileSync(runner,source,{flag:'wx',mode:0o600});
+  return spawnSync(process.execPath,['--test',runner],{
+    cwd:path.dirname(TEST),encoding:'utf8',windowsHide:true,
+    timeout:30000,maxBuffer:1024*1024,stdio:['ignore','pipe','pipe'],
+    env:safeEnv()
+  });
+}
 export function runPinnedInterop({repository,commit}){
   const st=lstatSync(repository);
   if(!st.isDirectory()||st.isSymbolicLink())fail('V101_INTEROP_REPOSITORY_INVALID');
@@ -76,11 +94,7 @@ export function runPinnedInterop({repository,commit}){
          ||realpathSync.native(source)!==path.resolve(source))
         fail('V101_INTEROP_EXTRACTED_SOURCE_INVALID');
     }
-    const test=spawnSync(process.execPath,['--test',TEST],{
-      cwd:path.dirname(TEST),encoding:'utf8',windowsHide:true,
-      timeout:30000,maxBuffer:1024*1024,stdio:['ignore','pipe','pipe'],
-      env:safeEnv({RC_V2_CANDIDATE_ROOT:scratch})
-    });
+    const test=runVerifiedInteropStage(scratch);
     if(test.stdout)process.stdout.write(test.stdout);
     if(test.stderr)process.stderr.write(test.stderr);
     if(test.error||test.signal||test.status!==0)
@@ -180,11 +194,7 @@ export function runVersionedCandidateInterop({root,minimumVersion,digest,inspect
     }
     if(candidateSource(scratch).digest!==digest||
       candidateSource(root).digest!==digest)fail('V101_CANDIDATE_CHANGED_DURING_STAGE');
-    const result=spawnSync(process.execPath,['--test',TEST],{
-      cwd:path.dirname(TEST),encoding:'utf8',windowsHide:true,
-      timeout:30000,maxBuffer:1024*1024,stdio:['ignore','pipe','pipe'],
-      env:safeEnv({RC_V2_CANDIDATE_ROOT:scratch})
-    });
+    const result=runVerifiedInteropStage(scratch);
     if(result.stdout)process.stdout.write(result.stdout);
     if(result.stderr)process.stderr.write(result.stderr);
     if(result.error||result.signal||result.status!==0)fail('V101_CANDIDATE_INTEROP_TEST_FAILED');
