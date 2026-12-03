@@ -19,16 +19,88 @@ const content='V1-05 read-only large-input qualification fixture.\n'
   +('Stable read-only input, independently verified after the tool receipt.\n'.repeat(320));
 const manifest=JSON.stringify({name:'v105-local-model-qa',type:'module',private:true},null,2)+'\n';
 
+// An opt-in local-model adapter is executable code. Bind the reviewed bytes
+// to one regular owner-controlled file; an environment pathname alone is not
+// sufficient authority to load and execute an arbitrary module.
+function verifyPinnedLocalModelAdapter(requested, expectedSha256) {
+  assert.ok(typeof requested==='string'&&path.isAbsolute(requested)
+    &&requested.length<=4096,'RC_TEST_LOCAL_PLANNER_ADAPTER must be an absolute owner-local path');
+  assert.match(expectedSha256??'',/^[a-f0-9]{64}$/,
+    'RC_TEST_LOCAL_PLANNER_ADAPTER_SHA256 must pin the reviewed adapter bytes');
+  const home=fs.realpathSync.native(os.userInfo().homedir);
+  const target=path.resolve(requested),rel=path.relative(home,target);
+  assert.ok(rel&&rel!=='..'&&!rel.startsWith('..'+path.sep)
+    &&!path.isAbsolute(rel),'Local-model adapter must be inside the OS owner home');
+  const canonical=fs.realpathSync.native(target);
+  assert.equal(process.platform==='win32'?canonical.toLowerCase():canonical,
+    process.platform==='win32'?target.toLowerCase():target,
+    'Local-model adapter must not pass through a path alias');
+  let cursor=home;
+  const components=rel.split(path.sep).filter(Boolean);
+  for(let i=0;i<=components.length;i++){
+    if(i>0)cursor=path.join(cursor,components[i-1]);
+    const st=fs.lstatSync(cursor),last=i===components.length;
+    assert.ok(!st.isSymbolicLink()&&(last
+      ?st.isFile()&&st.nlink===1&&st.size>0&&st.size<=2*1024*1024
+      :st.isDirectory()),'Local-model adapter path must be regular and bounded');
+    if(process.platform!=='win32'){
+      assert.equal(st.uid,process.getuid(),'Adapter and ancestors must belong to OS owner');
+      assert.equal(st.mode&0o022,0,'Adapter and ancestors must not be shared-writable');
+    }
+  }
+  const before=fs.lstatSync(target);
+  const fd=fs.openSync(target,fs.constants.O_RDONLY
+    |(fs.constants.O_NOFOLLOW??0)|(fs.constants.O_NONBLOCK??0));
+  let bytes;
+  try{
+    const opened=fs.fstatSync(fd);
+    assert.ok(opened.isFile()&&opened.nlink===1&&opened.dev===before.dev
+      &&opened.ino===before.ino&&opened.size===before.size,
+      'Local-model adapter identity changed during open');
+    bytes=fs.readFileSync(fd);
+    const after=fs.fstatSync(fd);
+    assert.ok(after.dev===opened.dev&&after.ino===opened.ino
+      &&after.size===opened.size&&after.mtimeMs===opened.mtimeMs,
+      'Local-model adapter changed during verification');
+  }finally{fs.closeSync(fd);}
+  assert.equal(digest(bytes),expectedSha256,'Reviewed local-model adapter SHA-256 mismatch');
+  return canonical;
+}
+
+test('live local-model adapter fails closed unless owner-local and digest-pinned',t=>{
+  const ownerHome=fs.realpathSync.native(os.userInfo().homedir);
+  const root=fs.mkdtempSync(path.join(ownerHome,'.rc-local-model-pin-'));
+  const adapter=path.join(root,'adapter.cjs'),source='module.exports = true;\n';
+  try{
+    fs.writeFileSync(adapter,source,{flag:'wx',mode:0o600});
+    const pin=digest(source);
+    assert.equal(verifyPinnedLocalModelAdapter(adapter,pin),fs.realpathSync.native(adapter));
+    assert.throws(()=>verifyPinnedLocalModelAdapter(adapter,''),/SHA256/);
+    assert.throws(()=>verifyPinnedLocalModelAdapter(adapter,digest('other')),/mismatch/);
+    if(process.platform!=='win32'){
+      fs.chmodSync(adapter,0o622);
+      assert.throws(()=>verifyPinnedLocalModelAdapter(adapter,pin),/shared-writable/);
+      fs.chmodSync(adapter,0o600);
+      fs.chmodSync(root,0o777);
+      assert.throws(()=>verifyPinnedLocalModelAdapter(adapter,pin),/shared-writable/);
+      fs.chmodSync(root,0o700);
+    }
+    const alias=path.join(root,'alias.cjs');
+    try{
+      fs.symlinkSync(adapter,alias);
+      assert.throws(()=>verifyPinnedLocalModelAdapter(alias,pin),/alias|regular/);
+    }catch(error){if(!['EPERM','EACCES','ENOTSUP'].includes(error?.code))throw error;}
+  }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
 test('real local-model planner completes two guarded read-only steps using bounded observations',
   {skip:!enabled,timeout:120000},async t=>{
-    const adapter=process.env.RC_TEST_LOCAL_PLANNER_ADAPTER;
     const model=process.env.RC_LOCAL_AI_MODEL;
-    assert.ok(typeof adapter==='string'&&path.isAbsolute(adapter),
-      'RC_TEST_LOCAL_PLANNER_ADAPTER must be an absolute reviewed local adapter path');
     assert.ok(typeof model==='string'&&model.length>0,'RC_LOCAL_AI_MODEL must be set');
     const modelFamily=model.split(':',1)[0];
-    const stat=fs.lstatSync(adapter);
-    assert.ok(stat.isFile()&&!stat.isSymbolicLink(),'Adapter must be a regular file');
+    const adapter=verifyPinnedLocalModelAdapter(
+      process.env.RC_TEST_LOCAL_PLANNER_ADAPTER,
+      process.env.RC_TEST_LOCAL_PLANNER_ADAPTER_SHA256);
     const root=fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(),'v105-model-qa-')));
     let api;
     const observations=[];
