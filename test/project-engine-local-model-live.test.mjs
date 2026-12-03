@@ -13,22 +13,55 @@ import { readText } from '../src/tools-v0.3.mjs';
 // supply a reviewed local proposal-only adapter and explicitly opt in.
 // The only Project Engine host tool admitted here is read_text.
 const enabled=process.env.RC_TEST_LIVE_LOCAL_MODEL==='1';
+// The opt-in planner may execute JavaScript. Its file path must come from the
+// native OS account, never the environment variable supplied to the QA runner.
+const pinnedOwnerLocalPlannerAdapter=()=>path.join(os.userInfo().homedir,
+  '.local','share','chatgpt-remote-commander','qa','planner-proposal-adapter.mjs');
 const digest=data=>createHash('sha256').update(data).digest('hex');
 const content='V1-05 read-only large-input qualification fixture.\n'
   +'One workflow step must not leak its raw file content into the next planner input.\n'
   +('Stable read-only input, independently verified after the tool receipt.\n'.repeat(320));
 const manifest=JSON.stringify({name:'v105-local-model-qa',type:'module',private:true},null,2)+'\n';
 
+test('live-model QA path is fixed to native owner rather than caller environment',()=>{
+  const nativeHome=os.userInfo().homedir;
+  const adapter=pinnedOwnerLocalPlannerAdapter();
+  assert.equal(adapter,path.join(nativeHome,'.local','share','chatgpt-remote-commander',
+    'qa','planner-proposal-adapter.mjs'));
+  assert.ok(path.isAbsolute(adapter));
+  assert.notEqual(adapter,path.join(os.tmpdir(),'untrusted-adapter.mjs'));
+});
+
 test('real local-model planner completes two guarded read-only steps using bounded observations',
   {skip:!enabled,timeout:120000},async t=>{
-    const adapter=process.env.RC_TEST_LOCAL_PLANNER_ADAPTER;
+    const adapter=pinnedOwnerLocalPlannerAdapter();
     const model=process.env.RC_LOCAL_AI_MODEL;
-    assert.ok(typeof adapter==='string'&&path.isAbsolute(adapter),
-      'RC_TEST_LOCAL_PLANNER_ADAPTER must be an absolute reviewed local adapter path');
+    assert.equal(process.env.RC_TEST_LOCAL_PLANNER_ADAPTER,adapter,
+      'RC_TEST_LOCAL_PLANNER_ADAPTER must match the native OS owner-pinned QA adapter slot');
     assert.ok(typeof model==='string'&&model.length>0,'RC_LOCAL_AI_MODEL must be set');
     const modelFamily=model.split(':',1)[0];
+    const nativeHome=os.userInfo().homedir;
+    assert.ok(path.isAbsolute(nativeHome)&&path.resolve(nativeHome)===nativeHome,
+      'Owner home must be an absolute native OS directory');
+    for(let dir=path.dirname(adapter);;dir=path.dirname(dir)){
+      const info=fs.lstatSync(dir);
+      assert.ok(info.isDirectory()&&!info.isSymbolicLink(),
+        'Owner adapter ancestors must be ordinary directories');
+      if(process.platform!=='win32'){
+        assert.equal(info.uid,process.getuid(),'Owner adapter ancestor must belong to native UID');
+        assert.equal(info.mode&0o022,0,'Owner adapter ancestor must not be group/world writable');
+      }
+      if(dir===nativeHome)break;
+      assert.notEqual(dir,path.dirname(dir),'Owner adapter must remain beneath native home');
+    }
     const stat=fs.lstatSync(adapter);
-    assert.ok(stat.isFile()&&!stat.isSymbolicLink(),'Adapter must be a regular file');
+    assert.ok(stat.isFile()&&!stat.isSymbolicLink()&&stat.nlink===1,
+      'Owner adapter must be a single-linked regular file');
+    if(process.platform!=='win32'){
+      assert.equal(stat.uid,process.getuid(),'Owner adapter must belong to native UID');
+      assert.equal(stat.mode&0o022,0,'Owner adapter must not be group/world writable');
+    }
+    assert.equal(fs.realpathSync.native(adapter),adapter,'Owner adapter must not alias another path');
     const root=fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(),'v105-model-qa-')));
     let api;
     const observations=[];
