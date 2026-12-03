@@ -15,11 +15,42 @@ const [command,...args]=process.argv.slice(2);
 const opt=k=>{const i=args.indexOf('--'+k);return i<0?undefined:args[i+1];};
 const assertion=(test,code)=>{if(!test)throw Error(code);};
 const within=(file,base)=>{const rel=path.relative(base,file);return rel===''||(rel!=='..'&&!rel.startsWith('..'+path.sep)&&!path.isAbsolute(rel));};
+function requirePrivateTransferRoot(){
+ // The journal and peer transfer areas share one owner-private trust boundary.
+ // Reject aliases before inspecting or mutating any journal/staging paths.
+ const stat=fs.lstatSync(root);
+ assertion(stat.isDirectory()&&!stat.isSymbolicLink(),'TRANSFER_ROOT_UNTRUSTED');
+ const actual=fs.realpathSync.native(root);
+ assertion(process.platform==='win32'
+   ?actual.toLowerCase()===root.toLowerCase()
+   :actual===root,'TRANSFER_ROOT_ALIAS_UNTRUSTED');
+ if(process.platform!=='win32' && typeof process.getuid==='function'){
+  assertion(stat.uid===process.getuid()&&(stat.mode&0o077)===0,'TRANSFER_ROOT_NOT_PRIVATE');
+ }
+}
+function requireUnlinkedPath(file){
+ assertion(within(file,root),'TRANSFER_PATH_OUTSIDE_ROOT');
+ let current=root;
+ const components=path.relative(root,file).split(path.sep);
+ for(const component of components){
+  current=path.join(current,component);
+  let stat;
+  try{stat=fs.lstatSync(current);}catch(error){
+   if(error?.code==='ENOENT')break;
+   throw error;
+  }
+  assertion(!stat.isSymbolicLink(),'TRANSFER_SYMLINK_COMPONENT_DENIED');
+ }
+}
 function safePaths(peer,id){
  assertion(peers.includes(peer)&&re.test(String(id||'')),'INVALID_TRANSFER_ID_OR_PEER');
+ requirePrivateTransferRoot();
  const jobDir=path.join(root,'jobs',peer);
  const stageDir=path.join(root,'staging',peer);
- return {jobDir,stageDir,record:path.join(jobDir,id+'.json'),lock:path.join(jobDir,id+'.lock'),part:path.join(stageDir,id+'.part'),destination:path.join(root,'pairs',peer,'transfers',id)};
+ const record=path.join(jobDir,id+'.json'),lock=path.join(jobDir,id+'.lock');
+ const part=path.join(stageDir,id+'.part'),destination=path.join(root,'pairs',peer,'transfers',id);
+ for(const entry of [record,lock,part,destination])requireUnlinkedPath(entry);
+ return {jobDir,stageDir,record,lock,part,destination};
 }
 const recordRead=p=>JSON.parse(fs.readFileSync(p.record,'utf8'));
 function atomicRename(from,to){
