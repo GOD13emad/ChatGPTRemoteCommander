@@ -215,9 +215,9 @@ function Retain-PreviousBackend([string]$RoutePath,[object]$Old,[string]$Profile
 function Test-ProfileName([string]$Name){
   return ($Name -match '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$' -and $Name -notmatch '\.\.' -and $Name -notin @('.','..'))
 }
-// An existing app StateRoot need not have an owner-only *read* ACL. It must
-// have no foreign write principals before we create its protected child.
-// Never edit the existing ACL, and derive the expected parent from the OS.
+# An existing app StateRoot need not have an owner-only *read* ACL. It must
+# have no foreign write principals before we create its protected child.
+# Never edit the existing ACL, and derive the expected parent from the OS.
 function Assert-OwnerPolicyParentNoForeignWrite([string]$Root) {
   $expected=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'ChatGPTRemoteCommander'
   if([string]::IsNullOrWhiteSpace($expected) -or
