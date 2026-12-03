@@ -5,7 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import {lstatSync,realpathSync} from 'node:fs';
+import {lstatSync,realpathSync,opendirSync} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -27,7 +27,26 @@ function verifiedV2IngressFile(root){
   const reject=()=>{throw Object.assign(new Error('V101_V2_SOURCE_ROOT_UNTRUSTED'),
     {code:'V101_V2_SOURCE_ROOT_UNTRUSTED'});};
   if(typeof root!=='string'||!path.isAbsolute(root))reject();
-  const candidate=path.resolve(root),temp=path.resolve(os.tmpdir());
+  const requested=path.resolve(root),temp=path.resolve(os.tmpdir());
+  // Select a real OS-observed stage entry, not a filesystem sink path
+  // constructed from the caller's environment-selected root.
+  if(pathKey(path.dirname(requested))!==pathKey(temp)
+    ||!V2_PRIVATE_STAGE.test(path.basename(requested)))reject();
+  let selected=null,dir;
+  try{
+    dir=opendirSync(temp);
+    for(let i=0;i<8192;i++){
+      const entry=dir.readSync();
+      if(!entry)break;
+      if(entry.isDirectory()&&entry.name===path.basename(requested)){
+        selected=entry.name;
+        break;
+      }
+    }
+  }catch{reject();}
+  finally{dir?.closeSync();}
+  if(!selected)reject();
+  const candidate=path.join(temp,selected);
   if(pathKey(path.dirname(candidate))!==pathKey(temp)
     ||!V2_PRIVATE_STAGE.test(path.basename(candidate)))reject();
   try{
