@@ -1,6 +1,9 @@
 #!/usr/bin/env node
 // Dedicated native Core verification CLI; imported verification logic has no CLI dispatch.
 import {verifyCompiledCore} from './native-compiled-core-verifier-core.mjs';
+// CLI grammar is validated before any file read; the core independently
+// verifies path types, source identities and every shipped byte.
+const check=(condition,reason)=>{if(!condition)throw Error(reason);};
 
 try {
     const args = process.argv.slice(2), options = new Map();

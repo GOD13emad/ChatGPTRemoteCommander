@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // Dedicated companion verification CLI; imported verification logic has no CLI dispatch.
 import {verifyCompiledCompanion} from './verify-compiled-companion-core.mjs';
+// Strict fixed argument grammar; no caller-selectable admission bypass.
+const fail=(condition,code)=>{if(!condition)throw Error(code);};
 
 try{
     const args=process.argv.slice(2),map=new Map();

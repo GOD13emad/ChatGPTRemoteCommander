@@ -4,6 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
+import {spawnSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
 import {verifyCompiledCompanion} from './verify-compiled-companion-core.mjs';
 import integrity from '../packaging/unified/companion-integrity.cjs';
 
@@ -138,4 +140,21 @@ test('companion receipt rejects a replacement inode even when bytes are identica
     assert.throws(()=>x.verify(),/COMPANION_UNTRUSTED_FILE/);
     assert.equal(swapped,true);
   }finally{fs.lstatSync=original;}
+});
+
+test('actual Companion CLI verifies valid pinned extension and rejects incomplete options',t=>{
+ const x=fixture(t);
+ const cli=fileURLToPath(new URL('./verify-compiled-companion.mjs',import.meta.url));
+ const invoked=spawnSync(process.execPath,[cli,'--companion-root',x.root,
+   '--source-manifest',x.manifest,'--expected-commit',HEAD],
+   {encoding:'utf8',timeout:15000});
+ assert.equal(invoked.status,0,(invoked.stderr||'')+'\n'+(invoked.stdout||''));
+ const verified=JSON.parse(invoked.stdout);
+ assert.equal(verified.status,'COMPILED_COMPANION_HASH_PASS');
+ assert.equal(verified.files,8);
+ assert.equal(verified.installedBrowserEnabled,false);
+ const invalid=spawnSync(process.execPath,[cli,'--companion-root',x.root],
+   {encoding:'utf8',timeout:15000});
+ assert.equal(invalid.status,2);
+ assert.match(invalid.stderr,/COMPANION_CLI_REQUIRED/);
 });

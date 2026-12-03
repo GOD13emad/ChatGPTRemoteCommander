@@ -4,6 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import {spawnSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
 import { verifyCompiledCore } from './native-compiled-core-verifier-core.mjs';
 
 const head = 'a'.repeat(40), tree = 'b'.repeat(40);
@@ -76,4 +78,23 @@ test('invalid manifest path traversal is refused', () => fixture(args => {
 test('hosted Windows extraction forces embedded 7z and not the outer NSIS parser', () => {
   const yaml = fs.readFileSync(new URL('../.github/workflows/unified-installer-pilot.yml', import.meta.url), 'utf8');
   assert.match(yaml, /& \$zipPath x -t7z -y/);
+});
+
+test('actual native Core CLI verifies a pinned valid source and rejects incomplete options',()=>{
+ fixture(args=>{
+  const cli=fileURLToPath(new URL('./native-compiled-core-verifier.mjs',import.meta.url));
+  const invoked=spawnSync(process.execPath,[cli,'--core-root',args.coreRoot,
+    '--source-manifest',args.sourceManifest,'--expected-commit',args.expectedCommit],
+    {encoding:'utf8',timeout:15000});
+  assert.equal(invoked.status,0,(invoked.stderr||'')+'\n'+(invoked.stdout||''));
+  const verified=JSON.parse(invoked.stdout);
+  assert.equal(verified.status,'COMPILED_NATIVE_CORE_HASH_PASS');
+  assert.equal(verified.files,3);
+  assert.equal(verified.publisherSignatureVerified,false);
+  assert.equal(verified.liveInstallationVerified,false);
+  const invalid=spawnSync(process.execPath,[cli,'--core-root',args.coreRoot],
+    {encoding:'utf8',timeout:15000});
+  assert.equal(invalid.status,2);
+  assert.match(invalid.stderr,/NATIVE_CORE_CLI_REQUIRED_ARGUMENTS/);
+ });
 });
