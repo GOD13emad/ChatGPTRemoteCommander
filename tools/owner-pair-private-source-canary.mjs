@@ -213,28 +213,36 @@ export async function awaitPrivateCanaryHealth({
 // Only fixed canary scratch classes select these OS-derived roots. On
 // Windows, create the private directory before any data is written;
 // the native helper must not repair or adopt a pre-existing directory.
+// Separate the native-owner private-config path constructor from OS temporary
+// staging. A caller selecting a config file must never inherit os.tmpdir().
+export async function createOwnerPrivateCanaryConfigTemp(){
+  const prefix='rc012-owner-canary-config-';
+  const parent=path.resolve(os.userInfo().homedir);
+  const parentInfo=await lstat(parent);
+  if(!parentInfo.isDirectory()||parentInfo.isSymbolicLink())
+    fail('RC012_PROTECTED_CANARY_TEMP_PARENT_UNSAFE');
+  if(process.platform!=='win32'){
+    if(parentInfo.uid!==process.getuid()||(parentInfo.mode&0o022)!==0||
+      realpathSync.native(parent)!==parent)
+      fail('RC012_PROTECTED_CANARY_TEMP_PARENT_UNSAFE');
+    return mkdtemp(path.join(parent,prefix));
+  }
+  const dir=path.join(parent,prefix+randomUUID());
+  try{await lstat(dir);fail('RC012_PROTECTED_CANARY_TEMP_COLLISION');}
+  catch(error){if(error?.code!=='ENOENT')throw error;}
+  await ensureWindowsMonitorDirectories([dir],{create:true});
+  return dir;
+}
 export async function createPrivateCanaryTemp(kind){
+  if(kind==='owner-config')return createOwnerPrivateCanaryConfigTemp();
   let prefix;
   switch(kind){
     case 'tls-fixture': prefix='rc012-real-core-tls-ci-';break;
     case 'core': prefix='rc012-real-protected-core-';break;
-    case 'owner-config': prefix='rc012-owner-canary-config-';break;
     default: fail('RC012_PROTECTED_CANARY_TEMP_KIND_INVALID');
   }
-  // The host config has no reason to share a public OS temporary ancestor.
-  // Select the native owner's HOME, not caller-adjustable HOME/USERPROFILE.
-  const parent=path.resolve(kind==='owner-config'
-    ?os.userInfo().homedir:os.tmpdir());
-  if(process.platform!=='win32'){
-    if(kind==='owner-config'){
-      const st=await lstat(parent);
-      if(!st.isDirectory()||st.isSymbolicLink()||
-        st.uid!==process.getuid()||(st.mode&0o022)!==0||
-        realpathSync.native(parent)!==parent)
-        fail('RC012_PROTECTED_CANARY_TEMP_PARENT_UNSAFE');
-    }
-    return mkdtemp(path.join(parent,prefix));
-  }
+  const parent=path.resolve(os.tmpdir());
+  if(process.platform!=='win32')return mkdtemp(path.join(parent,prefix));
   const parentInfo=await lstat(parent);
   if(!parentInfo.isDirectory()||parentInfo.isSymbolicLink())
     fail('RC012_PROTECTED_CANARY_TEMP_PARENT_UNSAFE');

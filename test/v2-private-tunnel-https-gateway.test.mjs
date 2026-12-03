@@ -1,5 +1,5 @@
 import {CORE_VERSION} from '../src/runtime-version.mjs';
-import {awaitPrivateCanaryHealth,createPrivateCanaryTemp,createOwnerPrivatePairBootstrap} from '../tools/owner-pair-private-source-canary.mjs';
+import {awaitPrivateCanaryHealth,createPrivateCanaryTemp,createOwnerPrivateCanaryConfigTemp,createOwnerPrivatePairBootstrap} from '../tools/owner-pair-private-source-canary.mjs';
 import {readBoundHostConfiguration} from '../src/file-write-guard.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -1238,21 +1238,31 @@ test('OS-chosen aliased temp root reads a private ordinary state but rejects lin
 
 test('canary scratch classes create owner-private roots before data writes',async t=>{
   await assert.rejects(createPrivateCanaryTemp('unsupported'),{code:'RC012_PROTECTED_CANARY_TEMP_KIND_INVALID'});
-  const dirs=[];
+  const osStageDirs=[];
+  let selectedRoot,defaultRoot;
   try{
-    for(const kind of ['tls-fixture','core','owner-config']){
+    // Do not mix OS temporary Core/TLS roots and native-owner config roots.
+    // The Host configuration is never read from a shared /tmp candidate.
+    for(const kind of ['tls-fixture','core']){
       const dir=await createPrivateCanaryTemp(kind);
-      dirs.push(dir);
-      const parent=path.resolve(process.platform==='win32'&&kind==='owner-config'
-        ?os.userInfo().homedir:os.tmpdir());
-      assert.equal(path.dirname(dir),parent);
+      osStageDirs.push(dir);
+      assert.equal(path.dirname(dir),path.resolve(os.tmpdir()));
       assert.equal(fs.readdirSync(dir).length,0);
       if(process.platform==='win32')
         await ensureWindowsMonitorDirectories([dir],{create:false});
       else assert.equal(fs.statSync(dir).mode&0o077,0);
     }
-    const selected=path.join(dirs[2],'config.json');
-    const fallback=path.join(dirs[1],'config.json');
+    selectedRoot=await createOwnerPrivateCanaryConfigTemp();
+    defaultRoot=await createOwnerPrivateCanaryConfigTemp();
+    for(const dir of [selectedRoot,defaultRoot]){
+      assert.equal(path.dirname(dir),path.resolve(os.userInfo().homedir));
+      assert.equal(fs.readdirSync(dir).length,0);
+      if(process.platform==='win32')
+        await ensureWindowsMonitorDirectories([dir],{create:false});
+      else assert.equal(fs.statSync(dir).mode&0o077,0);
+    }
+    const selected=path.join(selectedRoot,'config.json');
+    const fallback=path.join(defaultRoot,'config.json');
     fs.writeFileSync(selected,'{"source":"synthetic-private"}',{mode:0o600});
     fs.writeFileSync(fallback,'{"source":"fallback"}',{mode:0o600});
     const result=await readBoundHostConfiguration({
@@ -1260,10 +1270,11 @@ test('canary scratch classes create owner-private roots before data writes',asyn
     });
     assert.equal(result.configRaw,'{"source":"synthetic-private"}');
     await assert.rejects(readBoundHostConfiguration({
-      explicitConfigPath:path.join(dirs[2],'absent.json'),defaultConfigPath:fallback
+      explicitConfigPath:path.join(selectedRoot,'absent.json'),defaultConfigPath:fallback
     }),{code:'HOST_CONFIG_PATH_UNTRUSTED'});
   }finally{
-    for(const dir of dirs)fs.rmSync(dir,{recursive:true,force:true});
+    for(const dir of [...osStageDirs,selectedRoot,defaultRoot].filter(Boolean))
+      fs.rmSync(dir,{recursive:true,force:true});
   }
 });
 
