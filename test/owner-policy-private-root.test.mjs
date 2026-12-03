@@ -40,7 +40,10 @@ test('Windows owner-private policy root is created with native ACL and never rep
 
   // The isolated native ACL primitive still supports exact trusted caller
   // paths and never repairs a substituted leaf object.
-  fs.writeFileSync(ownerPrivate,'preserve-denied-object',{mode:0o600});
+  const markerFd=fs.openSync(ownerPrivate,
+    fs.constants.O_WRONLY|fs.constants.O_CREAT|fs.constants.O_EXCL,0o600);
+  try{fs.writeSync(markerFd,'preserve-denied-object');}
+  finally{fs.closeSync(markerFd);}
   await assert.rejects(ensureWindowsMonitorDirectories([ownerPrivate],{create:true}),
     /BROWSER_COMPANION_WINDOWS_PRIVATE_ROOT_UNPROVEN/);
   assert.equal(fs.readFileSync(ownerPrivate,'utf8'),'preserve-denied-object');
