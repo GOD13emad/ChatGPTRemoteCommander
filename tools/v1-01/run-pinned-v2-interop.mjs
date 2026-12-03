@@ -71,6 +71,27 @@ function runVerifiedInteropStage(stage){
     env:safeEnv()
   });
 }
+// Anchor freshly extracted bytes to the OS-canonical identity of the
+// exclusive staging directory. Windows pathname casing and runner TEMP
+// spelling are not a file alias, but a symlink/hardlink of extracted contents
+// still must fail. Never trust a parent or file created by the archive.
+export function verifyPinnedInteropExtractedStage(stage){
+  const root=lstatSync(stage);
+  if(!root.isDirectory()||root.isSymbolicLink())
+    fail('V101_INTEROP_EXTRACTED_SOURCE_INVALID');
+  const canonical=realpathSync.native(stage);
+  const same=(a,b)=>process.platform==='win32'
+    ?a.toLowerCase()===b.toLowerCase():a===b;
+  for(const relative of FILES){
+    const source=path.join(stage,relative),parent=path.dirname(source);
+    const entry=lstatSync(source),dir=lstatSync(parent);
+    if(!entry.isFile()||entry.isSymbolicLink()||entry.nlink!==1
+      ||!dir.isDirectory()||dir.isSymbolicLink()
+      ||!same(realpathSync.native(source),path.join(canonical,relative)))
+      fail('V101_INTEROP_EXTRACTED_SOURCE_INVALID');
+  }
+  return true;
+}
 export function runPinnedInterop({repository,commit}){
   const st=lstatSync(repository);
   if(!st.isDirectory()||st.isSymbolicLink())fail('V101_INTEROP_REPOSITORY_INVALID');
@@ -87,13 +108,8 @@ export function runPinnedInterop({repository,commit}){
     run('git',[...git,'archive','--format=tar','--output='+archive,
       commit,'--',...FILES],{env});
     run('tar',['-xf',archive,'-C',scratch],{env});
-    for(const relative of FILES){
-      const source=path.join(scratch,relative);
-      const entry=lstatSync(source);
-      if(!entry.isFile()||entry.isSymbolicLink()
-         ||realpathSync.native(source)!==path.resolve(source))
-        fail('V101_INTEROP_EXTRACTED_SOURCE_INVALID');
-    }
+    verifyPinnedInteropExtractedStage(scratch);
+
     const test=runVerifiedInteropStage(scratch);
     if(test.stdout)process.stdout.write(test.stdout);
     if(test.stderr)process.stderr.write(test.stderr);

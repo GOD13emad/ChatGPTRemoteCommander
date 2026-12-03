@@ -35,7 +35,7 @@ test('mandatory V1/V2 and browser security gates remain standalone CI steps',()=
   '      - name: Verify pinned G1 source digest and negative release admission',
   '        run: node --test test/v101-g1-release-coverage.test.mjs test/v101-v2-protected-dispatcher.test.mjs',
   '      - name: Verify V1/V2 source pin contract and browser path-admission negatives',
-  '        run: node --test test/v101-interop-source-pin-contract.test.mjs test/browser-owner-source-trust.test.mjs test/browser-trusted-executable-search.test.mjs test/browser-firefox-native.test.mjs',
+  '        run: node --test test/v101-interop-source-pin-contract.test.mjs test/browser-owner-source-trust.test.mjs test/browser-trusted-executable-search.test.mjs && node --test --test-name-pattern="Firefox WebDriver helper ignores an untrusted geckodriver injected into PATH" test/browser-firefox-native.test.mjs',
   '      - name: Execute Git-pinned V1/V2 source interoperability (NoPromote)',
   '        run: node tools/v1-01/run-ci-pinned-v2-interop.mjs'
  ].join('\n');
