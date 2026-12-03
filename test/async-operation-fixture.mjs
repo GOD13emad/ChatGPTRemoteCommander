@@ -76,7 +76,14 @@ function writeFixture(file,bytes,append){
   }finally{fs.closeSync(fd);}
 }
 
-const [mode, arg1, arg2, arg3] = process.argv.slice(2);
+const [rawMode, arg1, arg2, arg3] = process.argv.slice(2);
+// Only exact, code-owned names may select a fixture side-effect scenario.
+// The native cwd/owner-file checks remain mandatory for effects and markers.
+const FIXTURE_MODES=Object.freeze({
+  'sleep':'sleep','linger-stdio':'linger-stdio',
+  'large':'large','effect':'effect','write':'write'
+});
+const mode=Object.hasOwn(FIXTURE_MODES,rawMode)?FIXTURE_MODES[rawMode]:null;
 if (mode === 'sleep') {
   // A single fixed maximum is enforced before scheduling any timer.
   const delay=boundedFixtureInteger(arg1,100,120000);

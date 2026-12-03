@@ -122,12 +122,21 @@ async function prepareCommittedCrash(f, t) {
   return pending;
 }
 
-if (['--crash-extension', '--crash-before-extension', '--crash-extension-extra'].includes(process.argv[2])) {
+// Child crash injection is a fixed QA event table, not a caller-directed
+// bypass of WorkflowStore admission or the private native cwd boundary.
+const CRASH_FIXTURES=Object.freeze({
+  '--crash-extension':'after-commit',
+  '--crash-before-extension':'before-commit',
+  '--crash-extension-extra':'extra-journal-edit'
+});
+const crashFixtureMode=Object.hasOwn(CRASH_FIXTURES,process.argv[2])
+  && process.argv.length===3?CRASH_FIXTURES[process.argv[2]]:null;
+if (crashFixtureMode!==null) {
   const original = WorkflowStore.prototype.extendPlan;
   WorkflowStore.prototype.extendPlan = async function (...args) {
-    if (process.argv[2] === '--crash-before-extension') process.exit(73);
+    if (crashFixtureMode === 'before-commit') process.exit(73);
     const committed = await original.apply(this, args);
-    if (process.argv[2] === '--crash-extension-extra') {
+    if (crashFixtureMode === 'extra-journal-edit') {
       // A second, valid journal edit was not the engine's reserved mutation.
       await original.call(this, { ...args[0], expectedRevision: committed.state.revision, operationId: randomUUID(), steps: [{ id: 'unrelated', title: 'A separately inserted prerequisite' }], reason: 'Independent topology change' });
     }
