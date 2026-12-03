@@ -234,3 +234,23 @@ test('configuration merge cannot inject prototype keys at any depth', () => {
   assert.equal(merged.powerMode.allowShell, false);
   assert.deepEqual(merged.legitimate, { nested: 42, children: [{ ok: 1 }] });
 });
+
+test('configuration merge ignores inherited object-valued prototype keys', t => {
+  const key = 'rcCodeqlInheritedObjectProbe';
+  const original = Object.getOwnPropertyDescriptor(Object.prototype, key);
+  const inherited = { privilege: 'unchanged' };
+  Object.defineProperty(Object.prototype, key, {
+    value: inherited, configurable: true, writable: true
+  });
+  t.after(() => {
+    if (original) Object.defineProperty(Object.prototype, key, original);
+    else delete Object.prototype[key];
+  });
+  const malicious = JSON.parse('{"rcCodeqlInheritedObjectProbe":{"privilege":"escalated"},"safe":{"enabled":true}}');
+  const merged = mergeConfigDefaults({}, malicious);
+  assert.equal(inherited.privilege, 'unchanged');
+  assert.equal(Object.prototype[key].privilege, 'unchanged');
+  assert.equal(Object.hasOwn(merged, key), true);
+  assert.deepEqual(merged[key], { privilege: 'escalated' });
+  assert.deepEqual(merged.safe, { enabled: true });
+});
