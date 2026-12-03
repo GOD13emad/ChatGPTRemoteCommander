@@ -124,38 +124,32 @@ export function normalizeCapabilityProfile(profile, config, { id = 'default', le
 }
 
 export function mergeConfigDefaults(defaultConfig, existingConfig) {
-  // Persisted config is untrusted: never retain prototype-mutating keys, including
-  // inside newly introduced objects or arrays that a later migration may merge.
+  // Use Map rather than writing arbitrary persisted keys to object properties.
+  // Object.fromEntries produces data properties, never prototype setters.
+  const forbidden = new Set(['__proto__', 'constructor', 'prototype']);
   const safeCopy = value => {
     if (Array.isArray(value)) return value.map(safeCopy);
     if (value && typeof value === 'object') {
-      const result = {};
-      for (const [key, nested] of Object.entries(value)) {
-        if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
-        Object.defineProperty(result, key, {
-          value: safeCopy(nested), enumerable: true, configurable: true, writable: true
-        });
-      }
-      return result;
+      return Object.fromEntries(Object.entries(value)
+        .filter(([key]) => !forbidden.has(key))
+        .map(([key, nested]) => [key, safeCopy(nested)]));
     }
     return value;
   };
-  const next = safeCopy(defaultConfig ?? {});
-  const existing = safeCopy(existingConfig ?? {});
   const merge = (target, source) => {
+    const result = new Map(Object.entries(target));
     for (const [key, value] of Object.entries(source)) {
+      const previous = result.get(key);
       if (value && typeof value === 'object' && !Array.isArray(value) &&
-          target[key] && typeof target[key] === 'object' && !Array.isArray(target[key])) {
-        merge(target[key], value);
+          previous && typeof previous === 'object' && !Array.isArray(previous)) {
+        result.set(key, merge(previous, value));
       } else {
-        Object.defineProperty(target, key, {
-          value: value, enumerable: true, configurable: true, writable: true
-        });
+        result.set(key, value);
       }
     }
+    return Object.fromEntries(result);
   };
-  merge(next, existing);
-  return next;
+  return merge(safeCopy(clone(defaultConfig)), safeCopy(clone(existingConfig)));
 }
 
 export function migrateCapabilityConfig({
