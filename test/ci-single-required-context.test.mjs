@@ -27,3 +27,17 @@ test('Windows and pinned Ubuntu 24.04 matrix identities, action pins and read-on
  assert.match(text,/node tools\/run-bounded-test-script\.mjs --script test --concurrency 1 --prioritize-sensitive 1/);
  assert.match(text,/npm run audit/);
 });
+test('mandatory V1/V2 and browser security gates remain standalone CI steps',()=>{
+ // This catches a malformed workflow where a new step is accidentally
+ // appended to the preceding scalar run line (GitHub then creates NO jobs).
+ assert.doesNotMatch(text,/^[ \t]*run:.* {3,}- name:/m);
+ const sequence=[
+  '      - name: Verify pinned G1 source digest and negative release admission',
+  '        run: node --test test/v101-g1-release-coverage.test.mjs test/v101-v2-protected-dispatcher.test.mjs',
+  '      - name: Verify V1/V2 source pin contract and browser path-admission negatives',
+  '        run: node --test test/v101-interop-source-pin-contract.test.mjs test/browser-owner-source-trust.test.mjs test/browser-trusted-executable-search.test.mjs test/browser-firefox-native.test.mjs',
+  '      - name: Execute Git-pinned V1/V2 source interoperability (NoPromote)',
+  '        run: node tools/v1-01/run-ci-pinned-v2-interop.mjs'
+ ].join('\n');
+ assert.ok(text.includes(sequence),'security steps must each occupy exact YAML lines');
+});
