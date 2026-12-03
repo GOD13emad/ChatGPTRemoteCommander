@@ -114,6 +114,37 @@ test('primary policy rejects symlinked parent and shared-writable owner input di
 });
 
 
+test('retained owner-private stage blocks repeated failed retries until explicit recovery',async t=>{
+  const root=await privateFixture(t,'rc-primary-policy-retained-');
+  const active=path.join(root,'active.json'),local=path.join(root,'local.json');
+  const output=path.join(root,'owner-policy-effective-qa.json');
+  fs.writeFileSync(active,'{"marker":"active"}',{mode:0o600});
+  fs.writeFileSync(local,'{"marker":"local"}',{mode:0o600});
+  const retained=path.join(root,'.'+path.basename(output)+'.tmp-'+randomUUID());
+  const sentinel='retained-for-owner-recovery';
+  fs.writeFileSync(retained,sentinel,{mode:0o600,flag:'wx'});
+  const baseline=fs.readdirSync(root).sort();
+  const run=()=>spawnSync(process.execPath,[helper,
+    '--active',active,'--local',local,'--output',output],{
+    encoding:'utf8',timeout:45000,windowsHide:true
+  });
+  for(let i=0;i<5;i++){
+    const denied=run();
+    assert.notEqual(denied.status,0,'retry must not allocate another private stage');
+    assert.match(denied.stderr,/PRIMARY_POLICY_OUTPUT_UNTRUSTED/);
+    assert.deepEqual(fs.readdirSync(root).sort(),baseline,
+      'repeated denial must not allocate or destroy any path');
+    assert.equal(fs.readFileSync(retained,'utf8'),sentinel);
+    assert.equal(fs.existsSync(output),false);
+  }
+  // An owner explicitly resolves this synthetic fixture. Production does not
+  // automatically delete a potentially replaced stage by pathname.
+  fs.unlinkSync(retained);
+  const completed=run();
+  assert.equal(completed.status,0,completed.stderr||completed.stdout);
+  assert.equal(JSON.parse(fs.readFileSync(output,'utf8')).marker,'active');
+});
+
 // The output is just as privileged as the owner-policy inputs. Fail before
 // mkdir or rename whenever its path, ownership or inode is untrusted.
 test('owner-policy output rejects aliases, hardlinks, shared directories and arbitrary writes',async t=>{
