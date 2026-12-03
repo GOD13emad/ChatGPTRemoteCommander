@@ -19,10 +19,27 @@ const sha=p=>createHash('sha256').update(fs.readFileSync(p)).digest('hex');
 test('the patched packager matcher preserves the callable legacy dir-compare dependency',()=>{
   const gui=JSON.parse(fs.readFileSync(path.join(repo,'packaging/unified/package.json'),'utf8'));
   const lock=JSON.parse(fs.readFileSync(path.join(repo,'packaging/unified/package-lock.json'),'utf8'));
-  assert.deepEqual(gui.overrides,{'minimatch@>=7.0.0 <11.0.1':'11.0.9'});
+  assert.deepEqual(gui.overrides,{
+    'minimatch@>=7.0.0 <11.0.1':'11.0.9',
+    'tar@>=7.0.0 <8.1.2':'8.1.2',
+    'cross-spawn@>=7.0.0 <7.1.2':'7.1.2'
+  });
   assert.equal(lock.packages['node_modules/minimatch'].version,'11.0.9');
   assert.match(lock.packages['node_modules/dir-compare/node_modules/minimatch'].version,/^3\./);
   assert.match(lock.packages['node_modules/glob/node_modules/minimatch'].version,/^3\./);
+});
+
+test('unified build lock excludes vulnerable tar and cross-spawn copies while retaining a dev-only dependency boundary',()=>{
+  const gui=JSON.parse(fs.readFileSync(path.join(repo,'packaging/unified/package.json'),'utf8'));
+  const lock=JSON.parse(fs.readFileSync(path.join(repo,'packaging/unified/package-lock.json'),'utf8'));
+  assert.deepEqual(gui.dependencies ?? {}, {}, 'tar8 native rebuild compatibility requires a separate qualification if runtime/native dependencies are added');
+  for(const [name,wanted] of [['tar','8.1.2'],['cross-spawn','7.1.2']]){
+    const copies=Object.entries(lock.packages).filter(([location])=>location.endsWith('node_modules/'+name));
+    assert.ok(copies.length>0,`${name} must exist in the locked build dependencies`);
+    for(const [location,info] of copies)assert.equal(info.version,wanted,`${location} must not retain an unpatched copy`);
+  }
+  assert.equal(lock.packages['node_modules/tar'].dev,true);
+  assert.equal(lock.packages['node_modules/cross-spawn'].dev,true);
 });
 
 test('native Linux and Electron builder derive one exact prerelease version from Core, GUI, and release train',()=>{
