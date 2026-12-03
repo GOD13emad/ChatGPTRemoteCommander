@@ -242,19 +242,40 @@ test('registered POSIX Host profiles obey the same owner ancestry admission as a
   }),null);
 });
 
-test('Tunnel YAML profile is independently owner-scoped, bounded and never follows aliases',async t=>{
+test('Tunnel YAML profile is independently owner-scoped, bounded and requires YAML extension',async t=>{
   const root=await privateFixture(t),file=path.join(root,'owner.yaml'),text='control_plane:\n  api_key: env:CONTROL_PLANE_API_KEY\n';
   fs.writeFileSync(file,text,{mode:0o600});
   const read=await readBoundOwnerTunnelProfile({explicitProfilePath:file});
   assert.equal(read.configPath,file);
   assert.equal(read.configRaw,text);
-  const alias=path.join(root,'alias.yaml');
-  fs.symlinkSync(file,alias,'file');
-  await assert.rejects(readBoundOwnerTunnelProfile({explicitProfilePath:alias}),
-    {code:'HOST_CONFIG_PATH_UNTRUSTED'});
   await assert.rejects(readBoundOwnerTunnelProfile({explicitProfilePath:path.join(root,'missing.yaml')}),
     {code:'TUNNEL_PROFILE_UNTRUSTED'});
   await assert.rejects(readBoundOwnerTunnelProfile({explicitProfilePath:path.join(root,'owner.json')}),
+    {code:'HOST_CONFIG_PATH_UNTRUSTED'});
+});
+
+test('Tunnel YAML symlink aliases are rejected when OS permits a symlink fixture',async t=>{
+  const root=await privateFixture(t),file=path.join(root,'owner.yaml');
+  fs.writeFileSync(file,'control_plane:\n  api_key: env:CONTROL_PLANE_API_KEY\n',{mode:0o600});
+  const alias=path.join(root,'alias.yaml');
+  try{fs.symlinkSync(file,alias,'file');}
+  catch(error){
+    if(process.platform==='win32'&&error?.code==='EPERM'){
+      t.skip('Windows policy forbids creating the file symlink fixture');
+      return;
+    }
+    throw error;
+  }
+  await assert.rejects(readBoundOwnerTunnelProfile({explicitProfilePath:alias}),
+    {code:'HOST_CONFIG_PATH_UNTRUSTED'});
+});
+
+test('Tunnel YAML hardlink aliases are rejected independently of symlink privileges',async t=>{
+  const root=await privateFixture(t),file=path.join(root,'owner.yaml');
+  fs.writeFileSync(file,'control_plane:\n  api_key: env:CONTROL_PLANE_API_KEY\n',{mode:0o600});
+  const alias=path.join(root,'alias.yaml');
+  fs.linkSync(file,alias);
+  await assert.rejects(readBoundOwnerTunnelProfile({explicitProfilePath:alias}),
     {code:'HOST_CONFIG_PATH_UNTRUSTED'});
 });
 
