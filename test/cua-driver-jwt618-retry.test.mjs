@@ -62,9 +62,12 @@ for(const mode of ['one618','permanent618','permanent403']) test('bounded releas
  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
  const dest=path.join(dir,'output.bin');
  const result=spawnSync(pwsh,['-NoLogo','-NoProfile','-NonInteractive','-Command',harness],{
-  encoding:'utf8',timeout:8000,windowsHide:true,
+  // Hosted CI starts PowerShell under parallel load; this is a fixture-process
+  // deadline, not a change to the production retry count, URL, or backoff.
+  encoding:'utf8',timeout:20000,windowsHide:true,
   env:{...process.env,RC_CUA_TEST_SOURCE:source,RC_CUA_TEST_DEST:dest,RC_CUA_TEST_MODE:mode}
  });
+ assert.equal(result.error,undefined,String(result.error));
  assert.equal(result.status,0,(result.stderr||'')+'\n'+(result.stdout||''));
  assert.match(result.stdout,new RegExp('CUA_PINNED_RETRY_CONTRACT_PASS mode='+mode));
 });
