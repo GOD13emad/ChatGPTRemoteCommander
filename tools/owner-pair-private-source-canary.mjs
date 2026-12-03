@@ -221,9 +221,20 @@ export async function createPrivateCanaryTemp(kind){
     case 'owner-config': prefix='rc012-owner-canary-config-';break;
     default: fail('RC012_PROTECTED_CANARY_TEMP_KIND_INVALID');
   }
-  const parent=path.resolve(process.platform==='win32'&&kind==='owner-config'
+  // The host config has no reason to share a public OS temporary ancestor.
+  // Select the native owner's HOME, not caller-adjustable HOME/USERPROFILE.
+  const parent=path.resolve(kind==='owner-config'
     ?os.userInfo().homedir:os.tmpdir());
-  if(process.platform!=='win32')return mkdtemp(path.join(parent,prefix));
+  if(process.platform!=='win32'){
+    if(kind==='owner-config'){
+      const st=await lstat(parent);
+      if(!st.isDirectory()||st.isSymbolicLink()||
+        st.uid!==process.getuid()||(st.mode&0o022)!==0||
+        realpathSync.native(parent)!==parent)
+        fail('RC012_PROTECTED_CANARY_TEMP_PARENT_UNSAFE');
+    }
+    return mkdtemp(path.join(parent,prefix));
+  }
   const parentInfo=await lstat(parent);
   if(!parentInfo.isDirectory()||parentInfo.isSymbolicLink())
     fail('RC012_PROTECTED_CANARY_TEMP_PARENT_UNSAFE');
@@ -292,7 +303,8 @@ async function main(){
     await writeFile(configPath,JSON.stringify(config),{mode:0o600});
     child=spawn(process.execPath,[path.join(root,'src','server-v0.3.mjs')],{
       cwd:root,windowsHide:true,stdio:['ignore','ignore','pipe'],
-      env:{...process.env,HOME:temp,USERPROFILE:temp,REMOTE_COMMANDER_CONFIG:configPath,
+      env:{...process.env,HOME:process.platform==='linux'?configTemp:temp,
+         USERPROFILE:temp,REMOTE_COMMANDER_CONFIG:configPath,
         REMOTE_COMMANDER_PRIVATE_BOOTSTRAP_MODULE:file,
         RC012_PROTECTED_CANARY_SCOPE:'OWNER_LOCAL_NO_GRANT',
         RC012_PROTECTED_CANARY_STATE:state}
