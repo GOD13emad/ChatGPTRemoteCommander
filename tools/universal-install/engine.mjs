@@ -28,20 +28,20 @@ const ownHome=fs.realpathSync(os.homedir());
 
 function options(argv){
   // Untrusted CLI keys must never resolve to Object.prototype properties.
-  const v=Object.create(null);
+  const v=new Map();
   const val=['--bundle','--target','--source','--output','--expected-commit'];
   for(let i=0;i<argv.length;i++){
     const x=argv[i];
     if(x==='--help')return {action:'help'};
     if(['--package','--verify-package','--qa-install','--qa-upgrade','--qa-rollback','--qa-verify','--qa-status','--contract','--verify-suite'].includes(x)){
-      check(!v.action,'ACTION_DUPLICATE');v.action=x.slice(2);continue;
+      check(!v.has('action'),'ACTION_DUPLICATE');v.set('action',x.slice(2));continue;
     }
     check(val.includes(x)&&i+1<argv.length,'ARGUMENT_INVALID');
-    check(!Object.hasOwn(v,x),'ARGUMENT_DUPLICATE');
-    v[x]=argv[++i];
+    check(!v.has(x),'ARGUMENT_DUPLICATE');
+    v.set(x,argv[++i]);
   }
-  check(v.action,'ACTION_REQUIRED');
-  return v;
+  check(v.has('action'),'ACTION_REQUIRED');
+  return Object.fromEntries(v);
 }
 function safeRelative(rel){
   return typeof rel==='string'&&rel.length>0&&rel.length<240&&

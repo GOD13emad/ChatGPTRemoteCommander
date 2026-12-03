@@ -11,21 +11,21 @@ function fail(message) {
 }
 
 function parseArgs(argv) {
-  const out = Object.create(null);
+  const out = new Map();
   const allowed = new Set(['template','output','zip','app-id','device-name','profile','identity-map','host-id','account-id','fingerprint','version']);
   for (let i = 0; i < argv.length; i += 1) {
     const key = argv[i];
     if (!key.startsWith('--')) fail('unexpected argument: ' + key);
     const name = key.slice(2);
-    if (name === 'help') out.help = true;
+    if (name === 'help') out.set('help', true);
     else {
-      if (!allowed.has(name) || Object.hasOwn(out, name)) fail('unexpected or duplicate argument: --' + name);
+      if (!allowed.has(name) || out.has(name)) fail('unexpected or duplicate argument: --' + name);
       const value = argv[++i];
       if (value == null || value.startsWith('--')) fail('missing value for --' + name);
-      out[name] = value;
+      out.set(name, value);
     }
   }
-  return out;
+  return Object.fromEntries(out);
 }
 
 function normalizeAppId(value) {

@@ -12,12 +12,12 @@ const sha=(buffer)=>crypto.createHash('sha256').update(buffer).digest('hex');
 const shaFile=(file)=>sha(fs.readFileSync(file));
 const validSHA=(s)=>typeof s==='string'&&/^[0-9a-f]{64}$/.test(s);
 const getArgs=(args)=>{
- const out=Object.create(null);
+ const out=new Map();
  for(let i=0;i<args.length;i+=2){
-  if(!/^--[a-z][a-z-]*$/.test(args[i])||!args[i+1]||out[args[i].slice(2)]!==undefined)fail('INVALID_FLAGS');
-  out[args[i].slice(2)]=args[i+1];
+  if(!/^--[a-z][a-z-]*$/.test(args[i])||!args[i+1]||out.has(args[i].slice(2)))fail('INVALID_FLAGS');
+  out.set(args[i].slice(2),args[i+1]);
  }
- return out;
+ return Object.fromEntries(out);
 };
 function requireAbsolute(p){
  if(typeof p!=='string'||!path.isAbsolute(p)||p.includes('\0'))fail('ABSOLUTE_PATH_REQUIRED');

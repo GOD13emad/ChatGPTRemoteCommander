@@ -149,16 +149,16 @@ export function readDeliveryHealth({stateRoot,profile,expectedActiveCommit,now=D
 }
 function main(args) {
   if(args.length!==6)fail('DELIVERY_HEALTH_ARGUMENT');
-  const values=Object.create(null);
+  const values=new Map();
   for(let i=0;i<args.length;i+=2){
     const key=args[i];
-    if(!['--state-root','--profile','--expected-active-commit'].includes(key)||key in values)
+    if(!['--state-root','--profile','--expected-active-commit'].includes(key)||values.has(key))
       fail('DELIVERY_HEALTH_ARGUMENT');
-    values[key]=args[i+1];
+    values.set(key,args[i+1]);
   }
   return readDeliveryHealth({
-    stateRoot:values['--state-root'],profile:values['--profile'],
-    expectedActiveCommit:values['--expected-active-commit']
+    stateRoot:values.get('--state-root'),profile:values.get('--profile'),
+    expectedActiveCommit:values.get('--expected-active-commit')
   });
 }
 if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url)){
