@@ -19,6 +19,16 @@ function parse(argv) {
   for (const key of ['active','local','output']) if (!out[key]) throw new Error('PRIMARY_POLICY_MERGE_REQUIRED_' + key.toUpperCase());
   return out;
 }
+// Retain at most one failed atomic stage per output. A failed operation may
+// preserve its private stage for owner-only recovery, but later retries must
+// fail BEFORE another O_EXCL allocation rather than grow disk usage without bound.
+// This is a serial-owner-writer admission check, not hostile same-UID isolation.
+function rejectRetainedStage(file,parent) {
+  const prefix='.'+path.basename(file)+'.tmp-';
+  try {
+    if(fs.readdirSync(parent).some(name=>name.startsWith(prefix))) outputDeny();
+  } catch { outputDeny(); }
+}
 // An overlay is owner control-plane output, not an arbitrary caller-selected
 // file. Require an existing, canonical private directory; never mkdir through
 // an untrusted path, follow an alias, or overwrite a nonregular/hardlinked file.
@@ -88,6 +98,7 @@ async function atomicWrite(file,text){
   const bytes=Buffer.from(text,'utf8');
   if(bytes.length<2||bytes.length>MAX_OVERLAY_BYTES)outputDeny();
   const before=inspectOutput(file);
+  rejectRetainedStage(file,before.parent);
   if(process.platform==='win32'){
     try{await ensureWindowsMonitorDirectories([before.parent],{
       create:false,ownerFiles:before.dest?[file]:[]
