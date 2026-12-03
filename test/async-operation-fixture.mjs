@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 
 // This directly executable QA fixture must reject unbounded argv values
 // before allocating large buffers, scheduling children or changing files.
@@ -12,6 +13,13 @@ function boundedFixtureInteger(value,fallback,maximum){
     process.exit(2);
   }
   return numeric;
+}
+// Non-detached fixture timers share one runtime budget. Reject invalid
+// input independently before effects; clamp again at the actual timer call.
+async function waitForFixtureDelay(delayMs){
+  if(!Number.isSafeInteger(delayMs)||delayMs<0||delayMs>120000)
+    throw new RangeError('QA_FIXTURE_INTEGER_OUT_OF_RANGE');
+  await sleep(Math.min(120000, Math.max(0, delayMs)));
 }
 // Reuse the native-cwd fixture boundary of the other cross-process QA
 // workers. The absolute CLI path only asserts a fixed fixture identity.
@@ -72,10 +80,7 @@ const [mode, arg1, arg2, arg3] = process.argv.slice(2);
 if (mode === 'sleep') {
   // A single fixed maximum is enforced before scheduling any timer.
   const delay=boundedFixtureInteger(arg1,100,120000);
-  // Keep the literal limit visible at each sink; the earlier bounded
-  // parser is an independent fail-closed check, not an authorization bypass.
-  if(delay > 120000) throw new RangeError('QA_FIXTURE_INTEGER_OUT_OF_RANGE');
-  await new Promise(resolve=>setTimeout(resolve,delay));
+  await waitForFixtureDelay(delay);
   process.stdout.write(arg2 || 'done');
 } else if (mode === 'linger-stdio') {
   const holdMs = boundedFixtureInteger(arg3,10000,120000);
@@ -111,10 +116,7 @@ if (mode === 'sleep') {
   // Authorization of the effect path is independent of the bounded delay.
   const delay=boundedFixtureInteger(arg2,100,120000);
   writeFixture(fixtureTarget(arg1,effectNames),'x',true);
-  // Keep the literal limit visible at each sink; the earlier bounded
-  // parser is an independent fail-closed check, not an authorization bypass.
-  if(delay > 120000) throw new RangeError('QA_FIXTURE_INTEGER_OUT_OF_RANGE');
-  await new Promise(resolve=>setTimeout(resolve,delay));
+  await waitForFixtureDelay(delay);
   process.stdout.write('effect-done');
 } else if (mode === 'write') {
   writeFixture(fixtureTarget(arg1,effectNames),arg2||'ok',false);
