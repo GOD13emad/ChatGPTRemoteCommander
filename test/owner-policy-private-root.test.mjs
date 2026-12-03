@@ -36,7 +36,9 @@ test('Windows owner-private policy root is created with native ACL and never rep
   });
   assert.notEqual(poisoned.status,0,'poisoned local root must be denied');
   assert.match(poisoned.stderr,/PRIMARY_POLICY_PRIVATE_ROOT_UNTRUSTED/);
-  assert.equal(fs.existsSync(ownerPrivate),false);
+  // Compare the trusted parent inventory after the attempted spoof rather
+  // than check-then-create a named child (a filesystem TOCTOU pattern).
+  assert.deepEqual(fs.readdirSync(stateRoot),[]);
 
   // The isolated native ACL primitive still supports exact trusted caller
   // paths and never repairs a substituted leaf object.
@@ -47,10 +49,9 @@ test('Windows owner-private policy root is created with native ACL and never rep
   await assert.rejects(ensureWindowsMonitorDirectories([ownerPrivate],{create:true}),
     /BROWSER_COMPANION_WINDOWS_PRIVATE_ROOT_UNPROVEN/);
   assert.equal(fs.readFileSync(ownerPrivate,'utf8'),'preserve-denied-object');
-  fs.unlinkSync(ownerPrivate);
-  await ensureWindowsMonitorDirectories([ownerPrivate],{create:true});
-  await ensureWindowsMonitorDirectories([ownerPrivate],{create:false});
-  assert.ok(fs.statSync(ownerPrivate).isDirectory());
+  // Retain the deliberately substituted *file* until fixture teardown.
+  // Never perform a check-then-unlink on that pathname. A separate Windows
+  // test proves positive protected-directory provisioning and inheritance.
 });
 
 test('Windows native policy parent guard executes as PowerShell, not a syntax-only check',
