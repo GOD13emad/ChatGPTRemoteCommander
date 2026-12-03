@@ -277,8 +277,11 @@ test('explicit packaged PIN relocation requires approval and fresh proof, preser
 
 test('official native CLI relocation is opt-in and keeps the existing enrollment drift guard',()=>{
  const source=fs.readFileSync(new URL('../tools/enroll-owner-private-tunnel-linux.mjs',import.meta.url),'utf8');
- assert.match(source,/const migrate=args\[0\]==='--migrate-packaged-executable'/);
- assert.match(source,/if\(migrate\)\{\s*if\(!enrolledPin\)/);
+  assert.match(source,/const ENROLL_OPERATIONS=Object\.freeze\(\{/);
+  assert.match(source,/['"]--migrate-packaged-executable['"]\s*:\s*['"]migrate-packaged['"]/);
+  assert.match(source,/const operation=Object\.hasOwn\(ENROLL_OPERATIONS,args\[0\]\)/);
+  assert.match(source,/if\(operation==='migrate-packaged'\)args\.shift\(\)/);
+  assert.match(source,/if\(operation==='migrate-packaged'\)\{\s*if\(!enrolledPin\)/);
  assert.match(source,/verifyPackagedRelocationFiles\(enrolledPin,proposed,uid\)/);
  assert.match(source,/authorizeOwner:async\(\)=>owner\.requestConsent\(/);
  assert.match(source,/live\.tunnelIdHash===transport\.tunnelIdHash/);
