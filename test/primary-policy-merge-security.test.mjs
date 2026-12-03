@@ -4,15 +4,28 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
+import {randomUUID} from 'node:crypto';
+import {ensureWindowsMonitorDirectories} from '../src/browser-companion-windows-private.mjs';
 
 const helper=path.resolve(import.meta.dirname,'../tools/merge-primary-policy.mjs');
 
-test('primary owner policy inputs use pinned regular files; aliases and hardlinks fail before overlay write',t=>{
-  const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc-primary-policy-input-'));
+async function privateFixture(t,prefix){
+  const root=process.platform==='win32'
+    ?path.join(os.homedir(),prefix+randomUUID())
+    :fs.mkdtempSync(path.join(os.tmpdir(),prefix));
+  if(process.platform==='win32'){
+    assert.equal(fs.existsSync(root),false);
+    await ensureWindowsMonitorDirectories([root],{create:true});
+  }
   t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  return root;
+}
+
+test('primary owner policy inputs use pinned regular files; aliases and hardlinks fail before overlay write',async t=>{
+  const root=await privateFixture(t,'rc-primary-policy-input-');
   const active=path.join(root,'active.json');
   const local=path.join(root,'local.json');
-  const output=path.join(root,'result.json');
+  const output=path.join(root,'owner-policy-effective-qa.json');
   const content=JSON.stringify({marker:'preserved-active'});
   fs.writeFileSync(active,content,{mode:0o600});
   fs.writeFileSync(local,JSON.stringify({marker:'canonical'}),{mode:0o600});
@@ -48,12 +61,11 @@ test('primary owner policy inputs use pinned regular files; aliases and hardlink
   assert.equal(fs.readFileSync(active,'utf8'),content);
 });
 
-test('primary policy rejects symlinked parent and shared-writable owner input directories',t=>{
-  const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc-primary-policy-ancestors-'));
-  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+test('primary policy rejects symlinked parent and shared-writable owner input directories',async t=>{
+  const root=await privateFixture(t,'rc-primary-policy-ancestors-');
   const owner=path.join(root,'private'),alias=path.join(root,'alias');
   const active=path.join(owner,'active.json'),local=path.join(owner,'local.json');
-  const output=path.join(root,'result.json');
+  const output=path.join(root,'owner-policy-effective-qa.json');
   fs.mkdirSync(owner,{mode:0o700});
   fs.writeFileSync(active,'{"marker":"active"}',{mode:0o600});
   fs.writeFileSync(local,'{"marker":"local"}',{mode:0o600});
@@ -101,3 +113,81 @@ test('primary policy rejects symlinked parent and shared-writable owner input di
   assert.equal(fs.readFileSync(active,'utf8'),'{"marker":"active"}');
 });
 
+
+// The output is just as privileged as the owner-policy inputs. Fail before
+// mkdir or rename whenever its path, ownership or inode is untrusted.
+test('owner-policy output rejects aliases, hardlinks, shared directories and arbitrary writes',async t=>{
+  const root=await privateFixture(t,'rc-primary-policy-output-');
+  const active=path.join(root,'active.json'),local=path.join(root,'local.json');
+  fs.writeFileSync(active,'{"marker":"active"}',{mode:0o600});
+  fs.writeFileSync(local,'{"marker":"local"}',{mode:0o600});
+  const valid=path.join(root,'owner-policy-effective-qa.json');
+  const run=out=>spawnSync(process.execPath,[helper,
+    '--active',active,'--local',local,'--output',out],{
+    encoding:'utf8',timeout:45000,windowsHide:true
+  });
+  const clean=run(valid);
+  assert.equal(clean.status,0,clean.stderr||clean.stdout);
+  assert.equal(JSON.parse(fs.readFileSync(valid,'utf8')).marker,'active');
+  const previous=fs.readFileSync(valid,'utf8');
+  assert.equal(run(valid).status,0,'existing private owner output supports safe replacement');
+  assert.equal(fs.readFileSync(valid,'utf8'),previous);
+  fs.rmSync(valid);
+
+  const unsafe=path.join(root,'unrelated.json');
+  const badName=run(unsafe);
+  assert.notEqual(badName.status,0);
+  assert.match(badName.stderr,/PRIMARY_POLICY_OUTPUT_UNTRUSTED/);
+  assert.equal(fs.existsSync(unsafe),false);
+
+  const noParent=path.join(root,'missing','owner-policy-effective-qa.json');
+  const absent=run(noParent);
+  assert.notEqual(absent.status,0);
+  assert.equal(fs.existsSync(path.dirname(noParent)),false,
+    'an untrusted missing output parent must not be created');
+
+  const victim=path.join(root,'victim.json');
+  fs.writeFileSync(victim,'{"marker":"never overwrite"}',{mode:0o600});
+  const hard=path.join(root,'owner-policy-effective-qa.json');
+  fs.linkSync(victim,hard);
+  const hardAttempt=run(hard);
+  assert.notEqual(hardAttempt.status,0);
+  assert.equal(fs.readFileSync(victim,'utf8'),'{"marker":"never overwrite"}');
+  fs.unlinkSync(hard);
+
+  const aliased=path.join(root,'owner-policy-effective-qa.json');
+  try{
+    fs.symlinkSync(victim,aliased,'file');
+    const deny=run(aliased);
+    assert.notEqual(deny.status,0);
+    assert.equal(fs.readFileSync(victim,'utf8'),'{"marker":"never overwrite"}');
+    fs.unlinkSync(aliased);
+  }catch(error){if(!['EPERM','EACCES','ENOTSUP','ENOSYS'].includes(error?.code))throw error;}
+
+  const privateDir=path.join(root,'private');
+  fs.mkdirSync(privateDir,{mode:0o700});
+  const outputInPrivate=path.join(privateDir,'owner-policy-effective-qa.json');
+  if(process.platform!=='win32'){
+    fs.chmodSync(privateDir,0o777);
+    try{
+      const group=run(outputInPrivate);
+      assert.notEqual(group.status,0);
+      assert.equal(fs.existsSync(outputInPrivate),false);
+    }finally{fs.chmodSync(privateDir,0o700);}
+  }
+  const alias=path.join(root,'alias');
+  try{
+    fs.symlinkSync(privateDir,alias,process.platform==='win32'?'junction':'dir');
+    const deny=run(path.join(alias,'owner-policy-effective-qa.json'));
+    assert.notEqual(deny.status,0);
+    assert.equal(fs.existsSync(outputInPrivate),false);
+  }catch(error){if(!['EPERM','EACCES','ENOTSUP','ENOSYS'].includes(error?.code))throw error;}
+
+  const rawTraversal=path.join(root,'private')+path.sep+'..'+path.sep+
+    'owner-policy-effective-qa.json';
+  assert.equal(path.resolve(rawTraversal),valid);
+  const traversal=run(rawTraversal);
+  assert.notEqual(traversal.status,0);
+  assert.equal(fs.existsSync(valid),false);
+  assert.equal(fs.readFileSync(victim,'utf8'),'{"marker":"never overwrite"}');
+});
