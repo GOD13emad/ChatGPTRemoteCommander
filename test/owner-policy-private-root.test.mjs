@@ -1,0 +1,50 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {spawnSync} from 'node:child_process';
+import {randomUUID} from 'node:crypto';
+import {ensureWindowsMonitorDirectories} from '../src/browser-companion-windows-private.mjs';
+
+const helper=path.resolve(import.meta.dirname,'../tools/owner-policy-private-root.mjs');
+
+test('updater retains native owner-root preflight and calls private policy output helper',()=>{
+  const text=fs.readFileSync(path.resolve(import.meta.dirname,'../auto-update-windows.ps1'),'utf8');
+  assert.match(text,/Assert-OwnerPolicyParentNoForeignWrite \$StateRoot/);
+  assert.match(text,/owner-policy-private-root\.mjs/);
+  assert.match(text,/PRIMARY_POLICY_PRIVATE_ROOT_READY/);
+  assert.match(text,/Join-Path \$StateRoot 'owner-policy-private'/);
+  assert.match(text,/PRIMARY_POLICY_PARENT_UNTRUSTED/);
+});
+
+test('Windows owner-private policy root is created with native ACL and never repairs an untrusted leaf',
+  {skip:process.platform!=='win32'},async t=>{
+  const local=path.join(os.homedir(),'rc-owner-policy-private-qa-'+randomUUID());
+  assert.equal(fs.existsSync(local),false);
+  await ensureWindowsMonitorDirectories([local],{create:true});
+  t.after(()=>fs.rmSync(local,{recursive:true,force:true}));
+  const stateRoot=path.join(local,'ChatGPTRemoteCommander');
+  await ensureWindowsMonitorDirectories([stateRoot],{create:true});
+  const ownerPrivate=path.join(stateRoot,'owner-policy-private');
+  const run=()=>spawnSync(process.execPath,[helper],{
+    env:{...process.env,LOCALAPPDATA:local},
+    encoding:'utf8',timeout:45000,windowsHide:true
+  });
+  // An existing non-directory at the fixed destination cannot be repaired.
+  fs.writeFileSync(ownerPrivate,'preserve-denied-object',{mode:0o600});
+  const refused=run();
+  assert.notEqual(refused.status,0,'untrusted leaf must be refused');
+  assert.match(refused.stderr,/PRIMARY_POLICY_PRIVATE_ROOT_UNTRUSTED/);
+  assert.equal(fs.readFileSync(ownerPrivate,'utf8'),'preserve-denied-object');
+  fs.unlinkSync(ownerPrivate);
+
+  const first=run();
+  assert.equal(first.status,0,first.stderr||first.stdout);
+  assert.match(first.stdout,/PRIMARY_POLICY_PRIVATE_ROOT_READY/);
+  await ensureWindowsMonitorDirectories([ownerPrivate],{create:false});
+  const second=run();
+  assert.equal(second.status,0,second.stderr||second.stdout);
+  assert.ok(fs.statSync(ownerPrivate).isDirectory());
+  await ensureWindowsMonitorDirectories([ownerPrivate],{create:false});
+});
