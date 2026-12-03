@@ -5,7 +5,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import {stat} from 'node:fs/promises';
+import {lstatSync,realpathSync} from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {legacyPrivilegedMcpQuarantine, rejectLegacyPrivilegedMcp} from '../src/full-access-http-quarantine.mjs';
@@ -14,6 +15,45 @@ import {createV101V2ProtectedDispatcherFactory} from '../src/v101-v2-protected-d
 import {probeInstalledG1} from './v1-01/installed-g1-readonly-probe.mjs';
 
 
+const V2_PRIVATE_STAGE=/^rc-v101-(?:v2|versioned)-interop-[A-Za-z0-9]{6}$/;
+const pathKey=value=>process.platform==='win32'
+  ?path.normalize(value).toLowerCase():path.normalize(value);
+// A direct test invocation must not import arbitrary code selected by its
+// environment. The approved caller stages the pinned V2 source in a fresh,
+// private OS-temp child; read the module only after verifying that boundary.
+// This is local fixture admission, not a substitute for the calling wrapper's
+// Git commit / SHA-256 source pin.
+function verifiedV2IngressFile(root){
+  const reject=()=>{throw Object.assign(new Error('V101_V2_SOURCE_ROOT_UNTRUSTED'),
+    {code:'V101_V2_SOURCE_ROOT_UNTRUSTED'});};
+  if(typeof root!=='string'||!path.isAbsolute(root))reject();
+  const candidate=path.resolve(root),temp=path.resolve(os.tmpdir());
+  if(pathKey(path.dirname(candidate))!==pathKey(temp)
+    ||!V2_PRIVATE_STAGE.test(path.basename(candidate)))reject();
+  try{
+    const st=lstatSync(candidate);
+    const canonical=realpathSync.native(candidate);
+    const canonicalTemp=realpathSync.native(temp);
+    if(!st.isDirectory()||st.isSymbolicLink()
+      ||pathKey(path.dirname(canonical))!==pathKey(canonicalTemp)
+      ||!V2_PRIVATE_STAGE.test(path.basename(canonical)))reject();
+    if(process.platform!=='win32'&&(st.uid!==process.getuid()
+      ||(st.mode&0o077)!==0))reject();
+    const relative=path.join('src','v2-mcp-http-ingress.mjs');
+    const file=path.join(candidate,relative),sourceDir=path.dirname(file);
+    const sourceSt=lstatSync(sourceDir),fileSt=lstatSync(file);
+    if(!sourceSt.isDirectory()||sourceSt.isSymbolicLink()
+      ||!fileSt.isFile()||fileSt.isSymbolicLink()||fileSt.nlink!==1
+      ||pathKey(path.relative(canonical,realpathSync.native(file)))!==pathKey(relative))reject();
+    if(process.platform!=='win32'&&(fileSt.uid!==process.getuid()
+      ||(fileSt.mode&0o022)!==0))reject();
+    return file;
+  }catch{reject();}
+}
+test('candidate ingress import rejects arbitrary environment-selected roots',()=>{
+  assert.throws(()=>verifiedV2IngressFile(
+    path.join(os.tmpdir(),'unverified-v2-candidate')),{code:'V101_V2_SOURCE_ROOT_UNTRUSTED'});
+});
 const RESOURCE='https://commander.example.test/mcp-v2';
 const AUTH_SERVER='https://idp.example.test';
 const high={ok:true,isAdmin:true,isSystem:false,elevation:'high',source:'local-process-token'};
@@ -35,10 +75,7 @@ async function fetchRpc(base,pathName,msg,headers={}){
   return {status:res.status,body:await res.json(),noStore:res.headers.get('cache-control')==='no-store'};
 }
 test('V1-01 quarantined legacy and V2 transport-bound source ingress coexist without cross-route authority',async t=>{
-  const root=process.env.RC_V2_CANDIDATE_ROOT;
-  assert.ok(typeof root==='string'&&path.isAbsolute(root),'RC_V2_CANDIDATE_ROOT must be an explicit absolute isolated source path');
-  const file=path.join(root,'src','v2-mcp-http-ingress.mjs');
-  assert.equal((await stat(file)).isFile(),true,'V2 source snapshot must be present');
+  const file=verifiedV2IngressFile(process.env.RC_V2_CANDIDATE_ROOT);
   const {createV2CandidateHttpIngress}=await import(pathToFileURL(file).href);
   const strictLegacy=failDecision();
   assert.equal(strictLegacy.quarantine,true);
@@ -161,10 +198,7 @@ test('V1-01 quarantined legacy and V2 transport-bound source ingress coexist wit
 
 
 test('V1 owner-bound dispatcher composes with pinned V2 HTTP ingress without trusting caller headers', async t=>{
-  const root=process.env.RC_V2_CANDIDATE_ROOT;
-  assert.ok(typeof root==='string'&&path.isAbsolute(root));
-  const file=path.join(root,'src','v2-mcp-http-ingress.mjs');
-  assert.equal((await stat(file)).isFile(),true);
+  const file=verifiedV2IngressFile(process.env.RC_V2_CANDIDATE_ROOT);
   const {createV2CandidateHttpIngress}=await import(pathToFileURL(file).href);
   const token='SYNTHETIC_OWNER_TOKEN_ONLY_ABCDEF0123456789';
   const digest=createHash('sha256').update(token).digest('hex');
@@ -320,10 +354,7 @@ test('V1 owner-bound dispatcher composes with pinned V2 HTTP ingress without tru
   }
 });
 test('dev23 isolated candidate passes the exact six-request installed G1 negative preflight without action authority',async()=>{
-  const root=process.env.RC_V2_CANDIDATE_ROOT;
-  assert.ok(typeof root==='string'&&path.isAbsolute(root));
-  const file=path.join(root,'src','v2-mcp-http-ingress.mjs');
-  assert.equal((await stat(file)).isFile(),true);
+  const file=verifiedV2IngressFile(process.env.RC_V2_CANDIDATE_ROOT);
   const {createV2CandidateHttpIngress}=await import(pathToFileURL(file).href);
   let dispatched=0,attested=0;
   const candidate=createV2CandidateHttpIngress({
