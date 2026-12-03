@@ -16,6 +16,9 @@ function pinnedConfigParents(file, errorCode) {
   if(typeof file!=='string'||!path.isAbsolute(file)||file.length>4096
     ||file.includes('\0'))deny();
   const resolved=path.resolve(file),parsed=path.parse(resolved);
+  // Never authorize one normalized path and later open the caller's raw
+  // alias/../ path. Require a byte-for-byte normalized absolute spelling.
+  if(file!==resolved)deny();
   const fragments=resolved.slice(parsed.root.length).split(path.sep).filter(Boolean);
   if(!fragments.length||fragments.length>64)deny();
   const chain=[];
