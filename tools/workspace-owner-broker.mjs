@@ -2,8 +2,11 @@
 // Dedicated local owner-session adapter; NOT a second Commander execution core.
 // Exposes only workspace_* tools backed by exact-window Cua Driver actions.
 import http from 'node:http';
-import fs from 'node:fs/promises';
+import disk from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import {readPinnedFileSync} from '../src/pinned-file-read-sync.mjs';
+import {ensureWindowsMonitorDirectories} from '../src/browser-companion-windows-private.mjs';
 import {timingSafeEqual} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {workspaceToolDefinitions,executeWorkspaceTool} from '../src/workspace-tools.mjs';
@@ -11,7 +14,36 @@ import {validateJsonSchema} from '../src/schema-validator.mjs';
 const fail=(msg)=>{throw Error('WORKSPACE_OWNER_BROKER_'+msg);};
 const CONF=process.env.RC_WORKSPACE_OWNER_CONFIG;
 if(process.platform!=='win32'||!CONF||!path.isAbsolute(CONF))fail('WINDOWS_INTERACTIVE_CONFIG_REQUIRED');
-const json=JSON.parse(await fs.readFile(CONF,'utf8'));
+// The launcher verifies exact broker bytes, but a broker must independently
+// reject a substituted environment-selected config before reading any data.
+const home=os.userInfo().homedir;
+if(typeof home!=='string'||!path.isAbsolute(home))fail('CONFIG_UNTRUSTED');
+const local=path.join(home,'AppData','Local');
+const ownerRoot=path.join(local,'ChatGPTRemoteCommander','owner-workspace-v1');
+const equal=(a,b)=>path.win32.normalize(a).toLowerCase()===path.win32.normalize(b).toLowerCase();
+const filename=path.basename(CONF);
+if(!equal(process.env.LOCALAPPDATA??'',local)||
+  (!/^config[.]json$/i.test(filename)&&
+    !/^candidate-0[.]12[.]0-dev[.][1-9][0-9]*-config[.]json$/i.test(filename))||
+  !equal(path.dirname(CONF),ownerRoot))fail('CONFIG_UNTRUSTED');
+// Every byte is read from the exact owner-private directory. Never create or
+// silently repair its ACL: this is an installed-owner qualification gate.
+try{
+  const st=disk.lstatSync(ownerRoot);
+  if(!st.isDirectory()||st.isSymbolicLink()||
+    !equal(disk.realpathSync.native(ownerRoot),ownerRoot))fail('CONFIG_UNTRUSTED');
+  await ensureWindowsMonitorDirectories([ownerRoot],{create:false,allowSystemOwnedRoot:true,
+    ownerFiles:[CONF,path.join(ownerRoot,'auth.key')]});
+}catch{fail('CONFIG_UNTRUSTED');}
+function readOwnerFile(file,min,max){
+  try{
+    const st=disk.lstatSync(file,{bigint:true});
+    if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1n||
+       st.size<BigInt(min)||st.size>BigInt(max))fail('CONFIG_UNTRUSTED');
+    return readPinnedFileSync(file,max,st,'WORKSPACE_OWNER_BROKER_CONFIG_UNTRUSTED');
+  }catch{fail('CONFIG_UNTRUSTED');}
+}
+const json=JSON.parse(readOwnerFile(CONF,2,65536).toString('utf8'));
 if(json.schema!==1||!/^[-a-z0-9]{3,64}$/.test(json.profile??'')||
  json.host!=='127.0.0.1'||!Number.isSafeInteger(json.port)||
  json.port<1024||json.port>65535||
@@ -19,7 +51,7 @@ if(json.schema!==1||!/^[-a-z0-9]{3,64}$/.test(json.profile??'')||
  typeof json.ownerSid!=='string'||!/^S-1-[0-9]+(?:-[0-9]+)+$/.test(json.ownerSid)||
  !/^[^\\/]+\\[^\\/]+$/.test(json.ownerName)||
  typeof json.authFile!=='string'||!path.isAbsolute(json.authFile)||
- path.resolve(path.dirname(json.authFile))!==path.resolve(path.dirname(CONF)))fail('CONFIG_INVALID');
+ !equal(json.authFile,path.join(ownerRoot,'auth.key')))fail('CONFIG_INVALID');
 const who=String(execFileSync('whoami.exe',[],{encoding:'utf8',timeout:3000})).trim().toLowerCase();
 if(who!==json.ownerName.toLowerCase())fail('INTERACTIVE_OWNER_REQUIRED');
 const whoUser=String(execFileSync('whoami.exe',['/user','/fo','csv','/nh'],{encoding:'utf8',timeout:3000}));
@@ -31,7 +63,7 @@ const cuaPipe=process.env.RC_WORKSPACE_CUA_PIPE;
 const cuaPrefix='\\\\.\\pipe\\rc-workspace-cua-v038-';
 if(typeof cuaPipe!=='string'||!cuaPipe.startsWith(cuaPrefix)||
  !['active','candidate'].includes(cuaPipe.slice(cuaPrefix.length)))fail('CUA_CHANNEL_PIPE_INVALID');
-const keyText=(await fs.readFile(json.authFile,'utf8')).trim();
+const keyText=readOwnerFile(path.join(ownerRoot,'auth.key'),64,66).toString('utf8').trim();
 if(!/^[a-f0-9]{64}$/.test(keyText))fail('AUTH_INVALID');
 const secret=Buffer.from(keyText,'utf8');
 const allowed=new Map(workspaceToolDefinitions.map(d=>[d.name,d]));

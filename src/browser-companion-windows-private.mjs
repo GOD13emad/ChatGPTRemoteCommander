@@ -16,14 +16,52 @@ function Check-Directory($p) {
 function Check-Private($p) {
   Check-Directory $p
   $acl=([IO.DirectoryInfo]::new($p)).GetAccessControl([Security.AccessControl.AccessControlSections]'Owner,Access')
-  if($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $user.Value){throw 'ROOT_OWNER_MISMATCH'}
+  $directoryOwner=$acl.GetOwner([Security.Principal.SecurityIdentifier]).Value
+  $systemOwned=$directoryOwner -eq 'S-1-5-18'
+  if($directoryOwner -ne $user.Value -and
+    (-not $systemOwned -or $env:RC_MONITOR_DIRS_SYSTEM_OWNER -ne '1')){throw 'ROOT_OWNER_MISMATCH'}
+  # Existing owner-workspace-v1 is sometimes created by SYSTEM. Admit it
+  # only when its DACL is protected and grants no other principal besides
+  # the intended user and SYSTEM; this is never the default directory rule.
+  if($systemOwned -and $env:RC_MONITOR_DIRS_SYSTEM_OWNER -eq '1' -and
+    -not $acl.AreAccessRulesProtected){throw 'ROOT_NOT_PRIVATE'}
   $own=$false
   foreach($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){
-    if($rule.AccessControlType -ne 'Allow' -or $allowed -notcontains $rule.IdentityReference.Value){throw 'ROOT_NOT_PRIVATE'}
+    if($rule.AccessControlType -ne 'Allow' -or $allowed -notcontains $rule.IdentityReference.Value -or
+      ($systemOwned -and $env:RC_MONITOR_DIRS_SYSTEM_OWNER -eq '1' -and
+        $rule.IdentityReference.Value -notin @($user.Value,'S-1-5-18'))){throw 'ROOT_NOT_PRIVATE'}
     if($rule.IdentityReference.Value -eq $user.Value -and
       ($rule.FileSystemRights -band $full) -eq $full -and
       ($rule.InheritanceFlags -band $inherit) -eq $inherit -and
       $rule.PropagationFlags -eq 'None'){$own=$true}
+  }
+  if(-not $own){throw 'ROOT_NOT_PRIVATE'}
+}
+function Check-Owner-File($p) {
+  $item=Get-Item -LiteralPath $p -Force -ErrorAction Stop
+  if($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)){
+    throw 'ROOT_UNSAFE'
+  }
+  $acl=([IO.FileInfo]::new($p)).GetAccessControl(
+    [Security.AccessControl.AccessControlSections]'Owner,Access')
+  $owner=$acl.GetOwner([Security.Principal.SecurityIdentifier]).Value
+  if($owner -notin @($user.Value,'S-1-5-18')){throw 'ROOT_OWNER_MISMATCH'}
+  $read=[Security.AccessControl.FileSystemRights]::ReadData
+  $rootOwner=([IO.DirectoryInfo]::new([IO.Path]::GetDirectoryName($p))).GetAccessControl(
+    [Security.AccessControl.AccessControlSections]::Owner).GetOwner(
+      [Security.Principal.SecurityIdentifier]).Value
+  $fileAllowed=@($user.Value,'S-1-5-18')
+  # The ordinary user-owned private-directory contract also allows local
+  # Administrators; the SYSTEM-owned exception explicitly does not.
+  if($rootOwner -eq $user.Value){$fileAllowed+= 'S-1-5-32-544'}
+  $own=$false
+  foreach($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){
+    if($rule.AccessControlType -ne 'Allow' -or
+      $rule.IdentityReference.Value -notin $fileAllowed){
+      throw 'ROOT_NOT_PRIVATE'
+    }
+    if($rule.IdentityReference.Value -eq $user.Value -and
+      ($rule.FileSystemRights -band $read) -eq $read){$own=$true}
   }
   if(-not $own){throw 'ROOT_NOT_PRIVATE'}
 }
@@ -62,6 +100,20 @@ foreach($raw in $roots){
   }
   Check-Private $p
 }
+$files=@()
+foreach($entry in (ConvertFrom-Json -InputObject $env:RC_MONITOR_OWNER_FILES_JSON)){
+  if($null -eq $entry -or $entry -isnot [string]){throw 'ROOT_INVALID'}
+  $files += [string]$entry
+}
+if($files.Count -gt 3){throw 'ROOT_COUNT_INVALID'}
+foreach($raw in $files){
+  if($raw -notmatch '^[A-Za-z]:[\\/]'){throw 'ROOT_INVALID'}
+  $p=[IO.Path]::GetFullPath($raw)
+  if(@($roots|Where-Object {
+    [IO.Path]::GetFullPath($_).TrimEnd([char]92) -ieq [IO.Path]::GetDirectoryName($p)
+  }).Count -ne 1){throw 'ROOT_INVALID'}
+  Check-Owner-File $p
+}
 [Console]::Out.Write('RC_MONITOR_PRIVATE_DIRECTORIES_OK')
 `;
 // Expose only fixed categories, never native paths, ACL contents or stderr.
@@ -77,16 +129,22 @@ export function classifyWindowsMonitorFailure(error,stderr,stdout) {
   if(stdout!=='RC_MONITOR_PRIVATE_DIRECTORIES_OK')return 'NATIVE_RECEIPT_INVALID';
   return 'NONE';
 }
-export function ensureWindowsMonitorDirectories(roots,{create=true}={}) {
+export function ensureWindowsMonitorDirectories(roots,{create=true,allowSystemOwnedRoot=false,ownerFiles=[]}={}) {
   if(process.platform!=='win32'||!Array.isArray(roots)||roots.length<1||roots.length>3||
-    roots.some(p=>typeof p!=='string'||!path.win32.isAbsolute(p)||! /^[a-z]:[\\/]/i.test(p)))
+    roots.some(p=>typeof p!=='string'||!path.win32.isAbsolute(p)||! /^[a-z]:[\\/]/i.test(p))||
+    !Array.isArray(ownerFiles)||ownerFiles.length>3||ownerFiles.some(p=>
+      typeof p!=='string'||!path.win32.isAbsolute(p)||! /^[a-z]:[\\/]/i.test(p)||
+      !roots.some(r=>path.win32.normalize(path.win32.dirname(p)).toLowerCase()===
+        path.win32.normalize(r).toLowerCase())))
     return Promise.reject(Error('BROWSER_COMPANION_WINDOWS_ROOT_INVALID'));
   return new Promise((resolve,reject)=>{
     execFile(POWERSHELL,['-NoLogo','-NoProfile','-NonInteractive','-Command',SCRIPT],{
       // PowerShell cold starts can exceed 8 seconds on a loaded hosted Windows
       // runner; keep the native ACL proof bounded without failing valid roots.
       windowsHide:true,timeout:20000,maxBuffer:4096,
-      env:{...process.env,RC_MONITOR_DIRS_JSON:JSON.stringify(roots),RC_MONITOR_DIRS_CREATE:create?'1':'0'}
+      env:{...process.env,RC_MONITOR_DIRS_JSON:JSON.stringify(roots),RC_MONITOR_DIRS_CREATE:create?'1':'0',
+        RC_MONITOR_DIRS_SYSTEM_OWNER:allowSystemOwnedRoot?'1':'0',
+        RC_MONITOR_OWNER_FILES_JSON:JSON.stringify(ownerFiles)}
     },(error,stdout,stderr)=>{
       if(error||stderr.trim()||stdout!=='RC_MONITOR_PRIVATE_DIRECTORIES_OK'){
         const denied=Error('BROWSER_COMPANION_WINDOWS_PRIVATE_ROOT_UNPROVEN');

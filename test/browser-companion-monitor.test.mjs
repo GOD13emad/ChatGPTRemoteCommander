@@ -25,8 +25,14 @@ test('Windows private monitor admits only NTFS/ReFS with the owner-DACL proof in
     'only Windows ACL-capable NTFS and ReFS volumes can reach native owner proof');
   assert.ok(source.includes("if(-not $own){throw 'ROOT_NOT_PRIVATE'}"),
     'owner FullControl inherited ACL remains mandatory on both filesystems');
-  assert.ok(source.includes("if($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $user.Value){throw 'ROOT_OWNER_MISMATCH'}"),
-    'filesystem format admission must never replace owner SID checking');
+  assert.ok(source.includes("$directoryOwner=$acl.GetOwner([Security.Principal.SecurityIdentifier]).Value"),
+    'the directory owner SID must still be inspected');
+  assert.ok(source.includes("$directoryOwner -ne $user.Value -and")
+    &&source.includes("$env:RC_MONITOR_DIRS_SYSTEM_OWNER -ne '1'"),
+    'default native proof must still reject non-owner directories');
+  assert.ok(source.includes("-not $acl.AreAccessRulesProtected")
+    &&source.includes("$rule.IdentityReference.Value -notin @($user.Value,'S-1-5-18')"),
+    'SYSTEM-owned exception must require a protected ACL with only user and SYSTEM');
 });
 
 test('default roots are platform-separated from Chromium profile data',()=>{
