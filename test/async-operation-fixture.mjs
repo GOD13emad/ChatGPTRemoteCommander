@@ -8,8 +8,7 @@ const [mode, arg1, arg2, arg3] = process.argv.slice(2);
 const bounded = (raw, fallback, min, max) => {
   const n = raw === undefined ? fallback : Number(raw);
   if (!Number.isSafeInteger(n) || n < min || n > max) {
-    process.stderr.write('ASYNC_FIXTURE_RESOURCE_LIMIT\n');
-    process.exit(2);
+    throw new RangeError('ASYNC_FIXTURE_RESOURCE_LIMIT');
   }
   return Math.max(min, Math.min(max, n));
 };
