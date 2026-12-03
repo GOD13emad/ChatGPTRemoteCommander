@@ -58,7 +58,10 @@ jobs:
       - name: Verify owned browser cleanup and backend affinity
         run: node --test test/browser-backend-affinity.test.mjs test/browser-owned-end-confirmation.test.mjs test/browser-firefox-cleanup-retry.test.mjs test/browser-process.test.mjs test/browser-lease-store.test.mjs test/hybrid-capability-discovery.test.mjs
       - name: Verify pinned G1 source digest and negative release admission
-        run: node --test test/v101-g1-release-coverage.test.mjs test/v101-v2-protected-dispatcher.test.mjs
+        run: node --test test/v101-g1-release-coverage.test.mjs test/v101-v2-protected-dispatcher.test.mjs      - name: Verify V1/V2 source pin contract and browser path-admission negatives
+        run: node --test test/v101-interop-source-pin-contract.test.mjs test/browser-owner-source-trust.test.mjs test/browser-trusted-executable-search.test.mjs test/browser-firefox-native.test.mjs
+      - name: Execute Git-pinned V1/V2 source interoperability (NoPromote)
+        run: node tools/v1-01/run-ci-pinned-v2-interop.mjs
       - name: Verify V1-07 signed worker identity and durable registry
         run: npm run test:v1-07-worker-identity
       - name: Verify v0.12 owner-bound Worker admission and real DPAPI custody
