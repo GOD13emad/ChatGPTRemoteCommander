@@ -1238,6 +1238,19 @@ test('OS-chosen aliased temp root reads a private ordinary state but rejects lin
 
 test('canary scratch classes create owner-private roots before data writes',async t=>{
   await assert.rejects(createPrivateCanaryTemp('unsupported'),{code:'RC012_PROTECTED_CANARY_TEMP_KIND_INVALID'});
+  // Hosted clean-container can deliberately run as nobody with /nonexistent
+  // as its passwd-derived home. Prove native denial rather than faking consent.
+  if(process.platform!=='win32'){
+    const home=path.resolve(os.userInfo().homedir);
+    let st;
+    try{st=fs.lstatSync(home);}catch{}
+    if(!st?.isDirectory()||st.isSymbolicLink()||
+      st.uid!==process.getuid()||(st.mode&0o022)!==0){
+      await assert.rejects(createOwnerPrivateCanaryConfigTemp(),
+        {code:'RC012_PROTECTED_CANARY_TEMP_PARENT_UNSAFE'});
+      return t.skip('No native owner-private home in unprivileged container');
+    }
+  }
   const osStageDirs=[];
   let selectedRoot,defaultRoot;
   try{

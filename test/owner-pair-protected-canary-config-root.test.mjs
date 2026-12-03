@@ -4,7 +4,19 @@ import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs/promises';
 import {createPrivateCanaryTemp,createOwnerPrivateCanaryConfigTemp} from '../tools/owner-pair-private-source-canary.mjs';
-test('CodeQL #1000 owner config uses canonical private OS home, not shared temp', async()=>{
+async function skipMissingOwnerHome(t){
+  if(process.platform==='win32')return false;
+  let st;
+  try{st=await fs.lstat(path.resolve(os.userInfo().homedir));}catch{}
+  if(st?.isDirectory()&&!st.isSymbolicLink()&&
+     st.uid===process.getuid()&&(st.mode&0o022)===0)return false;
+  await assert.rejects(createOwnerPrivateCanaryConfigTemp(),
+    {code:'RC012_PROTECTED_CANARY_TEMP_PARENT_UNSAFE'});
+  t.skip('Native owner-private home unavailable in unprivileged container');
+  return true;
+}
+test('CodeQL #1000 owner config uses canonical private OS home, not shared temp', async t=>{
+  if(await skipMissingOwnerHome(t))return;
   const nativeHome=path.resolve(os.userInfo().homedir);
   const target=await createPrivateCanaryTemp('owner-config');
   try{
@@ -27,7 +39,8 @@ test('CodeQL #1000 Core/transport QA stage still lives under OS temp', async()=>
   await assert.rejects(fs.lstat(target),{code:'ENOENT'});
 });
 
-test('CodeQL #1000 private Host config constructor never uses the OS temporary root',async()=>{
+test('CodeQL #1000 private Host config constructor never uses the OS temporary root',async t=>{
+  if(await skipMissingOwnerHome(t))return;
   const selected=await createOwnerPrivateCanaryConfigTemp();
   const fallback=await createOwnerPrivateCanaryConfigTemp();
   try{

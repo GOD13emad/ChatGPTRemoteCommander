@@ -218,7 +218,9 @@ export async function awaitPrivateCanaryHealth({
 export async function createOwnerPrivateCanaryConfigTemp(){
   const prefix='rc012-owner-canary-config-';
   const parent=path.resolve(os.userInfo().homedir);
-  const parentInfo=await lstat(parent);
+  let parentInfo;
+  try{parentInfo=await lstat(parent);}
+  catch{fail('RC012_PROTECTED_CANARY_TEMP_PARENT_UNSAFE');}
   if(!parentInfo.isDirectory()||parentInfo.isSymbolicLink())
     fail('RC012_PROTECTED_CANARY_TEMP_PARENT_UNSAFE');
   if(process.platform!=='win32'){
