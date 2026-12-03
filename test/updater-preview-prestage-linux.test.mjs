@@ -17,8 +17,15 @@ test('native Linux newer Preview prevents old Stable checkout before Git fetch',
   const install=join(tmp,'installed');
   mkdirSync(routeDir,{recursive:true});mkdirSync(install,{recursive:true});
   writeFileSync(join(routeDir,'default.json'),JSON.stringify({schema:1,profile:'default',generation:1,active:{version:'0.10.26',commit:'a9ff80f65a7fdd09fb4bcbb4a24893bb81674ba2',port:48832},previous:null}));
-  const run=spawnSync('bash',[file,'--install-dir',install,'--source-ref','v0.10.20'],{
-   encoding:'utf8',timeout:10000,env:{...process.env,XDG_STATE_HOME:join(tmp,'xdg'),REMOTE_COMMANDER_AUTO_UPDATE_DETACHED:'1'}
+  const argv=[file,'--install-dir',install,'--source-ref','v0.10.20'];
+  const env={...process.env,XDG_STATE_HOME:join(tmp,'xdg'),REMOTE_COMMANDER_AUTO_UPDATE_DETACHED:'1'};
+  // Unattended old-Stable promotion must be rejected before this route test.
+  const unattended=spawnSync('bash',argv,{encoding:'utf8',timeout:10000,env});
+  assert.equal(unattended.status,0,unattended.stderr);
+  assert.match(unattended.stdout,/AUTO_UPDATE_RELEASE_TRAIN_REF_BLOCK ref=v0\.10\.20/);
+  // NoPromote qualification independently proves obsolete-source suppression.
+  const run=spawnSync('bash',[...argv,'--no-promote'],{
+   encoding:'utf8',timeout:10000,env
   });
   assert.equal(run.error,undefined,String(run.error));
   assert.equal(run.status,0,run.stderr);
@@ -33,10 +40,17 @@ test('invalid persisted route fails closed without cloning old checkout',{skip:p
   mkdirSync(join(state,'routing'),{recursive:true});
   mkdirSync(join(tmp,'installed'),{recursive:true});
   writeFileSync(join(state,'routing','default.json'),JSON.stringify({schema:1,profile:'default',active:{version:'0.10.26',commit:'invalid'}}));
-  const run=spawnSync('bash',[file,'--install-dir',join(tmp,'installed'),'--source-ref','v0.10.20'],{
-   encoding:'utf8',timeout:10000,env:{...process.env,XDG_STATE_HOME:join(tmp,'xdg'),REMOTE_COMMANDER_AUTO_UPDATE_DETACHED:'1'}
+  const argv=[file,'--install-dir',join(tmp,'installed'),'--source-ref','v0.10.20'];
+  const env={...process.env,XDG_STATE_HOME:join(tmp,'xdg'),REMOTE_COMMANDER_AUTO_UPDATE_DETACHED:'1'};
+  const unattended=spawnSync('bash',argv,{encoding:'utf8',timeout:10000,env});
+  assert.equal(unattended.status,0,unattended.stderr);
+  assert.match(unattended.stdout,/AUTO_UPDATE_RELEASE_TRAIN_REF_BLOCK ref=v0\.10\.20/);
+  // The malformed route must also fail closed in explicit NoPromote QA mode.
+  const run=spawnSync('bash',[...argv,'--no-promote'],{
+   encoding:'utf8',timeout:10000,env
   });
   assert.notEqual(run.status,0,'malformed route must not authorize any stage');
+  assert.match(run.stderr,/AUTO_UPDATE_ACTIVE_ROUTE_UNVERIFIED/);
   assert.equal(readdirSync(join(state,'releases')).length,0);
  }finally{rmSync(tmp,{recursive:true,force:true});}
 });
