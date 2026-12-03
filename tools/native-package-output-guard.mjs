@@ -69,9 +69,8 @@ export function verifyNativePackageOutput(root,requested,expectedSha256){
 }
 
 if(import.meta.url===pathToFileURL(path.resolve(process.argv[1]??'')).href){
-  const [mode,root,requested,expected]=process.argv.slice(2);
-  if(!['absent','verify'].includes(mode)||!root||!requested)
+  const [root,requested]=process.argv.slice(2);
+  if(process.argv.length!==4||!root||!requested)
     fail('NATIVE_PACKAGE_OUTPUT_GUARD_ARGUMENTS');
-  if(mode==='absent')console.log(resolveNativePackageOutput(root,requested));
-  else console.log(verifyNativePackageOutput(root,requested,expected));
+  console.log(resolveNativePackageOutput(root,requested));
 }

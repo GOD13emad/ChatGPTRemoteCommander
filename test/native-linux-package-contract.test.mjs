@@ -265,8 +265,8 @@ linuxOnlyTest('native package verifier refuses FIFO raced into the checked outpu
  fs.lstatSync=function(p,...a){const stat=original.call(fs,p,...a);
   if(p===target&&++n===2){fs.renameSync(p,p+'.original');fs.renameSync(fifo,p);}
   return stat;};`);
-  const cli=path.join(root,'tools','native-package-output-guard.mjs');
-  const result=spawnSync(process.execPath,['--import',hook,cli,'verify',dir,out,digest],{
+  const cli=path.join(root,'tools','native-package-output-verify.mjs');
+  const result=spawnSync(process.execPath,['--import',hook,cli,dir,out,digest],{
     encoding:'utf8',timeout:3000,
     env:{...process.env,RC012_QA_PACKAGE_FIFO_TARGET:out,RC012_QA_PACKAGE_FIFO_SOURCE:fifo}
   });
