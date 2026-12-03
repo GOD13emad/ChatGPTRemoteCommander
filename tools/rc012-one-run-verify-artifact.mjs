@@ -3,7 +3,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
-import {fileURLToPath} from 'node:url';
 
 const SHA=/^[a-f0-9]{40}$/;
 const DIGEST=/^[a-f0-9]{64}$/;
@@ -143,32 +142,42 @@ export function verifySourceRecord(record,archiveBytes,bundleBytes=null){
     security:'NOT_RUN',review:'NOT_RUN'});
 }
 
+// Read a single pinned, regular filesystem object through one descriptor.
+// A path-level stat/read pair can race with a changed artifact filename.
+function readArtifact(name,maxBytes){
+  const flags=fs.constants.O_RDONLY |
+    (fs.constants.O_NOFOLLOW??0) | (fs.constants.O_NONBLOCK??0);
+  const fd=fs.openSync(name,flags);
+  try{
+    const before=fs.fstatSync(fd);
+    if(!before.isFile()||before.nlink!==1||!Number.isSafeInteger(before.size)||
+      before.size<1||before.size>maxBytes)die('SOURCE_ARTIFACT_SIZE_OR_TYPE_DENIED');
+    const data=Buffer.alloc(before.size);
+    let offset=0;
+    while(offset<data.length){
+      const size=fs.readSync(fd,data,offset,data.length-offset,offset);
+      if(size<=0)die('SOURCE_ARTIFACT_TRUNCATED');
+      offset+=size;
+    }
+    const after=fs.fstatSync(fd);
+    if(after.size!==before.size||after.dev!==before.dev||after.ino!==before.ino)
+      die('SOURCE_ARTIFACT_CHANGED');
+    return data;
+  }finally{fs.closeSync(fd);}
+}
+
 export function verifyCurrentDirectory(){
-  // Caller sets CWD to the GitHub downloaded artifact directory.
-  // Never construct a filesystem path from PR data, workflow inputs or env.
+  // All artifact names are fixed by the trusted workflow, never by PR inputs.
   const cwd=process.cwd();
-  const archivePath=path.join(cwd,'candidate-source.tar');
-  const manifestPath=path.join(cwd,'integration-manifest.json');
-  const stat=fs.statSync(archivePath);
-  if(stat.size<=0||stat.size>MAX_BYTES)die('SOURCE_TAR_SIZE_INVALID');
-  const record=JSON.parse(fs.readFileSync(manifestPath,'utf8'));
-  const deltaPath=path.join(cwd,'candidate-delta.bundle');
-  let deltaBytes=null;
-  if(record.candidate?.deltaBundle){
-    if(fs.statSync(deltaPath).size>32*1024*1024)die('SOURCE_DELTA_BUNDLE_BUDGET');
-    deltaBytes=fs.readFileSync(deltaPath);
-  }
-  const verified=verifySourceRecord(record,fs.readFileSync(archivePath),deltaBytes);
+  const archive=readArtifact(path.join(cwd,'candidate-source.tar'),MAX_BYTES);
+  const record=JSON.parse(readArtifact(
+    path.join(cwd,'integration-manifest.json'),1024*1024).toString('utf8'));
+  const delta=record.candidate?.deltaBundle
+    ?readArtifact(path.join(cwd,'candidate-delta.bundle'),32*1024*1024):null;
+  const verified=verifySourceRecord(record,archive,delta);
   fs.writeFileSync(path.join(cwd,'candidate-proof.json'),
     JSON.stringify(verified,null,2)+'\n',{flag:'wx',mode:0o600});
   process.stdout.write('RC012_SOURCE_VERIFIED_ONLY '+verified.sourceTree+' members='+
     verified.memberCount+'\n');
   return verified;
-}
-if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url)){
-  try{verifyCurrentDirectory();}catch(e){
-    process.stderr.write('RC012_SOURCE_VERIFY_BLOCKED '+
-      String(e?.code??'SOURCE_VERIFICATION_FAILED')+'\n');
-    process.exitCode=2;
-  }
 }

@@ -8,6 +8,7 @@ on:
       - "tools/rc012-one-run-integrator.mjs"
       - "test/rc012-one-run-integrator.test.mjs"
       - "tools/rc012-one-run-verify-artifact.mjs"
+      - "tools/rc012-one-run-verify-artifact-cli.mjs"
       - "test/rc012-one-run-verify-artifact.test.mjs"
       - "tools/rc012-one-run-recover-candidate.mjs"
       - "test/rc012-one-run-recover-candidate.test.mjs"
@@ -46,6 +47,7 @@ jobs:
           node-version: "22"
       - run: node --check tools/rc012-one-run-integrator.mjs
       - run: node --check tools/rc012-one-run-verify-artifact.mjs
+      - run: node --check tools/rc012-one-run-verify-artifact-cli.mjs
       - run: node --check tools/rc012-one-run-recover-candidate.mjs
       - run: node --test test/rc012-one-run-integrator.test.mjs test/rc012-one-run-verify-artifact.test.mjs test/rc012-one-run-recover-candidate.test.mjs
 
@@ -86,6 +88,7 @@ jobs:
         run: |
           node --check tools/rc012-one-run-integrator.mjs
           node --check tools/rc012-one-run-verify-artifact.mjs
+          node --check tools/rc012-one-run-verify-artifact-cli.mjs
           node --check tools/rc012-one-run-recover-candidate.mjs
           node --test test/rc012-one-run-integrator.test.mjs test/rc012-one-run-verify-artifact.test.mjs test/rc012-one-run-recover-candidate.test.mjs
       - name: Build source-only preview (all repository writes remain local)
@@ -159,7 +162,7 @@ jobs:
           path: handoff
       - name: Verify TAR PAX identity, archive digest and delta-bundle digest
         working-directory: handoff
-        run: node ../controller/tools/rc012-one-run-verify-artifact.mjs
+        run: node ../controller/tools/rc012-one-run-verify-artifact-cli.mjs
       - name: Restore exact SHA-bound Git source without remote branch writes
         working-directory: handoff
         env:

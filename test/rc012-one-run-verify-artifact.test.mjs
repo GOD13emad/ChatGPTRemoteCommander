@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
+import {fileURLToPath} from 'node:url';
 import {inspectGitTar,verifySourceRecord} from
   '../tools/rc012-one-run-verify-artifact.mjs';
 
@@ -47,7 +48,7 @@ function fixture(t){
       deltaBundle:{name:'candidate-delta.bundle',bytes:bundle.length,
         sha256:createHash('sha256').update(bundle).digest('hex')},
       acceptance:'SOURCE_PREVIEW_ONLY'}};
-  return {bytes,bundle,record,commit,tree};
+  return {root,bytes,bundle,record,commit,tree};
 }
 
 test('reconstructs trusted archive identity from PAX commit, not names alone',t=>{
@@ -111,4 +112,37 @@ test('rejects missing and modified Git delta bundles',t=>{
   const proof=verifySourceRecord(record,bytes,bundle);
   assert.equal(proof.deltaBundle.bytes,bundle.length);
   assert.equal(proof.prPins[0].number,816);
+});
+
+test('dedicated CLI verifies fixed artifact paths and creates an immutable NoPromote proof',t=>{
+  const {root,bytes,bundle,record}=fixture(t);
+  fs.writeFileSync(path.join(root,'candidate-source.tar'),bytes);
+  fs.writeFileSync(path.join(root,'candidate-delta.bundle'),bundle);
+  fs.writeFileSync(path.join(root,'integration-manifest.json'),JSON.stringify(record));
+  const script=fileURLToPath(new URL('../tools/rc012-one-run-verify-artifact-cli.mjs',import.meta.url));
+  const result=spawnSync(process.execPath,[script],{cwd:root,encoding:'utf8',timeout:15000});
+  assert.equal(result.status,0,result.stderr);
+  const proof=JSON.parse(fs.readFileSync(path.join(root,'candidate-proof.json'),'utf8'));
+  assert.equal(proof.state,'SOURCE_VERIFIED_ONLY');
+  assert.equal(proof.releaseAllowed,false);
+  assert.equal(proof.sourceCommit,record.candidate.commit);
+  assert.equal(proof.sha256,record.candidate.archiveSha256);
+});
+test('dedicated CLI denies missing and symlink-substituted artifacts before writing proof',t=>{
+  const {root,bytes,bundle,record}=fixture(t);
+  const script=fileURLToPath(new URL('../tools/rc012-one-run-verify-artifact-cli.mjs',import.meta.url));
+  const run=()=>spawnSync(process.execPath,[script],{cwd:root,encoding:'utf8',timeout:15000});
+  assert.equal(run().status,2);
+  fs.writeFileSync(path.join(root,'candidate-delta.bundle'),bundle);
+  fs.writeFileSync(path.join(root,'integration-manifest.json'),JSON.stringify(record));
+  if(process.platform!=='win32'){
+    fs.symlinkSync(path.join(root,'test.tar'),path.join(root,'candidate-source.tar'));
+    const denied=run();
+    assert.equal(denied.status,2);
+    assert.match(denied.stderr,/RC012_SOURCE_VERIFY_BLOCKED/);
+  }else{
+    fs.writeFileSync(path.join(root,'candidate-source.tar'),Buffer.from('bad archive'));
+    assert.equal(run().status,2);
+  }
+  assert.equal(fs.existsSync(path.join(root,'candidate-proof.json')),false);
 });
