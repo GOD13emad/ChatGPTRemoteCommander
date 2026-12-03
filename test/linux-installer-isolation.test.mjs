@@ -24,7 +24,7 @@ function fixture(t) {
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const source = path.join(root, 'source'), target = path.join(root, 'custom-install');
   fs.mkdirSync(source);
-  for (const name of ['config.json', 'tools/build-candidate-config.mjs', 'tools/capability-migrate.mjs', 'tools/json-field.mjs', 'tools/tunnel-client-pin.json', 'tools/cua-driver-pin.json', 'src/capability-profile.mjs', 'src/project-runner-config.mjs', 'src/no-codex-policy.mjs', 'src/pinned-power-file-read.mjs', 'src/delivery-store.mjs', 'src/platform.mjs']) {
+  for (const name of ['config.json', 'tools/build-candidate-config.mjs', 'tools/capability-migrate.mjs', 'tools/json-field.mjs', 'tools/tunnel-client-pin.json', 'tools/cua-driver-pin.json', 'src/capability-profile.mjs', 'src/project-runner-config.mjs', 'src/no-codex-policy.mjs', 'src/pinned-power-file-read.mjs', 'src/pinned-file-read-sync.mjs', 'src/delivery-store.mjs', 'src/platform.mjs']) {
     write(path.join(source, name), fs.readFileSync(path.join(repository, name)));
   }
   for (const helper of ['install-tunnel-client-linux.sh','install-cua-driver-linux.sh']) {

@@ -4,6 +4,7 @@ import os from 'node:os';
 import { createHash } from 'node:crypto';
 import { migrateCapabilityConfig, normalizeCapabilityProfile } from '../src/capability-profile.mjs';
 import { applyProjectRunnerConfig } from '../src/project-runner-config.mjs';
+import { readPinnedConfigInputSync } from '../src/pinned-file-read-sync.mjs';
 import { deliveryLocation, stableDeliveryScope } from '../src/delivery-store.mjs';
 
 function parse(argv){
@@ -60,8 +61,9 @@ if(a.ownerPinProfile!==undefined){
     throw Error('CANDIDATE_OWNER_PIN_PROFILE_MISMATCH');
   a.deviceName=pin.hostId;
 }
-const defaults=JSON.parse(fs.readFileSync(a.defaultPath,'utf8'));
-const existing=a.existingPath ? JSON.parse(fs.readFileSync(a.existingPath,'utf8')) : null;
+const readInput=file=>JSON.parse(readPinnedConfigInputSync(file,'CANDIDATE_CONFIG_INPUT_UNTRUSTED').toString('utf8'));
+const defaults=readInput(a.defaultPath);
+const existing=a.existingPath ? readInput(a.existingPath) : null;
 const workflowDirectory=a.workflowDirectory ?? existing?.durableWorkflows?.directory ?? path.join(a.stateDirectory,'workflows');
 if(!['preserve','full','standard'].includes(a.mode))throw new Error('CANDIDATE_CONFIG_MODE');
 const migrated=migrateCapabilityConfig({

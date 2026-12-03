@@ -39,3 +39,20 @@ export function readPinnedFileSync(file, maximum, expected, errorCode = 'PINNED_
     if (fd !== undefined) fs.closeSync(fd);
   }
 }
+
+// Local migration/reconfiguration inputs are not trusted merely because
+// a CLI path was supplied. Bind the read to the inspected ordinary file.
+// This limits the input and rejects leaf aliases; it does not authenticate
+// an owner or substitute for the calling operation's authorization.
+export function readPinnedConfigInputSync(file,errorCode='CONFIG_INPUT_UNTRUSTED') {
+  const maximum=8*1024*1024;
+  try {
+    if(typeof file!=='string'||!file)throw Error(errorCode);
+    const before=fs.lstatSync(file,{bigint:true});
+    if(!before.isFile()||before.isSymbolicLink()||before.nlink!==1n||
+      before.size<2n||before.size>BigInt(maximum))throw Error(errorCode);
+    return readPinnedFileSync(file,maximum,before,errorCode);
+  }catch{
+    throw Object.assign(new Error(errorCode),{code:errorCode});
+  }
+}

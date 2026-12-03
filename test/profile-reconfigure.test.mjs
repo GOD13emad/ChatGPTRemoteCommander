@@ -109,3 +109,29 @@ test('missing record remains denied without reconstructing identity',()=>{
   assert.equal(fs.existsSync(path.join(f.state,'backups')),false);
  }finally{f.dispose();}
 });
+
+test('reconfigure rejects aliased or oversized authority inputs before backup or writes',()=>{
+ const f=fixture();try{
+  const config=path.join(f.state,'config.json'),record=path.join(f.state,'instance.json');
+  const originals=new Map([config,record,f.baseFile].map(file=>[file,fs.readFileSync(file)]));
+  const options={profile:'secondary',stateDirectory:f.state,baseConfigPath:f.baseFile};
+  for(const [file,bytes] of originals){
+   const target=path.join(f.root,'linked-input.json');
+   fs.writeFileSync(target,bytes,{mode:0o600});
+   fs.unlinkSync(file);
+   fs.linkSync(target,file);
+   try{
+    assert.throws(()=>reconfigureProfileInstance(options),/PROFILE_RECONFIGURE_INPUT_UNTRUSTED/);
+    assert.deepEqual(fs.readFileSync(target),bytes);
+    assert.equal(fs.existsSync(path.join(f.state,'backups')),false);
+   }finally{
+    fs.unlinkSync(file);fs.unlinkSync(target);fs.writeFileSync(file,bytes);
+   }
+  }
+  fs.writeFileSync(f.baseFile,Buffer.concat([originals.get(f.baseFile),Buffer.alloc(8*1024*1024,32)]));
+  assert.throws(()=>reconfigureProfileInstance(options),/PROFILE_RECONFIGURE_INPUT_UNTRUSTED/);
+  assert.deepEqual(fs.readFileSync(config),originals.get(config));
+  assert.deepEqual(fs.readFileSync(record),originals.get(record));
+  assert.equal(fs.existsSync(path.join(f.state,'backups')),false);
+ }finally{f.dispose();}
+});

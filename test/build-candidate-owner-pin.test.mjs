@@ -85,3 +85,28 @@ test('native Linux PIN candidate mode rejects Windows without modifying a config
   assert.match(result.stderr,/CANDIDATE_OWNER_PIN_LINUX_REQUIRED/);
   assert.equal(fs.existsSync(f.out),false);
 });
+
+test('candidate builder rejects linked and oversized JSON inputs without output',t=>{
+  const root=fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(),'rc012-candidate-input-')));
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  const output=path.join(root,'candidate.json'),source=path.join(root,'source.json'),linked=path.join(root,'linked.json');
+  fs.copyFileSync(defaults,source);
+  const bytes=fs.readFileSync(source);
+  fs.linkSync(source,linked);
+  const run=(defaultFile,extra=[])=>spawnSync(process.execPath,[builder,
+    '--default',defaultFile,'--output',output,'--profile-id','v012qa',
+    '--port','49998','--state-dir',path.join(root,'state'),'--mode','standard',...extra],
+    {cwd:repo,encoding:'utf8',timeout:15000,maxBuffer:16384});
+  const assertDenied=result=>{
+    assert.notEqual(result.status,0);
+    assert.match(result.stderr,/CANDIDATE_CONFIG_INPUT_UNTRUSTED/);
+    assert.equal(fs.existsSync(output),false);
+  };
+  assertDenied(run(linked));
+  assertDenied(run(defaults,['--existing',linked]));
+  assert.deepEqual(fs.readFileSync(source),bytes);
+  fs.unlinkSync(linked);
+  fs.writeFileSync(linked,Buffer.concat([bytes,Buffer.alloc(8*1024*1024,32)]));
+  assertDenied(run(linked));
+  assertDenied(run(defaults,['--existing',linked]));
+});
