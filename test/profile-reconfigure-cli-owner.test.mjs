@@ -40,7 +40,7 @@ test('native CLI refuses profile traversal before deriving state or backup root'
 test('native CLI rejects explicit state root outside exact profile directory',{
   skip:!win?'native Windows profile reconfiguration':false
 },()=>{
-  const result=run(['--profile',id,'--state-dir',path.join(os.tmpdir(),'external-state')]);
+  const result=run(['--profile',id,'--state-dir',path.join(os.tmpdir(),'external-state')],{LOCALAPPDATA:nativeLocal});
   assert.equal(result.status,1);
   assert.match(result.stderr,/PROFILE_RECONFIGURE_STATE_PATH_UNTRUSTED/);
   assert.equal(result.stdout,'');
@@ -49,7 +49,7 @@ test('native CLI rejects explicit state root outside exact profile directory',{
 test('native CLI rejects base config outside native installed app',{
   skip:!win?'native Windows profile reconfiguration':false
 },()=>{
-  const result=run(['--profile',id,'--base-config',path.join(os.tmpdir(),'external-config.json')]);
+  const result=run(['--profile',id,'--base-config',path.join(os.tmpdir(),'external-config.json')],{LOCALAPPDATA:nativeLocal});
   assert.equal(result.status,1);
   assert.match(result.stderr,/PROFILE_RECONFIGURE_BASE_CONFIG_UNTRUSTED/);
   assert.equal(result.stdout,'');
@@ -60,7 +60,7 @@ test('native CLI admits exact native owner roots but refuses a missing profile w
 },()=>{
   const state=path.win32.join(nativeLocal,'ChatGPTRemoteCommander','instances',id);
   const base=path.win32.join(nativeLocal,'ChatGPTRemoteCommander','app','config.json');
-  const result=run(['--profile',id,'--state-dir',state,'--base-config',base]);
+  const result=run(['--profile',id,'--state-dir',state,'--base-config',base],{LOCALAPPDATA:nativeLocal});
   assert.equal(result.status,1);
   assert.match(result.stderr,/PROFILE_RECONFIGURE_INSTANCE_MISSING/);
   assert.equal(result.stdout,'');
