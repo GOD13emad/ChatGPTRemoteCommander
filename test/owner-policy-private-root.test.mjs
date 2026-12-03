@@ -8,6 +8,7 @@ import {randomUUID} from 'node:crypto';
 import {ensureWindowsMonitorDirectories} from '../src/browser-companion-windows-private.mjs';
 
 const helper=path.resolve(import.meta.dirname,'../tools/owner-policy-private-root.mjs');
+const TRUSTED_WINDOWS_POWERSHELL='C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe';
 
 test('updater retains native owner-root preflight and calls private policy output helper',()=>{
   const text=fs.readFileSync(path.resolve(import.meta.dirname,'../auto-update-windows.ps1'),'utf8');
@@ -56,8 +57,7 @@ test('Windows native policy parent guard executes as PowerShell, not a syntax-on
   const end=text.indexOf('function Get-RoutePath',begin);
   assert.ok(begin>=0&&end>begin,'native parent guard block must be discoverable');
   const block=text.slice(begin,end);
-  const executable=path.join(process.env.SystemRoot||'C:\\Windows',
-    'System32','WindowsPowerShell','v1.0','powershell.exe');
+  const executable=TRUSTED_WINDOWS_POWERSHELL;
   const run=source=>{
     const command="$ErrorActionPreference='Stop'\n"+source+
       "\nif(-not (Get-Command Assert-OwnerPolicyParentNoForeignWrite -CommandType Function -ErrorAction SilentlyContinue)){throw 'POLICY_GUARD_MISSING'}\nWrite-Output 'OWNER_POLICY_POWERSHELL_GUARD_EXECUTED'";
@@ -82,8 +82,7 @@ test('native protected policy child does not inherit foreign read access from ap
   t.after(()=>fs.rmSync(local,{recursive:true,force:true}));
   const stateRoot=path.join(local,'ChatGPTRemoteCommander');
   await ensureWindowsMonitorDirectories([stateRoot],{create:true});
-  const native=path.join(process.env.SystemRoot||'C:\\Windows',
-    'System32','WindowsPowerShell','v1.0','powershell.exe');
+  const native=TRUSTED_WINDOWS_POWERSHELL;
   const ps=[
     "$ErrorActionPreference='Stop'",
     "$p=$env:RC_TEST_SHARED_PARENT",
