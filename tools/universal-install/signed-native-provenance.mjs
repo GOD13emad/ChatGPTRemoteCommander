@@ -8,6 +8,7 @@ import https from 'node:https';
 import {createHash} from 'node:crypto';
 import tls from 'node:tls';
 import {spawnSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
 
 const REPO='GOD13emad/ChatGPTRemoteCommander';
 const WORKFLOW=REPO+'/.github/workflows/unified-installer-pilot.yml';
@@ -252,6 +253,52 @@ export function verifiedAttestationSubject(stdout,{name,sha256,expectedCommit,ex
   return true;
 }
 
+// The public Sigstore CDN can be blocked even while GitHub attestation bundles
+// remain reachable. Only after that exact fail-closed root initialization error,
+// use Sigstore's own signed TUF preproduction mirror and a *pinned* bootstrap root.
+// Do not accept environment/caller-selected mirrors, unsigned roots, or CLI output.
+const SIGSTORE_TUF_MIRROR='https://sigstore.github.io/root-signing/';
+const SIGSTORE_TUF_BOOTSTRAP_SHA256='27aea7e372aa7864065174f0661784fcf8b0e28b1dbfebeada31a0f1fb19167f';
+function verifyWithPinnedSignedTufMirror(ghBinary,args,{run}){
+  const rootPath=fileURLToPath(new URL('./sigstore-tuf-bootstrap-root.json',import.meta.url));
+  let stat;
+  try{stat=fs.lstatSync(rootPath);}
+  catch{fail('UNIVERSAL_NATIVE_SIGSTORE_TUF_BOOTSTRAP_INVALID');}
+  if(!stat.isFile()||stat.isSymbolicLink()||stat.nlink!==1||stat.size>8192||stat.size<1000)
+    fail('UNIVERSAL_NATIVE_SIGSTORE_TUF_BOOTSTRAP_INVALID');
+  const bytes=fs.readFileSync(rootPath);
+  if(createHash('sha256').update(bytes).digest('hex')!==SIGSTORE_TUF_BOOTSTRAP_SHA256)
+    fail('UNIVERSAL_NATIVE_SIGSTORE_TUF_BOOTSTRAP_INVALID');
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-native-trusted-root-'));
+  try{
+    fs.chmodSync(dir,0o700);
+    const tuf=['attestation','trusted-root','--tuf-url',SIGSTORE_TUF_MIRROR,
+      '--tuf-root',rootPath];
+    const opts={encoding:'utf8',windowsHide:true,timeout:60000,maxBuffer:512*1024};
+    const check=run(ghBinary,[...tuf,'--verify-only'],opts);
+    if(check?.error||check?.signal||check?.status!==0)
+      fail('UNIVERSAL_NATIVE_SIGSTORE_TUF_SIGNATURE_INVALID');
+    const material=run(ghBinary,tuf,opts);
+    if(material?.error||material?.signal||material?.status!==0
+      ||typeof material.stdout!=='string'||material.stdout.length>128*1024)
+      fail('UNIVERSAL_NATIVE_SIGSTORE_TUF_ROOT_INVALID');
+    const lines=material.stdout.trim().split('\n').filter(Boolean);
+    if(lines.length<1||lines.length>3)
+      fail('UNIVERSAL_NATIVE_SIGSTORE_TUF_ROOT_INVALID');
+    try{
+      for(const line of lines){
+        const doc=JSON.parse(line);
+        if(doc===null||typeof doc!=='object'||Array.isArray(doc))
+          fail('UNIVERSAL_NATIVE_SIGSTORE_TUF_ROOT_INVALID');
+      }
+    }catch{fail('UNIVERSAL_NATIVE_SIGSTORE_TUF_ROOT_INVALID');}
+    const rootFile=path.join(dir,'trusted_root.jsonl');
+    fs.writeFileSync(rootFile,lines.join('\n')+'\n',{flag:'wx',mode:0o600});
+    return run(ghBinary,[...args,'--custom-trusted-root',rootFile],{
+      encoding:'utf8',windowsHide:true,timeout:90000,maxBuffer:512*1024});
+  }finally{fs.rmSync(dir,{recursive:true,force:true});}
+}
+
 export function verifySignedNativeRelease(args={}, {run=spawnSync}={}){
   return verifyNativeRelease(args,{run});
 }
@@ -296,8 +343,14 @@ function verifyNativeRelease({
   const ghBinary=officialNativeVerifierBinary();
   assertTrustedGhVerifierExecutable(ghBinary);
   assertSafeGhAttestationVersion(ghBinary,{run});
-  const result=run(ghBinary,args,{encoding:'utf8',windowsHide:true,
+  let result=run(ghBinary,args,{encoding:'utf8',windowsHide:true,
     timeout:90000,maxBuffer:512*1024});
+  // Retry only when *the official verifier* reports the specific blocked
+  // public-good trust-root initialization failure. Any other error fails closed.
+  if(result?.status!==0&&typeof result?.stderr==='string'
+    &&result.stderr.includes('public good verifier is not available')){
+    result=verifyWithPinnedSignedTufMirror(ghBinary,args,{run});
+  }
   if(result?.error||result?.signal||result?.status!==0
     ||typeof result.stdout!=='string')
     fail('UNIVERSAL_NATIVE_SIGSTORE_VERIFICATION_FAILED');

@@ -615,3 +615,57 @@ test('artifact drift is denied even when file metadata has coarse resolution',as
     fs.rmSync(dir,{recursive:true,force:true});
   }
 });
+
+test('signed TUF mirror fallback accepts only pinned bootstrap, fresh TUF signatures and exact subject',()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-signed-tuf-fallback-'));
+ const candidate=path.join(dir,'Remote-Commander-Unified-0.12.0-dev.10-Linux-amd64.deb');
+ const manifest=path.join(dir,'provenance.json');
+ try{
+  const bytes=Buffer.alloc(4096,82),digest=createHash('sha256').update(bytes).digest('hex');
+  fs.writeFileSync(candidate,bytes,{flag:'wx',mode:0o600});
+  fs.writeFileSync(manifest,JSON.stringify({schema:1,sourceHead:head,platform:'linux',
+   candidate:{sha256:digest,bytes:4096}}),{flag:'wx',mode:0o600});
+  const args={manifestPath:manifest,candidatePath:candidate,expectedCommit:head,platform:'linux'};
+  const rootChecksum='27aea7e372aa7864065174f0661784fcf8b0e28b1dbfebeada31a0f1fb19167f';
+  let verifiedRoot,verifiedFinal,rootFile;
+  const run=(_bin,argv)=>{
+   if(argv[0]==='--version')return ghOk;
+   if(argv[0]==='attestation'&&argv[1]==='trusted-root'){
+    assert.deepEqual(argv.slice(2,4),['--tuf-url','https://sigstore.github.io/root-signing/']);
+    const bootstrap=argv[argv.indexOf('--tuf-root')+1];
+    assert.equal(createHash('sha256').update(fs.readFileSync(bootstrap)).digest('hex'),rootChecksum);
+    if(argv.includes('--verify-only')){verifiedRoot=true;return {status:0,stdout:''};}
+    assert.equal(verifiedRoot,true);
+    return {status:0,stdout:JSON.stringify({mediaType:'application/vnd.dev.sigstore.trustedroot+json'})+'\n'};
+   }
+   assert.deepEqual(argv.slice(0,3),['attestation','verify',candidate]);
+   assert.ok(argv.includes('--source-digest')&&argv.includes(head));
+   assert.ok(argv.includes('--deny-self-hosted-runners'));
+   if(!argv.includes('--custom-trusted-root'))
+    return {status:1,stderr:'public good verifier is not available (initialization may have failed)'};
+   rootFile=argv[argv.indexOf('--custom-trusted-root')+1];
+   assert.ok(fs.existsSync(rootFile));
+   assert.equal(fs.readFileSync(rootFile,'utf8').trim(),JSON.stringify({mediaType:'application/vnd.dev.sigstore.trustedroot+json'}));
+   verifiedFinal=true;
+   return {status:0,stdout:verifiedJson(path.basename(candidate),digest)};
+  };
+  assert.equal(verifySignedNativeRelease(args,{run}).signedCandidateVerified,true);
+  assert.equal(verifiedFinal,true);
+  assert.equal(fs.existsSync(rootFile),false,'private trusted-root temp file is cleaned');
+  assert.equal(fs.existsSync(path.dirname(rootFile)),false,'private trusted-root directory is cleaned');
+  let deniedCalls=0;
+  assert.throws(()=>verifySignedNativeRelease(args,{run:(_bin,argv)=>{
+    if(argv[0]==='--version')return ghOk;
+    if(argv[1]==='trusted-root'){deniedCalls++;return {status:1,stderr:'TUF signature invalid'};}
+    return {status:1,stderr:'public good verifier is not available'};
+  }}),/UNIVERSAL_NATIVE_SIGSTORE_TUF_SIGNATURE_INVALID/);
+  assert.equal(deniedCalls,1);
+  let mirrorCalled=false;
+  assert.throws(()=>verifySignedNativeRelease(args,{run:(_bin,argv)=>{
+    if(argv[0]==='--version')return ghOk;
+    if(argv[1]==='trusted-root')mirrorCalled=true;
+    return {status:1,stderr:'bad release signature'};
+  }}),/UNIVERSAL_NATIVE_SIGSTORE_VERIFICATION_FAILED/);
+  assert.equal(mirrorCalled,false,'a bad signature cannot trigger CDN fallback');
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
