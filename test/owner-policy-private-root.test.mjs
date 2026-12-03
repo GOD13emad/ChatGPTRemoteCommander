@@ -87,7 +87,8 @@ test('native protected policy child does not inherit foreign read access from ap
   const ps=[
     "$ErrorActionPreference='Stop'",
     "$p=$env:RC_TEST_SHARED_PARENT",
-    "$acl=Get-Acl -LiteralPath $p",
+    "$dir=[IO.DirectoryInfo]::new($p)",
+    "$acl=$dir.GetAccessControl([Security.AccessControl.AccessControlSections]'Owner,Access')",
     "$sid=[Security.Principal.SecurityIdentifier]::new('S-1-5-11')",
     "$rights=[Security.AccessControl.FileSystemRights]::ReadAndExecute",
     "$inherit=[Security.AccessControl.InheritanceFlags]'ContainerInherit,ObjectInherit'",
@@ -95,7 +96,7 @@ test('native protected policy child does not inherit foreign read access from ap
     "$rule=[Security.AccessControl.FileSystemAccessRule]::new($sid,$rights,$inherit,",
     "  [Security.AccessControl.PropagationFlags]::None,$allow)",
     "$acl.AddAccessRule($rule)",
-    "Set-Acl -LiteralPath $p -AclObject $acl"
+    "$dir.SetAccessControl($acl)"
   ].join('\n');
   const grant=spawnSync(native,['-NoLogo','-NoProfile','-NonInteractive',
     '-EncodedCommand',Buffer.from(ps,'utf16le').toString('base64')],{
