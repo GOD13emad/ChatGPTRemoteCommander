@@ -47,3 +47,42 @@ test('primary owner policy inputs use pinned regular files; aliases and hardlink
   assert.equal(fs.existsSync(output),false);
   assert.equal(fs.readFileSync(active,'utf8'),content);
 });
+
+test('primary policy rejects symlinked parent and shared-writable owner input directories',t=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc-primary-policy-ancestors-'));
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  const owner=path.join(root,'private'),alias=path.join(root,'alias');
+  const active=path.join(owner,'active.json'),local=path.join(owner,'local.json');
+  const output=path.join(root,'result.json');
+  fs.mkdirSync(owner,{mode:0o700});
+  fs.writeFileSync(active,'{"marker":"active"}',{mode:0o600});
+  fs.writeFileSync(local,'{"marker":"local"}',{mode:0o600});
+  const run=(chosen)=>spawnSync(process.execPath,[helper,
+    '--active',active,'--local',chosen,'--output',output],{
+    encoding:'utf8',timeout:10000,windowsHide:true
+  });
+  const clean=run(local);
+  assert.equal(clean.status,0,clean.stderr||clean.stdout);
+  fs.rmSync(output);
+  if(process.platform!=='win32'){
+    fs.chmodSync(owner,0o777);
+    try{
+      const shared=run(local);
+      assert.notEqual(shared.status,0,'shared-writable parent must not admit policy');
+      assert.match(shared.stderr,/PRIMARY_POLICY_LOCAL_UNTRUSTED/);
+      assert.equal(fs.existsSync(output),false);
+    }finally{fs.chmodSync(owner,0o700);}
+  }
+  try{fs.symlinkSync(owner,alias,process.platform==='win32'?'junction':'dir');}
+  catch(error){
+    if(['EPERM','EACCES','ENOTSUP','ENOSYS'].includes(error?.code))
+      return t.diagnostic('OS does not permit a disposable directory alias');
+    throw error;
+  }
+  const rejected=run(path.join(alias,'local.json'));
+  assert.notEqual(rejected.status,0,'aliased parent must fail before policy output');
+  assert.match(rejected.stderr,/PRIMARY_POLICY_LOCAL_UNTRUSTED/);
+  assert.equal(fs.existsSync(output),false);
+  assert.equal(fs.readFileSync(active,'utf8'),'{"marker":"active"}');
+});
+
