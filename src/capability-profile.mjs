@@ -124,14 +124,33 @@ export function normalizeCapabilityProfile(profile, config, { id = 'default', le
 }
 
 export function mergeConfigDefaults(defaultConfig, existingConfig) {
-  const next = clone(defaultConfig);
-  const existing = clone(existingConfig);
+  // Persisted config is untrusted: never retain prototype-mutating keys, including
+  // inside newly introduced objects or arrays that a later migration may merge.
+  const safeCopy = value => {
+    if (Array.isArray(value)) return value.map(safeCopy);
+    if (value && typeof value === 'object') {
+      const result = {};
+      for (const [key, nested] of Object.entries(value)) {
+        if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
+        Object.defineProperty(result, key, {
+          value: safeCopy(nested), enumerable: true, configurable: true, writable: true
+        });
+      }
+      return result;
+    }
+    return value;
+  };
+  const next = safeCopy(defaultConfig ?? {});
+  const existing = safeCopy(existingConfig ?? {});
   const merge = (target, source) => {
-    for (const [key, value] of Object.entries(source ?? {})) {
-      if (value && typeof value === 'object' && !Array.isArray(value) && target[key] && typeof target[key] === 'object' && !Array.isArray(target[key])) {
+    for (const [key, value] of Object.entries(source)) {
+      if (value && typeof value === 'object' && !Array.isArray(value) &&
+          target[key] && typeof target[key] === 'object' && !Array.isArray(target[key])) {
         merge(target[key], value);
       } else {
-        target[key] = clone(value);
+        Object.defineProperty(target, key, {
+          value: value, enumerable: true, configurable: true, writable: true
+        });
       }
     }
   };
