@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url';
 
 function fail(code){throw Object.assign(new Error(code),{code});}
 
-export function resolveNativePackageOutput(root,requested,{mustBeAbsent=true}={}){
+function inspectNativePackageOutput(root,requested,mustBeAbsent){
   let realRoot;
   try{realRoot=fs.realpathSync.native(root);}catch{fail('NATIVE_PACKAGE_ROOT_INVALID');}
   const expected=path.join(realRoot,'dist','installer','Remote-Commander-Linux-amd64.deb');
@@ -40,8 +40,12 @@ export function resolveNativePackageOutput(root,requested,{mustBeAbsent=true}={}
   return output;
 }
 
+export function resolveNativePackageOutput(root,requested){
+  return inspectNativePackageOutput(root,requested,true);
+}
+
 export function verifyNativePackageOutput(root,requested,expectedSha256){
-  const output=resolveNativePackageOutput(root,requested,{mustBeAbsent:false});
+  const output=inspectNativePackageOutput(root,requested,false);
   if(typeof expectedSha256!=='string'||!/^[a-f0-9]{64}$/.test(expectedSha256))
     fail('NATIVE_PACKAGE_EXPECTED_SHA256_INVALID');
   // Reuse the repository's already-qualified, bounded native package hash.
@@ -52,7 +56,7 @@ export function verifyNativePackageOutput(root,requested,expectedSha256){
   try{candidate=hashBoundNativeCandidate(output);}
   catch{fail('NATIVE_PACKAGE_OUTPUT_TARGET_UNSAFE');}
   // Recheck the canonical package parent and output after reading bytes.
-  if(resolveNativePackageOutput(root,requested,{mustBeAbsent:false})!==output)
+  if(inspectNativePackageOutput(root,requested,false)!==output)
     fail('NATIVE_PACKAGE_OUTPUT_TARGET_UNSAFE');
   if(candidate.sha256!==expectedSha256)fail('NATIVE_PACKAGE_OUTPUT_SHA256_MISMATCH');
   return candidate.sha256;
