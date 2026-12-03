@@ -7,6 +7,18 @@ const RUNNER_ALLOWED_TOOLS = Object.freeze([
 
 function clone(value) { return JSON.parse(JSON.stringify(value ?? {})); }
 
+// A provider may be configured through a benign-looking symlink or an
+// aliased ancestor directory. Apply the same forbidden-provider policy to
+// its canonical executable, not only to the caller-supplied path spelling.
+// This is an admission check; the execution layer must still pin the binary
+// against replacement between admission and launch.
+function executableReferencesCodex(file) {
+  if (isCodexExecutable(file)) return true;
+  if (typeof file !== 'string' || !file || file.includes('\0')) return false;
+  try { return isCodexExecutable(fs.realpathSync.native(file)); }
+  catch { return false; }
+}
+
 function executableFile(file, platform = process.platform) {
   if (typeof file !== 'string' || !file || file.includes('\0')) return false;
   try {
@@ -34,7 +46,7 @@ function disableRunner(existing, reason = 'NO_AUTOMATIC_MODEL_PROVIDER') {
   const currentProvider = current.provider && typeof current.provider === 'object' && !Array.isArray(current.provider)
     ? clone(current.provider) : {};
   const codex = current.kind === 'codex' || currentProvider.kind === 'codex'
-    || isCodexExecutable(current.executable) || isCodexExecutable(currentProvider.executable);
+    || executableReferencesCodex(current.executable) || executableReferencesCodex(currentProvider.executable);
   return {
     ...current,
     ...(codex ? { kind: 'disabled' } : {}),
@@ -136,7 +148,7 @@ export function applyProjectRunnerConfig(config, { platform = process.platform }
   const provider = existing?.provider;
   const executable = provider?.executable;
   const codexConfigured = existing?.kind === 'codex' || provider?.kind === 'codex'
-    || isCodexExecutable(existing?.executable) || isCodexExecutable(executable);
+    || executableReferencesCodex(existing?.executable) || executableReferencesCodex(executable);
   if (codexConfigured) {
     const authorizedCodex = existing?.enabled === true
       && provider?.kind === 'codex'

@@ -74,6 +74,29 @@ test('Codex executable is forbidden even if disguised as command provider', () =
   assert.equal(result.config.durableWorkflows.runner.enabled,false);
 });
 
+test('owner config cannot disguise Codex as an explicit command or Claude provider via executable alias', t => {
+  const root=temp();
+  try {
+    const target=path.join(root,process.platform==='win32'?'codex.exe':'codex');
+    const disguised=path.join(root,process.platform==='win32'?'planner.exe':'planner');
+    fs.writeFileSync(target,'synthetic codex test executable',{mode:0o700});
+    try {fs.symlinkSync(target,disguised,'file');}
+    catch(error) {
+      if(['EPERM','EACCES','ENOTSUP','ENOSYS'].includes(error?.code))
+        return t.skip('Filesystem does not permit symlinks for this test');
+      throw error;
+    }
+    for(const kind of ['command','claude']){
+      const cfg=base({runner:{enabled:true,autoTick:true,provider:{kind,executable:disguised}}});
+      const result=applyProjectRunnerConfig(cfg,{platform:process.platform});
+      assert.equal(result.status,'CODEX_FORBIDDEN',kind);
+      assert.equal(result.config.durableWorkflows.runner.enabled,false,kind);
+      assert.equal(result.config.durableWorkflows.runner.autoTick,false,kind);
+      assert.equal(result.config.durableWorkflows.runner.provider.kind,'disabled',kind);
+    }
+  }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
 test('explicit non-Codex command runner may be preserved but is never auto-created', () => {
   const root=temp();
   try {
