@@ -74,3 +74,43 @@ test('Windows native policy parent guard executes as PowerShell, not a syntax-on
   const faulty=run(incorrect);
   assert.notEqual(faulty.status,0,'JavaScript-style comments must break the Windows runtime test');
 });
+
+test('native protected policy child does not inherit foreign read access from app StateRoot',
+  {skip:process.platform!=='win32'},async t=>{
+  const local=path.join(os.homedir(),'rc-owner-policy-shared-read-qa-'+randomUUID());
+  await ensureWindowsMonitorDirectories([local],{create:true});
+  t.after(()=>fs.rmSync(local,{recursive:true,force:true}));
+  const stateRoot=path.join(local,'ChatGPTRemoteCommander');
+  await ensureWindowsMonitorDirectories([stateRoot],{create:true});
+  const native=path.join(process.env.SystemRoot||'C:\\Windows',
+    'System32','WindowsPowerShell','v1.0','powershell.exe');
+  const ps=[
+    "$ErrorActionPreference='Stop'",
+    "$p=$env:RC_TEST_SHARED_PARENT",
+    "$acl=Get-Acl -LiteralPath $p",
+    "$sid=[Security.Principal.SecurityIdentifier]::new('S-1-5-11')",
+    "$rights=[Security.AccessControl.FileSystemRights]::ReadAndExecute",
+    "$inherit=[Security.AccessControl.InheritanceFlags]'ContainerInherit,ObjectInherit'",
+    "$allow=[Security.AccessControl.AccessControlType]::Allow",
+    "$rule=[Security.AccessControl.FileSystemAccessRule]::new($sid,$rights,$inherit,",
+    "  [Security.AccessControl.PropagationFlags]::None,$allow)",
+    "$acl.AddAccessRule($rule)",
+    "Set-Acl -LiteralPath $p -AclObject $acl"
+  ].join('\n');
+  const grant=spawnSync(native,['-NoLogo','-NoProfile','-NonInteractive',
+    '-EncodedCommand',Buffer.from(ps,'utf16le').toString('base64')],{
+    env:{...process.env,RC_TEST_SHARED_PARENT:stateRoot},
+    encoding:'utf8',timeout:15000,windowsHide:true
+  });
+  assert.equal(grant.status,0,grant.stderr||grant.stdout);
+  await assert.rejects(ensureWindowsMonitorDirectories([stateRoot],{create:false}),
+    /BROWSER_COMPANION_WINDOWS_PRIVATE_ROOT_UNPROVEN/);
+  const ownerPrivate=path.join(stateRoot,'owner-policy-private');
+  const created=spawnSync(process.execPath,[helper],{
+    env:{...process.env,LOCALAPPDATA:local},
+    encoding:'utf8',timeout:45000,windowsHide:true
+  });
+  assert.equal(created.status,0,created.stderr||created.stdout);
+  await ensureWindowsMonitorDirectories([ownerPrivate],{create:false});
+  assert.equal(fs.statSync(ownerPrivate).isDirectory(),true);
+});
