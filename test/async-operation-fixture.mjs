@@ -72,7 +72,7 @@ const [mode, arg1, arg2, arg3] = process.argv.slice(2);
 if (mode === 'sleep') {
   // A single fixed maximum is enforced before scheduling any timer.
   const delay=boundedFixtureInteger(arg1,100,120000);
-  await new Promise(resolve=>setTimeout(resolve,delay));
+  await new Promise(resolve=>setTimeout(resolve,Math.min(delay,120000)));
   process.stdout.write(arg2 || 'done');
 } else if (mode === 'linger-stdio') {
   const holdMs = boundedFixtureInteger(arg3,10000,120000);
@@ -102,12 +102,12 @@ if (mode === 'sleep') {
 } else if (mode === 'large') {
   // Reject oversized output before allocating a buffer.
   const bytes=boundedFixtureInteger(arg1,1024,4*1024*1024);
-  process.stdout.write('x'.repeat(bytes));
+  process.stdout.write('x'.repeat(Math.min(bytes,4194304)));
 } else if (mode === 'effect') {
   // Authorization of the effect path is independent of the bounded delay.
   const delay=boundedFixtureInteger(arg2,100,120000);
   writeFixture(fixtureTarget(arg1,effectNames),'x',true);
-  await new Promise(resolve=>setTimeout(resolve,delay));
+  await new Promise(resolve=>setTimeout(resolve,Math.min(delay,120000)));
   process.stdout.write('effect-done');
 } else if (mode === 'write') {
   writeFixture(fixtureTarget(arg1,effectNames),arg2||'ok',false);
