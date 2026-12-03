@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {mkdtemp,readFile,writeFile,rm,lstat} from 'node:fs/promises';
-import {lstatSync,realpathSync,statSync} from 'node:fs';
+import {lstatSync,realpathSync,statSync,opendirSync} from 'node:fs';
 import {spawn} from 'node:child_process';
 import net from 'node:net';
 import https from 'node:https';
@@ -42,34 +42,42 @@ function ownerPath(value,roots,code){
   try{
     const base=lstatSync(root);
     const canonicalRoot=realpathSync.native(root);
-    // The OS-selected temporary root may itself be a system alias (hosted
-    // Windows, macOS or a trusted TMPDIR). Admit only that exact OS-selected
-    // root, not an arbitrary user-supplied symlinked root or descendant.
+    // Hosted OS temp roots may themselves be aliases; no nested alias is admitted.
     const osTempRoot=same(root,path.resolve(os.tmpdir()));
     if(!statSync(root).isDirectory()||
       ((!base.isDirectory()||base.isSymbolicLink()||!same(canonicalRoot,root))
         &&!osTempRoot))fail(code);
     const parts=path.relative(root,resolved).split(path.sep).filter(Boolean);
+    if(parts.length<1||parts.length>64||parts.some(x=>x==='.'||x==='..'))
+      fail(code);
     let cursor=root;
     for(let i=0;i<parts.length;i++){
-      cursor=path.join(cursor,parts[i]);
+      // Every child must be an entry observed in the currently opened parent.
+      // Compare the caller's component to the OS entry name, but never use
+      // the caller-provided bytes to construct a filesystem access path.
+      let observed=null,dir;
+      try{
+        dir=opendirSync(cursor);
+        for(let seen=0;seen<8192;seen++){
+          const entry=dir.readSync();
+          if(!entry)break;
+          if(same(entry.name,parts[i])){observed=entry.name;break;}
+        }
+      }finally{dir?.closeSync();}
+      if(!observed)fail(code);
+      cursor=path.join(cursor,observed);
       const st=lstatSync(cursor,{bigint:true});
-      // Hosted Windows may return an OS-native name (8.3, drive alias or
-      // junction-normalized root) that differs from the joined spelling.
-      // Verify physical containment, not byte-identical path spelling; the
-      // lstat on EVERY descendant still rejects symlink/junction traversal.
       const physical=realpathSync.native(cursor);
       const remainder=path.relative(canonicalRoot,physical);
       if(st.isSymbolicLink()||(i<parts.length-1&&!st.isDirectory())
         ||remainder==='..'||remainder.startsWith('..'+path.sep)
         ||path.isAbsolute(remainder))fail(code);
-      // /tmp is intentionally shared, but every selected descendant must be
-      // owned and non-writable by another POSIX principal.
+      // The temp parent is shared; every admitted child is owner-controlled.
       if(process.platform!=='win32'&&
         (st.uid!==BigInt(process.getuid())||(st.mode&0o022n)!==0n))fail(code);
     }
+    return cursor;
   }catch{fail(code);}
-  return resolved;
 }
 async function configState(){
   if(process.env.RC012_PROTECTED_CANARY_SCOPE!=='OWNER_LOCAL_NO_GRANT'
