@@ -64,3 +64,14 @@ test('native Windows owner-file ACL proof admits private files and rejects non-f
   }
  }
 });
+
+
+test('broker selects only source-bound owner config files, never an ambient pathname',()=>{
+ const source=fs.readFileSync(broker,'utf8');
+ assert.match(source,/import \{CORE_VERSION\} from '\.\.\/src\/runtime-version[.]mjs'/);
+ assert.match(source,/const activeConfig=path[.]join\(ownerRoot,'config[.]json'\)/);
+ assert.match(source,/const candidateConfig=path[.]join\(ownerRoot,'candidate-'\+CORE_VERSION\+'-config[.]json'\)/);
+ assert.match(source,/readOwnerFile\(selectedConfig,2,65536\)/);
+ assert.doesNotMatch(source,/readOwnerFile\(CONF,/);
+ assert.doesNotMatch(source,/ownerFiles:\[CONF,/);
+});

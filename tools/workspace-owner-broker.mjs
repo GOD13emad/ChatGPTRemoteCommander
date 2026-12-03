@@ -11,6 +11,7 @@ import {timingSafeEqual} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {workspaceToolDefinitions,executeWorkspaceTool} from '../src/workspace-tools.mjs';
 import {validateJsonSchema} from '../src/schema-validator.mjs';
+import {CORE_VERSION} from '../src/runtime-version.mjs';
 const fail=(msg)=>{throw Error('WORKSPACE_OWNER_BROKER_'+msg);};
 const CONF=process.env.RC_WORKSPACE_OWNER_CONFIG;
 if(process.platform!=='win32'||!CONF||!path.isAbsolute(CONF))fail('WINDOWS_INTERACTIVE_CONFIG_REQUIRED');
@@ -21,11 +22,17 @@ if(typeof home!=='string'||!path.isAbsolute(home))fail('CONFIG_UNTRUSTED');
 const local=path.join(home,'AppData','Local');
 const ownerRoot=path.join(local,'ChatGPTRemoteCommander','owner-workspace-v1');
 const equal=(a,b)=>path.win32.normalize(a).toLowerCase()===path.win32.normalize(b).toLowerCase();
-const filename=path.basename(CONF);
-if(!equal(process.env.LOCALAPPDATA??'',local)||
-  (!/^config[.]json$/i.test(filename)&&
-    !/^candidate-0[.]12[.]0-dev[.][1-9][0-9]*-config[.]json$/i.test(filename))||
-  !equal(path.dirname(CONF),ownerRoot))fail('CONFIG_UNTRUSTED');
+// Only two source-defined filenames are executable: the current active
+// config and this exact build's candidate. Untrusted environment may select
+// between them, but it never becomes a filesystem pathname.
+if(!/^(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-dev\.[1-9][0-9]*)?$/.test(CORE_VERSION))
+  fail('CONFIG_UNTRUSTED');
+const activeConfig=path.join(ownerRoot,'config.json');
+const candidateConfig=path.join(ownerRoot,'candidate-'+CORE_VERSION+'-config.json');
+const selectedConfig=equal(CONF,activeConfig)?activeConfig:
+  equal(CONF,candidateConfig)?candidateConfig:null;
+if(!equal(process.env.LOCALAPPDATA??'',local)||!selectedConfig)
+  fail('CONFIG_UNTRUSTED');
 // Every byte is read from the exact owner-private directory. Never create or
 // silently repair its ACL: this is an installed-owner qualification gate.
 try{
@@ -33,7 +40,7 @@ try{
   if(!st.isDirectory()||st.isSymbolicLink()||
     !equal(disk.realpathSync.native(ownerRoot),ownerRoot))fail('CONFIG_UNTRUSTED');
   await ensureWindowsMonitorDirectories([ownerRoot],{create:false,allowSystemOwnedRoot:true,
-    ownerFiles:[CONF,path.join(ownerRoot,'auth.key')]});
+    ownerFiles:[selectedConfig,path.join(ownerRoot,'auth.key')]});
 }catch{fail('CONFIG_UNTRUSTED');}
 function readOwnerFile(file,min,max){
   try{
@@ -43,7 +50,9 @@ function readOwnerFile(file,min,max){
     return readPinnedFileSync(file,max,st,'WORKSPACE_OWNER_BROKER_CONFIG_UNTRUSTED');
   }catch{fail('CONFIG_UNTRUSTED');}
 }
-const json=JSON.parse(readOwnerFile(CONF,2,65536).toString('utf8'));
+let json;
+try{json=JSON.parse(readOwnerFile(selectedConfig,2,65536).toString('utf8'));}
+catch{fail('CONFIG_INVALID');}
 if(json.schema!==1||!/^[-a-z0-9]{3,64}$/.test(json.profile??'')||
  json.host!=='127.0.0.1'||!Number.isSafeInteger(json.port)||
  json.port<1024||json.port>65535||
