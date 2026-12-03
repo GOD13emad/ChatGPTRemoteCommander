@@ -9,7 +9,7 @@ import childProcess from 'node:child_process';
 import {syncBuiltinESMExports} from 'node:module';
 import {fileURLToPath} from 'node:url';
 import {inspectNativeReleaseInventory} from '../tools/universal-install/native-release-inventory.mjs';
-import {verifyTaggedNativePair} from '../tools/universal-install/native-release-provenance-pair.mjs';
+import {verifyTaggedNativePair} from '../tools/universal-install/native-release-provenance-core.mjs';
 import {officialNativeVerifierBinary,windowsNativePowerShell}
   from '../tools/universal-install/signed-native-provenance.mjs';
 import {nativeV012ReleaseAssetSet} from '../tools/universal-install/release-admission-0.12.mjs';
