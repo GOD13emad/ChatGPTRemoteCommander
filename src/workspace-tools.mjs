@@ -9,7 +9,6 @@ import path from 'node:path';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {chooseWorkspaceRoute,classifyWorkspaceOutcome} from './workspace-routing.mjs';
-import {verifiedLinuxOwnerRuntimeDirectory} from './owner-runtime-directory.mjs';
 const defaultNativeUIACall=async (...args)=>{
  const {nativeWindowsUIACall}=await import('./agentos-native-win.mjs');
  return nativeWindowsUIACall(...args);
@@ -42,7 +41,20 @@ export async function defaultOwnerSession({platform=process.platform,env=process
   return !/\\system\s*$/i.test(user.trim())&&user.trim().includes('\\')&&
     env.SESSIONNAME!=='Services';
  }
- if(platform==='linux')return verifiedLinuxOwnerRuntimeDirectory(env);
+ if(platform==='linux'){
+  // Ambient XDG_RUNTIME_DIR is not owner identity: bind it to the native UID
+  // and a private, canonical OS runtime directory before reporting readiness.
+  const uid=process.getuid?.();
+  if(!Number.isSafeInteger(uid)||uid<1)return false;
+  const dir='/run/user/'+uid;
+  if(env?.XDG_RUNTIME_DIR!==dir)return false;
+  try{
+   const st=await fs.lstat(dir);
+   if(!st.isDirectory()||st.isSymbolicLink()||st.uid!==uid||
+     (st.mode&0o077)!==0)return false;
+   return await fs.realpath(dir)===dir;
+  }catch{return false;}
+ }
  return false;
 }
 export function resolveOwnerCuaPipe(env=process.env){

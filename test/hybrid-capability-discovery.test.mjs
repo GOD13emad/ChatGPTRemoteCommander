@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
 import {discoverHybridCapabilities} from '../src/hybrid-capability-discovery.mjs';
-import {createWorkspaceController} from '../src/workspace-tools.mjs';
+import {createWorkspaceController,defaultOwnerSession} from '../src/workspace-tools.mjs';
 import {createMemoryWorkspaceJournal} from '../src/workspace-target-journal.mjs';
 const now=1800000000000;
 const installed={nativeWindowsUIA:true,linuxATSPI:true,ownedBrowser:true,visualFallback:true};
@@ -85,6 +86,32 @@ test('planner may choose owner-verified native semantic route without changing e
 test('malformed inputs cannot spoof discovery receipts',async()=>{
  for(const x of [{platform:'darwin'},{platform:'linux',installed:[]},{platform:'linux',verify:1},{platform:'win32',nowMs:NaN}])
    await assert.rejects(discoverHybridCapabilities(x),/HYBRID_DISCOVERY_INPUT_INVALID/);
+});
+
+test('Linux owner runtime path never trusts caller-controlled XDG_RUNTIME_DIR alone',async()=>{
+ const uid=process.getuid?.()??0;
+ const canonical='/run/user/'+uid;
+ for(const env of [{},null,{XDG_RUNTIME_DIR:canonical+'-fake'},
+   {XDG_RUNTIME_DIR:canonical+'/subdir'},{XDG_RUNTIME_DIR:canonical+'/'},
+   {XDG_RUNTIME_DIR:'/tmp/run/user/'+uid},{XDG_RUNTIME_DIR:'/run/user/0'},
+   {XDG_RUNTIME_DIR:'/run/user/not-a-uid'}]){
+   assert.equal(await defaultOwnerSession({platform:'linux',env}),false,
+     'spoofed OS runtime cannot assert owner session '+JSON.stringify(env));
+ }
+});
+test('Linux owner runtime uses native uid, private directory mode and realpath',async t=>{
+ const uid=process.getuid?.();
+ if(process.platform!=='linux'||!Number.isSafeInteger(uid)||uid<1)
+   return t.skip('requires nonroot Linux native owner');
+ const dir='/run/user/'+uid;
+ let expected=false;
+ try{
+  const st=await fs.lstat(dir);
+  expected=st.isDirectory()&&!st.isSymbolicLink()&&st.uid===uid&&
+    (st.mode&0o077)===0&&(await fs.realpath(dir))===dir;
+ }catch{}
+ assert.equal(await defaultOwnerSession({platform:'linux',
+   env:{XDG_RUNTIME_DIR:dir,HOME:'/tmp/not-owner',SESSIONNAME:'Console'}}),expected);
 });
 
 import {chooseAgentOSProvider} from '../src/agentos-provider-router.mjs';
