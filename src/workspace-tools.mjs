@@ -9,6 +9,7 @@ import path from 'node:path';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {chooseWorkspaceRoute,classifyWorkspaceOutcome} from './workspace-routing.mjs';
+import {verifiedLinuxOwnerRuntimeDirectory} from './owner-runtime-directory.mjs';
 const defaultNativeUIACall=async (...args)=>{
  const {nativeWindowsUIACall}=await import('./agentos-native-win.mjs');
  return nativeWindowsUIACall(...args);
@@ -41,8 +42,7 @@ export async function defaultOwnerSession({platform=process.platform,env=process
   return !/\\system\s*$/i.test(user.trim())&&user.trim().includes('\\')&&
     env.SESSIONNAME!=='Services';
  }
- if(platform==='linux')return typeof process.getuid==='function'&&process.getuid()!==0&&
-   typeof env.XDG_RUNTIME_DIR==='string'&&env.XDG_RUNTIME_DIR.startsWith('/run/user/');
+ if(platform==='linux')return verifiedLinuxOwnerRuntimeDirectory(env);
  return false;
 }
 export function resolveOwnerCuaPipe(env=process.env){
