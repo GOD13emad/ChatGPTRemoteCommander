@@ -4,11 +4,20 @@ import { renameSync, writeFileSync, writeSync } from 'node:fs';
 import os from 'node:os';
 
 const [mode, arg1, arg2, arg3] = process.argv.slice(2);
+// An isolated fixture must never allocate or schedule unbounded work from CLI input.
+const bounded = (raw, fallback, min, max) => {
+  const n = raw === undefined ? fallback : Number(raw);
+  if (!Number.isSafeInteger(n) || n < min || n > max) {
+    process.stderr.write('ASYNC_FIXTURE_RESOURCE_LIMIT\n');
+    process.exit(2);
+  }
+  return Math.max(min, Math.min(max, n));
+};
 if (mode === 'sleep') {
-  await new Promise((resolve) => setTimeout(resolve, Number(arg1 || 100)));
+  await new Promise((resolve) => setTimeout(resolve, bounded(arg1, 100, 0, 120000)));
   process.stdout.write(arg2 || 'done');
 } else if (mode === 'linger-stdio') {
-  const holdMs = Number(arg3 || 10000);
+  const holdMs = bounded(arg3, 10000, 0, 120000);
   const child = spawn(process.execPath, ['-e', `setTimeout(()=>{},${holdMs})`], {
     detached: true,
     windowsHide: true,
@@ -31,11 +40,11 @@ if (mode === 'sleep') {
   writeSync(1, arg1 || 'parent-done');
   process.exit(0);
 } else if (mode === 'large') {
-  const bytes = Number(arg1 || 1024);
+  const bytes = bounded(arg1, 1024, 0, 1048576);
   process.stdout.write('x'.repeat(bytes));
 } else if (mode === 'effect') {
   await appendFile(arg1, 'x', 'utf8');
-  await new Promise((resolve) => setTimeout(resolve, Number(arg2 || 100)));
+  await new Promise((resolve) => setTimeout(resolve, bounded(arg2, 100, 0, 120000)));
   process.stdout.write('effect-done');
 } else if (mode === 'write') {
   await writeFile(arg1, arg2 || 'ok', 'utf8');
