@@ -100,6 +100,28 @@ function noAliasParents(p,allowMissing=false){
     check(!fs.lstatSync(t).isSymbolicLink(),'PATH_ALIAS_REJECTED');
   }
 }
+// A path under HOME is not necessarily private: an existing descendant may
+// be shared-writable, allowing another user to substitute a QA release.
+// Linux QA effects require owner-controlled ancestry and a private leaf.
+// Check before creating anything and again after recursive creation.
+function assertOwnerPrivateQaAncestry(target,allowMissing=false){
+  if(platform!=='linux')return;
+  const uid=process.getuid?.();
+  check(Number.isSafeInteger(uid)&&uid>=0,'QA_OWNER_UID_UNAVAILABLE');
+  let cursor=ownHome;
+  const parts=path.relative(ownHome,target).split(path.sep).filter(Boolean);
+  for(const part of [null,...parts]){
+    if(part!==null)cursor=path.join(cursor,part);
+    if(!fs.existsSync(cursor)){
+      check(allowMissing,'QA_ROOT_PATH_MISSING');
+      continue;
+    }
+    const st=fs.lstatSync(cursor);
+    check(st.isDirectory()&&!st.isSymbolicLink()&&st.uid===uid&&
+      (st.mode&(cursor===target?0o077:0o022))===0,
+      'QA_OWNER_PRIVATE_ROOT_REQUIRED');
+  }
+}
 function ensureOwnerQaTarget(raw,create=false){
   check(platform!=='unsupported','PLATFORM_UNSUPPORTED');
   check(typeof raw==='string'&&path.isAbsolute(raw),'QA_ABSOLUTE_TARGET_REQUIRED');
@@ -107,10 +129,12 @@ function ensureOwnerQaTarget(raw,create=false){
   check(target.startsWith(ownHome+path.sep),'QA_TARGET_OUTSIDE_HOME');
   check(/^rc-universal-qa-[a-z0-9-]{4,60}$/i.test(path.basename(target)),'QA_ROOT_NAME_REQUIRED');
   noAliasParents(target,create);
+  assertOwnerPrivateQaAncestry(target,create);
   if(create&&!fs.existsSync(target))fs.mkdirSync(target,{recursive:true,mode:0o700});
   if(fs.existsSync(target)){
     check(fs.lstatSync(target).isDirectory(),'QA_ROOT_NOT_DIRECTORY');
   }
+  assertOwnerPrivateQaAncestry(target);
   return target;
 }
 function validateManifest(m){
