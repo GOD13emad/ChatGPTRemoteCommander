@@ -183,9 +183,11 @@ linuxOnlyTest('one native Linux package installs one dpkg-owned code root shared
   assert.ok(source.indexOf('if(inspectNativeBuildIdentity(root).version!==version)process.exit(1);') <
     source.indexOf('STAGE="$(mktemp -d'), 'release identity must be checked before native staging');
   assert.match(source,/PACKAGE_DIR=\/usr\/lib\/chatgpt-remote-commander/);
-  assert.match(source,/native-package-output-guard\.mjs" absent/);
+  assert.match(source,/native-package-output-guard\.mjs" "\$ROOT" "\$OUT"/);
   assert.match(source,/EXPECTED_PACKAGE_SHA256/);
-  assert.match(source,/native-package-output-guard\.mjs" verify/);
+  assert.match(source,/native-package-output-verify\.mjs" "\$ROOT" "\$OUT" "\$EXPECTED_PACKAGE_SHA256"/);
+  assert.doesNotMatch(source,/native-package-output-guard\.mjs" (?:absent|verify)/,
+    'package creation CLI must not expose a caller-controlled security mode');
   assert.match(source,/usr\/lib\/systemd\/user\/chatgpt-remote-commander@\.service/);
   assert.match(source,/%h\/\.local\/state\/chatgpt-remote-commander\/profiles\/%i\/config\.json/);
   assert.match(source,/Environment=COMMANDER_ONE_REQUIRE_TRUSTED_INGRESS=1/);
