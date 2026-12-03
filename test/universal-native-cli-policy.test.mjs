@@ -27,7 +27,11 @@ test('common native CLI rejects wrong argument shape before any external effect'
     ['--install','--manifest','/tmp/no'],
     ['--rollback'],
     ['--apply','--manifest','/tmp/a','--silent'],
-    ['--plan','--manifest','/tmp/a','--gui-approval']
+    ['--plan','--manifest','/tmp/a','--gui-approval'],
+    ['--constructor','--manifest','/tmp/a'],
+    ['--toString','--manifest','/tmp/a'],
+    ['--apply ','--manifest','/tmp/a'],
+    ['--dependency-verify-staged ','--manifest','/tmp/a']
   ]){
     const r=run(args);
     assert.equal(r.status,2);

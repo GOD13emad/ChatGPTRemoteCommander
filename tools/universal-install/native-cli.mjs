@@ -20,16 +20,38 @@ import {publicGitHubBackoffStore} from './managed-updates.mjs';
 import {observeNativeGitHubPublication} from './native-github-publication.mjs';
 
 const fail=s=>{throw Object.assign(new Error(s),{code:s});};
+// Never propagate caller CLI tokens into native effect/verification decisions.
+// Select executable actions and read-only queries from immutable code-owned
+// values; malformed, inherited-object and ambiguous spellings fail closed.
+const NATIVE_ACTIONS=Object.freeze({
+  '--plan':'plan','--apply':'apply','--rollback':'rollback'
+});
+const NATIVE_APPROVALS=Object.freeze({
+  '--gui-approval':'gui','--attested-gui-approval':'attested'
+});
+const READ_ONLY_QUERIES=Object.freeze({
+  '--activation-witness-status':'activationWitness',
+  '--activation-service-status':'activationService',
+  '--publication-status':'publicationStatus',
+  '--dependency-verify-node-vendor':'dependencyVendor',
+  '--dependency-verify-staged':'dependencyStaged',
+  '--dependency-targets':'dependencyTargets',
+  '--dependency-plan':'dependencyPlan'
+});
+function approvedChoice(table,raw){
+  return Object.hasOwn(table,raw)?table[raw]:null;
+}
 function options(args){
-  if(![3,4].includes(args.length)||!['--plan','--apply','--rollback'].includes(args[0])
-    ||(args.length===4&&(!['--gui-approval','--attested-gui-approval'].includes(args[3])||args[0]==='--plan'))
+  const mode=approvedChoice(NATIVE_ACTIONS,args[0]);
+  const approval=approvedChoice(NATIVE_APPROVALS,args[3]);
+  if(![3,4].includes(args.length)||mode===null
+    ||(args.length===4&&(approval===null||mode==='plan'))
     ||args[1]!=='--manifest')
     fail('UNIVERSAL_NATIVE_CLI_ARGUMENTS_INVALID');
   if(typeof args[2]!=='string'||!path.isAbsolute(args[2]))
     fail('UNIVERSAL_NATIVE_CLI_MANIFEST_ABSOLUTE_REQUIRED');
-  return {mode:args[0].slice(2),file:path.resolve(args[2]),
-    guiApproval:['--gui-approval','--attested-gui-approval'].includes(args[3]),
-    signedApproval:args[3]==='--attested-gui-approval'};
+  return {mode,file:path.resolve(args[2]),
+    guiApproval:approval!==null,signedApproval:approval==='attested'};
 }
 function readManifest(file){
   let bytes;
@@ -202,16 +224,17 @@ export async function nativeApproval(plan,{
   }finally{rl.close();}
 }
 export async function nativeCli(argv=process.argv.slice(2)){
+  const readOnly=approvedChoice(READ_ONLY_QUERIES,argv[0]);
   // Only read current native service status. Never write owner systemd or
   // override Windows Task Scheduler until that installed OS adapter is proven.
-  if(argv[0]==='--activation-witness-status'){
+  if(readOnly==='activationWitness'){
     if(argv.length!==2)fail('UNIVERSAL_NATIVE_CLI_ARGUMENTS_INVALID');
     if(process.platform!=='linux')
       fail('RC012_NATIVE_WINDOWS_WITNESS_STATUS_NOT_QUALIFIED');
     const {observeLinuxActivationWitness}=await import('./native-activation-witness.mjs');
     return observeLinuxActivationWitness({profile:argv[1]});
   }
-  if(argv[0]==='--activation-service-status'){
+  if(readOnly==='activationService'){
     if(argv.length!==1)fail('UNIVERSAL_NATIVE_CLI_ARGUMENTS_INVALID');
     if(process.platform!=='linux')
       fail('RC012_NATIVE_WINDOWS_PRODUCTION_SERVICE_NOT_QUALIFIED');
@@ -225,18 +248,18 @@ export async function nativeCli(argv=process.argv.slice(2)){
   }
   // Trusted owner GH CLI, explicit immutable repository ID and tag; read-only.
   // A publication observation is NOT a grant, install, approval or cutover.
-  if(argv[0]==='--publication-status'){
+  if(readOnly==='publicationStatus'){
     if(argv.length!==3)fail('UNIVERSAL_NATIVE_CLI_ARGUMENTS_INVALID');
     return {...await observeNativeGitHubPublication({tag:argv[1],sourceCommit:argv[2]}),
       nativeEffect:false,ownerGrantIssued:false,stablePromotionApproved:false};
   }
-  if(argv[0]==='--dependency-verify-node-vendor'){
+  if(readOnly==='dependencyVendor'){
     if(argv.length!==5||Buffer.byteLength(argv[1])>16384)fail('UNIVERSAL_NATIVE_CLI_ARGUMENTS_INVALID');
     let target;
     try{target=JSON.parse(argv[1]);}catch{fail('UNIVERSAL_NATIVE_CLI_ARGUMENTS_INVALID');}
     return verifyNodeVendorProvenance({target,stagingDirectory:argv[2],signaturePath:argv[3],keyringPath:argv[4]});
   }
-  if(argv[0]==='--dependency-verify-staged'){
+  if(readOnly==='dependencyStaged'){
     if(argv.length!==3||typeof argv[1]!=='string'||Buffer.byteLength(argv[1])>16384)
       fail('UNIVERSAL_NATIVE_CLI_ARGUMENTS_INVALID');
     let target;
@@ -244,9 +267,9 @@ export async function nativeCli(argv=process.argv.slice(2)){
     return verifyStagedProviderArtifacts({target,stagingDirectory:argv[2],
       platform:process.platform==='win32'?'windows':process.platform,architecture:process.arch});
   }
-  if(argv.length===1&&argv[0]==='--dependency-targets')
+  if(argv.length===1&&readOnly==='dependencyTargets')
     return discoverProviderTargets({platform:process.platform==='win32'?'windows':process.platform,architecture:process.arch,githubQuota:publicGitHubBackoffStore()});
-  if(argv.length===1&&argv[0]==='--dependency-plan'){
+  if(argv.length===1&&readOnly==='dependencyPlan'){
     const target={platform:process.platform==='win32'?'windows':process.platform,architecture:process.arch};
     return {...createDependencyPlan(target),nativeOsResolution:resolveNativeOsPrerequisites(target)};
   }
