@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# Candidate config, runtime state, approval receipts and update locks must
+# never inherit group/world permissions from the invoking user's umask.
+# This changes creation defaults only; never chmod or adopt existing paths.
+umask 077
 
 INSTALL_DIR="${HOME}/.local/share/ChatGPTRemoteCommander"
 ORIGINAL_ARGS=("$@")

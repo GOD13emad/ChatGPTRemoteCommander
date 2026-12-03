@@ -375,6 +375,32 @@ test('Linux control promotion accepts CR-at-EOL-only drift but blocks staged or 
 
 
 
+test('Linux updater self-test creates private state despite inherited group umask',t=>{
+  if(process.platform!=='linux')return t.skip('POSIX updater state permissions');
+  const scratch=fs.mkdtempSync(path.join(os.tmpdir(),'rc-updater-umask-'));
+  t.after(()=>fs.rmSync(scratch,{recursive:true,force:true}));
+  const home=path.join(scratch,'home'),stateHome=path.join(home,'.local','state');
+  fs.mkdirSync(home,{mode:0o700});
+  const script=path.join(root,'auto-update-linux.sh');
+  const run=spawnSync('/bin/bash',['-c',
+    'umask 0002; exec /bin/bash "$1" --self-test','updater-fixture',script],{
+    env:{...process.env,HOME:home,XDG_STATE_HOME:stateHome},encoding:'utf8',timeout:7000
+  });
+  assert.equal(run.status,0,run.stderr||run.stdout);
+  const state=path.join(stateHome,'chatgpt-remote-commander');
+  const dirs=[state,path.join(state,'releases'),path.join(state,'routing'),
+    path.join(state,'runtimes'),path.join(state,'update-backups'),
+    path.join(state,'update-logs'),path.join(home,'.local','share','ChatGPTRemoteCommander','var')];
+  for(const dir of dirs){
+    const stat=fs.lstatSync(dir);
+    assert.ok(stat.isDirectory(),dir);
+    assert.equal(stat.mode&0o077,0,dir+' must be owner-private');
+  }
+  const lock=fs.lstatSync(path.join(state,'auto-update.lock'));
+  assert.ok(lock.isFile());
+  assert.equal(lock.mode&0o077,0,'updater lock must be owner-private');
+});
+
 test('Linux updater writes an atomic durable completion receipt',t=>{
   const updater=read('auto-update-linux.sh');
   const start=updater.indexOf('write_update_result(){');
