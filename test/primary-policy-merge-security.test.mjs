@@ -69,7 +69,7 @@ test('primary policy rejects symlinked parent and shared-writable owner input di
     try{
       const shared=run(local);
       assert.notEqual(shared.status,0,'shared-writable parent must not admit policy');
-      assert.match(shared.stderr,/PRIMARY_POLICY_LOCAL_UNTRUSTED/);
+      assert.match(shared.stderr,/PRIMARY_POLICY_ACTIVE_UNTRUSTED/);
       assert.equal(fs.existsSync(output),false);
     }finally{fs.chmodSync(owner,0o700);}
   }
