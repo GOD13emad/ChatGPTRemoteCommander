@@ -188,6 +188,28 @@ test('explicit host config is limited to real owner-scoped JSON paths, not alias
   assert.equal(fs.readFileSync(fallback,'utf8'),'\{"source":"approved"}');
 });
 
+test('owner-selected POSIX Host config rejects group-writable leaf and ancestor',async t=>{
+  if(process.platform==='win32')return t.skip('POSIX ownership and mode admission');
+  const root=await privateFixture(t);
+  const fallback=path.join(root,'fallback.json');
+  fs.writeFileSync(fallback,'{"source":"fallback"}',{mode:0o600});
+  const parent=path.join(root,'private-child');
+  fs.mkdirSync(parent,{mode:0o700});
+  const selected=path.join(parent,'selected.json');
+  fs.writeFileSync(selected,'{"source":"owner"}',{mode:0o600});
+  const read=()=>readBoundHostConfiguration({
+    explicitConfigPath:selected,defaultConfigPath:fallback
+  });
+  assert.equal((await read()).configRaw,'{"source":"owner"}');
+  fs.chmodSync(selected,0o622);
+  await assert.rejects(read(),{code:'HOST_CONFIG_PERMISSIONS_UNTRUSTED'});
+  fs.chmodSync(selected,0o600);
+  fs.chmodSync(parent,0o777);
+  await assert.rejects(read(),{code:'HOST_CONFIG_PATH_UNTRUSTED'});
+  fs.chmodSync(parent,0o700);
+  assert.equal((await read()).configRaw,'{"source":"owner"}');
+});
+
 test('Tunnel YAML profile is independently owner-scoped, bounded and never follows aliases',async t=>{
   const root=await privateFixture(t),file=path.join(root,'owner.yaml'),text='control_plane:\n  api_key: env:CONTROL_PLANE_API_KEY\n';
   fs.writeFileSync(file,text,{mode:0o600});

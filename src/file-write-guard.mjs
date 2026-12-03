@@ -141,6 +141,15 @@ async function ownerSelectedConfigFromDisk(requested,{optionalMissing=false,exte
     let cursor;
     try{cursor=await inspectDirectoryPath(root);}
     catch(error){if(error?.code==='ENOENT')continue;throw error;}
+    // An OS-approved root is not automatically an owner-private root.
+    // Shared system temp roots are admitted only through the private first
+    // descendant below; home and per-UID runtime roots must be owner-writable
+    // and neither group- nor other-writable before selecting any descendants.
+    if(process.platform!=='win32'&&root!=='/tmp'&&root!=='/var/tmp'){
+      const st=await lstat(cursor,{bigint:true});
+      if(st.uid!==BigInt(uid)||(st.mode&0o022n)!==0n)
+        fail('HOST_CONFIG_PATH_UNTRUSTED');
+    }
     for(let i=0;i<components.length;i++){
       const entries=await readdir(cursor,{withFileTypes:true});
       const requestedComponent=components[i];
@@ -163,6 +172,14 @@ async function ownerSelectedConfigFromDisk(requested,{optionalMissing=false,exte
       if(i+1<components.length&&!info.isDirectory())fail('HOST_CONFIG_PATH_UNTRUSTED');
       if(i+1===components.length&&(!info.isFile()||info.nlink!==1n))
         fail('HOST_CONFIG_PATH_UNTRUSTED');
+      // No owner-selected Host config may pass through a group/world-writable
+      // directory or a non-owner file, including directories nested under an
+      // otherwise private /tmp child. Hold the same contract for the leaf.
+      if(process.platform!=='win32'&&
+        (info.uid!==BigInt(uid)||(info.mode&0o022n)!==0n))
+        fail(i+1===components.length
+          ?'HOST_CONFIG_PERMISSIONS_UNTRUSTED'
+          :'HOST_CONFIG_PATH_UNTRUSTED');
       // A Windows alternate config is accepted only beneath a verified
       // owner-private first directory. Never repair or widen its existing DACL.
       if(process.platform==='win32'&&i===0){
@@ -244,7 +261,9 @@ export async function readBoundHostConfiguration({explicitConfigPath,defaultConf
       {optionalMissing:optionalExplicit});
     if(authorized===ABSENT_OWNER_CONFIG)return null;
     if(!authorized)fail('HOST_CONFIG_PATH_UNTRUSTED');
-    return readHostConfigPath(authorized,{optional:optionalExplicit});
+    return readHostConfigPath(authorized,{
+      optional:optionalExplicit,requirePosixOwnerPrivate:true
+    });
   }
   const local=localConfigPath?await readHostConfigPath(path.resolve(localConfigPath),{optional:true}):null;
   return local??await readHostConfigPath(path.resolve(defaultConfigPath));

@@ -177,7 +177,7 @@ test('workflow CLI opens a real store from full Commander config and expands env
       enabled:true,directory:workflows,rootLeaseDirectory:path.join(dir,'leases'),
       scheduler:{enabled:true,oneWriterPerRoot:true}
     }
-  },null,2));
+  },null,2),{mode:0o600});
   const run=spawnSync(process.execPath,[path.join(root,'tools','workflow-cli.mjs'),config,'status'],{
     encoding:'utf8',env:{...process.env,RC_CLI_TEST_ROOT:projectRoot}
   });
@@ -190,7 +190,7 @@ test('workflow CLI opens a real store from full Commander config and expands env
     const unsupported=path.join(dir,'unsupported-config.json');
     const unsupportedConfig=JSON.parse(fs.readFileSync(config,'utf8'));
     unsupportedConfig.allowedRoots=['%RC_CLI_TEST_ROOT%'];
-    fs.writeFileSync(unsupported,JSON.stringify(unsupportedConfig));
+    fs.writeFileSync(unsupported,JSON.stringify(unsupportedConfig),{mode:0o600});
     const rejectRoot=(env)=>{
       const rejected=spawnSync(process.execPath,[path.join(root,'tools','workflow-cli.mjs'),unsupported,'status'],{
         encoding:'utf8',env
@@ -200,7 +200,7 @@ test('workflow CLI opens a real store from full Commander config and expands env
     };
     rejectRoot({...process.env,RC_CLI_TEST_ROOT:path.dirname(dir)});
     unsupportedConfig.allowedRoots=['%UNAPPROVED_CLI_TEST_ROOT%'];
-    fs.writeFileSync(unsupported,JSON.stringify(unsupportedConfig));
+    fs.writeFileSync(unsupported,JSON.stringify(unsupportedConfig),{mode:0o600});
     rejectRoot({...process.env,UNAPPROVED_CLI_TEST_ROOT:projectRoot});
     // A caller-supplied config alias must not redirect workflow authority.
     const alias=path.join(dir,'config-alias.json');
