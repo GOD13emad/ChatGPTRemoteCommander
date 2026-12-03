@@ -141,3 +141,35 @@ test('universal QA engine has literal-only option keys and denies ambiguous CLI 
     assert.equal(result.value.reason,expected,JSON.stringify(args));
   }
 });
+
+// A QA path inside HOME is not safe if its ancestor is writable by other users,
+// or if an existing QA leaf itself is not private. Reject before file effects.
+test('Linux QA root denies shared-writable ancestors and public QA leaves',t=>{
+  if(process.platform!=='linux')return t.skip('Linux POSIX owner and mode gate');
+  const scratch=fs.mkdtempSync(path.join(os.homedir(),'rc-universal-owner-private-'));
+  const parent=path.join(scratch,'shared');
+  const target=path.join(parent,'rc-universal-qa-private');
+  const absent=path.join(parent,'rc-universal-qa-absent');
+  try{
+    fs.mkdirSync(parent,{mode:0o700});
+    fs.mkdirSync(target,{mode:0o700});
+    fs.chmodSync(parent,0o777);
+    const denied=run('--qa-status','--target',target);
+    assert.equal(denied.code,2);
+    assert.equal(denied.value.reason,'QA_OWNER_PRIVATE_ROOT_REQUIRED');
+    const install=run('--qa-install','--bundle','missing','--target',absent,
+      '--expected-commit','a'.repeat(40));
+    assert.equal(install.code,2);
+    assert.equal(install.value.reason,'QA_OWNER_PRIVATE_ROOT_REQUIRED');
+    assert.equal(fs.existsSync(absent),false);
+    fs.chmodSync(parent,0o700);
+    fs.chmodSync(target,0o777);
+    const publicLeaf=run('--qa-status','--target',target);
+    assert.equal(publicLeaf.code,2);
+    assert.equal(publicLeaf.value.reason,'QA_OWNER_PRIVATE_ROOT_REQUIRED');
+    fs.chmodSync(target,0o700);
+    const admitted=run('--qa-status','--target',target);
+    assert.equal(admitted.code,2);
+    assert.equal(admitted.value.reason,'QA_MARKER_MISSING');
+  }finally{fs.rmSync(scratch,{recursive:true,force:true});}
+});
