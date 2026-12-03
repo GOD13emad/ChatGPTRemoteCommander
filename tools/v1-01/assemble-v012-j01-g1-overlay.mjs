@@ -66,18 +66,17 @@ function readBounded(root,relative){
 }
 export function parseArgs(args){
  if(!Array.isArray(args)||args.length!==2)fail('V012_OVERLAY_ARGS_REQUIRED');
- const v={};
+ const v=new Map();
  for(const arg of args){
    if(typeof arg!=='string'||!arg.includes('='))fail('V012_OVERLAY_ARGS_INVALID');
    const i=arg.indexOf('='),key=arg.slice(0,i),value=arg.slice(i+1);
-   if(!['--qa-root','--output'].includes(key)||!value||Object.hasOwn(v,key))
+   if(!['--qa-root','--output'].includes(key)||!value||v.has(key))
      fail('V012_OVERLAY_ARGS_INVALID');
-   if(key==='--qa-root')v['--qa-root']=value;
-   else v['--output']=value;
+   v.set(key,value);
  }
- if(!path.isAbsolute(v['--qa-root'])||!path.isAbsolute(v['--output']))
+ if(!path.isAbsolute(v.get('--qa-root'))||!path.isAbsolute(v.get('--output')))
    fail('V012_OVERLAY_ABSOLUTE_PATHS_REQUIRED');
- return {qa:path.resolve(v['--qa-root']),output:path.resolve(v['--output'])};
+ return {qa:path.resolve(v.get('--qa-root')),output:path.resolve(v.get('--output'))};
 }
 function run(program,args){
  const x=spawnSync(program,args,{cwd:ROOT,windowsHide:true,encoding:'utf8',

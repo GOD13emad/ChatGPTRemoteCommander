@@ -124,46 +124,32 @@ export function normalizeCapabilityProfile(profile, config, { id = 'default', le
 }
 
 export function mergeConfigDefaults(defaultConfig, existingConfig) {
-  const next = clone(defaultConfig);
-  const existing = clone(existingConfig);
-  // JSON values may introduce entirely new object branches or arrays. Inspect
-  // every descendant before copying any imported data, including branches
-  // that would otherwise be retained unchanged by the recursive merge.
-  const assertSafeTree = root => {
-    const pending = [root];
-    while (pending.length) {
-      const current = pending.pop();
-      if (!current || typeof current !== 'object') continue;
-      for (const [key, value] of Object.entries(current)) {
-        if (key === '__proto__' || key === 'constructor' || key === 'prototype') {
-          throw new Error('CAPABILITY_CONFIG_UNSAFE_KEY');
-        }
-        if (value && typeof value === 'object') pending.push(value);
-      }
+  // Use Map rather than writing arbitrary persisted keys to object properties.
+  // Object.fromEntries produces data properties, never prototype setters.
+  const forbidden = new Set(['__proto__', 'constructor', 'prototype']);
+  const safeCopy = value => {
+    if (Array.isArray(value)) return value.map(safeCopy);
+    if (value && typeof value === 'object') {
+      return Object.fromEntries(Object.entries(value)
+        .filter(([key]) => !forbidden.has(key))
+        .map(([key, nested]) => [key, safeCopy(nested)]));
     }
+    return value;
   };
-  assertSafeTree(next);
-  assertSafeTree(existing);
   const merge = (target, source) => {
-    // A Map never follows inherited object properties and does not expose an
-    // attacker-controlled JavaScript object setter during the merge.
-    const fields = new Map(Object.entries(target));
-    for (const [key, value] of Object.entries(source ?? {})) {
-      // Persisted JSON is data, never a route through Object.prototype or
-      // constructor.prototype. Reject at every nested merge boundary.
-      if (key === '__proto__' || key === 'constructor' || key === 'prototype') {
-        throw new Error('CAPABILITY_CONFIG_UNSAFE_KEY');
+    const result = new Map(Object.entries(target));
+    for (const [key, value] of Object.entries(source)) {
+      const previous = result.get(key);
+      if (value && typeof value === 'object' && !Array.isArray(value) &&
+          previous && typeof previous === 'object' && !Array.isArray(previous)) {
+        result.set(key, merge(previous, value));
+      } else {
+        result.set(key, value);
       }
-      const previous = fields.get(key);
-      const merged = value && typeof value === 'object' && !Array.isArray(value)
-        && previous && typeof previous === 'object' && !Array.isArray(previous)
-        ? merge(previous, value) : clone(value);
-      fields.set(key, merged);
     }
-    // Object.fromEntries defines own data properties without invoking setters.
-    return Object.fromEntries(fields);
+    return Object.fromEntries(result);
   };
-  return merge(next, existing);
+  return merge(safeCopy(clone(defaultConfig)), safeCopy(clone(existingConfig)));
 }
 
 export function migrateCapabilityConfig({

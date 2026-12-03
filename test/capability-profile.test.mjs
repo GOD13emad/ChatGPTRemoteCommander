@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { mergeConfigDefaults, migrateCapabilityConfig, compareCapabilityState, deriveCapabilitySet } from '../src/capability-profile.mjs';
+import { migrateCapabilityConfig, compareCapabilityState, deriveCapabilitySet, mergeConfigDefaults } from '../src/capability-profile.mjs';
 
 const defaults = () => ({
   host:'127.0.0.1',port:47831,allowedRoots:['X'],allowedPrograms:['git'],
@@ -222,69 +222,35 @@ test('background browser safety invariant survives Full Power migration',()=>{
   assert.equal(b.savedPasswordExtraction,false);
 });
 
-// Security regression: JSON import must never traverse inherited prototypes
-// or treat inherited Object keys as capability configuration.
-test('capability config merge refuses prototype-sensitive keys before any effect',()=>{
-  const marker='__rc012_private_prototype_probe__';
-  assert.equal(Object.hasOwn(Object.prototype,marker),false);
-  const candidates=[
-    JSON.parse('{"__proto__":{"'+marker+'":true}}'),
-    JSON.parse('{"powerMode":{"__proto__":{"'+marker+'":true}}}'),
-    JSON.parse('{"constructor":{"prototype":{"'+marker+'":true}}}'),
-    JSON.parse('{"prototype":{"'+marker+'":true}}')
-  ];
-  try{
-    for(const existing of candidates){
-      assert.throws(
-        ()=>mergeConfigDefaults({powerMode:{enabled:false}},existing),
-        /CAPABILITY_CONFIG_UNSAFE_KEY/
-      );
-      assert.equal(Object.hasOwn(Object.prototype,marker),false);
-    }
-  }finally{
-    delete Object.prototype[marker];
-  }
-});
-test('safe capability config merge preserves explicit nested preferences and custom fields',()=>{
-  const original={powerMode:{enabled:false,allowShell:false},settings:{theme:'light'}};
-  const existing={powerMode:{allowShell:true},settings:{theme:'dark'},custom:{key:'yes'}};
-  const merged=mergeConfigDefaults(original,existing);
-  assert.deepEqual(merged,{powerMode:{enabled:false,allowShell:true},settings:{theme:'dark'},custom:{key:'yes'}});
-  assert.equal(original.powerMode.allowShell,false);
+test('configuration merge cannot inject prototype keys at any depth', () => {
+  const malicious = JSON.parse('{"__proto__":{"polluted":true},"constructor":{"prototype":{"polluted":true}},"powerMode":{"__proto__":{"enabled":true},"constructor":{"prototype":{"enabled":true}},"allowShell":false},"legitimate":{"nested":42,"__proto__":{"polluted":true},"children":[{"constructor":{"prototype":{"polluted":true}},"ok":1}]}}');
+  const merged = mergeConfigDefaults({ powerMode: { allowShell: true, enabled: false } }, malicious);
+  assert.equal({}.polluted, undefined);
+  assert.equal(Object.prototype.hasOwnProperty.call(merged, '__proto__'), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(merged, 'constructor'), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(merged.powerMode, '__proto__'), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(merged.powerMode, 'constructor'), false);
+  assert.equal(merged.powerMode.enabled, false);
+  assert.equal(merged.powerMode.allowShell, false);
+  assert.deepEqual(merged.legitimate, { nested: 42, children: [{ ok: 1 }] });
 });
 
-test('safe inherited-name fields remain own data without prototype traversal',()=>{
-  const existing=JSON.parse('{"toString":"literal","settings":{"hasOwnProperty":"literal"}}');
-  const merged=mergeConfigDefaults({settings:{enabled:false}},existing);
-  assert.equal(Object.hasOwn(merged,'toString'),true);
-  assert.equal(merged.toString,'literal');
-  assert.equal(merged.settings.hasOwnProperty,'literal');
-  assert.equal(Object.getPrototypeOf(merged),Object.prototype);
-});
-
-test('imported new object branches and array descendants reject reserved keys',()=>{
-  const marker='__rc012_deep_config_safety_probe__';
-  assert.equal(Object.hasOwn(Object.prototype,marker),false);
-  const cases=[
-    JSON.parse('{"fresh":{"__proto__":{"'+marker+'":true}}}'),
-    JSON.parse('{"fresh":{"items":[{"__proto__":{"'+marker+'":true}}]}}'),
-    JSON.parse('{"powerMode":{"custom":[{"constructor":{"prototype":{"'+marker+'":true}}}]}}'),
-    JSON.parse('{"fresh":{"items":[{"prototype":{"'+marker+'":true}}]}}')
-  ];
-  try{
-    for(const config of cases){
-      assert.throws(
-        ()=>mergeConfigDefaults({powerMode:{enabled:false}},config),
-        /CAPABILITY_CONFIG_UNSAFE_KEY/
-      );
-      assert.equal(Object.hasOwn(Object.prototype,marker),false);
-    }
-  }finally{
-    delete Object.prototype[marker];
-  }
-});
-test('new safe object branches and arrays retain legitimate values',()=>{
-  const existing={fresh:{items:[{label:'one'},{label:'two'}]},flags:[true,false]};
-  assert.deepEqual(mergeConfigDefaults({powerMode:{enabled:false}},existing),
-    {powerMode:{enabled:false},fresh:{items:[{label:'one'},{label:'two'}]},flags:[true,false]});
+test('configuration merge ignores inherited object-valued prototype keys', t => {
+  const key = 'rcCodeqlInheritedObjectProbe';
+  const original = Object.getOwnPropertyDescriptor(Object.prototype, key);
+  const inherited = { privilege: 'unchanged' };
+  Object.defineProperty(Object.prototype, key, {
+    value: inherited, configurable: true, writable: true
+  });
+  t.after(() => {
+    if (original) Object.defineProperty(Object.prototype, key, original);
+    else delete Object.prototype[key];
+  });
+  const malicious = JSON.parse('{"rcCodeqlInheritedObjectProbe":{"privilege":"escalated"},"safe":{"enabled":true}}');
+  const merged = mergeConfigDefaults({}, malicious);
+  assert.equal(inherited.privilege, 'unchanged');
+  assert.equal(Object.prototype[key].privilege, 'unchanged');
+  assert.equal(Object.hasOwn(merged, key), true);
+  assert.deepEqual(merged[key], { privilege: 'escalated' });
+  assert.deepEqual(merged.safe, { enabled: true });
 });
