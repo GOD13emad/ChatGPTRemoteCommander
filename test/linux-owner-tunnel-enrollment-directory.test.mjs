@@ -69,6 +69,25 @@ test('Tunnel enrollment CLI resolves profile from existing private OS-owner YAML
  }finally{fs.rmSync(home,{recursive:true,force:true});}
 });
 
+test('Linux Tunnel migration selects only exact code-owned mode and rejects arity before effects',{
+  skip:process.platform!=='linux'
+},()=>{
+  const script=new URL('../tools/enroll-owner-private-tunnel-linux.mjs',import.meta.url);
+  for(const argv of [
+    ['--migrate-packaged-executable','Emad'],
+    ['--migrate-packaged-executable','Emad','host','extra'],
+    ['--constructor','Emad','host'],
+    ['--toString','Emad','host'],
+    ['--migrate-packaged-executable ','Emad','host']
+  ]){
+    const result=spawnSync(process.execPath,[script.pathname,...argv],{
+      encoding:'utf8',timeout:15000,windowsHide:true
+    });
+    assert.equal(result.status,2,JSON.stringify({argv,stderr:result.stderr}));
+    assert.match(result.stderr,/RC012_LINUX_TUNNEL_OWNER_ENROLL_ARGS_REQUIRED/);
+  }
+});
+
 // V1->V2 migration must reuse native owner identity and refuse fake HOME
 // before loading even the historical owner PIN, cert or live Tunnel.
 test('v2 PIN migration denies redirected HOME before any native effects', {

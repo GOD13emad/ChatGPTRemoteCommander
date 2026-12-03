@@ -137,10 +137,17 @@ function sameSeat(a,b){
     &&a.seatId===b.seatId&&a.displayId===b.displayId
     &&a.leaderPid===b.leaderPid&&a.sessionType===b.sessionType;
 }
+// Never treat an arbitrary argv token as authority to enter the native
+// packaged-executable migration branch. Canonicalize it to a code-owned
+// operation before any credential, process or OS-owner consent checks.
+const ENROLL_OPERATIONS=Object.freeze({
+  '--migrate-packaged-executable':'migrate-packaged'
+});
 async function main(){
   const args=process.argv.slice(2);
-  const migrate=args[0]==='--migrate-packaged-executable';
-  if(migrate)args.shift();
+  const operation=Object.hasOwn(ENROLL_OPERATIONS,args[0])
+    ?ENROLL_OPERATIONS[args[0]]:'enroll-existing';
+  if(operation==='migrate-packaged')args.shift();
   if(process.platform!=='linux'||args.length!==2)
     fail('RC012_LINUX_TUNNEL_OWNER_ENROLL_ARGS_REQUIRED');
   const [requestedProfile,hostId]=args;
@@ -209,7 +216,7 @@ async function main(){
     enrolledAtMs:Date.now()
   };
   let result;
-  if(migrate){
+  if(operation==='migrate-packaged'){
     if(!enrolledPin)fail('RC012_LINUX_PACKAGED_TUNNEL_PIN_MIGRATION_SCOPE');
     const proposed=planLinuxPackagedTunnelPinMigration({old:enrolledPin,observed:record});
     verifyPackagedRelocationFiles(enrolledPin,proposed,uid);
@@ -295,9 +302,9 @@ async function main(){
     ||stored.expectedClientLeafDerSha256!==expectedClientLeafDerSha256
     ||final.authenticated!==true)fail('RC012_OWNER_TUNNEL_PIN_READBACK_FAILED');
   console.log(JSON.stringify({
-    result:migrate?'RC012_LINUX_PACKAGED_TUNNEL_PIN_MIGRATED_PASS'
+    result:operation==='migrate-packaged'?'RC012_LINUX_PACKAGED_TUNNEL_PIN_MIGRATED_PASS'
       :'RC012_LINUX_OWNER_SINGLE_TUNNEL_PIN_ENROLLED_PASS',
-    packagedExecutableMigration:migrate,
+    packagedExecutableMigration:operation==='migrate-packaged',
     host:hostId,profile:profileId,
     source:'actual-native-process-and-owner-consent',
     ownerConsentRequested:result.ownerConsentRequested,
