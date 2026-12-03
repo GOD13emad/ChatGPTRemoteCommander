@@ -210,6 +210,38 @@ test('owner-selected POSIX Host config rejects group-writable leaf and ancestor'
   assert.equal((await read()).configRaw,'{"source":"owner"}');
 });
 
+test('registered POSIX Host profiles obey the same owner ancestry admission as alternate configs',async t=>{
+  if(process.platform==='win32')return t.skip('POSIX owner and mode admission');
+  const home=fixture(t);
+  const nativeUser=os.userInfo();
+  t.mock.method(os,'userInfo',()=>({...nativeUser,homedir:home}));
+  const profiles=path.join(home,'.local','state','chatgpt-remote-commander','profiles');
+  const directory=path.join(profiles,'registered');
+  fs.mkdirSync(directory,{recursive:true,mode:0o700});
+  // Set explicit modes at all levels to isolate the one changed precondition.
+  for(let parent=directory;parent!==home;parent=path.dirname(parent))fs.chmodSync(parent,0o700);
+  const selected=path.join(directory,'config.json');
+  const fallback=path.join(home,'fallback.json');
+  fs.writeFileSync(selected,'{"source":"registered"}',{mode:0o600});
+  fs.writeFileSync(fallback,'{"source":"fallback"}',{mode:0o600});
+  const read=()=>readBoundHostConfiguration({
+    explicitConfigPath:selected,defaultConfigPath:fallback
+  });
+  assert.equal((await read()).configRaw,'{"source":"registered"}');
+  for(const ancestor of [directory,profiles,path.dirname(profiles),home]){
+    for(const mode of [0o770,0o777]){
+      fs.chmodSync(ancestor,mode);
+      try{await assert.rejects(read(),{code:'HOST_CONFIG_PATH_UNTRUSTED'});}
+      finally{fs.chmodSync(ancestor,0o700);}
+    }
+  }
+  assert.equal((await read()).configRaw,'{"source":"registered"}');
+  fs.unlinkSync(selected);
+  assert.equal(await readBoundHostConfiguration({
+    explicitConfigPath:selected,defaultConfigPath:fallback,optionalExplicit:true
+  }),null);
+});
+
 test('Tunnel YAML profile is independently owner-scoped, bounded and never follows aliases',async t=>{
   const root=await privateFixture(t),file=path.join(root,'owner.yaml'),text='control_plane:\n  api_key: env:CONTROL_PLANE_API_KEY\n';
   fs.writeFileSync(file,text,{mode:0o600});

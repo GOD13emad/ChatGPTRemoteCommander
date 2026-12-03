@@ -255,8 +255,14 @@ export async function readBoundHostConfiguration({explicitConfigPath,defaultConf
   if(explicitConfigPath){
     const baseIndex=baseCandidates.findIndex(candidate=>sameCanonicalPath(explicitConfigPath,candidate));
     if(baseIndex>=0)return readHostConfigPath(baseCandidates[baseIndex],{optional:optionalExplicit});
-    const candidates=[...baseCandidates,...await ownerProfileConfigPaths()];
-    const approved=candidates.find(candidate=>sameCanonicalPath(explicitConfigPath,candidate));
+    // POSIX registered profiles live under the native owner's home and
+    // must pass the same ancestry checks as any other explicitly selected
+    // config. An entry discovered in the profile registry is not evidence
+    // that its parent directories have trusted ownership and permissions.
+    // Preserve the existing Windows profile selection and DACL contract.
+    const approved=process.platform==='win32'
+      ?(await ownerProfileConfigPaths()).find(candidate=>sameCanonicalPath(explicitConfigPath,candidate))
+      :undefined;
     const authorized=approved??await ownerSelectedConfigFromDisk(explicitConfigPath,
       {optionalMissing:optionalExplicit});
     if(authorized===ABSENT_OWNER_CONFIG)return null;
