@@ -83,6 +83,21 @@ test('primary policy rejects symlinked parent and shared-writable owner input di
   assert.notEqual(rejected.status,0,'aliased parent must fail before policy output');
   assert.match(rejected.stderr,/PRIMARY_POLICY_LOCAL_UNTRUSTED/);
   assert.equal(fs.existsSync(output),false);
+
+  // A raw symlink/.. path is not equivalent to its lexical path.resolve():
+  // after following the symlink, the OS may read a different private file.
+  const foreign=path.join(root,'other'),child=path.join(foreign,'child');
+  fs.mkdirSync(child,{recursive:true,mode:0o700});
+  fs.writeFileSync(path.join(foreign,'local.json'),'{"marker":"foreign"}',{mode:0o600});
+  const pivot=path.join(owner,'pivot');
+  fs.symlinkSync(child,pivot,process.platform==='win32'?'junction':'dir');
+  const rawTraversal=pivot+path.sep+'..'+path.sep+'local.json';
+  assert.equal(path.resolve(rawTraversal),local,
+    'test requires the lexically approved path to differ from actual alias resolution');
+  const traversal=run(rawTraversal);
+  assert.notEqual(traversal.status,0,'raw symlink/.. traversal must fail before output');
+  assert.match(traversal.stderr,/PRIMARY_POLICY_LOCAL_UNTRUSTED/);
+  assert.equal(fs.existsSync(output),false);
   assert.equal(fs.readFileSync(active,'utf8'),'{"marker":"active"}');
 });
 
