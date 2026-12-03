@@ -30,7 +30,7 @@ function fixture(){
   const routePath=path.join(routeRoot,'default.json');
   fs.writeFileSync(routePath,JSON.stringify(route));
   const approvalPath=path.join(stateRoot,'maintenance','release-retirement',path.basename(candidate)+'.json');
-  fs.mkdirSync(path.dirname(approvalPath),{recursive:true});
+  fs.mkdirSync(path.dirname(approvalPath),{recursive:true,mode:0o700});
   const time=new Date('2026-10-12T12:00:00Z');
   const approve={
     schema:1,kind:'CORE_RETIREMENT_ACCEPTED',candidateHead,activeHead,candidateName:path.basename(candidate),
@@ -69,7 +69,7 @@ test('R205 synthetic origin is not rewritten by the CI-only offline source mirro
   const config=path.join(f.stateRoot,'ci-offline-git-rewrite.config');
   fs.writeFileSync(config,
     '[url "file:///synthetic-offline-source.git"]\n\tinsteadOf = https://github.com/GOD13emad/ChatGPTRemoteCommander.git\n');
-  fs.writeFileSync(f.approvalPath,JSON.stringify(f.approve));
+  fs.writeFileSync(f.approvalPath,JSON.stringify(f.approve),{mode:0o600});
   const inherited=process.env.GIT_CONFIG_GLOBAL;
   try {
     process.env.GIT_CONFIG_GLOBAL=config;
@@ -87,31 +87,31 @@ test('R205 synthetic origin is not rewritten by the CI-only offline source mirro
 
 check('refuses missing post-acceptance proof',()=>{},'POST_ACCEPTANCE_APPROVAL_MISSING');
 test('R205 refuses active git SHA even if an approval exists',t=>{
- const f=fixture();t.after(f.cleanup);fs.writeFileSync(f.approvalPath,JSON.stringify(f.approve));
+ const f=fixture();t.after(f.cleanup);fs.writeFileSync(f.approvalPath,JSON.stringify(f.approve),{mode:0o600});
  const result=f.read({installDir:f.candidate});
  assert.equal(result.status,'DEFER');
  assert.ok(result.reason.includes('CANDIDATE_EQUALS_ACTIVE_HEAD'));
 });
-check('refuses active route references',f=>{f.route.active.projectDir=f.candidate;fs.writeFileSync(f.routePath,JSON.stringify(f.route));fs.writeFileSync(f.approvalPath,JSON.stringify(f.approve));},'REFERENCED_BY_CURRENT_OR_PREVIOUS_ROUTE');
-check('refuses previous route references',f=>{f.route.previous={projectDir:f.candidate};fs.writeFileSync(f.routePath,JSON.stringify(f.route));fs.writeFileSync(f.approvalPath,JSON.stringify(f.approve));},'REFERENCED_BY_CURRENT_OR_PREVIOUS_ROUTE');
-check('refuses corrupt route',f=>{fs.writeFileSync(f.routePath,'{corrupt');fs.writeFileSync(f.approvalPath,JSON.stringify(f.approve));},'ROUTE_OR_RETAINED_EVIDENCE_UNVERIFIED');
-check('refuses protected retained backend',f=>{fs.writeFileSync(path.join(f.stateRoot,'retained-backends.json'),JSON.stringify({schema:1,items:[{projectDir:f.candidate}]}));fs.writeFileSync(f.approvalPath,JSON.stringify(f.approve));},'REFERENCED_BY_RETAINED_BACKEND');
-check('refuses local modifications in candidate',f=>{fs.appendFileSync(path.join(f.candidate,'package.json'),' ');fs.writeFileSync(f.approvalPath,JSON.stringify(f.approve));},'RELEASE_TREE_HAS_LOCAL_DATA_OR_CHANGES');
+check('refuses active route references',f=>{f.route.active.projectDir=f.candidate;fs.writeFileSync(f.routePath,JSON.stringify(f.route));fs.writeFileSync(f.approvalPath,JSON.stringify(f.approve),{mode:0o600});},'REFERENCED_BY_CURRENT_OR_PREVIOUS_ROUTE');
+check('refuses previous route references',f=>{f.route.previous={projectDir:f.candidate};fs.writeFileSync(f.routePath,JSON.stringify(f.route));fs.writeFileSync(f.approvalPath,JSON.stringify(f.approve),{mode:0o600});},'REFERENCED_BY_CURRENT_OR_PREVIOUS_ROUTE');
+check('refuses corrupt route',f=>{fs.writeFileSync(f.routePath,'{corrupt');fs.writeFileSync(f.approvalPath,JSON.stringify(f.approve),{mode:0o600});},'ROUTE_OR_RETAINED_EVIDENCE_UNVERIFIED');
+check('refuses protected retained backend',f=>{fs.writeFileSync(path.join(f.stateRoot,'retained-backends.json'),JSON.stringify({schema:1,items:[{projectDir:f.candidate}]}));fs.writeFileSync(f.approvalPath,JSON.stringify(f.approve),{mode:0o600});},'REFERENCED_BY_RETAINED_BACKEND');
+check('refuses local modifications in candidate',f=>{fs.appendFileSync(path.join(f.candidate,'package.json'),' ');fs.writeFileSync(f.approvalPath,JSON.stringify(f.approve),{mode:0o600});},'RELEASE_TREE_HAS_LOCAL_DATA_OR_CHANGES');
 check('refuses ignored runtime or personal files hidden by Git status',f=>{
  // Git versions may omit the optional .git/info directory in fresh fixtures.
  // Create only the fixture metadata directory; do not relax retirement checks.
  fs.mkdirSync(path.join(f.candidate,'.git','info'),{recursive:true});
  fs.appendFileSync(path.join(f.candidate,'.git','info','exclude'),'\nprivate-state\n');
  fs.writeFileSync(path.join(f.candidate,'private-state'),'DO_NOT_DELETE');
- fs.writeFileSync(f.approvalPath,JSON.stringify(f.approve));
+ fs.writeFileSync(f.approvalPath,JSON.stringify(f.approve),{mode:0o600});
 },'RELEASE_HAS_IGNORED_OR_RUNTIME_DATA');
-check('refuses invalid git origin',f=>{git(f.candidate,'remote','set-url','origin','https://example.invalid/other.git');fs.writeFileSync(f.approvalPath,JSON.stringify(f.approve));},'UNKNOWN_GIT_ORIGIN');
-check('refuses stale approval',f=>{f.approve.expiresUtc='2026-10-10T00:00:00Z';fs.writeFileSync(f.approvalPath,JSON.stringify(f.approve));},'STALE_OR_INVALID_APPROVAL_WINDOW');
+check('refuses invalid git origin',f=>{git(f.candidate,'remote','set-url','origin','https://example.invalid/other.git');fs.writeFileSync(f.approvalPath,JSON.stringify(f.approve),{mode:0o600});},'UNKNOWN_GIT_ORIGIN');
+check('refuses stale approval',f=>{f.approve.expiresUtc='2026-10-10T00:00:00Z';fs.writeFileSync(f.approvalPath,JSON.stringify(f.approve),{mode:0o600});},'STALE_OR_INVALID_APPROVAL_WINDOW');
 test('R226 refuses post-acceptance tickets valid longer than 24 hours',t=>{
  const f=fixture();t.after(f.cleanup);
  f.approve.acceptedUtc='2026-10-12T11:00:00Z';
  f.approve.expiresUtc='2026-10-13T11:00:01Z';
- fs.writeFileSync(f.approvalPath,JSON.stringify(f.approve));
+ fs.writeFileSync(f.approvalPath,JSON.stringify(f.approve),{mode:0o600});
  const result=f.read();
  assert.equal(result.status,'DEFER',JSON.stringify(result));
  assert.ok(result.reason.includes('STALE_OR_INVALID_APPROVAL_WINDOW'));
@@ -121,7 +121,7 @@ test('R226 accepts 24-hour-or-shorter owner approval when all other gates pass',
  const f=fixture();t.after(f.cleanup);
  f.approve.acceptedUtc='2026-10-12T11:00:00Z';
  f.approve.expiresUtc='2026-10-13T11:00:00Z';
- fs.writeFileSync(f.approvalPath,JSON.stringify(f.approve));
+ fs.writeFileSync(f.approvalPath,JSON.stringify(f.approve),{mode:0o600});
  const result=f.read();
  assert.equal(result.status,'ALLOW',JSON.stringify(result));
  assert.equal(result.retiredAfterAcceptance,true);
@@ -130,14 +130,14 @@ test('R226 refuses reversed acceptance time windows',t=>{
  const f=fixture();t.after(f.cleanup);
  f.approve.acceptedUtc='2026-10-12T12:00:00Z';
  f.approve.expiresUtc='2026-10-12T11:59:59Z';
- fs.writeFileSync(f.approvalPath,JSON.stringify(f.approve));
+ fs.writeFileSync(f.approvalPath,JSON.stringify(f.approve),{mode:0o600});
  const result=f.read();
  assert.equal(result.status,'DEFER',JSON.stringify(result));
  assert.ok(result.reason.includes('STALE_OR_INVALID_APPROVAL_WINDOW'));
 });
 
-check('refuses wrong owner approval',f=>{f.approve.ownerUser='other-user';fs.writeFileSync(f.approvalPath,JSON.stringify(f.approve));},'APPROVAL_CONTRACT_OR_COMMIT_MISMATCH');
-check('refuses unaccepted Browser login',f=>{f.approve.browserLoginPreserved=false;fs.writeFileSync(f.approvalPath,JSON.stringify(f.approve));},'APPROVAL_CONTRACT_OR_COMMIT_MISMATCH');
+check('refuses wrong owner approval',f=>{f.approve.ownerUser='other-user';fs.writeFileSync(f.approvalPath,JSON.stringify(f.approve),{mode:0o600});},'APPROVAL_CONTRACT_OR_COMMIT_MISMATCH');
+check('refuses unaccepted Browser login',f=>{f.approve.browserLoginPreserved=false;fs.writeFileSync(f.approvalPath,JSON.stringify(f.approve),{mode:0o600});},'APPROVAL_CONTRACT_OR_COMMIT_MISMATCH');
 test('R205 refuses unrecognized folder names even under release root',t=>{
  const f=fixture();t.after(f.cleanup);
  const unknown=path.join(f.releaseRoot,'unrecognized-personal-project');
@@ -148,7 +148,7 @@ test('R205 refuses unrecognized folder names even under release root',t=>{
  assert.ok(fs.existsSync(unknown));
 });
 test('R205 allows only exact clean retired git release after tested rollback, owner/login acceptance and soak',t=>{
- const f=fixture();t.after(f.cleanup);fs.writeFileSync(f.approvalPath,JSON.stringify(f.approve));
+ const f=fixture();t.after(f.cleanup);fs.writeFileSync(f.approvalPath,JSON.stringify(f.approve),{mode:0o600});
  const result=f.read();
  assert.equal(result.status,'ALLOW',JSON.stringify(result));
  assert.equal(result.candidateHead,f.candidateHead);
@@ -157,9 +157,39 @@ test('R205 allows only exact clean retired git release after tested rollback, ow
 });
 test('R205 prevents symlink release candidates on Linux',t=>{
  if(process.platform==='win32')return t.skip('Windows symlink creation requires developer privilege');
- const f=fixture();t.after(f.cleanup);fs.writeFileSync(f.approvalPath,JSON.stringify(f.approve));
+ const f=fixture();t.after(f.cleanup);fs.writeFileSync(f.approvalPath,JSON.stringify(f.approve),{mode:0o600});
  fs.symlinkSync(path.join(f.installDir,'package.json'),path.join(f.candidate,'user-data-link'));
  const result=f.read();
  assert.equal(result.status,'DEFER');
  assert.ok(result.reason.includes('LINK_OR_UNBOUNDED_RELEASE_CONTENT'),JSON.stringify(result));
+});
+
+test('R205 refuses hard-linked approval evidence without retiring a release',t=>{
+ const f=fixture();t.after(f.cleanup);
+ const external=path.join(f.stateRoot,'approval-copy.json');
+ fs.writeFileSync(external,JSON.stringify(f.approve),{mode:0o600});
+ fs.linkSync(external,f.approvalPath);
+ const result=f.read();
+ assert.equal(result.status,'DEFER',JSON.stringify(result));
+ assert.ok(result.reason.includes('RETIREMENT_APPROVAL_UNVERIFIED'));
+ assert.ok(fs.existsSync(f.candidate));
+});
+test('R205 refuses writable POSIX approval evidence and replaceable ancestors',t=>{
+ if(process.platform==='win32')return t.skip('POSIX mode contract');
+ const f=fixture();t.after(f.cleanup);
+ const parent=path.dirname(f.approvalPath),maintenance=path.dirname(parent);
+ fs.chmodSync(maintenance,0o700);fs.chmodSync(parent,0o700);
+ fs.writeFileSync(f.approvalPath,JSON.stringify(f.approve),{mode:0o600});
+ assert.equal(f.read().status,'ALLOW');
+ for(const [target,mode,restore] of [[f.approvalPath,0o660,0o600],[f.approvalPath,0o666,0o600],
+   [parent,0o770,0o700],[maintenance,0o777,0o700]]){
+  fs.chmodSync(target,mode);
+  try{
+   const result=f.read();
+   assert.equal(result.status,'DEFER',JSON.stringify(result));
+   assert.ok(result.reason.includes('RETIREMENT_APPROVAL_UNVERIFIED'));
+   assert.ok(fs.existsSync(f.candidate));
+  }finally{fs.chmodSync(target,restore);}
+ }
+ assert.equal(f.read().status,'ALLOW');
 });

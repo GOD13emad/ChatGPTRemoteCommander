@@ -8,6 +8,7 @@ import path from 'node:path';
 import os from 'node:os';
 import {execFileSync} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
+import {readPinnedFileSync} from '../src/pinned-file-read-sync.mjs';
 
 const NAME=/^v([0-9]+\.[0-9]+\.[0-9]+)-([0-9a-f]{12})$/;
 const HEAD=/^[0-9a-f]{40}$/;
@@ -16,6 +17,36 @@ const same=(a,b)=>process.platform==='win32'?a.toLowerCase()===b.toLowerCase():a
 const within=(p,root)=>same(p,root)||same(p.slice(0,root.length+1),root+path.sep);
 const git=(where,...args)=>execFileSync('git',['-C',where,...args],{encoding:'utf8',timeout:12000,stdio:['ignore','pipe','pipe']}).trim();
 const parse=(filename)=>JSON.parse(fs.readFileSync(filename,'utf8'));
+// Retirement evidence is authorization input, not ordinary release metadata.
+// Pin the exact file and reject replaceable ancestry before accepting it.
+// Windows alias checks do not substitute for the installed owner's DACL.
+function readRetirementApproval(file,stateRoot){
+  const reject=()=>{throw Error('RETIREMENT_APPROVAL_UNVERIFIED');};
+  const uid=process.platform==='win32'?null:BigInt(process.getuid());
+  const parent=path.dirname(file);
+  const checkParents=()=>{
+    if(!within(parent,stateRoot)||!same(fs.realpathSync.native(parent),parent))reject();
+    for(let dir=parent;;dir=path.dirname(dir)){
+      const info=fs.lstatSync(dir,{bigint:true});
+      if(!info.isDirectory()||info.isSymbolicLink())reject();
+      if(uid!==null){
+        if(within(dir,stateRoot)){
+          if(info.uid!==uid||(info.mode&0o022n)!==0n)reject();
+        }else if((info.uid!==uid&&info.uid!==0n)||
+          ((info.mode&0o022n)!==0n&&(info.mode&0o1000n)===0n))reject();
+      }
+      if(path.dirname(dir)===dir)break;
+    }
+  };
+  checkParents();
+  const before=fs.lstatSync(file,{bigint:true});
+  if(!before.isFile()||before.isSymbolicLink()||before.nlink!==1n||
+    before.size<2n||before.size>65536n||
+    (uid!==null&&(before.uid!==uid||(before.mode&0o022n)!==0n)))reject();
+  const bytes=readPinnedFileSync(file,65536,before,'RETIREMENT_APPROVAL_UNVERIFIED');
+  checkParents();
+  return JSON.parse(bytes.toString('utf8'));
+}
 function hasLinks(root){
   const dirs=[root];let count=0;
   while(dirs.length){
@@ -105,7 +136,7 @@ export function inspectRetirement({stateRoot,releaseRoot,candidate,installDir,no
   try{
     if(!fs.existsSync(approve))return defer('POST_ACCEPTANCE_APPROVAL_MISSING');
     if(!fs.lstatSync(approve).isFile()||fs.lstatSync(approve).isSymbolicLink())return defer('RETIREMENT_APPROVAL_NOT_PLAIN_FILE');
-    const a=parse(approve);
+    const a=readRetirementApproval(approve,st);
     if(a?.schema!==1||a.kind!=='CORE_RETIREMENT_ACCEPTED'
       ||a.candidateHead!==candidateHead||a.activeHead!==activeHead||a.candidateName!==name
       ||a.ownerUser!==os.userInfo().username
