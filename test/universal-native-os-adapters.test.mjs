@@ -209,7 +209,7 @@ test('both adapters reject malformed versions and incomplete native snapshots',a
   }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
 
-test('fresh rollback uses OS-native dpkg remove and fixed user-local NSIS uninstaller, never arbitrary commands',async()=>{
+test('fresh rollback uses OS-native dpkg remove and fixed user-local NSIS uninstaller, never arbitrary commands',async t=>{
   const linux=[];
   const l=createNativeOsAdapter({
     platform:'linux',architecture:'x64',run:(cmd,args,options)=>{
@@ -226,10 +226,15 @@ test('fresh rollback uses OS-native dpkg remove and fixed user-local NSIS uninst
     ['/usr/bin/dpkg','--remove','chatgpt-remote-commander']);
 
   const temp=fs.mkdtempSync(path.join(os.homedir(),'rc-universal-uninstall-qa-'));
-  const old=process.env.LOCALAPPDATA;
+  const old=process.env.LOCALAPPDATA,oldRoaming=process.env.APPDATA;
+  const native=os.userInfo();
+  const home=path.join(temp,'native-owner');
+  t.mock.method(os,'userInfo',()=>({...native,homedir:home}));
   try{
-    process.env.LOCALAPPDATA=temp;
-    const app=path.join(temp,'Programs','remote-commander-unified');
+    const local=path.join(home,'AppData','Local');
+    process.env.LOCALAPPDATA=local;
+    process.env.APPDATA=path.join(home,'AppData','Roaming');
+    const app=path.join(local,'Programs','remote-commander-unified');
     fs.mkdirSync(app,{recursive:true});
     fs.writeFileSync(path.join(app,'Uninstall Remote Commander.exe'),
       Buffer.alloc(2048));
@@ -252,6 +257,9 @@ test('fresh rollback uses OS-native dpkg remove and fixed user-local NSIS uninst
   }finally{
     if(old===undefined)delete process.env.LOCALAPPDATA;
     else process.env.LOCALAPPDATA=old;
+    if(oldRoaming===undefined)delete process.env.APPDATA;
+    else process.env.APPDATA=oldRoaming;
+    t.mock.restoreAll();
     fs.rmSync(temp,{recursive:true,force:true});
   }
 });
@@ -325,5 +333,70 @@ test('all native package PowerShell callers use the fixed Windows system executa
    const source=fs.readFileSync(new URL('../tools/universal-install/'+name,import.meta.url),'utf8');
    assert.doesNotMatch(source,/process\.env\.SystemRoot|env\.SystemRoot/);
    assert.match(source,/windowsNativePowerShell\(\)/);
+ }
+});
+
+
+test('Windows native uninstall rejects an inherited LOCALAPPDATA redirect before any process starts',async t=>{
+  const root=fs.mkdtempSync(path.join(os.homedir(),'rc-native-uninstaller-redirect-'));
+  const ownerHome=path.join(root,'native-owner');
+  const forged=path.join(root,'forged');
+  const prior=process.env.LOCALAPPDATA;
+  const native=os.userInfo();
+  t.mock.method(os,'userInfo',()=>({...native,homedir:ownerHome}));
+  t.after(()=>{
+    t.mock.restoreAll();
+    if(prior===undefined)delete process.env.LOCALAPPDATA;
+    else process.env.LOCALAPPDATA=prior;
+    fs.rmSync(root,{recursive:true,force:true});
+  });
+  fs.mkdirSync(path.join(forged,'Programs','remote-commander-unified'),{recursive:true});
+  fs.writeFileSync(path.join(forged,'Programs','remote-commander-unified','Uninstall Remote Commander.exe'),Buffer.alloc(4096,42));
+  process.env.LOCALAPPDATA=forged;
+  const calls=[];
+  const adapter=createNativeOsAdapter({platform:'windows',architecture:'x64',run:(bin,args)=>{
+    calls.push({bin,args});return {code:0,stdout:'NATIVE_NSIS_UNINSTALL_EXIT_ZERO',stderr:''};
+  }});
+  await assert.rejects(adapter.uninstall(null,{installationKind:'fresh'}),
+    /UNIVERSAL_NATIVE_UNINSTALLER_UNTRUSTED|UNIVERSAL_NATIVE_WINDOWS_LOCALAPPDATA_MISMATCH/);
+  assert.equal(calls.length,0,'forged path must not execute even with a synthetic run adapter');
+});
+
+
+test('Windows native snapshot chooses the native owner roaming directory, not inherited APPDATA',async t=>{
+ const root=fs.mkdtempSync(path.join(os.homedir(),'rc-native-roaming-guard-'));
+ const native=os.userInfo(),priorLocal=process.env.LOCALAPPDATA,priorRoaming=process.env.APPDATA;
+ const home=path.join(root,'native-owner');
+ const nativeLocal=path.join(home,'AppData','Local');
+ const nativeRoaming=path.join(home,'AppData','Roaming');
+ t.mock.method(os,'userInfo',()=>({...native,homedir:home}));
+ t.after(()=>{
+  if(priorLocal===undefined)delete process.env.LOCALAPPDATA;
+  else process.env.LOCALAPPDATA=priorLocal;
+  if(priorRoaming===undefined)delete process.env.APPDATA;
+  else process.env.APPDATA=priorRoaming;
+  t.mock.restoreAll();fs.rmSync(root,{recursive:true,force:true});
+ });
+ process.env.LOCALAPPDATA=nativeLocal;
+ process.env.APPDATA=path.join(root,'attacker-controlled-roaming');
+ const scripts=[];
+ const w=createNativeOsAdapter({platform:'windows',architecture:'x64',run:(binary,args)=>{
+  const script=Buffer.from(args.at(-1),'base64').toString('utf16le');
+  scripts.push(script);
+  if(script.includes('Get-ChildItem'))return {code:0,stdout:'ABSENT',stderr:''};
+  if(script.includes('Get-NetTCPConnection'))return {code:0,stdout:'b'.repeat(64),stderr:''};
+  throw Error('UNEXPECTED_PROBE');
+ }});
+ if(process.platform==='win32'){
+  await assert.rejects(w.snapshot(),{code:'UNIVERSAL_NATIVE_WINDOWS_APPDATA_MISMATCH'});
+  assert.equal(scripts.length,0);
+ }else{
+  const observed=await w.snapshot();
+  assert.equal(observed.version,null);
+  const registry=scripts.find(x=>x.includes('Get-ChildItem'));
+  assert.ok(registry);
+  assert.ok(registry.includes(nativeRoaming));
+  assert.doesNotMatch(registry,/\$env:(?:APPDATA|LOCALAPPDATA)/);
+  assert.doesNotMatch(registry,/attacker-controlled-roaming/);
  }
 });

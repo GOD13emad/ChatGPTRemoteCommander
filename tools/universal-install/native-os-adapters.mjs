@@ -18,6 +18,54 @@ const PKG='chatgpt-remote-commander';
 const WIN_KEY='e8b3b1a5-66f7-5b0b-b5ed-ddf867067934';
 const metadata={product:PRODUCT,format:'native'};
 const shellQuote=s=>"'"+s.replaceAll("'","''")+"'";
+// Native OS owner identity, never an inherited LOCALAPPDATA selector, chooses
+// the existing per-user NSIS install. Keep a relocated profile a migration
+// decision rather than execute an ambient path during a fresh rollback.
+function windowsOwnerInstallDir(){
+  const home=os.userInfo().homedir;
+  check(typeof home==='string'&&path.isAbsolute(home),
+    'UNIVERSAL_NATIVE_WINDOWS_OWNER_HOME_INVALID');
+  const local=path.join(home,'AppData','Local');
+  const roaming=path.join(home,'AppData','Roaming');
+  if(process.platform==='win32'){
+    const ambient=process.env.LOCALAPPDATA;
+    check(typeof ambient==='string'&&path.isAbsolute(ambient)
+      &&path.win32.normalize(ambient).toLowerCase()===
+        path.win32.normalize(local).toLowerCase(),
+      'UNIVERSAL_NATIVE_WINDOWS_LOCALAPPDATA_MISMATCH');
+    const ambientRoaming=process.env.APPDATA;
+    check(typeof ambientRoaming==='string'&&path.isAbsolute(ambientRoaming)
+      &&path.win32.normalize(ambientRoaming).toLowerCase()===
+        path.win32.normalize(roaming).toLowerCase(),
+      'UNIVERSAL_NATIVE_WINDOWS_APPDATA_MISMATCH');
+  }
+  return path.join(local,'Programs','remote-commander-unified');
+}
+function trustedWindowsUninstaller(){
+  const base=windowsOwnerInstallDir();
+  const file=path.join(base,'Uninstall Remote Commander.exe');
+  // Refuse an alias in any parent of this executable. One owned account
+  // controls both the path and the installed NSIS manifest. A different
+  // Windows user/profile must never choose a program through environment.
+  const ancestors=[os.userInfo().homedir,
+    path.join(os.userInfo().homedir,'AppData'),
+    path.join(os.userInfo().homedir,'AppData','Local'),
+    path.join(os.userInfo().homedir,'AppData','Local','Programs'),base];
+  for(const directory of ancestors){
+    const st=fs.lstatSync(directory,{throwIfNoEntry:false});
+    check(st?.isDirectory()&&!st.isSymbolicLink()&&
+      (process.platform==='win32'
+        ?fs.realpathSync.native(directory).toLowerCase()===path.resolve(directory).toLowerCase()
+        :fs.realpathSync.native(directory)===path.resolve(directory)),
+      'UNIVERSAL_NATIVE_UNINSTALLER_UNTRUSTED');
+  }
+  const st=fs.lstatSync(file,{bigint:true,throwIfNoEntry:false});
+  check(st?.isFile()&&!st.isSymbolicLink()&&st.nlink===1n
+    &&st.size>1024n&&st.size<1024n*1024n*1024n,
+    'UNIVERSAL_NATIVE_UNINSTALLER_UNTRUSTED');
+  return file;
+}
+
 const dpkgVersion=v=>{
   const m=/^((?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*))(?:~dev\.([1-9][0-9]*))?$/.exec(v);
   check(!!m,'UNIVERSAL_NATIVE_LINUX_VERSION_INVALID');
@@ -214,8 +262,8 @@ export function createNativeOsAdapter({
           "-ErrorAction SilentlyContinue",
         "if($legacy -or $machine -or $legacyMachine -or $legacyWow)"+
           "{[Console]::Out.Write('LEGACY_MIGRATION_REQUIRED');exit 0}",
-        "$bin=Join-Path $env:LOCALAPPDATA 'Programs\\remote-commander-unified\\Remote Commander.exe'",
-        "$ownerPairs=Join-Path $env:APPDATA 'ChatGPTRemoteCommander\\private-pair'",
+        "$bin=Join-Path "+shellQuote(windowsOwnerInstallDir())+" 'Remote Commander.exe'",
+        "$ownerPairs=Join-Path "+shellQuote(path.join(os.userInfo().homedir,'AppData','Roaming'))+" 'ChatGPTRemoteCommander\\private-pair'",
         "if($hits.Count -eq 0){",
         " if((Test-Path -LiteralPath $bin) -or (Test-Path -LiteralPath $ownerPairs))"+
           "{throw 'COMMANDER_FRESH_OWNER_STATE_PRESENT'}",
@@ -276,12 +324,7 @@ export function createNativeOsAdapter({
     if(!win){
       run('pkexec',['/usr/bin/dpkg','--remove',PKG],{timeoutMs:180000});
     }else{
-      const base=path.join(process.env.LOCALAPPDATA||'',
-        'Programs','remote-commander-unified');
-      const uninstaller=path.join(base,'Uninstall Remote Commander.exe');
-      const st=fs.lstatSync(uninstaller);
-      check(st.isFile()&&!st.isSymbolicLink()&&st.size>1024,
-        'UNIVERSAL_NATIVE_UNINSTALLER_UNTRUSTED');
+      const uninstaller=trustedWindowsUninstaller();
       const script=[
         "$ErrorActionPreference='Stop'",
         "$me=[Security.Principal.WindowsIdentity]::GetCurrent()",
