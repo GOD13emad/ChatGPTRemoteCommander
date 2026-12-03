@@ -1,5 +1,55 @@
 import fs from 'node:fs';
 
+import path from 'node:path';
+
+// A pinned leaf is not safe if its caller-selected parent is an alias, or
+// can be replaced by another local account before the overlay is created.
+// This checks ancestry before opening and again after reading. The native
+// owner approval path remains a separate authorization requirement.
+function sameTrustedDirectory(left,right) {
+  return left.isDirectory()&&right.isDirectory()&&!left.isSymbolicLink()
+    &&!right.isSymbolicLink()&&left.dev===right.dev&&left.ino===right.ino
+    &&left.uid===right.uid&&left.gid===right.gid&&left.mode===right.mode;
+}
+function pinnedConfigParents(file, errorCode) {
+  const deny=()=>{throw Object.assign(new Error(errorCode),{code:errorCode});};
+  if(typeof file!=='string'||!path.isAbsolute(file)||file.length>4096
+    ||file.includes('\0'))deny();
+  const resolved=path.resolve(file),parsed=path.parse(resolved);
+  const fragments=resolved.slice(parsed.root.length).split(path.sep).filter(Boolean);
+  if(!fragments.length||fragments.length>64)deny();
+  const chain=[];
+  const owner=process.platform==='win32'?null:BigInt(process.getuid());
+  let cursor=parsed.root;
+  for(const component of fragments){
+    const st=fs.lstatSync(cursor,{bigint:true});
+    if(!st.isDirectory()||st.isSymbolicLink())deny();
+    if(owner!==null){
+      // /tmp and /var/tmp are sticky system directories; descendants must
+      // still be controlled by the process owner and non-shared-writable.
+      const stickyRoot=st.uid===0n&&(cursor==='/tmp'||cursor==='/var/tmp')
+        &&(st.mode&0o1000n)!==0n;
+      if(st.uid!==owner&&st.uid!==0n)deny();
+      if((st.mode&0o022n)!==0n&&!stickyRoot)deny();
+    }
+    chain.push({cursor,st});
+    cursor=path.join(cursor,component);
+  }
+  const canonical=fs.realpathSync.native(resolved);
+  const norm=s=>process.platform==='win32'?s.toLowerCase():s;
+  if(norm(canonical)!==norm(resolved))deny();
+  const leaf=fs.lstatSync(resolved,{bigint:true});
+  if(owner!==null&&(leaf.uid!==owner||(leaf.mode&0o022n)!==0n))deny();
+  return chain;
+}
+function recheckPinnedConfigParents(file, before, errorCode) {
+  const deny=()=>{throw Object.assign(new Error(errorCode),{code:errorCode});};
+  const after=pinnedConfigParents(file,errorCode);
+  if(before.length!==after.length
+    ||before.some((entry,i)=>entry.cursor!==after[i].cursor
+      ||!sameTrustedDirectory(entry.st,after[i].st)))deny();
+}
+
 function sameSnapshot(left, right) {
   return left.dev === right.dev && left.ino === right.ino
     && left.mode === right.mode && left.uid === right.uid && left.gid === right.gid
@@ -47,11 +97,13 @@ export function readPinnedFileSync(file, maximum, expected, errorCode = 'PINNED_
 export function readPinnedConfigInputSync(file,errorCode='CONFIG_INPUT_UNTRUSTED') {
   const maximum=8*1024*1024;
   try {
-    if(typeof file!=='string'||!file)throw Error(errorCode);
+    const parents=pinnedConfigParents(file,errorCode);
     const before=fs.lstatSync(file,{bigint:true});
     if(!before.isFile()||before.isSymbolicLink()||before.nlink!==1n||
       before.size<2n||before.size>BigInt(maximum))throw Error(errorCode);
-    return readPinnedFileSync(file,maximum,before,errorCode);
+    const bytes=readPinnedFileSync(file,maximum,before,errorCode);
+    recheckPinnedConfigParents(file,parents,errorCode);
+    return bytes;
   }catch{
     throw Object.assign(new Error(errorCode),{code:errorCode});
   }
