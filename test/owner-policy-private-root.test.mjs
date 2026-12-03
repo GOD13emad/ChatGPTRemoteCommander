@@ -48,3 +48,29 @@ test('Windows owner-private policy root is created with native ACL and never rep
   assert.ok(fs.statSync(ownerPrivate).isDirectory());
   await ensureWindowsMonitorDirectories([ownerPrivate],{create:false});
 });
+
+test('Windows native policy parent guard executes as PowerShell, not a syntax-only check',
+  {skip:process.platform!=='win32'},()=>{
+  const text=fs.readFileSync(path.resolve(import.meta.dirname,'../auto-update-windows.ps1'),'utf8');
+  const begin=text.indexOf('# An existing app StateRoot');
+  const end=text.indexOf('function Get-RoutePath',begin);
+  assert.ok(begin>=0&&end>begin,'native parent guard block must be discoverable');
+  const block=text.slice(begin,end);
+  const executable=path.join(process.env.SystemRoot||'C:\\Windows',
+    'System32','WindowsPowerShell','v1.0','powershell.exe');
+  const run=source=>{
+    const command="$ErrorActionPreference='Stop'\n"+source+
+      "\nif(-not (Get-Command Assert-OwnerPolicyParentNoForeignWrite -CommandType Function -ErrorAction SilentlyContinue)){throw 'POLICY_GUARD_MISSING'}\nWrite-Output 'OWNER_POLICY_POWERSHELL_GUARD_EXECUTED'";
+    return spawnSync(executable,['-NoLogo','-NoProfile','-NonInteractive',
+      '-EncodedCommand',Buffer.from(command,'utf16le').toString('base64')],{
+      encoding:'utf8',timeout:15000,windowsHide:true
+    });
+  };
+  const clean=run(block);
+  assert.equal(clean.status,0,clean.stderr||clean.stdout);
+  assert.match(clean.stdout,/OWNER_POLICY_POWERSHELL_GUARD_EXECUTED/);
+  const incorrect=block.replace('# An existing app StateRoot','// An existing app StateRoot');
+  assert.notEqual(incorrect,block);
+  const faulty=run(incorrect);
+  assert.notEqual(faulty.status,0,'JavaScript-style comments must break the Windows runtime test');
+});
