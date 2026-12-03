@@ -6,7 +6,7 @@ import path from 'node:path';
 import {spawnSync,execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import crypto from 'node:crypto';
-import {verifyV012Publication,summarizeV012Readiness} from '../tools/verify-v012-publish-readiness.mjs';
+import {verifyV012Publication,summarizeV012Readiness} from '../tools/v012-publish-readiness-core.mjs';
 import {approvedRelease} from '../tools/universal-install/managed-updates.mjs';
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const normalizeNewlines=text=>text.replace(/\r\n?/g,'\n');
@@ -219,6 +219,8 @@ test('v0.12 annotated tag cannot bypass NoPromote train in actual release identi
  fs.mkdirSync(path.join(repo,'tools'));
  fs.copyFileSync(path.join(root,'tools','verify-v012-publish-readiness.mjs'),
    path.join(repo,'tools','verify-v012-publish-readiness.mjs'));
+ fs.copyFileSync(path.join(root,'tools','v012-publish-readiness-core.mjs'),
+   path.join(repo,'tools','v012-publish-readiness-core.mjs'));
  fs.mkdirSync(path.join(repo,'tools','universal-install'));
  fs.copyFileSync(path.join(root,'tools','universal-install','release-admission-0.12.mjs'),
    path.join(repo,'tools','universal-install','release-admission-0.12.mjs'));
@@ -255,7 +257,7 @@ test('release-sync PR path guard tolerates hosted Windows CRLF checkout',()=>{
  const normalized=normalizeNewlines(windowsText);
  const pr=normalized.split('  pull_request:\n')[1]?.split('\npermissions:')[0];
  assert.ok(pr,'Windows CRLF must not hide release-sync pull_request triggers');
- for(const f of ['docs/release-train-0.12.json','tools/verify-v012-publish-readiness.mjs','tools/report-v012-publish-readiness.mjs','test/release-sync-posttag-guard.test.mjs'])
+ for(const f of ['docs/release-train-0.12.json','tools/verify-v012-publish-readiness.mjs','tools/v012-publish-readiness-core.mjs','tools/report-v012-publish-readiness.mjs','test/release-sync-posttag-guard.test.mjs'])
    assert.ok(pr.includes("      - '"+f+"'"),f);
 });
 test('release-sync PR scope includes development-train admission policy and regression test',()=>{
@@ -264,6 +266,7 @@ test('release-sync PR scope includes development-train admission policy and regr
  for(const path of [
   'docs/release-train-0.11.json','docs/release-train-0.12.json',
   'tools/verify-v012-publish-readiness.mjs',
+  'tools/v012-publish-readiness-core.mjs',
   'tools/report-v012-publish-readiness.mjs',
   'test/release-sync-posttag-guard.test.mjs'
  ])assert.ok(pr.includes("      - '"+path+"'"),'missing release-sync PR trigger '+path);
