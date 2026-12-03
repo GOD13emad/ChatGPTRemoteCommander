@@ -3,6 +3,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { mergeExplicitOwnerRunnerPolicy } from '../src/project-runner-config.mjs';
 import { mergeExplicitOwnerGuiPolicy } from '../src/owner-gui-policy.mjs';
+import { readPinnedConfigInputSync } from '../src/pinned-file-read-sync.mjs';
 
 function parse(argv) {
   const out = {};
@@ -24,8 +25,11 @@ function atomicWrite(file, text) {
   fs.renameSync(temp, file);
 }
 const args = parse(process.argv.slice(2));
-const active = JSON.parse(fs.readFileSync(args.active, 'utf8'));
-const local = JSON.parse(fs.readFileSync(args.local, 'utf8'));
+const readPolicyInput = (file, role) => JSON.parse(
+  readPinnedConfigInputSync(file, 'PRIMARY_POLICY_' + role + '_UNTRUSTED').toString('utf8')
+);
+const active = readPolicyInput(args.active, 'ACTIVE');
+const local = readPolicyInput(args.local, 'LOCAL');
 const result = mergeExplicitOwnerRunnerPolicy(active, local);
 const ownerGui = mergeExplicitOwnerGuiPolicy(result.config, local);
 const outputText = JSON.stringify(ownerGui.config, null, 2) + '\n';
