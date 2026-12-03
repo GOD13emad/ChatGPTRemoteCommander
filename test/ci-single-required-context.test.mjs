@@ -41,3 +41,12 @@ test('mandatory V1/V2 and browser security gates remain standalone CI steps',()=
  ].join('\n');
  assert.ok(text.includes(sequence),'security steps must each occupy exact YAML lines');
 });
+test('integration retains PR824 and PR825 mandated test entries',()=>{
+ const pkg=JSON.parse(fs.readFileSync(path.join(root,'package.json'),'utf8'));
+ for(const script of ['test','check','test:profiles']){
+  assert.match(pkg.scripts[script],/test\/runner-policy-continuity-paths\.test\.mjs/,
+   'PR825 runner-policy regression missing from '+script);
+ }
+ assert.match(pkg.scripts['test:timeout-bounds'],/test\/async-fixture-timer-bounds\.test\.mjs/,
+  'PR824 async timer regression missing from timeout suite');
+});
