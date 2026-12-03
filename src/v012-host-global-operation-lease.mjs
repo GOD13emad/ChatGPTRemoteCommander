@@ -23,6 +23,17 @@ function requireSafePath(directory){
     ||directory.includes('\0')||directory.length>4096)
     fail('V012_NATIVE_LEASE_OWNER_DIRECTORY_REQUIRED');
   const absolute=path.resolve(directory);
+  const uid=process.getuid();
+  // An owner-private leaf is not sufficient if another account can replace
+  // an ancestor. Trust only root/current-owner ancestry. A writable shared
+  // directory (e.g. /tmp) is acceptable only with sticky-bit protection;
+  // each child is still checked independently for ownership and mode.
+  const assertTrustedAncestor=entry=>{
+    if((entry.uid!==0&&entry.uid!==uid)||
+      ((entry.mode&0o022)!==0&&(entry.mode&0o1000)===0))
+      fail('V012_NATIVE_LEASE_ANCESTOR_UNTRUSTED');
+  };
+  assertTrustedAncestor(fs.lstatSync('/'));
   // Select existing directory entries instead of feeding a requested
   // pathname directly to the lease database. Preserve the canonical
   // physical path and owner-private checks for every participating Core.
@@ -36,9 +47,10 @@ function requireSafePath(directory){
     const entry=fs.lstatSync(cursor);
     if(!entry.isDirectory()||entry.isSymbolicLink())
       fail('V012_NATIVE_LEASE_DIRECTORY_ALIAS_DENIED');
+    if(cursor!==absolute)assertTrustedAncestor(entry);
   }
   const s=fs.lstatSync(cursor);
-  if(cursor!==absolute||s.uid!==process.getuid()||(s.mode&0o077)!==0
+  if(cursor!==absolute||s.uid!==uid||(s.mode&0o077)!==0
     ||fs.realpathSync.native(cursor)!==cursor)
     fail('V012_NATIVE_LEASE_DIRECTORY_NOT_PRIVATE');
   return cursor;

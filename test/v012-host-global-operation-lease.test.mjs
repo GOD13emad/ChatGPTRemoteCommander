@@ -185,6 +185,30 @@ test('rejects foreign host, JSON alias, malformed callback and unauthorized dire
   fs.chmodSync(directory,0o700);
 });
 
+test('private lease directory rejects a replaceable non-sticky writable ancestor', {skip:!LINUX},t=>{
+  const root=setup(t);
+  const parent=path.join(root,'ancestor');
+  const directory=path.join(parent,'lease');
+  const db=path.join(directory,'v012-native-operation-leases.sqlite');
+  fs.mkdirSync(parent,{mode:0o700});
+  fs.mkdirSync(directory,{mode:0o700});
+  for(const mode of [0o770,0o777]){
+    fs.chmodSync(parent,mode);
+    assert.throws(()=>createV012HostGlobalOperationLease({directory,hostId:host}),
+      {code:'V012_NATIVE_LEASE_ANCESTOR_UNTRUSTED'});
+    assert.equal(fs.existsSync(db),false,'unsafe ancestor must not create storage');
+  }
+  fs.chmodSync(parent,0o700);
+  const lease=createV012HostGlobalOperationLease({directory,hostId:host});
+  lease.close();
+  assert.equal(fs.statSync(db).mode&0o777,0o600);
+  // Sticky shared directories such as /tmp remain supported when the
+  // protected child and every ancestor have a trusted owner.
+  fs.chmodSync(parent,0o1777);
+  const reopened=createV012HostGlobalOperationLease({directory,hostId:host});
+  reopened.close();
+});
+
 test('new lease database is private even with permissive process umask', {skip:!LINUX},t=>{
   const directory=setup(t);
   const prior=process.umask(0o000);
