@@ -97,11 +97,13 @@ function syntheticAliasCase(t,kind){
     fs.symlinkSync(external,path.join(state,'backups'),'junction');
   }else{throw Error('UNSUPPORTED_QA_CASE');}
   const nativeLocal=path.join(home,'AppData','Local');
-  const preload=`import os from 'node:os';const original=os.userInfo.bind(os);os.userInfo=(...args)=>({...original(...args),homedir:${JSON.stringify(home)}});`;
+  // The preload is constant code. The disposable native HOME is delivered
+  // as a separate environment *data value*, never interpolated into JS.
+  const preload="import os from 'node:os';const original=os.userInfo.bind(os);os.userInfo=(...args)=>({...original(...args),homedir:process.env.RC012_QA_MOCK_OWNER_HOME});";
   const result=spawnSync(process.execPath,['--import','data:text/javascript,'+encodeURIComponent(preload),
     cli,'--profile',id],{
     encoding:'utf8',timeout:12000,maxBuffer:8192,windowsHide:true,
-    env:{...process.env,LOCALAPPDATA:nativeLocal}
+    env:{...process.env,LOCALAPPDATA:nativeLocal,RC012_QA_MOCK_OWNER_HOME:home}
   });
   return {result,root,external};
 }
