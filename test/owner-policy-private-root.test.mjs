@@ -114,4 +114,25 @@ test('native protected policy child does not inherit foreign read access from ap
   assert.equal(created.status,0,created.stderr||created.stdout);
   await ensureWindowsMonitorDirectories([ownerPrivate],{create:false});
   assert.equal(fs.statSync(ownerPrivate).isDirectory(),true);
+  const mergeTool=path.resolve(import.meta.dirname,'../tools/merge-primary-policy.mjs');
+  const active=path.join(stateRoot,'active.json');
+  const localPolicy=path.join(stateRoot,'local.json');
+  fs.writeFileSync(active,'{"marker":"active"}',{mode:0o600});
+  fs.writeFileSync(localPolicy,'{"marker":"local"}',{mode:0o600});
+  const run=out=>spawnSync(process.execPath,[mergeTool,
+    '--active',active,'--local',localPolicy,'--output',out],{
+    encoding:'utf8',timeout:45000,windowsHide:true
+  });
+  const output=path.join(ownerPrivate,'owner-policy-effective-qa.json');
+  const good=run(output);
+  assert.equal(good.status,0,good.stderr||good.stdout);
+  assert.equal(JSON.parse(fs.readFileSync(output,'utf8')).marker,'active');
+  await ensureWindowsMonitorDirectories([ownerPrivate],{
+    create:false,ownerFiles:[output]
+  });
+  const originalRootSink=path.join(stateRoot,'owner-policy-effective-qa.json');
+  const rejected=run(originalRootSink);
+  assert.notEqual(rejected.status,0,'read-shared StateRoot is not a trusted output sink');
+  assert.match(rejected.stderr,/PRIMARY_POLICY_OUTPUT_UNTRUSTED/);
+  assert.equal(fs.existsSync(originalRootSink),false);
 });
