@@ -215,6 +215,41 @@ function Retain-PreviousBackend([string]$RoutePath,[object]$Old,[string]$Profile
 function Test-ProfileName([string]$Name){
   return ($Name -match '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$' -and $Name -notmatch '\.\.' -and $Name -notin @('.','..'))
 }
+// An existing app StateRoot need not have an owner-only *read* ACL. It must
+// have no foreign write principals before we create its protected child.
+// Never edit the existing ACL, and derive the expected parent from the OS.
+function Assert-OwnerPolicyParentNoForeignWrite([string]$Root) {
+  $expected=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'ChatGPTRemoteCommander'
+  if([string]::IsNullOrWhiteSpace($expected) -or
+    -not [IO.Path]::GetFullPath($Root).Equals([IO.Path]::GetFullPath($expected),
+      [StringComparison]::OrdinalIgnoreCase)){throw 'PRIMARY_POLICY_PARENT_UNTRUSTED'}
+  $dir=Get-Item -LiteralPath $Root -Force -ErrorAction Stop
+  if(-not $dir.PSIsContainer -or
+    ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint)){
+    throw 'PRIMARY_POLICY_PARENT_UNTRUSTED'
+  }
+  $acl=Get-Acl -LiteralPath $Root -ErrorAction Stop
+  $user=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+  if($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $user){
+    throw 'PRIMARY_POLICY_PARENT_UNTRUSTED'
+  }
+  $allowed=@($user,'S-1-5-18','S-1-5-32-544')
+  $write=[Security.AccessControl.FileSystemRights]::WriteData -bor
+    [Security.AccessControl.FileSystemRights]::AppendData -bor
+    [Security.AccessControl.FileSystemRights]::WriteAttributes -bor
+    [Security.AccessControl.FileSystemRights]::WriteExtendedAttributes -bor
+    [Security.AccessControl.FileSystemRights]::Delete -bor
+    [Security.AccessControl.FileSystemRights]::DeleteSubdirectoriesAndFiles -bor
+    [Security.AccessControl.FileSystemRights]::ChangePermissions -bor
+    [Security.AccessControl.FileSystemRights]::TakeOwnership
+  foreach($ace in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){
+    if($ace.AccessControlType -eq 'Allow' -and
+      $allowed -notcontains $ace.IdentityReference.Value -and
+      (($ace.FileSystemRights -band $write) -ne 0)){
+      throw 'PRIMARY_POLICY_PARENT_UNTRUSTED'
+    }
+  }
+}
 function Get-RoutePath([string]$Profile){ Join-Path $RoutingRoot "$Profile.json" }
 function Read-Json([string]$Path){ Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json }
 function Merge-OwnerPolicyConfig([string]$Active,[string]$Canonical,[string]$Profile){
@@ -224,7 +259,18 @@ function Merge-OwnerPolicyConfig([string]$Active,[string]$Canonical,[string]$Pro
   $mergeTool=Join-Path $PSScriptRoot 'tools\merge-primary-policy.mjs'
   if(-not(Test-Path -LiteralPath $mergeTool -PathType Leaf)){return $activePath}
   $safeProfile=if($Profile){$Profile}else{'default'}
-  $effective=Join-Path $StateRoot ("owner-policy-effective-{0}.json" -f $safeProfile)
+  if(-not (Test-ProfileName $safeProfile)){throw 'PRIMARY_POLICY_PROFILE_UNTRUSTED'}
+  Assert-OwnerPolicyParentNoForeignWrite $StateRoot
+  $privateTool=Join-Path $PSScriptRoot 'tools\owner-policy-private-root.mjs'
+  if(-not (Test-Path -LiteralPath $privateTool -PathType Leaf)){
+    throw 'PRIMARY_POLICY_PRIVATE_ROOT_HELPER_MISSING'
+  }
+  $proof=@(& node.exe $privateTool)
+  if($LASTEXITCODE -ne 0 -or
+    ([string]($proof|Select-Object -Last 1)) -ne 'PRIMARY_POLICY_PRIVATE_ROOT_READY'){
+    throw 'PRIMARY_POLICY_PRIVATE_ROOT_UNTRUSTED'
+  }
+  $effective=Join-Path (Join-Path $StateRoot 'owner-policy-private') ("owner-policy-effective-{0}.json" -f $safeProfile)
   $raw=@(& node.exe $mergeTool --active $activePath --local ([IO.Path]::GetFullPath($Canonical)) --output $effective)
   if($LASTEXITCODE-ne 0){throw "PRIMARY_POLICY_MERGE_FAIL profile=$safeProfile"}
   try{$summary=([string]($raw|Select-Object -Last 1))|ConvertFrom-Json}catch{throw "PRIMARY_POLICY_MERGE_RESULT_INVALID profile=$safeProfile"}
