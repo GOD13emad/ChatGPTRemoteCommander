@@ -38,8 +38,9 @@ const pre=verifyPins();
 const audit=fs.realpathSync.native(fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()),'rc-source-v112-')));
 const intent={schema:1,scope:'SYNTAX_AND_SYNTHETIC_94_ONLY',version:'1.1.2',startedAt:new Date().toISOString(),pre,expected,retry:'NO_AUTOMATIC_RETRY',operationalAcceptance:'UNPROVEN'};
 fs.writeFileSync(path.join(audit,'INTENT.json'),JSON.stringify(intent,null,2)+'\n',{flag:'wx'});
-const env={...process.env};
-for(const name of Object.keys(env))if(['remote_commander_config','node_options','node_path'].includes(name.toLowerCase()))delete env[name];
+const rejectedEnvKeys=new Set(['remote_commander_config','node_options','node_path']);
+const env=Object.fromEntries(Object.entries(process.env)
+  .filter(([name])=>!rejectedEnvKeys.has(name.toLowerCase())));
 env.TEMP=fs.realpathSync.native(os.tmpdir());env.TMP=env.TEMP;
 const phases=[];let primary=null,counts=null,post=null;
 function run(phase,args){
