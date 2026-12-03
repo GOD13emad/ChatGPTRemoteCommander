@@ -1,4 +1,4 @@
-import test from 'node:test';
+import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -11,6 +11,19 @@ import {createV012SharedPhysicalRootFence} from '../src/v012-shared-physical-roo
 import {ensureWindowsMonitorDirectories} from '../src/browser-companion-windows-private.mjs';
 import {processContainmentAvailable,isSerializedProcessCessationProof} from '../src/process-containment.mjs';
 import {DeliveryStore} from '../src/delivery-store.mjs';
+import {makeOwnerPrivateTestTemp} from './helpers/owner-private-temp.mjs';
+
+// Match async-operations.test.mjs: a synthetic native worker has no bound
+// Host configuration or execution grant. Never inherit a live Host's path.
+const priorWorkerConfig=process.env.REMOTE_COMMANDER_CONFIG;
+const isolatedWorkerConfigDir=await makeOwnerPrivateTestTemp('rc-async-worker-config-');
+process.env.REMOTE_COMMANDER_CONFIG=path.join(isolatedWorkerConfigDir,'intentionally-absent.json');
+after(()=>{
+ if(priorWorkerConfig===undefined)delete process.env.REMOTE_COMMANDER_CONFIG;
+ else process.env.REMOTE_COMMANDER_CONFIG=priorWorkerConfig;
+ fs.rmSync(isolatedWorkerConfigDir,{recursive:true,force:true});
+});
+
 const pause=ms=>new Promise(r=>setTimeout(r,ms)),HOST='native-async-fixture';
 const route={hostId:HOST,profileId:'fixture',principalId:'fixture-owner',
  conversationId:'fixture-pair',operationId:'start-job',target:{kind:'workflow-root',id:'project'}};
