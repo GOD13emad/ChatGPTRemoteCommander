@@ -124,19 +124,32 @@ export function normalizeCapabilityProfile(profile, config, { id = 'default', le
 }
 
 export function mergeConfigDefaults(defaultConfig, existingConfig) {
-  const next = clone(defaultConfig);
-  const existing = clone(existingConfig);
+  // Use Map rather than writing arbitrary persisted keys to object properties.
+  // Object.fromEntries produces data properties, never prototype setters.
+  const forbidden = new Set(['__proto__', 'constructor', 'prototype']);
+  const safeCopy = value => {
+    if (Array.isArray(value)) return value.map(safeCopy);
+    if (value && typeof value === 'object') {
+      return Object.fromEntries(Object.entries(value)
+        .filter(([key]) => !forbidden.has(key))
+        .map(([key, nested]) => [key, safeCopy(nested)]));
+    }
+    return value;
+  };
   const merge = (target, source) => {
-    for (const [key, value] of Object.entries(source ?? {})) {
-      if (value && typeof value === 'object' && !Array.isArray(value) && target[key] && typeof target[key] === 'object' && !Array.isArray(target[key])) {
-        merge(target[key], value);
+    const result = new Map(Object.entries(target));
+    for (const [key, value] of Object.entries(source)) {
+      const previous = result.get(key);
+      if (value && typeof value === 'object' && !Array.isArray(value) &&
+          previous && typeof previous === 'object' && !Array.isArray(previous)) {
+        result.set(key, merge(previous, value));
       } else {
-        target[key] = clone(value);
+        result.set(key, value);
       }
     }
+    return Object.fromEntries(result);
   };
-  merge(next, existing);
-  return next;
+  return merge(safeCopy(clone(defaultConfig)), safeCopy(clone(existingConfig)));
 }
 
 export function migrateCapabilityConfig({

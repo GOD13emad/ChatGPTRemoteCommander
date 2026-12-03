@@ -27,7 +27,8 @@ const platform=process.platform==='win32'?'windows':process.platform==='linux'?'
 const ownHome=fs.realpathSync(os.homedir());
 
 function options(argv){
-  const v={};
+  // Untrusted CLI keys must never resolve to Object.prototype properties.
+  const v=Object.create(null);
   const val=['--bundle','--target','--source','--output','--expected-commit'];
   for(let i=0;i<argv.length;i++){
     const x=argv[i];

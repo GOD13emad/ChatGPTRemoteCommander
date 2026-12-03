@@ -38,8 +38,8 @@ test('read-only probe is before Administrator and ProgramData mutation guards',(
 function withProgramData(value) {
   // Windows env variables are case-insensitive. Avoid duplicate PROGRAMDATA /
   // ProgramData keys because the child process may retain the original.
-  const env={...process.env};
-  for(const k of Object.keys(env)) if(k.toLowerCase()==='programdata') delete env[k];
+  const env=Object.fromEntries(Object.entries(process.env)
+    .filter(([key]) => key.toLowerCase() !== 'programdata'));
   env.PROGRAMDATA=value;
   return env;
 }
