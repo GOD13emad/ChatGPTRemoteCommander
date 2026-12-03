@@ -381,10 +381,10 @@ test('Linux updater self-test creates private state despite inherited group umas
   t.after(()=>fs.rmSync(scratch,{recursive:true,force:true}));
   const home=path.join(scratch,'home'),stateHome=path.join(home,'.local','state');
   fs.mkdirSync(home,{mode:0o700});
-  const script=path.join(root,'auto-update-linux.sh');
+  // The command is constant: pass the checkout location as cwd, not shell input.
   const run=spawnSync('/bin/bash',['-c',
-    'umask 0002; exec /bin/bash "$1" --self-test','updater-fixture',script],{
-    env:{...process.env,HOME:home,XDG_STATE_HOME:stateHome},encoding:'utf8',timeout:7000
+    'umask 0002; exec /bin/bash ./auto-update-linux.sh --self-test'],{
+    cwd:root,env:{...process.env,HOME:home,XDG_STATE_HOME:stateHome},encoding:'utf8',timeout:7000
   });
   assert.equal(run.status,0,run.stderr||run.stdout);
   const state=path.join(stateHome,'chatgpt-remote-commander');
