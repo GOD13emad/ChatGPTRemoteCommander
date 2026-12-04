@@ -86,7 +86,11 @@ test('an exact-source installer QA pass cannot authorize v0.12 stable or all-acc
   assert.equal(contract.profile.independentAccountTunnel,true);
   assert.match(engine,/realServicesStarted:false,ownerConsentGranted:false/u);
   assert.match(engine,/productionInstallEnabled:false/u);
-  assert.match(engine,/releasePath\(target,state\.previous\)/u);
+  // Previous releases are now validated by inventory, even when active.json
+  // is tampered to omit the prior pointer. No upgrade can skip the preflight.
+  assert.match(engine,/verifyBundle\(releasePath\(target,entry\.name\)\)/u);
+  assert.match(engine,/verified\.has\(state\.previous\)/u);
+  assert.match(engine,/verifiedCurrent=verifyState\(target,current\)/u);
   assert.match(engine,/core\.autocrlf=false/u);
   assert.match(engine,/core\.eol=lf/u);
   assert.doesNotMatch(engine,/systemctl|schtasks|reg\.exe|sudo|winget|npm\s+install/u);

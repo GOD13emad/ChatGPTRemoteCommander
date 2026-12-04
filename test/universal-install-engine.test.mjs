@@ -105,6 +105,39 @@ test('identical engine installs, upgrades and rolls back verified artifacts with
     assert.equal(fs.existsSync(path.join(target,'credentials')),false);
   } finally {fs.rmSync(temp,{recursive:true,force:true,maxRetries:4,retryDelay:80});}
 });
+test('QA upgrade refuses corrupted current bytes and unlisted releases before state mutation',()=>{
+  const temp=fs.mkdtempSync(path.join(os.homedir(),'rc-universal-engine-verify-before-write-'));
+  const target=path.join(temp,'rc-universal-qa-preflight');
+  try{
+    const first=bundle(temp,'14','e'.repeat(40));
+    const second=bundle(temp,'15','f'.repeat(40));
+    const installed=run('--qa-install','--bundle',first,'--target',target,
+      '--expected-commit','e'.repeat(40));
+    assert.equal(installed.code,0,installed.raw);
+    const statePath=path.join(target,'active.json');
+    const baseline=fs.readFileSync(statePath);
+    const activePayload=path.join(target,'releases',installed.value.current,
+      'payload','src','feature-000.mjs');
+    const original=fs.readFileSync(activePayload);
+    fs.appendFileSync(activePayload,'//tampered-after-install');
+    const denied=run('--qa-upgrade','--bundle',second,'--target',target,
+      '--expected-commit','f'.repeat(40));
+    assert.equal(denied.code,2,denied.raw);
+    assert.equal(denied.value.reason,'PACKAGE_FILE_HASH_MISMATCH');
+    assert.deepEqual(fs.readFileSync(statePath),baseline);
+    fs.writeFileSync(activePayload,original);
+    const rogue=path.join(target,'releases','untrusted-release');
+    fs.mkdirSync(rogue);
+    const inventory=run('--qa-verify','--target',target);
+    assert.equal(inventory.code,2,inventory.raw);
+    assert.deepEqual(fs.readFileSync(statePath),baseline);
+    fs.rmSync(rogue,{recursive:true});
+    const accepted=run('--qa-upgrade','--bundle',second,'--target',target,
+      '--expected-commit','f'.repeat(40));
+    assert.equal(accepted.code,0,accepted.raw);
+    assert.equal(accepted.value.status,'QA_UPGRADE_VERIFIED');
+  }finally{fs.rmSync(temp,{recursive:true,force:true,maxRetries:4,retryDelay:80});}
+});
 test('same engine rejects tampered package, false commit, alias and non-QA roots',()=>{
   const temp=fs.mkdtempSync(path.join(os.homedir(),'rc-universal-engine-guard-'));
   const target=path.join(temp,'rc-universal-qa-negative');

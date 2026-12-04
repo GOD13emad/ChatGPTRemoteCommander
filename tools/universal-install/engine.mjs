@@ -232,8 +232,27 @@ function releasePath(target,id){
 }
 function verifyState(target,state){
   if(!state)return {status:'QA_NO_ACTIVE_RELEASE',platform};
-  const current=verifyBundle(releasePath(target,state.current));
-  if(state.previous)verifyBundle(releasePath(target,state.previous));
+  // The parsed active.json is not authority to skip verification of an older
+  // release. Inventory actual QA releases and independently verify every
+  // non-staged bundle before any update or rollback decision.
+  const releases=path.join(target,'releases');
+  noAliasParents(releases);
+  const items=fs.readdirSync(releases,{withFileTypes:true});
+  check(items.length<=64,'QA_RELEASE_INVENTORY_TOO_LARGE');
+  const verified=new Map();
+  for(const entry of items){
+    check(entry.isDirectory()&&!entry.isSymbolicLink(),'QA_RELEASE_ENTRY_UNTRUSTED');
+    if(entry.name.startsWith('.stage-'))continue;
+    check(/^[A-Za-z0-9._-]{5,96}$/.test(entry.name),'QA_RELEASE_ENTRY_UNTRUSTED');
+    const exact=verifyBundle(releasePath(target,entry.name));
+    const expected=exact.manifest.version+'-'+exact.manifest.digest.slice(0,16);
+    check(entry.name===expected,'QA_RELEASE_NAME_MISMATCH');
+    verified.set(entry.name,exact);
+  }
+  check(verified.has(state.current),'QA_ACTIVE_RELEASE_MISSING');
+  if(state.previous!==null)
+    check(verified.has(state.previous),'QA_PREVIOUS_RELEASE_MISSING');
+  const current=verified.get(state.current);
   return {status:'QA_ACTIVE_VERIFIED',platform,revision:state.revision,
     current:state.current,previous:state.previous,
     version:current.manifest.version,sourceCommit:current.manifest.sourceCommit,
@@ -275,14 +294,19 @@ function qaDeploy(opts){
     }
   }
   const current=qaState(target);
+  // Refuse to replace an already corrupted or unverified installed release.
+  const verifiedCurrent=verifyState(target,current);
   if(mode==='qa-upgrade')check(current,'QA_UPGRADE_REQUIRES_BASELINE');
   if(mode==='qa-install')check(!current,'QA_FRESH_INSTALL_REQUIRES_EMPTY');
   const expected=opts['--expected-commit'];
   check(expected&&SHA.test(expected),'EXPECTED_COMMIT_REQUIRED');
   const {bundle,manifest}=verifyBundle(opts['--bundle'],expected);
   const release=manifest.version+'-'+manifest.digest.slice(0,16);
-  if(current&&release===current.current){
-    return {...verifyState(target,current),status:'QA_SAME_PACKAGE_ALREADY_INSTALLED'};
+  // Shortcut identity is taken from validated installed manifest bytes, not
+  // the mutable active-state pointer alone.
+  if(verifiedCurrent.status==='QA_ACTIVE_VERIFIED'&&
+      release===verifiedCurrent.version+'-'+verifiedCurrent.digest.slice(0,16)){
+    return {...verifiedCurrent,status:'QA_SAME_PACKAGE_ALREADY_INSTALLED'};
   }
   if(current&&current.previous)error('QA_PREVIOUS_RELEASE_REQUIRES_RETIREMENT');
   const releases=path.join(target,'releases');
