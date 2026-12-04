@@ -484,6 +484,51 @@ export async function downloadPublicReleaseAsset({
   }
   return destination;
 }
+
+const MAX_UNAPPROVED_STAGE_RETRIES=8;
+// A failed download leaves a zero-byte unapproved marker because unlinking a
+// previously checked pathname is unsafe against concurrent same-owner writers.
+// Retry in a fresh private directory; do not delete, overwrite or trust markers.
+export function selectRetryCandidateDirectory({root,tag,commit,name,expectedBytes}={}){
+  if(typeof root!=='string'||!path.isAbsolute(root)||!TAG.test(tag??'')
+    ||!COMMIT.test(commit??'')||typeof name!=='string'
+    ||path.basename(name)!==name||!Number.isSafeInteger(expectedBytes)
+    ||expectedBytes<1024)fail('RC012_AUTO_UPDATE_ASSET_DOWNLOAD_ARGS_INVALID');
+  const label=tag+'-'+commit.slice(0,12);
+  const primary=path.join(root,label);
+  assertUnaliasedDirectoryChain(primary);
+  fs.mkdirSync(primary,{recursive:true,mode:0o700});
+  assertUnaliasedDirectoryChain(primary);
+  const current=fs.lstatSync(path.join(primary,name),{bigint:true,throwIfNoEntry:false});
+  if(!current)return primary;
+  if(!current.isFile()||current.isSymbolicLink()||current.nlink!==1n)
+    fail('RC012_AUTO_UPDATE_ASSET_UNTRUSTED');
+  if(current.size!==0n)return primary;
+  const prefix=label+'-attempt-';
+  const attempts=fs.readdirSync(root,{withFileTypes:true})
+    .filter(entry=>entry.name.startsWith(prefix))
+    .sort((a,b)=>a.name.localeCompare(b.name));
+  if(attempts.length>MAX_UNAPPROVED_STAGE_RETRIES)
+    fail('RC012_AUTO_UPDATE_STAGE_RECONCILIATION_REQUIRED');
+  // A prior successful retry must be cryptographically reverified by the
+  // caller, never trusted based on name/size alone.
+  for(const entry of attempts){
+    if(!entry.isDirectory()||entry.isSymbolicLink())
+      fail('RC012_AUTO_UPDATE_STAGE_UNTRUSTED');
+    const dir=path.join(root,entry.name);
+    assertUnaliasedDirectoryChain(dir);
+    const st=fs.lstatSync(path.join(dir,name),{bigint:true,throwIfNoEntry:false});
+    if(st?.isFile()&&!st.isSymbolicLink()&&st.nlink===1n
+       &&st.size===BigInt(expectedBytes))return dir;
+  }
+  if(attempts.length>=MAX_UNAPPROVED_STAGE_RETRIES)
+    fail('RC012_AUTO_UPDATE_STAGE_RECONCILIATION_REQUIRED');
+  const next=path.join(root,prefix+randomUUID());
+  fs.mkdirSync(next,{mode:0o700});
+  assertUnaliasedDirectoryChain(next);
+  return next;
+}
+
 export async function stageApprovedUpdate({run=spawnSync,api=publicGitHubJson}={}){
   const {current,selected,migrationRequired}=await discoverApprovedUpdate({api});
   if(!selected)return {status:current===null
@@ -505,10 +550,8 @@ export async function stageApprovedUpdate({run=spawnSync,api=publicGitHubJson}={
       fail('RC012_AUTO_UPDATE_STAGE_UNTRUSTED');
   }else fs.mkdirSync(root,{recursive:true,mode:0o700});
   assertUnaliasedDirectoryChain(root);
-  const dir=path.join(root,selected.tag+'-'+commit.slice(0,12));
-  assertUnaliasedDirectoryChain(dir);
-  fs.mkdirSync(dir,{recursive:true,mode:0o700});
-  assertUnaliasedDirectoryChain(dir);
+  const dir=selectRetryCandidateDirectory({root,tag:selected.tag,
+    commit,name:asset.name,expectedBytes:asset.size});
   const dst=path.join(dir,asset.name);
   if(!fs.existsSync(dst))
     await downloadPublicReleaseAsset({tag:selected.tag,name:asset.name,
@@ -525,21 +568,19 @@ export async function stageApprovedUpdate({run=spawnSync,api=publicGitHubJson}={
   if(digest!==asset.digest.slice(7))fail('RC012_AUTO_UPDATE_ASSET_HASH_MISMATCH');
   // This is a candidate-only provenance receipt, not an authorized
   // upgrade manifest or rollback approval.
-  const proof=path.join(dir,'.candidate-attestation-'+process.pid+'.json');
-  try{
-    fs.writeFileSync(proof,JSON.stringify({sourceHead:commit,platform,
-      candidate:{sha256:digest,bytes:Number(st.size)}}),{flag:'wx',mode:0o600});
-    const checked=await verifyPublicSignedNativeRelease({
-      manifestPath:proof,candidatePath:dst,
-      expectedCommit:commit,
-      platform:platform==='win32'?'windows':platform
-    },{run});
-    if(checked.signedCandidateVerified!==true
-      ||checked.candidateSha256!==digest)
-      fail('RC012_AUTO_UPDATE_SIGNED_ASSET_REJECTED');
-  }finally{
-    if(fs.existsSync(proof))fs.rmSync(proof);
-  }
+  // A random owner-private proof is preserved for owner reconciliation.
+  // Never perform an existence-check-then-unlink on another mutable pathname.
+  const proof=path.join(dir,'.candidate-attestation-'+randomUUID()+'.json');
+  fs.writeFileSync(proof,JSON.stringify({sourceHead:commit,platform,
+    candidate:{sha256:digest,bytes:Number(st.size)}}),{flag:'wx',mode:0o600});
+  const checked=await verifyPublicSignedNativeRelease({
+    manifestPath:proof,candidatePath:dst,
+    expectedCommit:commit,
+    platform:platform==='win32'?'windows':platform
+  },{run});
+  if(checked.signedCandidateVerified!==true
+    ||checked.candidateSha256!==digest)
+    fail('RC012_AUTO_UPDATE_SIGNED_ASSET_REJECTED');
   return {status:'SIGNED_UPDATE_STAGED_AWAITING_OWNER',
     from:current,to:selected.version,sourceHead:commit,
     tag:selected.tag,candidatePath:dst,sha256:digest,installed:false,

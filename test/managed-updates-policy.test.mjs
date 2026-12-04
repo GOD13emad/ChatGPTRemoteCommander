@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {compareReleaseVersions,approvedRelease,expectedArtifact,discoverApprovedUpdate,publicGitHubJson,publicGitHubBackoffStore,
- githubApiRateLimitMs,downloadPublicReleaseAsset,assertUnaliasedDirectoryChain,stageDirectory}
+ githubApiRateLimitMs,downloadPublicReleaseAsset,assertUnaliasedDirectoryChain,stageDirectory,selectRetryCandidateDirectory}
  from '../tools/universal-install/managed-updates.mjs';
 import fs from 'node:fs';
 const base=JSON.parse(fs.readFileSync(new URL('../docs/release-train-0.12.json',import.meta.url)));
@@ -660,5 +660,67 @@ test('mismatched hash retains inert candidate without pathname cleanup',async()=
      destination:dest,expectedSha256:'0'.repeat(64),expectedBytes:bytes.length,
      fetcher:async()=>({status:200,url:'https://release-assets.githubusercontent.com/fixture',
        body:(async function*(){yield bytes;})()})}),/ASSET_DESTINATION_EXISTS/);
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
+
+test('native updater recovers a failed zero-byte marker in a new private attempt, then reuses a byte-size candidate for fresh cryptographic verification',async()=>{
+ const os=await import('node:os'),path=await import('node:path');
+ const {createHash}=await import('node:crypto');
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-retry-stage-'));
+ const tag='v0.12.1',commit='a'.repeat(40);
+ const name='Remote-Commander-Unified-0.12.1-Linux-amd64.deb';
+ const bytes=Buffer.alloc(1536,23), expectedBytes=bytes.length;
+ const digest=createHash('sha256').update(bytes).digest('hex');
+ const choose=()=>selectRetryCandidateDirectory({root,tag,commit,name,expectedBytes});
+ const fetcher=async()=>({status:200,url:'https://release-assets.githubusercontent.com/fixture',
+   body:(async function*(){yield bytes;})()});
+ try{
+   const first=choose();
+   await assert.rejects(downloadPublicReleaseAsset({tag,name,
+     destination:path.join(first,name),expectedSha256:'0'.repeat(64),
+     expectedBytes,fetcher}),/HASH_MISMATCH/);
+   assert.equal(fs.statSync(path.join(first,name)).size,0);
+   const second=choose();
+   assert.notEqual(first,second);
+   await assert.rejects(downloadPublicReleaseAsset({tag,name,
+     destination:path.join(second,name),expectedSha256:'0'.repeat(64),
+     expectedBytes,fetcher}),/HASH_MISMATCH/);
+   assert.equal(fs.statSync(path.join(second,name)).size,0);
+   const third=choose();
+   assert.notEqual(third,first);assert.notEqual(third,second);
+   await downloadPublicReleaseAsset({tag,name,
+     destination:path.join(third,name),expectedSha256:digest,
+     expectedBytes,fetcher});
+   assert.deepEqual(fs.readFileSync(path.join(third,name)),bytes);
+   assert.equal(choose(),third,'usable prior attempt is selected for fresh signed verification');
+   assert.equal(fs.statSync(path.join(first,name)).size,0);
+   assert.equal(fs.statSync(path.join(second,name)).size,0);
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
+test('native retry staging bounds failed attempts and rejects shadowing',async()=>{
+ const os=await import('node:os'),path=await import('node:path');
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-retry-bounded-'));
+ const tag='v0.12.1',commit='b'.repeat(40);
+ const name='Remote-Commander-Unified-0.12.1-Linux-amd64.deb';
+ const select=()=>selectRetryCandidateDirectory({root,tag,commit,name,expectedBytes:1536});
+ try{
+   const first=select();
+   fs.writeFileSync(path.join(first,name),'',{flag:'wx',mode:0o600});
+   const stale=[];
+   for(let i=0;i<8;i++){
+     const dir=select();
+     stale.push(dir);
+     fs.writeFileSync(path.join(dir,name),'',{flag:'wx',mode:0o600});
+   }
+   assert.equal(new Set(stale).size,8);
+   assert.throws(select,/STAGE_RECONCILIATION_REQUIRED/);
+   assert.equal(fs.readdirSync(root).length,9);
+   for(const dir of [first,...stale])assert.equal(fs.statSync(path.join(dir,name)).size,0);
+   const fake=path.join(root,tag+'-'+commit.slice(0,12)+'-attempt-fake');
+   fs.writeFileSync(fake,'unrelated',{flag:'wx',mode:0o600});
+   assert.throws(select,/STAGE_RECONCILIATION_REQUIRED|STAGE_UNTRUSTED/);
+   assert.equal(fs.readFileSync(fake,'utf8'),'unrelated');
  }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
