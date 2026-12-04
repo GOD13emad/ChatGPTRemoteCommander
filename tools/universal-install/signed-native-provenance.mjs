@@ -31,6 +31,109 @@ export function windowsNativePowerShell({env=process.env}={}){
   return 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe';
 }
 
+const PRIVATE_SCRATCH_PREFIXES=new Set(['rc012-native-trusted-root-','rc012-native-sigstore-']);
+const WINDOWS_PRIVATE_NATIVE_SCRATCH=String.raw`
+$ErrorActionPreference='Stop'
+$user=[Security.Principal.WindowsIdentity]::GetCurrent().User
+$ownerHome=[Environment]::GetFolderPath('UserProfile')
+$base=[IO.DirectoryInfo]::new($ownerHome)
+if(-not $base.Exists -or ($base.Attributes -band [IO.FileAttributes]::ReparsePoint)){
+ throw 'OWNER_HOME_UNSAFE'
+}
+$baseAcl=$base.GetAccessControl([Security.AccessControl.AccessControlSections]'Owner,Access')
+$baseOwner=$baseAcl.GetOwner([Security.Principal.SecurityIdentifier]).Value
+if($baseOwner -notin @($user.Value,'S-1-5-18')){throw 'OWNER_HOME_UNSAFE'}
+$allowed=@($user.Value,'S-1-5-18','S-1-5-32-544')
+$danger=[Security.AccessControl.FileSystemRights]::ReadData -bor
+ [Security.AccessControl.FileSystemRights]::WriteData -bor
+ [Security.AccessControl.FileSystemRights]::AppendData -bor
+ [Security.AccessControl.FileSystemRights]::Delete -bor
+ [Security.AccessControl.FileSystemRights]::DeleteSubdirectoriesAndFiles -bor
+ [Security.AccessControl.FileSystemRights]::ChangePermissions -bor
+ [Security.AccessControl.FileSystemRights]::TakeOwnership
+$ownerFull=$false
+foreach($r in $baseAcl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){
+ if($r.AccessControlType -ne 'Allow'){continue}
+ if($r.IdentityReference.Value -eq $user.Value -and
+   ($r.FileSystemRights -band [Security.AccessControl.FileSystemRights]::FullControl) -eq
+     [Security.AccessControl.FileSystemRights]::FullControl){$ownerFull=$true}
+ if($r.IdentityReference.Value -notin $allowed -and ($r.FileSystemRights -band $danger)){
+  throw 'OWNER_HOME_ACL_UNSAFE'
+ }
+}
+if(-not $ownerFull){throw 'OWNER_HOME_ACL_UNSAFE'}
+$prefix=$env:RC012_PRIVATE_SCRATCH_PREFIX
+if($prefix -notin @('rc012-native-trusted-root-','rc012-native-sigstore-')){
+ throw 'PRIVATE_SCRATCH_PREFIX_INVALID'
+}
+$dir=[IO.Path]::Combine($ownerHome,$prefix+[guid]::NewGuid().ToString('N'))
+$acl=New-Object Security.AccessControl.DirectorySecurity
+$acl.SetOwner($user)
+$acl.SetAccessRuleProtection($true,$false)
+$full=[Security.AccessControl.FileSystemRights]::FullControl
+$inherit=[Security.AccessControl.InheritanceFlags]'ContainerInherit,ObjectInherit'
+foreach($sid in $allowed){
+ $rule=[Security.AccessControl.FileSystemAccessRule]::new(
+  ([Security.Principal.SecurityIdentifier]::new($sid)),$full,$inherit,
+  [Security.AccessControl.PropagationFlags]::None,
+  [Security.AccessControl.AccessControlType]::Allow)
+ $acl.AddAccessRule($rule)
+}
+$created=$false
+try{
+ ([IO.DirectoryInfo]::new($dir)).Create($acl)
+ $created=$true
+ $proof=([IO.DirectoryInfo]::new($dir)).GetAccessControl(
+  [Security.AccessControl.AccessControlSections]'Owner,Access')
+ if(-not $proof.AreAccessRulesProtected -or
+  $proof.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $user.Value){
+  throw 'PRIVATE_SCRATCH_ACL_UNSAFE'
+ }
+ foreach($r in $proof.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){
+  if($r.AccessControlType -ne 'Allow' -or
+    $r.IdentityReference.Value -notin $allowed){throw 'PRIVATE_SCRATCH_ACL_UNSAFE'}
+ }
+ [Console]::Out.Write($dir)
+}catch{
+ if($created){try{[IO.Directory]::Delete($dir)}catch{}}
+ throw
+}
+`;
+// Never write public Sigstore/TUF input under a Windows %TEMP% parent that
+// may give Everyone FullControl. Use a user home with proven ACL and native
+// protected-DACL directory creation; fail closed if proof is unavailable.
+export function createOwnerPrivateNativeScratch(prefix){
+ if(!PRIVATE_SCRATCH_PREFIXES.has(prefix))
+  fail('UNIVERSAL_NATIVE_PRIVATE_SCRATCH_INVALID');
+ if(process.platform==='win32'){
+  const result=spawnSync(windowsNativePowerShell(),[
+   '-NoLogo','-NoProfile','-NonInteractive','-Command',WINDOWS_PRIVATE_NATIVE_SCRATCH
+  ],{encoding:'utf8',timeout:20000,maxBuffer:2048,windowsHide:true,
+    env:{...process.env,RC012_PRIVATE_SCRATCH_PREFIX:prefix}});
+  if(result.error||result.signal||result.status!==0||
+   typeof result.stdout!=='string')
+   fail('UNIVERSAL_NATIVE_PRIVATE_SCRATCH_UNAVAILABLE');
+  const dir=result.stdout.trim();
+  const home=fs.realpathSync.native(os.userInfo().homedir);
+  if(!path.win32.isAbsolute(dir)||
+   path.win32.normalize(path.win32.dirname(dir)).toLowerCase()!==
+    path.win32.normalize(home).toLowerCase()||
+   !new RegExp('^'+prefix+'[a-f0-9]{32}$').test(path.win32.basename(dir)))
+   fail('UNIVERSAL_NATIVE_PRIVATE_SCRATCH_UNTRUSTED');
+  const stat=fs.lstatSync(dir);
+  if(!stat.isDirectory()||stat.isSymbolicLink())
+   fail('UNIVERSAL_NATIVE_PRIVATE_SCRATCH_UNTRUSTED');
+  return dir;
+ }
+ if(process.platform!=='linux')
+  fail('UNIVERSAL_NATIVE_PRIVATE_SCRATCH_PLATFORM_UNSUPPORTED');
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),prefix));
+ fs.chmodSync(dir,0o700);
+ const stat=fs.lstatSync(dir);
+ if(!stat.isDirectory()||stat.isSymbolicLink()||stat.uid!==process.getuid()||
+  (stat.mode&0o077)!==0)fail('UNIVERSAL_NATIVE_PRIVATE_SCRATCH_UNTRUSTED');
+ return dir;
+}
 const MAX_NATIVE_CANDIDATE_BYTES=1536n*1024n*1024n;
 const sameCandidateSnapshot=(a,b)=>a.dev===b.dev&&a.ino===b.ino
   &&a.mode===b.mode&&a.nlink===b.nlink&&a.size===b.size
@@ -269,7 +372,7 @@ function verifyWithPinnedSignedTufMirror(ghBinary,args,{run}){
   const bytes=fs.readFileSync(rootPath);
   if(createHash('sha256').update(bytes).digest('hex')!==SIGSTORE_TUF_BOOTSTRAP_SHA256)
     fail('UNIVERSAL_NATIVE_SIGSTORE_TUF_BOOTSTRAP_INVALID');
-  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-native-trusted-root-'));
+  const dir=createOwnerPrivateNativeScratch('rc012-native-trusted-root-');
   try{
     fs.chmodSync(dir,0o700);
     const tuf=['attestation','trusted-root','--tuf-url',SIGSTORE_TUF_MIRROR,
@@ -479,7 +582,7 @@ export async function verifyPublicSignedNativeRelease(args,{
   const previousCandidate=hashBoundNativeCandidate(candidate);
   const sha=previousCandidate.sha256;
   const bundles=await publicNativeAttestationBundles(sha,{fetcher});
-  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-native-sigstore-'));
+  const dir=createOwnerPrivateNativeScratch('rc012-native-sigstore-');
   const bundlePath=path.join(dir,'bundle.jsonl');
   try{
     fs.chmodSync(dir,0o700);

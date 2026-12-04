@@ -4,14 +4,58 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
+import {spawnSync} from 'node:child_process';
 import {verifiedAttestationSubject,verifySignedNativeRelease,
   verifyPublicSignedNativeRelease,publicNativeAttestationBundles,
   officialNativeVerifierBinary,assertTrustedGhVerifierExecutable,
-  assertSafeGhAttestationVersion,publicAttestationHttpsAgent}
+  assertSafeGhAttestationVersion,publicAttestationHttpsAgent,createOwnerPrivateNativeScratch,windowsNativePowerShell}
   from '../tools/universal-install/signed-native-provenance.mjs';
 import {windowsGuiApprovalScript}
   from '../tools/universal-install/native-cli.mjs';
 
+test('public Sigstore and TUF scratch are owner-private before writing network material',()=>{
+ assert.throws(()=>createOwnerPrivateNativeScratch('unsafe-prefix-'),
+  {code:'UNIVERSAL_NATIVE_PRIVATE_SCRATCH_INVALID'});
+ for(const prefix of ['rc012-native-sigstore-','rc012-native-trusted-root-']){
+  const dir=createOwnerPrivateNativeScratch(prefix);
+  try{
+   assert.equal(fs.lstatSync(dir).isDirectory(),true);
+   assert.equal(fs.lstatSync(dir).isSymbolicLink(),false);
+   if(process.platform==='win32'){
+    assert.equal(path.win32.dirname(dir).toLowerCase(),
+     os.userInfo().homedir.toLowerCase());
+    assert.notEqual(path.win32.dirname(dir).toLowerCase(),os.tmpdir().toLowerCase());
+    const script=String.raw`
+$ErrorActionPreference='Stop'
+$user=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+$allowed=@($user,'S-1-5-18','S-1-5-32-544')
+$acl=([IO.DirectoryInfo]::new($env:RC012_SCRATCH_TEST_DIR)).GetAccessControl(
+ [Security.AccessControl.AccessControlSections]'Owner,Access')
+if(-not $acl.AreAccessRulesProtected -or
+ $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $user){
+ throw 'PRIVATE_ACL_NOT_PROTECTED'
+}
+foreach($r in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){
+ if($r.AccessControlType -ne 'Allow' -or
+  $r.IdentityReference.Value -notin $allowed){throw 'PRIVATE_ACL_UNTRUSTED'}
+}
+[Console]::Write('PRIVATE_ACL_TEST_PASS')
+`;
+    const result=spawnSync(windowsNativePowerShell(),
+     ['-NoLogo','-NoProfile','-NonInteractive','-Command',script],
+     {encoding:'utf8',timeout:15000,maxBuffer:2048,windowsHide:true,
+      env:{...process.env,RC012_SCRATCH_TEST_DIR:dir}});
+    assert.equal(result.status,0,'native DACL proof failed');
+    assert.equal(result.stdout,'PRIVATE_ACL_TEST_PASS');
+   }else{
+    const stat=fs.lstatSync(dir);
+    assert.equal(stat.uid,process.getuid());
+    assert.equal(stat.mode&0o077,0);
+   }
+  }finally{fs.rmSync(dir,{recursive:true,force:true});}
+  assert.equal(fs.existsSync(dir),false);
+ }
+});
 const candidateSha='b'.repeat(64),head='a'.repeat(40);
 const sourceRef='refs/heads/review';
 const workflowSan='https://github.com/GOD13emad/ChatGPTRemoteCommander/.github/workflows/unified-installer-pilot.yml@'+sourceRef;
