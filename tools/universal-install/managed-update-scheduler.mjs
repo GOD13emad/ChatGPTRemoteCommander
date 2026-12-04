@@ -71,20 +71,22 @@ export function linuxUnitFiles({nodeBinary,ghBinary,runner}){
 // A packaged application may be immutable root-owned input on Linux while
 // the per-user destination must remain writable exclusively by that user.
 export function trustedLinuxUpdaterSourceMetadata(st,{ownerUid=typeof process.getuid==='function'?process.getuid():null}={}){
-  return Boolean(st?.isFile()&&!st.isSymbolicLink()&&st.nlink===1
-    &&st.size<=256*1024&&(st.mode&0o022)===0
-    &&(ownerUid===null||st.uid===ownerUid||st.uid===0));
+  if(!st?.isFile()||st.isSymbolicLink())return false;
+  const uid=BigInt(st.uid),nlink=BigInt(st.nlink),size=BigInt(st.size),mode=BigInt(st.mode);
+  return nlink===1n&&size<=262144n&&(mode&0o022n)===0n
+    &&(ownerUid===null||uid===BigInt(ownerUid)||uid===0n);
 }
 function ownerRegularFile(file,{privateMode=true,allowTrustedRootSource=false}={}){
-  const st=fs.lstatSync(file,{throwIfNoEntry:false});
-  if(!st||!st.isFile()||st.isSymbolicLink()||st.nlink!==1
-    ||st.size>256*1024
+  const st=fs.lstatSync(file,{bigint:true,throwIfNoEntry:false});
+  if(!st||!st.isFile()||st.isSymbolicLink()||st.nlink!==1n
+    ||st.size>262144n
     ||(allowTrustedRootSource&&process.platform==='linux'
       ?!trustedLinuxUpdaterSourceMetadata(st)
       :(typeof process.getuid==='function'
-        &&(st.uid!==process.getuid()
-          ||(privateMode&&(st.mode&0o077)!==0)))))
+        &&(st.uid!==BigInt(process.getuid())
+          ||(privateMode&&(st.mode&0o077n)!==0n)))))
     fail('RC012_AUTO_UPDATE_TIMER_INSTALLED_SOURCE_UNTRUSTED');
+  return st;
 }
 function atomicOwnerReplace(target,raw){
   const staged=target+'.next-'+process.pid;
@@ -118,8 +120,9 @@ export function deployManagedUpdaterSources({
   // Preflight all source files before changing either dependency.
   const files=sourceNames.map(name=>{
     const src=path.join(sourceDir,name),target=path.join(destinationDir,name);
-    ownerRegularFile(src,{privateMode:false,allowTrustedRootSource:true});
-    const raw=fs.readFileSync(src);
+    const sourceSnapshot=ownerRegularFile(src,{privateMode:false,allowTrustedRootSource:true});
+    const raw=readPinnedFileSync(src,256*1024,sourceSnapshot,
+      'RC012_AUTO_UPDATE_TIMER_INSTALLED_SOURCE_UNTRUSTED');
     if(raw.length<100)fail('RC012_AUTO_UPDATE_TIMER_SOURCE_TOO_SHORT');
     const st=fs.lstatSync(target,{throwIfNoEntry:false});
     if(st)ownerRegularFile(target);

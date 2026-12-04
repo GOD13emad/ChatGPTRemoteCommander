@@ -161,3 +161,44 @@ test('trusted root-owned Linux package sources are allowed only as non-writable 
  assert.equal(trustedLinuxUpdaterSourceMetadata({...source,size:256*1024+1},{ownerUid:me}),false);
  assert.equal(trustedLinuxUpdaterSourceMetadata({...source,uid:me,mode:0o100600},{ownerUid:me}),true);
 });
+
+
+test('updater source pin rejects substitution between metadata validation and read without publishing replacement',async t=>{
+ const fs=(await import('node:fs')).default;
+ const os=await import('node:os'),path=await import('node:path');
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-source-pin-race-'));
+ const src=path.join(root,'source'),dst=path.join(root,'destination');
+ const names=['release-admission-0.12.mjs','signed-native-provenance.mjs','managed-updates.mjs',
+   'sigstore-tuf-bootstrap-root.json'];
+ fs.mkdirSync(src,{mode:0o700});
+ for(const name of names)
+   fs.writeFileSync(path.join(src,name),'ORIGINAL_VALID_SOURCE_'.repeat(12),{flag:'wx',mode:0o600});
+ const target=path.join(src,names[0]),old=path.join(root,'original-preserved');
+ const replacement='SUBSTITUTED_UNTRUSTED_CONTENT_'.repeat(12);
+ let swapped=false;
+ const readOriginal=fs.readFileSync,openOriginal=fs.openSync;
+ function swap(file){
+   if(file===target&&!swapped){
+     swapped=true;
+     fs.renameSync(target,old);
+     fs.writeFileSync(target,replacement,{flag:'wx',mode:0o600});
+   }
+ }
+ try{
+   t.mock.method(fs,'readFileSync',function(file,...args){
+     swap(file);return readOriginal.call(fs,file,...args);
+   });
+   t.mock.method(fs,'openSync',function(file,...args){
+     swap(file);return openOriginal.call(fs,file,...args);
+   });
+   assert.throws(()=>deployManagedUpdaterSources({sourceDir:src,destinationDir:dst}),
+     /RC012_AUTO_UPDATE_TIMER_INSTALLED_SOURCE_UNTRUSTED/);
+   assert.equal(swapped,true);
+   assert.equal(fs.readFileSync(target,'utf8'),replacement);
+   assert.equal(fs.readFileSync(old,'utf8'),'ORIGINAL_VALID_SOURCE_'.repeat(12));
+   assert.deepEqual(fs.readdirSync(dst),[],'no substituted bytes may be installed');
+ }finally{
+   t.mock.restoreAll();
+   fs.rmSync(root,{recursive:true,force:true});
+ }
+});
