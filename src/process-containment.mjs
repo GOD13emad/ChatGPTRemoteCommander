@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { terminateProcessTree } from './platform.mjs';
+import { readPinnedFileSync } from './pinned-file-read-sync.mjs';
 
 // Command identity must not be inherited from PATH: stdin can contain an
 // owner-sensitive prompt. Windows PowerShell 5.1 is only used as the OS-pinned
@@ -35,10 +36,14 @@ export function trustedWindowsContainmentPwsh(){
   }
   const script=path.resolve(path.dirname(fileURLToPath(import.meta.url)),
     '..','tools','run-owned-process-tree-windows.ps1');
-  const st=fs.lstatSync(script,{throwIfNoEntry:false});
-  if(!st?.isFile()||st.isSymbolicLink()||st.nlink!==1||st.size>65536)
+  const st=fs.lstatSync(script,{bigint:true,throwIfNoEntry:false});
+  if(!st?.isFile()||st.isSymbolicLink()||st.nlink!==1n||st.size<1n||st.size>65536n)
     throw commandError('PROCESS_CONTAINMENT_UNTRUSTED_SCRIPT');
-  const bytes=fs.readFileSync(script);
+  // Bind the bytes being hashed to this verified inode. A pathname read
+  // after lstat would allow a same-user replacement between the two calls.
+  let bytes;
+  try { bytes=readPinnedFileSync(script,65536,st,'PROCESS_CONTAINMENT_UNTRUSTED_SCRIPT'); }
+  catch { throw commandError('PROCESS_CONTAINMENT_UNTRUSTED_SCRIPT'); }
   if(createHash('sha256').update(bytes).digest('hex')!==WINDOWS_JOB_RUNNER_SHA256)
     throw commandError('PROCESS_CONTAINMENT_UNTRUSTED_SCRIPT');
   const psCode=[

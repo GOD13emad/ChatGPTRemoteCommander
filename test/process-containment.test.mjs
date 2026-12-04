@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID, createHash } from 'node:crypto';
+import { readPinnedFileSync } from '../src/pinned-file-read-sync.mjs';
 import {
   isTrustedProcessCessationProof,
   isSerializedProcessCessationProof,
@@ -237,5 +238,36 @@ test('Windows PATH-shadow pwsh.exe cannot intercept bounded stdin before native 
   }finally{
     if(old===undefined)delete process.env.PATH;else process.env.PATH=old;
     fs.rmSync(root,{recursive:true,force:true});
+  }
+});
+
+// Regression for CodeQL #1068: a script replaced after lstat must never
+// have its replacement bytes accepted as the inspected Windows job runner.
+test('pinned Windows job script read rejects replacement after inspected snapshot',async t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rc-job-script-pin-'));
+  const target=path.join(dir,'runner.ps1'),old=path.join(dir,'retained-original.ps1');
+  const expected=Buffer.alloc(4096,0x41),replacement=Buffer.alloc(4096,0x42);
+  fs.writeFileSync(target,expected,{mode:0o600});
+  const inspected=fs.lstatSync(target,{bigint:true});
+  const originalOpen=fs.openSync;
+  let swapped=false;
+  try{
+    t.mock.method(fs,'openSync',function(file,...args){
+      if(file===target&&!swapped){
+        swapped=true;
+        fs.renameSync(target,old);
+        fs.writeFileSync(target,replacement,{mode:0o600});
+      }
+      return originalOpen.call(fs,file,...args);
+    });
+    assert.throws(()=>readPinnedFileSync(target,65536,inspected,
+      'PROCESS_CONTAINMENT_UNTRUSTED_SCRIPT'),
+      {code:'PROCESS_CONTAINMENT_UNTRUSTED_SCRIPT'});
+    assert.equal(swapped,true);
+  }finally{
+    t.mock.restoreAll();
+    assert.deepEqual(fs.readFileSync(old),expected);
+    assert.deepEqual(fs.readFileSync(target),replacement);
+    fs.rmSync(dir,{recursive:true,force:true});
   }
 });
