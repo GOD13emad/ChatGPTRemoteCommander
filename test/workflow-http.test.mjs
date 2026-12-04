@@ -45,6 +45,16 @@ async function port(){
 async function fixture(enabled,{forceNoCessation=false,forcedFirstBindError=null}={}){
  const root=fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(),'rc-wf-http-'))),app=path.join(root,'app'),project=path.join(root,'project');
  fs.mkdirSync(project);fs.mkdirSync(app);fs.cpSync(path.join(repo,'src'),path.join(app,'src'),{recursive:true});
+ if(forceNoCessation&&process.platform==='win32'){
+  // The trusted pinned interpreter is deliberately unavailable ONLY in this
+  // disposable fixture. Production code has no environment bypass switch.
+  const source=path.join(app,'src','process-containment.mjs');
+  const original=fs.readFileSync(source,'utf8');
+  const pins=original.split(/\r?\n/).filter(line=>line.startsWith('const WINDOWS_NATIVE_PWSH='));
+  assert.equal(pins.length,1,'fixture requires one pinned native shell source');
+  const impossible="const WINDOWS_NATIVE_PWSH="+JSON.stringify('C:\\rc012-qa-missing-native\\pwsh.exe')+';';
+  fs.writeFileSync(source,original.replace(pins[0],impossible));
+ }
  if(process.platform==='win32'){
   const runnerRoot=path.join(repo,'tools','windows-job-runner');
   const manifest=JSON.parse(fs.readFileSync(path.join(runnerRoot,'release-manifest.json'),'utf8'));
@@ -197,6 +207,24 @@ async function nonElevatedPositiveOrSafeDenial(t,f){
  t.skip('elevated or unverified Windows token: secure MCP denial verified; positive requires non-admin host');
  return false;
 }
+test('Windows MCP denies process effects when pinned native containment is absent',async t=>{
+ if(process.platform!=='win32')return t.skip('Windows native process-denial contract');
+ const f=await fixture(true,{forceNoCessation:true});
+ try{
+  await f.start();
+  if(!(await nonElevatedPositiveOrSafeDenial(t,f)))return;
+  await f.invoke('workflow_create',{id:'unavailable_win',root:f.project,
+    goal:'Prove source-mocked native containment absence denies process effects',
+    acceptance:['No command executes'],steps:[{id:'command',title:'Do not execute'}]});
+  const reply=await f.rpc('workflow_call',{id:'unavailable_win',stepId:'command',
+    expectedRevision:1,tool:'run_project_command',
+    arguments:{program:'node',args:['--version'],cwd:f.project}});
+  assert.equal(reply.result?.isError,true);
+  assert.equal(reply.result?.content?.[0]?.text,'WORKFLOW_CESSATION_PROVIDER_UNAVAILABLE');
+  const state=await f.invoke('workflow_get',{id:'unavailable_win'});
+  assert.equal(state.state.steps[0].status,'pending');
+ }finally{await f.dispose();}
+});
 test('live MCP create/write/read/checkpoint/restart/resume without repeating side effect',async t=>{
  const f=await fixture(true);let phase='setup';try{
   phase='server-start';await f.start();phase='owner-admission';if(!(await nonElevatedPositiveOrSafeDenial(t,f)))return;phase='system-status';const status=await f.invoke('system_status');assert.equal(status.durableWorkflows.revision,'durable-workflows-r2');
