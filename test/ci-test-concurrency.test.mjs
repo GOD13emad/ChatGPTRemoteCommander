@@ -236,6 +236,34 @@ test('R470 sanitized diagnostic workflow persists no raw qualification log and k
   assert.ok(workflow.includes('run-r157-standard-user.ps1') && helper.includes('-NoPromote'),'keep original tested production path unchanged');
 });
 
+test('R470 reports only bounded staging root/child ACL failure categories',t=>{
+ if(process.platform!=='win32')return t.skip('Windows native PowerShell');
+ const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-r470-stage-category-'));
+ const sha='c'.repeat(40);
+ try{
+  const log=path.join(tmp,'STATE','ChatGPTRemoteCommander','update-logs');
+  fs.mkdirSync(log,{recursive:true});
+  const filename='qualification-output-qualification-test-'+sha.slice(0,12)+'-fixture.stdout.log';
+  const privateSentinel='S-1-5-21-1234567-000-333333';
+  fs.writeFileSync(path.join(log,filename),[
+   '✖ Windows native updater staging is protected before release bytes and survives only by owner policy',
+   ' STAGING_CHILD_OWNER_UNPROVEN',
+   ' STAGING_FAKE_CODE_IGNORED '+privateSentinel,
+   'ℹ tests 1','ℹ pass 0','ℹ fail 1'
+  ].join('\n'));
+  const r=spawnSync('pwsh.exe',['-NoProfile','-NonInteractive','-File',
+   path.join(root,'tools/diagnose-updater-gate-r470.ps1'),'-Root',tmp,'-ExpectedCommit',sha],
+   {encoding:'utf8',timeout:15000});
+  assert.equal(r.status,0,r.stderr);
+  const report=JSON.parse(fs.readFileSync(path.join(tmp,'DIAGNOSTIC_R470.json'),'utf8'));
+  assert.equal(report.status,'SPEC_SUMMARY_EXTRACTED');
+  assert.deepEqual(report.stagingAclFailureCodes,['STAGING_CHILD_OWNER_UNPROVEN']);
+  assert.ok(!JSON.stringify(report).includes(privateSentinel));
+  assert.ok(!JSON.stringify(report).includes(tmp));
+  assert.ok(!r.stdout.includes(privateSentinel));
+  assert.equal(report.rawLogIncluded,false);
+ }finally{fs.rmSync(tmp,{recursive:true,force:true});}
+});
 test('R470 Windows fixture extracts failing test and counters without persisting secrets, and refuses ambiguous logs', t=>{
   if(process.platform!=='win32') return t.skip('PowerShell native fixture is Windows-only; static workflow guard runs on both systems');
   const script=path.join(root,'tools','diagnose-updater-gate-r470.ps1');

@@ -38,23 +38,24 @@ $user=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 $allow=@($user,'S-1-5-18','S-1-5-32-544')
 foreach($target in @($env:RC012_QA_STAGE_ROOT,$env:RC012_QA_STAGE_CHILD)){
  $item=Get-Item -LiteralPath $target -Force
+ $isRoot=$target -eq $env:RC012_QA_STAGE_ROOT
  if(-not $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)){
-  throw 'STAGING_UNSAFE'
+  throw $(if($isRoot){'STAGING_ROOT_UNSAFE'}else{'STAGING_CHILD_UNSAFE'})
  }
  $acl=([IO.DirectoryInfo]::new($target)).GetAccessControl(
   [Security.AccessControl.AccessControlSections]'Owner,Access')
  # The protected root must be owned by the user with protected DACL.
  # On elevated hosted Windows, a fresh child may have the local
  # Administrators SID as default owner, but must inherit only safe ACEs.
- $isRoot=$target -eq $env:RC012_QA_STAGE_ROOT
  $owner=$acl.GetOwner([Security.Principal.SecurityIdentifier]).Value
- if(($isRoot -and (-not $acl.AreAccessRulesProtected -or $owner -ne $user)) -or
-  (-not $isRoot -and $owner -notin $allow)){
-  throw 'STAGING_ACL_UNPROVEN'
- }
+ if($isRoot -and -not $acl.AreAccessRulesProtected){throw 'STAGING_ROOT_DACL_UNPROVEN'}
+ if($isRoot -and $owner -ne $user){throw 'STAGING_ROOT_OWNER_UNPROVEN'}
+ if(-not $isRoot -and $owner -notin $allow){throw 'STAGING_CHILD_OWNER_UNPROVEN'}
  foreach($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){
   if($rule.AccessControlType -ne 'Allow' -or
-   $rule.IdentityReference.Value -notin $allow){throw 'STAGING_BROAD_ACL'}
+   $rule.IdentityReference.Value -notin $allow){
+   throw $(if($isRoot){'STAGING_ROOT_ACE_UNTRUSTED'}else{'STAGING_CHILD_ACE_UNTRUSTED'})
+  }
  }
 }
 [Console]::Write('PRIVATE_STAGE_NATIVE_PASS')
@@ -63,7 +64,7 @@ foreach($target in @($env:RC012_QA_STAGE_ROOT,$env:RC012_QA_STAGE_CHILD)){
    ['-NoLogo','-NoProfile','-NonInteractive','-Command',script],
    {encoding:'utf8',timeout:45000,maxBuffer:2048,windowsHide:true,
     env:{...process.env,RC012_QA_STAGE_ROOT:root,RC012_QA_STAGE_CHILD:child}});
-  assert.equal(r.status,0,/STAGING_[A-Z_]+/.exec(r.stderr||'')?.[0]||'NATIVE_ACL_PROOF_FAILED');
+  assert.equal(r.status,0,/STAGING_(?:ROOT|CHILD)_[A-Z_]+/.exec(r.stderr||'')?.[0]||'STAGING_NATIVE_PROOF_FAILED');
   assert.equal(r.stdout,'PRIVATE_STAGE_NATIVE_PASS');
  }finally{
   fs.rmSync(child,{recursive:true,force:true});

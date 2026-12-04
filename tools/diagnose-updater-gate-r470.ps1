@@ -16,6 +16,7 @@ $types=@()
 $specNames=@()
 $specTotals=@{}
 $monitorFailureCodes=@()
+$stagingAclFailureCodes=@()
 $phaseStarted=@()
 $phasePassed=@()
 $phaseSequenceValid=$true
@@ -63,6 +64,13 @@ if(Test-Path -LiteralPath $logRoot -PathType Container){
       $status='NON_TAP_FAILURE_UNCLASSIFIED'
       foreach($line in [IO.File]::ReadLines($source.FullName)){
         $line=[regex]::Replace($line,'^\s*#\s+(?=R157_ASYNC_HTTP_)','')
+        if($line -cmatch '^\s*(STAGING_(?:ROOT|CHILD)_(?:UNSAFE|DACL_UNPROVEN|OWNER_UNPROVEN|ACE_UNTRUSTED)|STAGING_NATIVE_PROOF_FAILED)\s*$'){
+          # Only fixed enum codes, never any raw path, principal/SID or ACL.
+          $failureCode=[string]$Matches[1]
+          if($stagingAclFailureCodes.Count -lt 8 -and $stagingAclFailureCodes -notcontains $failureCode){
+            $stagingAclFailureCodes+=($failureCode)
+          }
+        }
         if($line -cmatch '^R157_ASYNC_HTTP_LAST_PHASE=(fixture-setup|server-startup|native-token-and-quarantine|operation-start|idempotent-retry|operation-terminal|file-backed-result|large-output-start|large-output-terminal|large-output-result)$'){
           $asyncHttpLastPhase=[string]$Matches[1]
         } elseif($line -cmatch '^R157_ASYNC_HTTP_CLEANUP_FAILURE_PHASE=(server-stop|fixture-remove)$'){
@@ -214,6 +222,7 @@ $report=[ordered]@{
   mcpTasksFailureAssertion=$mcpTasksFailureAssertion
   mcpTasksLongPollStatus=$mcpTasksLongPollStatus;mcpTasksLongPollElapsedMs=$mcpTasksLongPollElapsedMs
   specFailureTests=$specNames;specCounts=$specTotals;monitorFailureCodes=$monitorFailureCodes
+  stagingAclFailureCodes=$stagingAclFailureCodes
   phaseMarkersObserved=$phaseStarted.Count;phasePassMarkersObserved=$phasePassed.Count
   failurePhaseIndex=$failedPhaseIndex
   rawLogIncluded=$false;secretsIncluded=$false;absolutePathsIncluded=$false
