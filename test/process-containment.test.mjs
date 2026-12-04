@@ -251,8 +251,13 @@ test('Windows PATH-shadow pwsh.exe cannot intercept bounded stdin before native 
 test('pinned Windows job script read rejects replacement after inspected snapshot',async t=>{
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rc-job-script-pin-'));
   const target=path.join(dir,'runner.ps1'),old=path.join(dir,'retained-original.ps1');
+  const staged=path.join(dir,'preopened-replacement.ps1');
   const expected=Buffer.alloc(4096,0x41),replacement=Buffer.alloc(4096,0x42);
   fs.writeFileSync(target,expected,{mode:0o600});
+  fs.writeFileSync(staged,replacement,{mode:0o600});
+  // Hold a descriptor to the replacement BEFORE inspecting the original inode;
+  // later verification never reopens the mutable target pathname.
+  const replacementFd=fs.openSync(staged,'r');
   // Snapshot the original file through its opened descriptor; deliberately
   // swap the pathname later to prove the production reader rejects it.
   const inspectedFd=fs.openSync(target,'r');
@@ -266,7 +271,7 @@ test('pinned Windows job script read rejects replacement after inspected snapsho
       if(file===target&&!swapped){
         swapped=true;
         fs.renameSync(target,old);
-        fs.writeFileSync(target,replacement,{mode:0o600});
+        fs.renameSync(staged,target);
       }
       return originalOpen.call(fs,file,...args);
     });
@@ -277,9 +282,7 @@ test('pinned Windows job script read rejects replacement after inspected snapsho
   }finally{
     t.mock.restoreAll();
     assert.deepEqual(fs.readFileSync(old),expected);
-    // Observe the substituted path through its own pinned descriptor, not a
-    // later pathname read after the original inode identity snapshot.
-    const replacementFd=fs.openSync(target,'r');
+    // The pre-opened replacement descriptor follows the same inode after rename.
     try{assert.deepEqual(fs.readFileSync(replacementFd),replacement);}
     finally{fs.closeSync(replacementFd);}
     fs.rmSync(dir,{recursive:true,force:true});
