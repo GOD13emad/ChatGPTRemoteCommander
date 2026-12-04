@@ -585,12 +585,13 @@ export function prepareCandidateAttestationProof({dir,commit,platform,digest,byt
     &&a.size===b.size&&a.mtimeNs===b.mtimeNs&&a.ctimeNs===b.ctimeNs
     &&a.nlink===b.nlink;
   try{
-    const before=fs.lstatSync(proof,{bigint:true});
-    if(!valid(before))fail('RC012_AUTO_UPDATE_ATTESTATION_UNTRUSTED');
+    // Open once, then inspect the opened inode before any proof bytes are read.
+    // A prior path lstat followed by open would introduce a TOCTOU window.
     const flags=fs.constants.O_RDONLY|(process.platform==='win32'
       ?0:((fs.constants.O_NOFOLLOW??0)|(fs.constants.O_NONBLOCK??0)));
     fd=fs.openSync(proof,flags);
-    if(!same(before,fs.fstatSync(fd,{bigint:true})))
+    const before=fs.fstatSync(fd,{bigint:true});
+    if(!valid(before)||!same(before,fs.lstatSync(proof,{bigint:true})))
       fail('RC012_AUTO_UPDATE_ATTESTATION_UNTRUSTED');
     const read=Buffer.alloc(payload.length);
     let offset=0;

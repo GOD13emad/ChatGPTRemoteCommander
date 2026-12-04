@@ -800,3 +800,31 @@ test('interrupted empty retry directory is reused and competing writers cannot o
    assert.equal(fs.statSync(file).size,10);
  }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
+
+
+test('native attestation proof opens the inode before path revalidation (no lstat-open race)',async t=>{
+ const os=await import('node:os'),path=await import('node:path');
+ const {prepareCandidateAttestationProof}=await import('../tools/universal-install/managed-updates.mjs');
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-proof-open-first-'));
+ const args={dir:root,commit:'a'.repeat(40),platform:'linux',digest:'b'.repeat(64),bytes:1536};
+ let opener,watcher;
+ try{
+   const proof=prepareCandidateAttestationProof(args);
+   const originalOpen=fs.openSync,originalStat=fs.lstatSync;
+   let descriptorOpened=false;
+   opener=t.mock.method(fs,'openSync',function(file,flags,...rest){
+     const result=originalOpen.call(fs,file,flags,...rest);
+     if(file===proof&&typeof flags==='number')descriptorOpened=true;
+     return result;
+   });
+   watcher=t.mock.method(fs,'lstatSync',function(file,...rest){
+     if(file===proof&&!descriptorOpened)throw Error('PATH_PREFLIGHT_BEFORE_FILE_OPEN');
+     return originalStat.call(fs,file,...rest);
+   });
+   assert.equal(prepareCandidateAttestationProof(args),proof);
+   assert.equal(descriptorOpened,true);
+ }finally{
+   watcher?.mock.restore();opener?.mock.restore();
+   fs.rmSync(root,{recursive:true,force:true});
+ }
+});
