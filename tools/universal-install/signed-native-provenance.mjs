@@ -42,7 +42,7 @@ if(-not $base.Exists -or ($base.Attributes -band [IO.FileAttributes]::ReparsePoi
 }
 $baseAcl=$base.GetAccessControl([Security.AccessControl.AccessControlSections]'Owner,Access')
 $baseOwner=$baseAcl.GetOwner([Security.Principal.SecurityIdentifier]).Value
-if($baseOwner -notin @($user.Value,'S-1-5-18')){throw 'OWNER_HOME_UNSAFE'}
+if($baseOwner -notin @($user.Value,'S-1-5-18','S-1-5-32-544')){throw 'OWNER_HOME_UNSAFE'}
 $allowed=@($user.Value,'S-1-5-18','S-1-5-32-544')
 $danger=[Security.AccessControl.FileSystemRights]::ReadData -bor
  [Security.AccessControl.FileSystemRights]::WriteData -bor
