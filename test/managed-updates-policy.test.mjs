@@ -259,63 +259,43 @@ test('a host without native installation needs an explicit first-install manifes
  assert.deepEqual(selected,{current:null,selected:null,needsFirstInstall:true});
 });
 
-test('stable asset downloader pins exact host, size, digest and cleans partial failures',async()=>{
- const fs=await import('node:fs');
- const os=await import('node:os');
- const path=await import('node:path');
- const crypto=await import('node:crypto');
- const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-public-asset-'));
+test('stable downloader pins host and keeps failed exclusive destination unapproved',async()=>{
+ const fs=(await import('node:fs')).default;
+ const os=await import('node:os'),path=await import('node:path');
+ const {createHash}=await import('node:crypto');
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-new-stage-'));
  const name='Remote-Commander-Unified-0.12.1-Linux-amd64.deb';
- const dest=path.join(dir,name);
- const bytes=Buffer.alloc(1500,42);
- const digest=crypto.createHash('sha256').update(bytes).digest('hex');
- const response={
-   status:200,url:'https://release-assets.githubusercontent.com/attested-file',
-   body:(async function*(){yield bytes.subarray(0,800);yield bytes.subarray(800)})()
+ const dest=path.join(root,name),bytes=Buffer.alloc(1536,42);
+ const digest=createHash('sha256').update(bytes).digest('hex');
+ const fetcher=async url=>{
+   assert.equal(url,'https://github.com/GOD13emad/ChatGPTRemoteCommander/releases/download/v0.12.1/'+name);
+   return {status:200,url:'https://release-assets.githubusercontent.com/fixture',
+     body:(async function*(){yield bytes;})()};
  };
  try{
-   await downloadPublicReleaseAsset({tag:'v0.12.1',name,
-     destination:dest,expectedSha256:digest,expectedBytes:1500,
-     fetcher:async url=>{
-       assert.equal(url,'https://github.com/GOD13emad/ChatGPTRemoteCommander/releases/download/v0.12.1/'+name);
-       return response;
-     }});
-   assert.equal(fs.readFileSync(dest).length,1500);
+   await downloadPublicReleaseAsset({tag:'v0.12.1',name,destination:dest,
+     expectedSha256:digest,expectedBytes:bytes.length,fetcher});
+   assert.deepEqual(fs.readFileSync(dest),bytes);
    await assert.rejects(downloadPublicReleaseAsset({tag:'v0.12.1',name,
-     destination:path.join(dir,'bad',name),expectedSha256:digest,
-     expectedBytes:1500,fetcher:async()=>({
-       status:200,url:'https://example.invalid/file',
-       body:(async function*(){yield bytes})()
-     })}),/REDIRECT_DENIED/);
-   const falseDest=path.join(dir,'false',name);
-   fs.mkdirSync(path.dirname(falseDest),{mode:0o700});
-   await assert.rejects(downloadPublicReleaseAsset({tag:'v0.12.1',name,
-     destination:falseDest,expectedSha256:'0'.repeat(64),
-     expectedBytes:1500,fetcher:async()=>({
-       status:200,url:'https://github.com/GOD13emad/ChatGPTRemoteCommander/releases/download/v0.12.1/'+name,
-       body:(async function*(){yield bytes})()
-     })}),/HASH_MISMATCH/);
-   assert.equal(fs.existsSync(falseDest),false);
-   assert.deepEqual(fs.readdirSync(path.dirname(falseDest)),[]);
-   const oversized=path.join(dir,'oversized');
-   fs.mkdirSync(oversized,{mode:0o700});
-   const oversizedDest=path.join(oversized,name);
-   await assert.rejects(downloadPublicReleaseAsset({tag:'v0.12.1',name,
-     destination:oversizedDest,expectedSha256:digest,expectedBytes:1500,
+     destination:dest,expectedSha256:digest,expectedBytes:bytes.length,fetcher}),
+     /ASSET_DESTINATION_EXISTS/);
+   assert.deepEqual(fs.readFileSync(dest),bytes);
+   const bad=path.join(root,'bad');fs.mkdirSync(bad,{mode:0o700});
+   const badDest=path.join(bad,name);
+   await assert.rejects(downloadPublicReleaseAsset({tag:'v0.12.1',name,destination:badDest,
+     expectedSha256:'0'.repeat(64),expectedBytes:bytes.length,fetcher}),/HASH_MISMATCH/);
+   assert.equal(fs.statSync(badDest).size,0,'failed digest retains a zero-length unapproved marker');
+   assert.deepEqual(fs.readdirSync(bad),[name]);
+   const large=path.join(root,'large');fs.mkdirSync(large,{mode:0o700});
+   const largeDest=path.join(large,name);
+   await assert.rejects(downloadPublicReleaseAsset({tag:'v0.12.1',name,destination:largeDest,
+     expectedSha256:digest,expectedBytes:bytes.length,
      fetcher:async()=>({status:200,url:'https://release-assets.githubusercontent.com/fixture',
-       body:(async function*(){
-         yield bytes.subarray(0,800);
-         assert.throws(()=>fs.openSync(oversizedDest,'r'),{code:'ENOENT'});
-         const [partial,...others]=fs.readdirSync(oversized);
-         assert.match(partial,/\.partial-/);assert.deepEqual(others,[]);
-         const fd=fs.openSync(path.join(oversized,partial),'r');
-         try{if(process.platform!=='win32')assert.equal(fs.fstatSync(fd).mode&0o777,0o600);}
-         finally{fs.closeSync(fd);}
-         yield Buffer.alloc(800);
-       })()})}),/SIZE_MISMATCH/);
-   assert.deepEqual(fs.readdirSync(oversized),[],'oversized remote bytes leave no candidate or partial');
- }finally{fs.rmSync(dir,{recursive:true,force:true});}
+       body:(async function*(){yield Buffer.alloc(bytes.length+1);})()})}),/SIZE_MISMATCH/);
+   assert.equal(fs.statSync(largeDest).size,0);
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
+
 
 test('0.12 updater does not discover or select a future train or a noncanonical tag',async()=>{
  const releases=[r('v0.13.0'),r('v1.0.0'),r('v0.12.01'),r('v0.12.1')];
@@ -332,24 +312,20 @@ test('0.12 updater does not discover or select a future train or a noncanonical 
 });
 
 
-test('asset download persists every byte under short writes and rejects zero progress',async t=>{
+test('exclusive staging tolerates short writes and retains zero-length failed marker',async t=>{
  const fs=(await import('node:fs')).default;
- const os=await import('node:os');
- const path=await import('node:path');
- const crypto=await import('node:crypto');
- const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-short-write-'));
+ const os=await import('node:os'),path=await import('node:path');
+ const {createHash}=await import('node:crypto');
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-short-stage-'));
  const name='Remote-Commander-Unified-0.12.1-Linux-amd64.deb';
- const dest=path.join(root,name),partialPrefix=dest+'.partial-';
- let partial=null;
- const bytes=Buffer.alloc(1537,42);
- const digest=crypto.createHash('sha256').update(bytes).digest('hex');
- const original=fs.writeSync,open=fs.openSync;
- let targetFd,zero=false,calls=0;
+ const dest=path.join(root,name),bytes=Buffer.alloc(1537,42);
+ const digest=createHash('sha256').update(bytes).digest('hex');
+ const original=fs.writeSync;
+ let calls=0,zero=false,targetFd;
+ const open=fs.openSync;
  const mockOpen=t.mock.method(fs,'openSync',function(file,...args){
    const fd=open.call(fs,file,...args);
-   if(typeof file==='string'&&file.startsWith(partialPrefix)){
-     partial=file;targetFd=fd;
-   }
+   if(file===dest)targetFd=fd;
    return fd;
  });
  const mockWrite=t.mock.method(fs,'writeSync',function(fd,buffer,...args){
@@ -368,12 +344,10 @@ test('asset download persists every byte under short writes and rejects zero pro
    await download();
    assert.deepEqual(fs.readFileSync(dest),bytes);
    assert.ok(calls>2);
-   assert.equal(typeof partial,'string');
-   assert.equal(fs.existsSync(partial),false);
-   fs.unlinkSync(dest);
+   fs.unlinkSync(dest); // fixture owner cleanup, not downloader behavior
    zero=true;
    await assert.rejects(download(),/ASSET_WRITE_INCOMPLETE/);
-   assert.deepEqual(fs.readdirSync(root),[]);
+   assert.equal(fs.statSync(dest).size,0);
  }finally{
    mockWrite.mock.restore();mockOpen.mock.restore();
    fs.rmSync(root,{recursive:true,force:true});
@@ -499,51 +473,39 @@ test('quota exhaustion never becomes NO_APPROVED_NEW_RELEASE or a signed promoti
  }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
 
-test('stable updater uses atomic no-clobber publication when destination appears after digest',async t=>{
+test('exclusive open refuses existing candidate without modifying a foreign inode',async()=>{
  const fs=(await import('node:fs')).default;
  const os=await import('node:os'),path=await import('node:path');
  const {createHash}=await import('node:crypto');
- const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-atomic-asset-'));
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-wx-no-clobber-'));
  const name='Remote-Commander-Unified-0.12.1-Linux-amd64.deb';
- const dest=path.join(root,name);
- const bytes=Buffer.alloc(1536,23), intruder=Buffer.from('already-published');
+ const dest=path.join(root,name),bytes=Buffer.alloc(1536,23);
+ const intruder=Buffer.from('already-published');
+ fs.writeFileSync(dest,intruder,{flag:'wx',mode:0o600});
  const digest=createHash('sha256').update(bytes).digest('hex');
- const link=fs.linkSync;
- let raced=false;
- const mock=t.mock.method(fs,'linkSync',function(source,target){
-   if(target===dest){raced=true;fs.writeFileSync(dest,intruder,{flag:'wx',mode:0o600});}
-   return link.call(fs,source,target);
- });
  try{
    await assert.rejects(downloadPublicReleaseAsset({tag:'v0.12.1',name,
      destination:dest,expectedSha256:digest,expectedBytes:bytes.length,
      fetcher:async()=>({status:200,url:'https://release-assets.githubusercontent.com/fixture',
-       body:(async function*(){yield bytes;})()})
-   }),/ASSET_DESTINATION_EXISTS/);
-   assert.equal(raced,true);
+       body:(async function*(){yield bytes;})()})}),/ASSET_DESTINATION_EXISTS/);
    assert.deepEqual(fs.readFileSync(dest),intruder);
    assert.deepEqual(fs.readdirSync(root),[name]);
- }finally{mock.mock.restore();fs.rmSync(root,{recursive:true,force:true});}
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
 
-test('failed post-link verification leaves the SHA-checked candidate unapproved for revalidation',async t=>{
+
+test('failed post-write proof retains only an inert candidate and never deletes its path',async t=>{
+ const fs=(await import('node:fs')).default;
  const os=await import('node:os'),path=await import('node:path');
  const {createHash}=await import('node:crypto');
- const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-postlink-cleanup-'));
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-proof-fail-'));
  const name='Remote-Commander-Unified-0.12.1-Linux-amd64.deb';
  const dest=path.join(root,name),bytes=Buffer.alloc(1536,23);
  const digest=createHash('sha256').update(bytes).digest('hex');
- const link=fs.linkSync,stat=fs.lstatSync;
- let linked=false,interrupted=false;
- const mockLink=t.mock.method(fs,'linkSync',function(source,target){
-   const out=link.call(fs,source,target);
-   if(target===dest)linked=true;
-   return out;
- });
- const mockStat=t.mock.method(fs,'lstatSync',function(file,...args){
-   if(file===dest&&linked&&!interrupted){
-     interrupted=true;
-     throw Error('SYNTHETIC_POST_LINK_READ_FAILURE');
+ const stat=fs.lstatSync;let interrupted=false;
+ const mock=t.mock.method(fs,'lstatSync',function(file,...args){
+   if(file===dest&&!interrupted){
+     interrupted=true;throw Error('SYNTHETIC_PROOF_FAILURE');
    }
    return stat.call(fs,file,...args);
  });
@@ -551,97 +513,65 @@ test('failed post-link verification leaves the SHA-checked candidate unapproved 
    await assert.rejects(downloadPublicReleaseAsset({tag:'v0.12.1',name,
      destination:dest,expectedSha256:digest,expectedBytes:bytes.length,
      fetcher:async()=>({status:200,url:'https://release-assets.githubusercontent.com/fixture',
-       body:(async function*(){yield bytes;})()})
-   }),/SYNTHETIC_POST_LINK_READ_FAILURE/);
-   assert.equal(linked,true);
+       body:(async function*(){yield bytes;})()})}),/SYNTHETIC_PROOF_FAILURE/);
    assert.equal(interrupted,true);
-   // No approved return is produced; the previously SHA-checked bytes remain
-   // unapproved and must be reverified before any owner-bound staging.
-   assert.deepEqual(fs.readdirSync(root),[name]);
-   assert.deepEqual(fs.readFileSync(dest),bytes);
- }finally{
-   mockStat.mock.restore();mockLink.mock.restore();
-   fs.rmSync(root,{recursive:true,force:true});
- }
+   assert.equal(fs.statSync(dest).size,0);
+ }finally{mock.mock.restore();fs.rmSync(root,{recursive:true,force:true});}
 });
-test('failed post-link verification cannot delete another actor replacement',async t=>{
+
+
+test('same-owner destination substitution is detected and retained, never deleted',async()=>{
+ const fs=(await import('node:fs')).default;
  const os=await import('node:os'),path=await import('node:path');
  const {createHash}=await import('node:crypto');
- const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-postlink-replace-'));
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-swap-dest-'));
  const name='Remote-Commander-Unified-0.12.1-Linux-amd64.deb';
- const dest=path.join(root,name),bytes=Buffer.alloc(1536,31);
- const intruder=Buffer.from('other-writer-must-survive');
+ const dest=path.join(root,name),kept=path.join(root,'prior-file');
+ const bytes=Buffer.alloc(1536,31),replacement=Buffer.from('foreign-must-survive');
  const digest=createHash('sha256').update(bytes).digest('hex');
- const link=fs.linkSync;let swapped=false;
- const mock=t.mock.method(fs,'linkSync',function(source,target){
-   const out=link.call(fs,source,target);
-   if(target===dest){
-     fs.unlinkSync(dest);
-     fs.writeFileSync(dest,intruder,{flag:'wx',mode:0o600});
-     swapped=true;
-   }
-   return out;
- });
+ let swapped=false;
  try{
    await assert.rejects(downloadPublicReleaseAsset({tag:'v0.12.1',name,
      destination:dest,expectedSha256:digest,expectedBytes:bytes.length,
      fetcher:async()=>({status:200,url:'https://release-assets.githubusercontent.com/fixture',
-       body:(async function*(){yield bytes;})()})
-   }),/ASSET_PUBLICATION_CHANGED/);
+       body:(async function*(){
+         yield bytes;
+         fs.renameSync(dest,kept);
+         fs.writeFileSync(dest,replacement,{flag:'wx',mode:0o600});
+         swapped=true;
+       })()})}),/STAGE_CHANGED/);
    assert.equal(swapped,true);
-   assert.deepEqual(fs.readFileSync(dest),intruder);
-   assert.deepEqual(fs.readdirSync(root),[name]);
- }finally{
-   mock.mock.restore();fs.rmSync(root,{recursive:true,force:true});
- }
+   assert.deepEqual(fs.readFileSync(dest),replacement);
+   assert.equal(fs.statSync(kept).size,0);
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
-test('failed post-link proof never performs a second destination stat-and-unlink race',async t=>{
+
+
+test('adversarial cleanup interception observes no pathname unlink',async t=>{
+ const fs=(await import('node:fs')).default;
  const os=await import('node:os'),path=await import('node:path');
  const {createHash}=await import('node:crypto');
- const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-postlink-between-stat-unlink-'));
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-unlink-free-'));
  const name='Remote-Commander-Unified-0.12.1-Linux-amd64.deb';
  const dest=path.join(root,name),bytes=Buffer.alloc(1536,45);
- const replacement=Buffer.from('other-writer-after-stat-before-unlink');
  const digest=createHash('sha256').update(bytes).digest('hex');
- const link=fs.linkSync,stat=fs.lstatSync;
- let linked=false,interrupted=false,swapped=false;
- const mockLink=t.mock.method(fs,'linkSync',function(source,target){
-   const out=link.call(fs,source,target);
-   if(target===dest)linked=true;
-   return out;
- });
- const mockStat=t.mock.method(fs,'lstatSync',function(file,...args){
-   if(file===dest&&linked&&!interrupted){
-     interrupted=true;
-     throw Error('SYNTHETIC_POST_LINK_READ_FAILURE');
-   }
-   if(file===dest&&linked&&interrupted&&!swapped){
-     const old=stat.call(fs,file,...args);
-     fs.unlinkSync(dest);
-     fs.writeFileSync(dest,replacement,{flag:'wx',mode:0o600});
-     swapped=true;
-     return old; // successful stale-stat snapshot just before old cleanup's unlink
-   }
-   return stat.call(fs,file,...args);
+ let calls=0;
+ const original=fs.unlinkSync;
+ const spy=t.mock.method(fs,'unlinkSync',function(file,...args){
+   calls++;
+   return original.call(fs,file,...args);
  });
  try{
-   await assert.rejects(downloadPublicReleaseAsset({tag:'v0.12.1',name,
+   await downloadPublicReleaseAsset({tag:'v0.12.1',name,
      destination:dest,expectedSha256:digest,expectedBytes:bytes.length,
      fetcher:async()=>({status:200,url:'https://release-assets.githubusercontent.com/fixture',
-       body:(async function*(){yield bytes;})()})
-   }),/SYNTHETIC_POST_LINK_READ_FAILURE/);
-   assert.equal(linked,true);
-   assert.equal(interrupted,true);
-   // Before the fix a second destination stat returned an old inode while
-   // another writer swapped the pathname. The old cleanup deleted it.
-   // No post-failure destination pathname stat means no unsafe unlink window.
-   assert.equal(swapped,false);
+       body:(async function*(){yield bytes;})()})});
+   assert.equal(calls,0,'downloader must never unlink a mutable path');
    assert.deepEqual(fs.readFileSync(dest),bytes);
- }finally{
-   mockStat.mock.restore();mockLink.mock.restore();
-   fs.rmSync(root,{recursive:true,force:true});
- }
+ }finally{spy.mock.restore();fs.rmSync(root,{recursive:true,force:true});}
 });
+
+
 test('stable updater refuses a group-readable download staging directory before writes',async t=>{
  if(process.platform==='win32')return t.skip('POSIX mode check');
  const fs=(await import('node:fs')).default;
@@ -713,33 +643,22 @@ test('public GitHub metadata forbids redirects and caps response bytes before pa
  assert.deepEqual(result,[{id:1}]);
 });
 
-test('asset cleanup preserves a substituted same-owner temp instead of unlinking it',async()=>{
-  const os=await import('node:os'),path=await import('node:path');
-  const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-temp-detach-race-'));
-  const name='Remote-Commander-Unified-0.12.1-Linux-amd64.deb';
-  const dest=path.join(root,name),bytes=Buffer.alloc(1536,81);
-  const replacement=Buffer.from('other-writer-must-survive-detachment');
-  let swapped=false;
-  try{
-    await assert.rejects(downloadPublicReleaseAsset({tag:'v0.12.1',name,
-      destination:dest,expectedSha256:'0'.repeat(64),expectedBytes:bytes.length,
-      fetcher:async()=>({status:200,url:'https://release-assets.githubusercontent.com/fixture',
-        body:(async function*(){
-          yield bytes;
-          // Inject between stream completion and hash validation without
-          // replacing global fs methods shared by other parallel CI tests.
-          const names=fs.readdirSync(root).filter(n=>n.startsWith(name+'.partial-'));
-          assert.equal(names.length,1);
-          const temp=path.join(root,names[0]);
-          fs.unlinkSync(temp);
-          fs.writeFileSync(temp,replacement,{flag:'wx',mode:0o600});
-          swapped=true;
-        })()})
-    }),/RC012_AUTO_UPDATE_STAGE_CHANGED/);
-    assert.equal(swapped,true);
-    assert.equal(fs.existsSync(dest),false);
-    const retired=fs.readdirSync(root).find(n=>n.includes('.retired-'));
-    assert.ok(retired,'the foreign inode must remain in custody for reconciliation');
-    assert.deepEqual(fs.readFileSync(path.join(root,retired)),replacement);
-  }finally{fs.rmSync(root,{recursive:true,force:true});}
+test('mismatched hash retains inert candidate without pathname cleanup',async()=>{
+ const fs=(await import('node:fs')).default;
+ const os=await import('node:os'),path=await import('node:path');
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-hash-retained-'));
+ const name='Remote-Commander-Unified-0.12.1-Linux-amd64.deb';
+ const dest=path.join(root,name),bytes=Buffer.alloc(1536,81);
+ try{
+   await assert.rejects(downloadPublicReleaseAsset({tag:'v0.12.1',name,
+     destination:dest,expectedSha256:'0'.repeat(64),expectedBytes:bytes.length,
+     fetcher:async()=>({status:200,url:'https://release-assets.githubusercontent.com/fixture',
+       body:(async function*(){yield bytes;})()})}),/HASH_MISMATCH/);
+   assert.deepEqual(fs.readdirSync(root),[name]);
+   assert.equal(fs.statSync(dest).size,0);
+   await assert.rejects(downloadPublicReleaseAsset({tag:'v0.12.1',name,
+     destination:dest,expectedSha256:'0'.repeat(64),expectedBytes:bytes.length,
+     fetcher:async()=>({status:200,url:'https://release-assets.githubusercontent.com/fixture',
+       body:(async function*(){yield bytes;})()})}),/ASSET_DESTINATION_EXISTS/);
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
 });

@@ -405,8 +405,10 @@ export async function downloadPublicReleaseAsset({
     if(response?.status!==200||!response.body)
       fail('RC012_AUTO_UPDATE_ASSET_DOWNLOAD_UNAVAILABLE');
   }
-  // The downloaded bytes are quarantined until the exact signed-release
-  // digest is checked. Never replace an already existing installed candidate.
+  // Exclusive candidate staging: never perform a pathname-based cleanup after
+  // a separate lstat. On failure retain a zero-byte unapproved candidate for
+  // owner reconciliation; subsequent staging fails closed rather than removing
+  // an unrelated same-UID writer's file.
   const parent=path.dirname(destination);
   assertUnaliasedDirectoryChain(parent);
   const parentStat=fs.lstatSync(parent,{bigint:true});
@@ -414,32 +416,22 @@ export async function downloadPublicReleaseAsset({
     ||(process.platform!=='win32'&&(parentStat.uid!==BigInt(process.getuid())
       ||(parentStat.mode&0o077n)!==0n)))
     fail('RC012_AUTO_UPDATE_STAGE_UNTRUSTED');
-  const temp=destination+'.partial-'+randomUUID();
-  let fd=fs.openSync(temp,'wx',0o600);
+  let fd;
+  try{fd=fs.openSync(destination,'wx',0o600);}
+  catch(error){
+    if(error?.code==='EEXIST')fail('RC012_AUTO_UPDATE_ASSET_DESTINATION_EXISTS');
+    throw error;
+  }
   const hash=createHash('sha256');
   let bytes=0,complete=false,created,opened;
-  // Detach the shared temporary pathname atomically before deleting it.
-  // Never unlink that mutable name after a separate lstat: another same-owner
-  // writer may replace the pathname between those two operations. A foreign
-  // replacement is retained under the fresh custody name, not deleted.
-  const retireOwnedTemp=()=>{
-    const retired=temp+'.retired-'+randomUUID();
-    try{fs.renameSync(temp,retired);}
-    catch(error){if(error?.code==='ENOENT')return false;throw error;}
-    const node=fs.lstatSync(retired,{bigint:true,throwIfNoEntry:false});
-    if(!created||!node?.isFile()||node.isSymbolicLink()
-      ||node.dev!==created.dev||node.ino!==created.ino)
-      fail('RC012_AUTO_UPDATE_STAGE_CHANGED');
-    fs.unlinkSync(retired);
-    return true;
-  };
   const currentStage=()=>{
-    const node=fs.lstatSync(temp,{bigint:true,throwIfNoEntry:false});
-    return created&&node?.isFile()&&node.dev===created.dev&&node.ino===created.ino
-      ?node:null;
+    const node=fs.lstatSync(destination,{bigint:true,throwIfNoEntry:false});
+    return created&&node?.isFile()&&!node.isSymbolicLink()
+      &&node.dev===created.dev&&node.ino===created.ino?node:null;
   };
   try{
     created=fs.fstatSync(fd,{bigint:true});
+    if(created.nlink!==1n)fail('RC012_AUTO_UPDATE_STAGE_CHANGED');
     if(fetcher===undefined){
       native=officialReleaseByteStream(tag,name);
       response.body=native.body;
@@ -465,11 +457,8 @@ export async function downloadPublicReleaseAsset({
       fail('RC012_AUTO_UPDATE_ASSET_SIZE_MISMATCH');
     fs.fsyncSync(fd);
     opened=fs.fstatSync(fd,{bigint:true});
-    fs.closeSync(fd);fd=undefined;
     assertUnaliasedDirectoryChain(parent);
     const currentParent=fs.lstatSync(parent,{bigint:true});
-    // Creating our own unique temporary file legitimately changes directory
-    // timestamps. Pin directory identity, owner and mode, not its mtime/ctime.
     if(currentParent.dev!==parentStat.dev||currentParent.ino!==parentStat.ino
       ||currentParent.uid!==parentStat.uid||currentParent.mode!==parentStat.mode)
       fail('RC012_AUTO_UPDATE_STAGE_CHANGED');
@@ -477,33 +466,21 @@ export async function downloadPublicReleaseAsset({
     if(!stage||stage.nlink!==1n||stage.size!==opened.size
       ||stage.mtimeNs!==opened.mtimeNs||stage.ctimeNs!==opened.ctimeNs)
       fail('RC012_AUTO_UPDATE_STAGE_CHANGED');
-    // A rename after existsSync can overwrite a concurrent destination.
-    // Atomic same-directory hard-link publication is EXCL (never clobbers).
-    try{fs.linkSync(temp,destination);}
-    catch(error){
-      if(error?.code==='EEXIST')fail('RC012_AUTO_UPDATE_ASSET_DESTINATION_EXISTS');
-      throw error;
-    }
-    const published=fs.lstatSync(destination,{bigint:true});
-    if(!published.isFile()||published.isSymbolicLink()
-      ||published.dev!==opened.dev||published.ino!==opened.ino
-      ||published.size!==opened.size)
-      fail('RC012_AUTO_UPDATE_ASSET_PUBLICATION_CHANGED');
-    if(!currentStage())fail('RC012_AUTO_UPDATE_STAGE_CHANGED');
-    if(!retireOwnedTemp())fail('RC012_AUTO_UPDATE_STAGE_CHANGED');
     complete=true;
   }finally{
     if(native)native.abort();
-    if(fd!==undefined)try{fs.closeSync(fd);}catch{}
-    // Never unlink destination here: lstat(path) then unlink(path) is not
-    // an atomic compare-and-delete. Another same-owner writer can replace
-    // the pathname between those calls and an unconditional unlink would
-    // delete its unrelated file. If post-link checks fail, throw and leave
-    // the destination as an UNAPPROVED cache candidate. On a subsequent
-    // stage attempt its exact size/digest and independent Sigstore proof are
-    // revalidated before any owner approval (see stageApprovedUpdate).
-    // In failure paths as well, never stat-then-unlink the mutable source name.
-    if(!complete)retireOwnedTemp();
+    if(fd!==undefined){
+      if(!complete){
+        // Truncate only the inode opened with O_EXCL, via its existing handle.
+        // Never unlink/rename a mutable pathname, even in exception cleanup.
+        try{
+          const node=fs.fstatSync(fd,{bigint:true});
+          if(created&&node.dev===created.dev&&node.ino===created.ino
+            &&node.nlink===1n)fs.ftruncateSync(fd,0);
+        }catch{}
+      }
+      try{fs.closeSync(fd);}catch{}
+    }
   }
   return destination;
 }
