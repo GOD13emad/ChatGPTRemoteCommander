@@ -33,13 +33,29 @@ export function resolvePinnedWorkspaceDriverExecutable(platform=process.platform
  return path.join(os.homedir(),'.local','share',
    'chatgpt-remote-commander','adapters','cua-driver','v0.38.0','cua-driver');
 }
+export function isWindowsInteractiveLogonGroups(output){
+ // Only the OS token's third CSV field (the SID) is authoritative. A group
+ // display name containing S-1-5-4, or an ambient SESSIONNAME, proves nothing.
+ if(typeof output!=='string'||output.length>256*1024)return false;
+ const sids=new Set();
+ for(const row of output.split(/\r?\n/)){
+  const match=/^"(?:[^"]|"")*","(?:[^"]|"")*","(S-\d+(?:-\d+)+)","(?:[^"]|"")*"\s*$/.exec(row);
+  if(match)sids.add(match[1]);
+ }
+ return sids.has('S-1-5-4')&&!sids.has('S-1-5-6');
+}
 export async function defaultOwnerSession({platform=process.platform,env=process.env}={}){
  if(platform==='win32'){
-  let user;
-  try{({stdout:user}=await execFileAsync('whoami.exe',[],{timeout:3000,windowsHide:true}));}
-  catch{return false;}
-  return !/\\system\s*$/i.test(user.trim())&&user.trim().includes('\\')&&
-    env.SESSIONNAME!=='Services';
+  let user,groups;
+  try{
+   ({stdout:user}=await execFileAsync('whoami.exe',[],{timeout:3000,windowsHide:true}));
+   ({stdout:groups}=await execFileAsync('whoami.exe',['/groups','/fo','csv','/nh'],
+     {timeout:3000,windowsHide:true,maxBuffer:512*1024}));
+  }catch{return false;}
+  // A Windows service may supply SESSIONNAME=Console. Require native
+  // INTERACTIVE logon membership and exclude SERVICE logons instead.
+  return typeof user==='string'&&!/\\system\s*$/i.test(user.trim())&&
+    user.trim().includes('\\')&&isWindowsInteractiveLogonGroups(groups);
  }
  if(platform==='linux'){
   // Ambient XDG_RUNTIME_DIR is not owner identity: bind it to the native UID

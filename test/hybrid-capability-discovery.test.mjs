@@ -2,12 +2,29 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import {discoverHybridCapabilities} from '../src/hybrid-capability-discovery.mjs';
-import {createWorkspaceController,defaultOwnerSession} from '../src/workspace-tools.mjs';
+import {createWorkspaceController,defaultOwnerSession,isWindowsInteractiveLogonGroups} from '../src/workspace-tools.mjs';
 import {createMemoryWorkspaceJournal} from '../src/workspace-target-journal.mjs';
 const now=1800000000000;
 const installed={nativeWindowsUIA:true,linuxATSPI:true,ownedBrowser:true,visualFallback:true};
 const receipt=(id)=>({providerId:id,ready:true,ownerSession:true,scope:'CURRENT_HOST',
  observedAtMs:now-1000,expiresAtMs:now+10000});
+test('Windows interactive identity requires OS token SID fields, never display labels',()=>{
+ const row=(name,sid,attrs='Mandatory group, Enabled group')=>
+   '"'+name+'","Well-known group","'+sid+'","'+attrs+'"';
+ const interactive=row('INTERACTIVE','S-1-5-4');
+ assert.equal(isWindowsInteractiveLogonGroups(interactive),true);
+ assert.equal(isWindowsInteractiveLogonGroups(interactive+'\n'+row('SERVICE','S-1-5-6')),false);
+ assert.equal(isWindowsInteractiveLogonGroups(row('S-1-5-4 forged label','S-1-5-11')),false);
+ assert.equal(isWindowsInteractiveLogonGroups(row('SERVICE','S-1-5-6')),false);
+ assert.equal(isWindowsInteractiveLogonGroups('S-1-5-4'),false);
+ assert.equal(isWindowsInteractiveLogonGroups(''),false);
+ assert.equal(isWindowsInteractiveLogonGroups(null),false);
+});
+test('ambient SESSIONNAME cannot change Windows native owner-session result',async()=>{
+ const service=await defaultOwnerSession({platform:'win32',env:{SESSIONNAME:'Services'}});
+ const forged=await defaultOwnerSession({platform:'win32',env:{SESSIONNAME:'Console'}});
+ assert.equal(service,forged);
+});
 test('installed native/owned browser scripts alone cannot assert live readiness',async()=>{
  const r=await discoverHybridCapabilities({platform:'win32',ownerSession:true,installed,nowMs:now});
  assert.equal(r.capabilities.windowsUIA,false);
