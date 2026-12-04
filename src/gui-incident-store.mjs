@@ -120,14 +120,9 @@ export function createGuiInputIncidentStore({file,now=()=>new Date().toISOString
     }
   }
   async function pending(){
-    try{
-      await fs.lstat(writerFence);
-      throw fail('GUI_INCIDENT_STORAGE_UNAVAILABLE');
-    }catch(error){
-      if(error?.code!=='ENOENT')
-        throw fail('GUI_INCIDENT_STORAGE_UNAVAILABLE');
-    }
-    return pendingUnfenced();
+    // Read the incident under the same cross-process generation fence as
+    // begin/resolve. A separate fence check leaves a TOCTOU gap.
+    return withWriterFence(pendingUnfenced);
   }
   async function begin(tool){
     if(!INPUT_TOOLS.has(tool))throw fail('GUI_INCIDENT_TOOL_INVALID');

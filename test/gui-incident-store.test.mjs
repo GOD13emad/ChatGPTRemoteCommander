@@ -390,3 +390,33 @@ test('same-inode incident mutation during read fails closed',()=>ownFile(async f
   assert.equal(modified,true);
  }finally{fs.open=originalOpen;}
 }));
+
+test('pending read serializes with a second legitimate store writer',()=>ownFile(async file=>{
+ const first=createGuiInputIncidentStore({file});
+ const second=createGuiInputIncidentStore({file});
+ let notifyEntered,resumeRead;
+ const entered=new Promise(resolve=>{notifyEntered=resolve;});
+ const released=new Promise(resolve=>{resumeRead=resolve;});
+ const nativeOpen=fs.open;
+ let paused=false,read;
+ fs.open=async function(...args){
+  if(args[0]===file&&!paused){
+   paused=true;notifyEntered();await released;
+  }
+  return nativeOpen(...args);
+ };
+ try{
+  read=first.pending();
+  await entered;
+  // No second writer may create a new incident while a reader is between
+  // its safety check and its descriptor-backed file read.
+  await assert.rejects(second.begin('gui_key_press'),
+   error=>error?.guiCode==='GUI_INCIDENT_STORAGE_UNAVAILABLE');
+  resumeRead();
+  assert.equal(await read,null);
+ }finally{
+  resumeRead();
+  if(read)await read.catch(()=>{});
+  fs.open=nativeOpen;
+ }
+}));
