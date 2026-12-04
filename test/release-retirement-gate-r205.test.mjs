@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {execFileSync} from 'node:child_process';
-import {inspectRetirement} from '../tools/release-retirement-gate-r205.mjs';
+import {fileURLToPath} from 'node:url';
+import {execFileSync,spawnSync} from 'node:child_process';
+import {inspectRetirement} from '../tools/release-retirement-inspection-r205.mjs';
 import {makeOwnerPrivateTestTemp} from './helpers/owner-private-temp.mjs';
 
 function git(root,...a){return execFileSync('git',['-C',root,...a],{encoding:'utf8',timeout:10000}).trim()}
@@ -204,4 +205,32 @@ test('R205 Windows QA approvals use a native owner-private home rather than ambi
    'Windows positive QA fixture must not inherit runner temp alias');
  fs.writeFileSync(f.approvalPath,JSON.stringify(f.approve),{mode:0o600});
  assert.equal(f.read().status,'ALLOW');
+});
+test('R205 CLI invalid arguments fail closed without modifying any release',()=>{
+ const proc=spawnSync(process.execPath,[fileURLToPath(new URL('../tools/release-retirement-gate-r205.mjs',import.meta.url)),'--candidate'],{encoding:'utf8'});
+ assert.equal(proc.status,3);
+ assert.deepEqual(JSON.parse(proc.stdout),{status:'DEFER',reason:['R205_GUARD_INTERNAL_ERROR']});
+});
+
+test('R205 CLI accepts exact owner-proof and denies on approval removal',async t=>{
+  const f=await fixture();
+  t.after(f.cleanup);
+  const now=Date.now();
+  f.approve.acceptedUtc=new Date(now-60000).toISOString();
+  f.approve.expiresUtc=new Date(now+3600000).toISOString();
+  fs.writeFileSync(f.approvalPath,JSON.stringify(f.approve),{mode:0o600});
+  const cli=fileURLToPath(new URL('../tools/release-retirement-gate-r205.mjs',import.meta.url));
+  const args=['--state-root',f.stateRoot,'--release-root',f.releaseRoot,
+    '--candidate',f.candidate,'--install-dir',f.installDir];
+  const env={...process.env};
+  delete env.GIT_CONFIG_GLOBAL;
+  const accepted=spawnSync(process.execPath,[cli,...args],{encoding:'utf8',env});
+  assert.equal(accepted.status,0,accepted.stdout+accepted.stderr);
+  assert.equal(JSON.parse(accepted.stdout).status,'ALLOW');
+  assert.ok(fs.existsSync(path.join(f.candidate,'package.json')));
+  fs.unlinkSync(f.approvalPath);
+  const denied=spawnSync(process.execPath,[cli,...args],{encoding:'utf8',env});
+  assert.equal(denied.status,3,denied.stderr);
+  assert.ok(JSON.parse(denied.stdout).reason.includes('POST_ACCEPTANCE_APPROVAL_MISSING'));
+  assert.ok(fs.existsSync(path.join(f.candidate,'package.json')));
 });

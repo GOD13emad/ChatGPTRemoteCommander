@@ -17,7 +17,7 @@ const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const read=f=>fs.readFileSync(path.join(root,f),'utf8');
 
 test('R205 retirement preflight is before any old release deletion on Windows and Linux',()=>{
- const win=read('auto-update-windows.ps1'),linux=read('auto-update-linux.sh'),helper=read('tools/release-retirement-gate-r205.mjs');
+ const win=read('auto-update-windows.ps1'),linux=read('auto-update-linux.sh'),helper=read('tools/release-retirement-gate-r205.mjs')+read('tools/release-retirement-inspection-r205.mjs');
  const w=win.slice(win.indexOf('function Cleanup-Releases {'),win.indexOf('if($SelfTest){',win.indexOf('function Cleanup-Releases {')));
  const l=linux.slice(linux.indexOf('cleanup_releases(){'),linux.indexOf('detach_from_commander_backend_if_needed',linux.indexOf('cleanup_releases(){')));
  for(const marker of ['release-retirement-gate-r205.mjs','RELEASE_RETIRE_DEFER','GUARD_NOT_INSTALLED','RELEASE_RETIRE_AUTHORIZED']){
