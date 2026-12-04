@@ -160,6 +160,25 @@ export function mergeExplicitOwnerRunnerPolicy(activeConfig, canonicalConfig, { 
   };
 }
 
+// Authorization only consumes the explicitly relevant owner policy fields.
+// Runtime/delivery paths, device labels and allowedRoots are NOT evidence of
+// authority. Keep those data fields in the returned config without carrying
+// them into the executable admission decision.
+export function applyProjectRunnerBoundary(config, opts) {
+  const policy={
+    capabilityProfile:config?.capabilityProfile,
+    powerMode:{codexControl:config?.powerMode?.codexControl},
+    durableWorkflows:{
+      enabled:config?.durableWorkflows?.enabled,
+      runner:config?.durableWorkflows?.runner
+    }
+  };
+  const evaluated=applyProjectRunnerConfig(policy,opts);
+  const workflows={...(config?.durableWorkflows??{})};
+  if(Object.hasOwn(evaluated.config.durableWorkflows,'runner'))
+    workflows.runner=evaluated.config.durableWorkflows.runner;
+  return {...evaluated,config:{...config,durableWorkflows:workflows}};
+}
 export function applyProjectRunnerConfig(config, { platform = process.platform } = {}) {
   const next = clone(config);
   next.durableWorkflows ??= {};

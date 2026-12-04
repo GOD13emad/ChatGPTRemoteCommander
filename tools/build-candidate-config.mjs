@@ -3,7 +3,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { createHash } from 'node:crypto';
 import { migrateCapabilityConfig, normalizeCapabilityProfile } from '../src/capability-profile.mjs';
-import { applyProjectRunnerConfig } from '../src/project-runner-config.mjs';
+import { applyProjectRunnerBoundary } from '../src/project-runner-config.mjs';
 import { readPinnedConfigInputSync } from '../src/pinned-file-read-sync.mjs';
 import { deliveryLocation, stableDeliveryScope } from '../src/delivery-store.mjs';
 
@@ -86,19 +86,9 @@ if(config.durableWorkflows.enabled===true){
   config.durableWorkflows.directory=workflowDirectory;
   if(a.providerRoot) config.durableWorkflows.rootLeaseDirectory=path.join(path.resolve(a.providerRoot),'shared','root-leases');
 }
-// Runner authorization consumes only its explicit, owner-authorized policy.
-// CLI transport paths, mutable runtime state, device labels, and delivery
-// locations must not enter the executable admission decision.
-const runnerPolicy={
-  capabilityProfile:config.capabilityProfile,
-  powerMode:{codexControl:config.powerMode?.codexControl},
-  durableWorkflows:{
-    enabled:config.durableWorkflows?.enabled,
-    runner:config.durableWorkflows?.runner
-  }
-};
-const runner=applyProjectRunnerConfig(runnerPolicy);
-config.durableWorkflows.runner=runner.config.durableWorkflows.runner;
+// One shared trusted-runner boundary is used by every profile/candidate path.
+const runner=applyProjectRunnerBoundary(config);
+config=runner.config;
 // A caller-supplied label is display/transport metadata, never input to
 // executable/runner permission admission. Pinned owner identity is applied
 // here as well, after the independent runner authority decision.

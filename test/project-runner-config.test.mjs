@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { applyProjectRunnerConfig, discoverQualifiedProjectProvider, mergeExplicitOwnerRunnerPolicy } from '../src/project-runner-config.mjs';
+import { applyProjectRunnerConfig, applyProjectRunnerBoundary, discoverQualifiedProjectProvider, mergeExplicitOwnerRunnerPolicy } from '../src/project-runner-config.mjs';
 import { normalizeCapabilityProfile } from '../src/capability-profile.mjs';
 
 function temp() { return fs.mkdtempSync(path.join(os.tmpdir(), 'rc-runner-config-')); }
@@ -306,4 +306,29 @@ test('owner custody cannot be bypassed with a caller-provided platform', () => {
     assert.equal(result.config.durableWorkflows.runner.enabled,false);
     assert.equal(result.config.durableWorkflows.runner.autoTick,false);
   }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
+test('shared boundary preserves approved runner while isolating unrelated runtime data',()=>{
+ const cfg=base({runner:{enabled:true,autoTick:false,provider:{
+   kind:'command',executable:process.execPath,timeoutMs:80000
+ },allowedTools:['read_text'],maxActions:2}});
+ cfg.runtimeState='untrusted-runtime-state';
+ cfg.auditLog='untrusted-audit';
+ cfg.allowedRoots=['untrusted-root'];
+ cfg.durableWorkflows.directory='untrusted-workflow-dir';
+ const previous=JSON.stringify(cfg);
+ const result=applyProjectRunnerBoundary(cfg);
+ assert.equal(JSON.stringify(cfg),previous,'source config must remain immutable');
+ assert.equal(result.status,'PRESERVED_EXPLICIT_NON_CODEX_PROVIDER');
+ assert.equal(result.config.durableWorkflows.runner.enabled,true);
+ assert.equal(result.config.durableWorkflows.runner.provider.timeoutMs,30000);
+ assert.equal(result.config.runtimeState,cfg.runtimeState);
+ assert.equal(result.config.auditLog,cfg.auditLog);
+ assert.deepEqual(result.config.allowedRoots,cfg.allowedRoots);
+ assert.equal(result.config.durableWorkflows.directory,cfg.durableWorkflows.directory);
+ const disabled=applyProjectRunnerBoundary({...cfg,capabilityProfile:{
+   ...cfg.capabilityProfile,tier:'STANDARD'
+ }});
+ assert.equal(disabled.config.durableWorkflows.runner.enabled,false);
+ assert.equal(disabled.status,'AUTHORITY_DISABLED');
 });

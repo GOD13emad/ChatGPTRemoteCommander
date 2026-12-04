@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { migrateCapabilityConfig, FULL_WORKFLOW_EXECUTION_TOOLS, normalizeCapabilityProfile } from './capability-profile.mjs';
-import { applyProjectRunnerConfig } from './project-runner-config.mjs';
+import { applyProjectRunnerBoundary } from './project-runner-config.mjs';
 
 const PROFILE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const LOCAL_WIN = /^[A-Za-z]:[\\/]/;
@@ -92,7 +92,7 @@ export function buildProfileInstance({
   const hasLocalRunnerProvider = Boolean(config.durableWorkflows?.runner?.provider?.kind);
   const engineExplicitlyDisabled = config.capabilityProfile.disabledCapabilities.includes('workflow.project_engine');
   const runnerPolicy = hasLocalRunnerProvider || engineExplicitlyDisabled
-    ? applyProjectRunnerConfig(config)
+    ? applyProjectRunnerBoundary(config)
     : { config, status: config.durableWorkflows?.runner?.enabled === true ? 'NO_LOCAL_COMMAND_PROVIDER' : 'RUNNER_DISABLED' };
   const effectiveConfig = runnerPolicy.config;
   const json = JSON.stringify(effectiveConfig, null, 2) + '\n';

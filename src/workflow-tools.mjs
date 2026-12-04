@@ -8,7 +8,7 @@ import { createProjectEngine } from './project-engine.mjs';
 import { createCommandPlanner } from './project-planner.mjs';
 import { createTeamPlanner } from './project-team.mjs';
 import { codexLaunchAuthorized } from './no-codex-policy.mjs';
-import { applyProjectRunnerConfig } from './project-runner-config.mjs';
+import { applyProjectRunnerBoundary } from './project-runner-config.mjs';
 import { processContainmentAvailable } from './process-containment.mjs';
 
 const text = maxLength => ({ type: 'string', minLength: 1, maxLength });
@@ -122,7 +122,7 @@ export function createWorkflowTools({ config, roots, device, configSha256, looku
   const engineExplicitlyDisabled = Array.isArray(disabledCapabilities) && disabledCapabilities.includes('workflow.project_engine');
   const runnerPolicy = injectedPlanner && !engineExplicitlyDisabled
     ? { config, status: config.durableWorkflows?.runner?.enabled === true ? 'PRESERVED_INJECTED_PLANNER' : 'RUNNER_DISABLED' }
-    : applyProjectRunnerConfig(config);
+    : applyProjectRunnerBoundary(config);
   const effectiveConfig = runnerPolicy.config;
   const settings = effectiveConfig.durableWorkflows;
   if (settings?.enabled !== true) fail('WORKFLOW_DISABLED');
