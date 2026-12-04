@@ -36,7 +36,7 @@ test('owner-local 0.12 canary boots with full-capability intent while legacy pri
     config.trustedIngressConfigured=false;
     config.autoUpdate={...config.autoUpdate,enabled:false};
     const file=path.join(temp,'config.json');
-    await writeFile(file,JSON.stringify(config));
+    await writeFile(file,JSON.stringify(config),{mode:0o600});
     child=spawn(process.execPath,[path.join(root,'src','server-v0.3.mjs')],{
       cwd:root,env:{...process.env,REMOTE_COMMANDER_CONFIG:file,COMMANDER_ONE_REQUIRE_TRUSTED_INGRESS:'1'},
       windowsHide:true,stdio:['ignore','ignore','pipe']
@@ -99,7 +99,7 @@ test('explicit broken private bootstrap never downgrades to anonymous STANDARD M
     config.requireTrustedIngress=false;
     config.autoUpdate={...config.autoUpdate,enabled:false};
     const file=path.join(temp,'config.json');
-    await writeFile(file,JSON.stringify(config));
+    await writeFile(file,JSON.stringify(config),{mode:0o600});
     child=spawn(process.execPath,[path.join(root,'src','server-v0.3.mjs')],{
       cwd:root,env:{
         ...process.env,REMOTE_COMMANDER_CONFIG:file,
