@@ -374,7 +374,7 @@ export async function downloadPublicReleaseAsset({
   const temp=destination+'.partial-'+randomUUID();
   let fd=fs.openSync(temp,'wx',0o600);
   const hash=createHash('sha256');
-  let bytes=0,complete=false,created;
+  let bytes=0,complete=false,created,opened,publishedByThisCall=false;
   const currentStage=()=>{
     const node=fs.lstatSync(temp,{bigint:true,throwIfNoEntry:false});
     return created&&node?.isFile()&&node.dev===created.dev&&node.ino===created.ino
@@ -401,7 +401,7 @@ export async function downloadPublicReleaseAsset({
     if(fs.fstatSync(fd).size!==expectedBytes)
       fail('RC012_AUTO_UPDATE_ASSET_SIZE_MISMATCH');
     fs.fsyncSync(fd);
-    const opened=fs.fstatSync(fd,{bigint:true});
+    opened=fs.fstatSync(fd,{bigint:true});
     fs.closeSync(fd);fd=undefined;
     assertUnaliasedDirectoryChain(parent);
     const currentParent=fs.lstatSync(parent,{bigint:true});
@@ -421,6 +421,7 @@ export async function downloadPublicReleaseAsset({
       if(error?.code==='EEXIST')fail('RC012_AUTO_UPDATE_ASSET_DESTINATION_EXISTS');
       throw error;
     }
+    publishedByThisCall=true;
     const published=fs.lstatSync(destination,{bigint:true});
     if(!published.isFile()||published.isSymbolicLink()
       ||published.dev!==opened.dev||published.ino!==opened.ino
@@ -431,6 +432,15 @@ export async function downloadPublicReleaseAsset({
     complete=true;
   }finally{
     if(fd!==undefined)try{fs.closeSync(fd);}catch{}
+    if(!complete&&publishedByThisCall&&opened){
+      // A failure AFTER atomic link publication must not leave a staged,
+      // not-fully-verified asset at the candidate path. Only unlink the exact
+      // inode created by this invocation, never an intervening replacement.
+      const published=fs.lstatSync(destination,{bigint:true,throwIfNoEntry:false});
+      if(published?.isFile()&&!published.isSymbolicLink()
+        &&published.dev===opened.dev&&published.ino===opened.ino)
+        fs.unlinkSync(destination);
+    }
     if(!complete&&currentStage())fs.unlinkSync(temp);
   }
   return destination;

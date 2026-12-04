@@ -452,6 +452,72 @@ test('stable updater uses atomic no-clobber publication when destination appears
  }finally{mock.mock.restore();fs.rmSync(root,{recursive:true,force:true});}
 });
 
+test('failed post-link verification removes only this updater-published inode',async t=>{
+ const os=await import('node:os'),path=await import('node:path');
+ const {createHash}=await import('node:crypto');
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-postlink-cleanup-'));
+ const name='Remote-Commander-Unified-0.12.1-Linux-amd64.deb';
+ const dest=path.join(root,name),bytes=Buffer.alloc(1536,23);
+ const digest=createHash('sha256').update(bytes).digest('hex');
+ const link=fs.linkSync,stat=fs.lstatSync;
+ let linked=false,interrupted=false;
+ const mockLink=t.mock.method(fs,'linkSync',function(source,target){
+   const out=link.call(fs,source,target);
+   if(target===dest)linked=true;
+   return out;
+ });
+ const mockStat=t.mock.method(fs,'lstatSync',function(file,...args){
+   if(file===dest&&linked&&!interrupted){
+     interrupted=true;
+     throw Error('SYNTHETIC_POST_LINK_READ_FAILURE');
+   }
+   return stat.call(fs,file,...args);
+ });
+ try{
+   await assert.rejects(downloadPublicReleaseAsset({tag:'v0.12.1',name,
+     destination:dest,expectedSha256:digest,expectedBytes:bytes.length,
+     fetcher:async()=>({status:200,url:'https://release-assets.githubusercontent.com/fixture',
+       body:(async function*(){yield bytes;})()})
+   }),/SYNTHETIC_POST_LINK_READ_FAILURE/);
+   assert.equal(linked,true);
+   assert.equal(interrupted,true);
+   assert.deepEqual(fs.readdirSync(root),[]);
+ }finally{
+   mockStat.mock.restore();mockLink.mock.restore();
+   fs.rmSync(root,{recursive:true,force:true});
+ }
+});
+test('failed post-link verification cannot delete another actor replacement',async t=>{
+ const os=await import('node:os'),path=await import('node:path');
+ const {createHash}=await import('node:crypto');
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-postlink-replace-'));
+ const name='Remote-Commander-Unified-0.12.1-Linux-amd64.deb';
+ const dest=path.join(root,name),bytes=Buffer.alloc(1536,31);
+ const intruder=Buffer.from('other-writer-must-survive');
+ const digest=createHash('sha256').update(bytes).digest('hex');
+ const link=fs.linkSync;let swapped=false;
+ const mock=t.mock.method(fs,'linkSync',function(source,target){
+   const out=link.call(fs,source,target);
+   if(target===dest){
+     fs.unlinkSync(dest);
+     fs.writeFileSync(dest,intruder,{flag:'wx',mode:0o600});
+     swapped=true;
+   }
+   return out;
+ });
+ try{
+   await assert.rejects(downloadPublicReleaseAsset({tag:'v0.12.1',name,
+     destination:dest,expectedSha256:digest,expectedBytes:bytes.length,
+     fetcher:async()=>({status:200,url:'https://release-assets.githubusercontent.com/fixture',
+       body:(async function*(){yield bytes;})()})
+   }),/ASSET_PUBLICATION_CHANGED/);
+   assert.equal(swapped,true);
+   assert.deepEqual(fs.readFileSync(dest),intruder);
+   assert.deepEqual(fs.readdirSync(root),[name]);
+ }finally{
+   mock.mock.restore();fs.rmSync(root,{recursive:true,force:true});
+ }
+});
 test('stable updater refuses a group-readable download staging directory before writes',async t=>{
  if(process.platform==='win32')return t.skip('POSIX mode check');
  const fs=(await import('node:fs')).default;
