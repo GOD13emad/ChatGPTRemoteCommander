@@ -43,7 +43,7 @@ function options(argv){
     }
     check(val.includes(x)&&i+1<argv.length,'ARGUMENT_INVALID');
     check(!v.has(x),'ARGUMENT_DUPLICATE');
-    v.set(x,argv[++i]);
+    v.set(x,consume());
   }
   check(v.has('action'),'ACTION_REQUIRED');
   return Object.fromEntries(v);

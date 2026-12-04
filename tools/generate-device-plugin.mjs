@@ -18,9 +18,13 @@ function parseArgs(argv) {
     const key = argv[i];
     if (!key.startsWith('--')) fail('unexpected argument: ' + key);
     const name = key.slice(2);
-    if (name === 'help') out.set('help', true);
+    if (name === 'help') {
+      if (argv.length !== 1 || out.has('help')) fail('unexpected argument: --help');
+      out.set('help', true);
+    }
     else {
-      if (!allowed.has(name) || out.has(name)) fail('unexpected or duplicate argument: --' + name);
+      if (!allowed.has(name)) fail('unexpected argument: --' + name);
+      if (out.has(name)) fail('duplicate argument: --' + name);
       const value = argv[++i];
       if (value == null || value.startsWith('--')) fail('missing value for --' + name);
       out.set(name, value);
