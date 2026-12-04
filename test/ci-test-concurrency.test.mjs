@@ -1060,12 +1060,22 @@ test('R470 check failure emits bounded counts and contiguous unfinished phase wi
     const index=String(i).padStart(2,'0');
     return ['RC_QUAL_PHASE_START_'+index,'RC_QUAL_PHASE_PASS_'+index];
   }).flat();
-  const valid=probe('valid',[...phases,'RC_QUAL_PHASE_START_100','\u2716 synthetic-private-name (1ms)',
+  const valid=probe('valid',[...phases,'RC_QUAL_PHASE_START_100',
+    'R157_WORKFLOW_HTTP_FAILURE_STAGE=command',
+    'R157_WORKFLOW_HTTP_FAILURE_CODE=ERR_ASSERTION',
+    'R157_WORKFLOW_HTTP_FAILURE_ASSERTION={"operator":"strictEqual","actual":false,"expected":true}',
+    '\u2716 synthetic-private-name (1ms)',
     '\u2139 fail 1','fixture-secret-123']);
   assert.match(valid.out,/R470_SAFE_CHECK_SUMMARY_KIND=SPEC_SUMMARY_EXTRACTED/);
   assert.match(valid.out,/R470_SAFE_SPEC_FAIL_COUNT=1(?:\r?\n)/);
   assert.match(valid.out,/R470_SAFE_FAILURE_PHASE=100(?:\r?\n)/);
   assert.equal(valid.report.failurePhaseIndex,100);
+  assert.equal(valid.report.workflowHttpFailureStage,'command');
+  assert.equal(valid.report.workflowHttpFailureCode,'ERR_ASSERTION');
+  assert.deepEqual(valid.report.workflowHttpFailureAssertion,
+    {operator:'strictEqual',actual:false,expected:true});
+  assert.match(valid.out,/R470_SAFE_WORKFLOW_HTTP_STAGE=command/);
+  assert.match(valid.out,/R470_SAFE_WORKFLOW_HTTP_CODE=ERR_ASSERTION/);
   const invalid=probe('invalid',['RC_QUAL_PHASE_START_00','RC_QUAL_PHASE_PASS_00',
     'RC_QUAL_PHASE_START_02','\u2139 fail 1']);
   assert.equal(invalid.report.failurePhaseIndex,null);

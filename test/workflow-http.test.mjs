@@ -175,16 +175,16 @@ async function nonElevatedPositiveOrSafeDenial(t,f){
  return false;
 }
 test('live MCP create/write/read/checkpoint/restart/resume without repeating side effect',async t=>{
- const f=await fixture(true);try{
-  await f.start();if(!(await nonElevatedPositiveOrSafeDenial(t,f)))return;const status=await f.invoke('system_status');assert.equal(status.durableWorkflows.revision,'durable-workflows-r2');
-  const meta=await f.invoke('workflow_status');assert.equal(meta.automaticReplay,false);
-  await f.invoke('workflow_create',{id:'e2e',root:f.project,goal:'Test durable MCP',acceptance:['readback verified'],steps:[{id:'write',title:'Write once'},{id:'read',title:'Read'},{id:'command',title:'Version'}]});
+ const f=await fixture(true);let phase='setup';try{
+  phase='server-start';await f.start();phase='owner-admission';if(!(await nonElevatedPositiveOrSafeDenial(t,f)))return;phase='system-status';const status=await f.invoke('system_status');assert.equal(status.durableWorkflows.revision,'durable-workflows-r2');
+  phase='workflow-status';const meta=await f.invoke('workflow_status');assert.equal(meta.automaticReplay,false);
+  phase='workflow-create';await f.invoke('workflow_create',{id:'e2e',root:f.project,goal:'Test durable MCP',acceptance:['readback verified'],steps:[{id:'write',title:'Write once'},{id:'read',title:'Read'},{id:'command',title:'Version'}]});
   const request={id:'e2e',stepId:'write',expectedRevision:1,tool:'write_text',arguments:{path:'proof.txt',mode:'append',content:'one'}};
-  let r=await f.invoke('workflow_call',request);assert.equal(r.outcome,'RECORDED_NOT_VALIDATED');assert.equal(r.revision,3);
-  r=await f.invoke('workflow_call',{id:'e2e',stepId:'read',expectedRevision:3,tool:'read_text',arguments:{path:'proof.txt'}});assert.equal(r.result.text,'one');
+  phase='write';let r=await f.invoke('workflow_call',request);assert.equal(r.outcome,'RECORDED_NOT_VALIDATED');assert.equal(r.revision,3);
+  phase='read';r=await f.invoke('workflow_call',{id:'e2e',stepId:'read',expectedRevision:3,tool:'read_text',arguments:{path:'proof.txt'}});assert.equal(r.result.text,'one');
   const commandRequest={id:'e2e',stepId:'command',expectedRevision:5,
     tool:'run_project_command',arguments:{program:'node',args:['--version'],cwd:f.project}};
-  if(!(await processContainmentAvailable())){
+  phase='containment-available';if(!(await processContainmentAvailable())){
     // A rootless/ephemeral Linux container without a real systemd user cgroup
     // is not qualified to prove owned process cessation. Assert the production
     // fail-closed result instead of weakening oneWriterPerRoot or forging a
@@ -195,11 +195,29 @@ test('live MCP create/write/read/checkpoint/restart/resume without repeating sid
     assert.equal(fs.readFileSync(path.join(f.project,'proof.txt'),'utf8'),'one');
     return t.skip('native process cessation unavailable; exact fail-closed refusal verified');
   }
-  r=await f.invoke('workflow_call',commandRequest);assert.equal(r.result.exitCode,0);
-  await f.invoke('workflow_checkpoint',{id:'e2e',expectedRevision:7,files:['proof.txt'],nextAction:'Review acceptance',summary:'Readback matches'});
-  await f.stop();await f.start();r=await f.invoke('workflow_call',request);assert.equal(r.cachedReceipt,true);assert.equal(fs.readFileSync(path.join(f.project,'proof.txt'),'utf8'),'one');
-  const resume=await f.invoke('workflow_resume',{id:'e2e'});assert.deepEqual(resume.blockers,[]);assert.equal(resume.acceptanceStatus,'UNVALIDATED');
-  const exported=await f.invoke('workflow_export',{id:'e2e'});assert.equal(exported.bundle.state.revision,8);
+  phase='command';r=await f.invoke('workflow_call',commandRequest);assert.equal(r.result.exitCode,0);
+  phase='checkpoint';await f.invoke('workflow_checkpoint',{id:'e2e',expectedRevision:7,files:['proof.txt'],nextAction:'Review acceptance',summary:'Readback matches'});
+  phase='restart';await f.stop();await f.start();phase='replay';r=await f.invoke('workflow_call',request);assert.equal(r.cachedReceipt,true);assert.equal(fs.readFileSync(path.join(f.project,'proof.txt'),'utf8'),'one');
+  phase='resume';const resume=await f.invoke('workflow_resume',{id:'e2e'});assert.deepEqual(resume.blockers,[]);assert.equal(resume.acceptanceStatus,'UNVALIDATED');
+  phase='export';const exported=await f.invoke('workflow_export',{id:'e2e'});assert.equal(exported.bundle.state.revision,8);
+ }catch(error){
+  // R157 keeps raw test output private. Emit ONLY bounded, pre-allowlisted
+  // categorical diagnostics so a repeated hosted failure is actionable.
+  console.log('R157_WORKFLOW_HTTP_FAILURE_STAGE='+phase);
+  const code=typeof error?.code==='string'&&
+    /^(?:ERR_ASSERTION|WORKFLOW_[A-Z0-9_]{1,60}|EACCES|EPERM|ENOENT|EADDRINUSE)$/.test(error.code)
+    ?error.code:null;
+  if(code)console.log('R157_WORKFLOW_HTTP_FAILURE_CODE='+code);
+  if(code==='ERR_ASSERTION'){
+    const scalar=value=>typeof value==='boolean'||(typeof value==='number'&&Number.isFinite(value))
+      ?value:typeof value==='string'&&['QUEUED','RUNNING','SUCCEEDED','FAILED','TIMED_OUT','CANCELLED','UNCERTAIN','UNVERIFIED','RECORDED_NOT_VALIDATED'].includes(value)?value:null;
+    const operator=typeof error.operator==='string'&&/^[A-Za-z]{1,24}$/.test(error.operator)
+      ?error.operator:null;
+    console.log('R157_WORKFLOW_HTTP_FAILURE_ASSERTION='+JSON.stringify({
+      operator,actual:scalar(error.actual),expected:scalar(error.expected)
+    }));
+  }
+  throw error;
  }finally{await f.dispose();}
 });
 test('Linux MCP denies workflow process launch without native cessation proof',async t=>{

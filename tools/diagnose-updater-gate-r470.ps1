@@ -37,6 +37,9 @@ $mcpTasksFailureCode=$null
 $mcpTasksFailureAssertion=$null
 $mcpTasksLongPollStatus=$null
 $mcpTasksLongPollElapsedMs=$null
+$workflowHttpFailureStage=$null
+$workflowHttpFailureCode=$null
+$workflowHttpFailureAssertion=$null
 $sourceSha=$null
 $sourceBytes=0
 $status='LOG_MISSING'
@@ -77,7 +80,27 @@ if(Test-Path -LiteralPath $logRoot -PathType Container){
             $stagingAclFailureCodes+=($failureCode)
           }
         }
-        if($line -cmatch '^R157_ASYNC_HTTP_LAST_PHASE=(fixture-setup|server-startup|native-token-and-quarantine|operation-start|idempotent-retry|operation-terminal|file-backed-result|large-output-start|large-output-terminal|large-output-result)$'){
+        if($line -cmatch '^R157_WORKFLOW_HTTP_FAILURE_STAGE=(setup|server-start|owner-admission|system-status|workflow-status|workflow-create|write|read|containment-available|command|checkpoint|restart|replay|resume|export)$'){
+          $workflowHttpFailureStage=[string]$Matches[1]
+        } elseif($line -cmatch '^R157_WORKFLOW_HTTP_FAILURE_CODE=(ERR_ASSERTION|WORKFLOW_[A-Z0-9_]{1,60}|EACCES|EPERM|ENOENT|EADDRINUSE)$'){
+          $workflowHttpFailureCode=[string]$Matches[1]
+        } elseif($line -cmatch '^R157_WORKFLOW_HTTP_FAILURE_ASSERTION=(\{.{1,350}\})$'){
+          try{
+            $obj=ConvertFrom-Json -InputObject $Matches[1] -ErrorAction Stop
+            $op=if([string]$obj.operator -cin @('strictEqual','deepStrictEqual','equal','notEqual','notStrictEqual','ok')){[string]$obj.operator}else{$null}
+            $safe=@{}
+            foreach($key in @('actual','expected')){
+              $v=$obj.$key
+              if($v -is [string]){
+                if($v -cnotin @('QUEUED','RUNNING','SUCCEEDED','FAILED','TIMED_OUT','CANCELLED','UNCERTAIN','UNVERIFIED','RECORDED_NOT_VALIDATED')){$v=$null}
+              }elseif($v -isnot [bool] -and $v -isnot [byte] -and $v -isnot [int16] -and $v -isnot [int32] -and $v -isnot [int64] -and $v -isnot [double]){
+                $v=$null
+              }
+              $safe[$key]=$v
+            }
+            $workflowHttpFailureAssertion=[ordered]@{operator=$op;actual=$safe.actual;expected=$safe.expected}
+          }catch{$workflowHttpFailureAssertion=$null}
+        } elseif($line -cmatch '^R157_ASYNC_HTTP_LAST_PHASE=(fixture-setup|server-startup|native-token-and-quarantine|operation-start|idempotent-retry|operation-terminal|file-backed-result|large-output-start|large-output-terminal|large-output-result)$'){
           $asyncHttpLastPhase=[string]$Matches[1]
         } elseif($line -cmatch '^R157_ASYNC_HTTP_CLEANUP_FAILURE_PHASE=(server-stop|fixture-remove)$'){
           $asyncHttpCleanupFailurePhase=[string]$Matches[1]
@@ -227,6 +250,8 @@ $report=[ordered]@{
   mcpTasksFailurePhase=$mcpTasksFailurePhase;mcpTasksFailureName=$mcpTasksFailureName;mcpTasksFailureCode=$mcpTasksFailureCode
   mcpTasksFailureAssertion=$mcpTasksFailureAssertion
   mcpTasksLongPollStatus=$mcpTasksLongPollStatus;mcpTasksLongPollElapsedMs=$mcpTasksLongPollElapsedMs
+  workflowHttpFailureStage=$workflowHttpFailureStage;workflowHttpFailureCode=$workflowHttpFailureCode
+  workflowHttpFailureAssertion=$workflowHttpFailureAssertion
   specFailureTests=$specNames;specCounts=$specTotals;monitorFailureCodes=$monitorFailureCodes
   stagingAclFailureCodes=$stagingAclFailureCodes
   phaseMarkersObserved=$phaseStarted.Count;phasePassMarkersObserved=$phasePassed.Count
@@ -245,6 +270,8 @@ if($failedGate -eq 'check'){
   if($specTotals.ContainsKey('fail')){Write-Output ('R470_SAFE_SPEC_FAIL_COUNT='+$specTotals['fail'])}
   if($totals.ContainsKey('fail')){Write-Output ('R470_SAFE_TAP_FAIL_COUNT='+$totals['fail'])}
   if($null -ne $failedPhaseIndex){Write-Output ('R470_SAFE_FAILURE_PHASE='+$failedPhaseIndex)}
+  if($null -ne $workflowHttpFailureStage){Write-Output ('R470_SAFE_WORKFLOW_HTTP_STAGE='+$workflowHttpFailureStage)}
+  if($null -ne $workflowHttpFailureCode){Write-Output ('R470_SAFE_WORKFLOW_HTTP_CODE='+$workflowHttpFailureCode)}
 }
 if($failedGate -eq 'test'){
   Write-Output ('R470_SAFE_TEST_SUMMARY_KIND='+$status)
