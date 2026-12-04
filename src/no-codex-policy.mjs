@@ -41,7 +41,7 @@ export function codexMaintenanceAuthorized(ctxOrConfig, input = {}) {
 export function isCodexExecutable(value) {
   const text = unquote(value).replaceAll('\\','/');
   const base = path.basename(text).toLowerCase();
-  return base === 'codex' || base === 'codex.exe'
+  return /^codex(?:\.(?:exe|cmd|bat|ps1|sh|js|mjs|cjs))?$/.test(base)
     || /\/tools\/codex-cli\//i.test(text)
     || /\/@openai\/codex-(?:win32|linux|darwin)/i.test(text)
     || /\/node_modules\/.bin\/codex(?:\.cmd|\.exe)?$/i.test(text);
@@ -83,11 +83,13 @@ function commandReferencesCodex(command) {
   const text = String(command ?? '');
   if (!text) return false;
   const patterns = [
-    /(?:^|[;&|]\s*|&&\s*|\|\|\s*)codex(?:\.exe)?(?:\s|$)/im,
-    /\bcodex(?:\.exe)?\s+(?:exec|review|app-server|remote-control|agents|cloud|resume|queue|fork|login|plugin)\b/i,
-    /&\s*["'][^"'\r\n]*codex(?:\.exe)?["']/i,
-    /\bStart-Process\b[^\r\n]{0,240}\bcodex(?:\.exe)?\b/i,
-    /\bShellExecute\b[^\r\n]{0,240}\bcodex(?:\.exe)?\b/i,
+    /(?:^|[;&|]\s*|&&\s*|\|\|\s*)codex(?:\.(?:exe|cmd|bat|ps1|sh|js|mjs|cjs))?(?:\s|$)/im,
+    /\bcodex(?:\.(?:exe|cmd|bat|ps1|sh|js|mjs|cjs))?\s+(?:exec|review|app-server|remote-control|agents|cloud|resume|queue|fork|login|plugin)\b/i,
+    /&\s*["'][^"'\r\n]*codex(?:\.(?:exe|cmd|bat|ps1|sh|js|mjs|cjs))?["']/i,
+    /\b(?:pwsh|powershell)(?:\.exe)?\b[^\r\n]{0,240}\bcodex\.ps1\b/i,
+    /\b(?:sh|bash|zsh)\b[^\r\n]{0,240}\bcodex\.sh\b/i,
+    /\bStart-Process\b[^\r\n]{0,240}\bcodex(?:\.(?:exe|cmd|bat|ps1|sh|js|mjs|cjs))?\b/i,
+    /\bShellExecute\b[^\r\n]{0,240}\bcodex(?:\.(?:exe|cmd|bat|ps1|sh|js|mjs|cjs))?\b/i,
     /(?:tools[\\/]codex-cli|@openai[\\/]codex-(?:win32|linux|darwin)|node_modules[\\/].bin[\\/]codex)/i,
     /\b(?:npx|npm\s+exec|pnpm\s+(?:dlx|exec)|yarn\s+dlx|bunx)\b[^\r\n]{0,240}(?:@openai[\\/]codex|\bcodex\b)/i
   ];
@@ -153,21 +155,23 @@ function interpreterScript(program, args, cwd) {
 function packageManagerCodex(program, args) {
   const base = path.basename(unquote(program)).toLowerCase();
   if (!['npx','npx.cmd','npm','npm.cmd','pnpm','pnpm.cmd','yarn','yarn.cmd','bun','bun.exe','bunx','bunx.exe'].includes(base)) return false;
-  return /(?:@openai[\\/]codex|\bcodex(?:\.exe)?\b)/i.test((Array.isArray(args) ? args : []).map(String).join(' '));
+  return /(?:@openai[\\/]codex|\bcodex(?:\.(?:exe|cmd|bat|ps1|sh|js|mjs|cjs))?\b)/i.test((Array.isArray(args) ? args : []).map(String).join(' '));
 }
 
 function scriptLaunchesCodex(text) {
   const directLaunch = [
-    /subprocess\.(?:Popen|run|call|check_call|check_output)\s*\([^\r\n]{0,700}(?:["']codex(?:\.exe)?["']|\bcodex\b|codex-cli|@openai[\\/]codex)/i,
-    /(?:spawn|spawnSync|exec|execFile|execSync|execFileSync)\s*\([^\r\n]{0,700}(?:["']codex(?:\.exe)?["']|\bcodex\b|codex-cli|@openai[\\/]codex)/i,
-    /\bStart-Process\b[^\r\n]{0,700}(?:codex(?:\.exe)?|codex-cli|@openai[\\/]codex)/i,
-    /\bShellExecute\b[^\r\n]{0,700}(?:codex(?:\.exe)?|codex-cli|@openai[\\/]codex)/i,
+    /subprocess\.(?:Popen|run|call|check_call|check_output)\s*\([^\r\n]{0,700}(?:["']codex(?:\.(?:exe|cmd|bat|ps1|sh|js|mjs|cjs))?["']|\bcodex\b|codex-cli|@openai[\\/]codex)/i,
+    /(?:spawn|spawnSync|exec|execFile|execSync|execFileSync)\s*\([^\r\n]{0,700}(?:["']codex(?:\.(?:exe|cmd|bat|ps1|sh|js|mjs|cjs))?["']|\bcodex\b|codex-cli|@openai[\\/]codex)/i,
+    /\b(?:pwsh|powershell)(?:\.exe)?\b[^\r\n]{0,240}\bcodex\.ps1\b/i,
+    /\b(?:sh|bash|zsh)\b[^\r\n]{0,240}\bcodex\.sh\b/i,
+    /\bStart-Process\b[^\r\n]{0,700}(?:codex(?:\.(?:exe|cmd|bat|ps1|sh|js|mjs|cjs))?|codex-cli|@openai[\\/]codex)/i,
+    /\bShellExecute\b[^\r\n]{0,700}(?:codex(?:\.(?:exe|cmd|bat|ps1|sh|js|mjs|cjs))?|codex-cli|@openai[\\/]codex)/i,
     /\b(?:npx|npm\s+exec|pnpm\s+(?:dlx|exec)|yarn\s+dlx|bunx)\b[^\r\n]{0,700}(?:@openai[\\/]codex|\bcodex\b)/i
   ];
   if (directLaunch.some(pattern => pattern.test(text))) return true;
 
   const variableNames = new Set();
-  for (const match of text.matchAll(/(?:^|[;\r\n])\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?:r|u|f|fr|rf)?["'][^"'\r\n]*(?:codex(?:\.exe)?|codex-cli|@openai[\\/]codex)[^"'\r\n]*["']/ig)) {
+  for (const match of text.matchAll(/(?:^|[;\r\n])\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?:r|u|f|fr|rf)?["'][^"'\r\n]*(?:codex(?:\.(?:exe|cmd|bat|ps1|sh|js|mjs|cjs))?|codex-cli|@openai[\\/]codex)[^"'\r\n]*["']/ig)) {
     variableNames.add(match[1].toLowerCase());
   }
   // Static invocation matcher avoids constructing a RegExp from script-defined names.

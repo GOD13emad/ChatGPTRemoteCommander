@@ -240,3 +240,32 @@ test('script alias detection uses bounded literal identifiers without dynamic re
   await check('subprocess.Popen([RUNNER_EXTRA])',false);
   await check('subprocess.Popen([\nRUNNER])',false);
 });
+
+test('Codex wrappers and interpreter entrypoints cannot masquerade as non-Codex tools', async () => {
+  for (const name of ['codex.cmd','codex.bat','codex.ps1','codex.sh','codex.js','codex.mjs','codex.cjs']) {
+    assert.equal(isCodexExecutable('/private/tools/'+name),true,name);
+    assert.throws(()=>assertNoCodexExecutable(name),e=>e?.code===POLICY_CODE,name);
+    assert.throws(()=>assertNoCodexCommand(name+' exec -'),e=>e?.code===POLICY_CODE,name);
+    assert.doesNotThrow(()=>assertNoCodexCommand(name+' exec -',{allowCodex:true}));
+  }
+  for(const command of [
+    '& "C:\\private\\bin\\codex.cmd" exec -',
+    'Start-Process codex.bat',
+    'pwsh -NoProfile -File C:\\owner\\bin\\codex.ps1',
+    'bash /private/bin/codex.sh'
+  ])assert.throws(()=>assertNoCodexCommand(command),e=>e?.code===POLICY_CODE,command);
+  const {applyProjectRunnerConfig}=await import('../src/project-runner-config.mjs');
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc-codex-wrappers-'));
+  try{
+    for(const extension of ['cmd','bat','ps1','sh']){
+      const executable=path.join(root,'codex.'+extension);
+      fs.writeFileSync(executable,'stub');
+      if(process.platform!=='win32')fs.chmodSync(executable,0o755);
+      const config={capabilityProfile:{tier:'FULL_POWER',explicitlyAuthorized:true},
+        durableWorkflows:{enabled:true,runner:{enabled:true,autoTick:true,provider:{kind:'command',executable}}}};
+      const result=applyProjectRunnerConfig(config,{platform:process.platform});
+      assert.equal(result.status,'CODEX_FORBIDDEN',extension);
+      assert.equal(result.config.durableWorkflows.runner.enabled,false,extension);
+    }
+  }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
