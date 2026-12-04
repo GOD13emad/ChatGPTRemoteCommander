@@ -44,7 +44,8 @@ export function createGuiInputIncidentStore({file,now=()=>new Date().toISOString
   }
   if(typeof file!=='string'||!path.isAbsolute(file))throw fail('GUI_INCIDENT_PATH_INVALID');
   const folder=path.dirname(file);
-  async function pending(){
+  const writerFence=file+'.writer-guard';
+  async function pendingUnfenced(){
     let fd,record;
     const flags=constants.O_RDONLY|(constants.O_NOFOLLOW??0)|(constants.O_NONBLOCK??0);
     const regular=st=>st.isFile()&&!st.isSymbolicLink()&&st.nlink===1n
@@ -85,31 +86,78 @@ export function createGuiInputIncidentStore({file,now=()=>new Date().toISOString
       throw fail('GUI_INCIDENT_STORAGE_UNAVAILABLE');
     return {id:record.id,tool:record.tool,startedUtc:record.startedUtc};
   }
-  async function begin(tool){
-    if(!INPUT_TOOLS.has(tool))throw fail('GUI_INCIDENT_TOOL_INVALID');
-    const prior=await pending();
-    if(prior)throw fail('GUI_INCIDENT_UNRESOLVED');
+  // Only one process may transition the incident generation at a time.
+  // Nonrecursive mkdir is an atomic cross-process claim; if one store is
+  // resolving A, another resolve/begin must FAIL CLOSED, not delete B
+  // after validating A under a stale read.
+  //
+  // A crash may leave this guard present. Never auto-expire or steal it:
+  // native input stays blocked until separately authorized owner recovery.
+  async function withWriterFence(work){
+    let acquired=false;
     try{
       await fs.mkdir(folder,{recursive:true,mode:0o700});
       const dir=await fs.lstat(folder);
-      if(!dir.isDirectory()||dir.isSymbolicLink())throw fail('GUI_INCIDENT_STORAGE_UNAVAILABLE');
+      if(!dir.isDirectory()||dir.isSymbolicLink())
+        throw fail('GUI_INCIDENT_STORAGE_UNAVAILABLE');
+      await fs.mkdir(writerFence,{mode:0o700});
+      acquired=true;
+      const lock=await fs.lstat(writerFence);
+      if(!lock.isDirectory()||lock.isSymbolicLink())
+        throw fail('GUI_INCIDENT_STORAGE_UNAVAILABLE');
+      return await work();
+    }catch(error){
+      if(error?.guiCode)throw error;
+      throw fail('GUI_INCIDENT_STORAGE_UNAVAILABLE');
+    }finally{
+      if(acquired){
+        // Only a process that successfully created this guard removes it.
+        // Another legitimate store never takes ownership of an existing
+        // guard. A cleanup failure is an input-denying error.
+        try{await fs.rmdir(writerFence);}
+        catch{throw fail('GUI_INCIDENT_STORAGE_UNAVAILABLE');}
+      }
+    }
+  }
+  async function pending(){
+    try{
+      await fs.lstat(writerFence);
+      throw fail('GUI_INCIDENT_STORAGE_UNAVAILABLE');
+    }catch(error){
+      if(error?.code!=='ENOENT')
+        throw fail('GUI_INCIDENT_STORAGE_UNAVAILABLE');
+    }
+    return pendingUnfenced();
+  }
+  async function begin(tool){
+    if(!INPUT_TOOLS.has(tool))throw fail('GUI_INCIDENT_TOOL_INVALID');
+    return withWriterFence(async()=>{
+      const prior=await pendingUnfenced();
+      if(prior)throw fail('GUI_INCIDENT_UNRESOLVED');
       const record={schema:SCHEMA,status:'PENDING_NATIVE_EFFECT',tool,id:id(),startedUtc:now()};
-      const fd=await fs.open(file,'wx',0o600); // Exclusive across processes; never truncate an unresolved incident.
+      let fd;
       try{
+        fd=await fs.open(file,'wx',0o600);
         await fd.writeFile(JSON.stringify(record)+'\n','utf8');
         await fd.sync();
-      }finally{await fd.close();}
+      }catch(error){
+        if(error?.guiCode)throw error;
+        throw fail('GUI_INCIDENT_STORAGE_UNAVAILABLE');
+      }finally{
+        if(fd)await fd.close();
+      }
       return {id:record.id,tool:record.tool};
-    }catch(e){
-      if(e.guiCode)throw e;
-      throw fail('GUI_INCIDENT_STORAGE_UNAVAILABLE'); // Fail before native input.
-    }
+    });
   }
   async function resolve(handle){
     if(!handle||typeof handle.id!=='string')throw fail('GUI_INCIDENT_HANDLE_INVALID');
-    const prior=await pending();
-    if(!prior||prior.id!==handle.id||prior.tool!==handle.tool)throw fail('GUI_INCIDENT_RESOLUTION_MISMATCH');
-    try{await fs.unlink(file);}catch{throw fail('GUI_INCIDENT_STORAGE_UNAVAILABLE');}
+    return withWriterFence(async()=>{
+      const prior=await pendingUnfenced();
+      if(!prior||prior.id!==handle.id||prior.tool!==handle.tool)
+        throw fail('GUI_INCIDENT_RESOLUTION_MISMATCH');
+      try{await fs.unlink(file);}
+      catch{throw fail('GUI_INCIDENT_STORAGE_UNAVAILABLE');}
+    });
   }
   return {pending,begin,resolve};
 }

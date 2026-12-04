@@ -233,6 +233,92 @@ test('unsafe ambient state disables native GUI without preventing optional contr
  });
  assert.equal(checked.status,0,checked.stderr);
 });
+test('two legitimate GUI stores fence stale resolve before the next incident begins',
+ ()=>ownFile(async file=>{
+ const first=createGuiInputIncidentStore({file});
+ const second=createGuiInputIncidentStore({file});
+ const a=await first.begin('gui_key_press');
+ const original=fs.unlink;
+ let paused=false,release,signal;
+ const reached=new Promise(resolve=>signal=resolve);
+ let outstanding;
+ fs.unlink=async function(target,...args){
+   if(target===file&&!paused){
+     paused=true;signal();await new Promise(resolve=>release=resolve);
+   }
+   return original.call(fs,target,...args);
+ };
+ try{
+   outstanding=first.resolve(a);
+   await reached;
+   await assert.rejects(second.resolve(a),error=>
+     error?.guiCode==='GUI_INCIDENT_STORAGE_UNAVAILABLE');
+   await assert.rejects(second.begin('gui_key_press'),error=>
+     error?.guiCode==='GUI_INCIDENT_STORAGE_UNAVAILABLE');
+   await assert.rejects(second.pending(),error=>
+     error?.guiCode==='GUI_INCIDENT_STORAGE_UNAVAILABLE');
+   release();await outstanding;outstanding=null;
+   const b=await second.begin('gui_key_press');
+   await assert.rejects(first.resolve(a),error=>
+     error?.guiCode==='GUI_INCIDENT_RESOLUTION_MISMATCH');
+   assert.equal((await second.pending()).id,b.id);
+   await second.resolve(b);
+   assert.equal(await first.pending(),null);
+ }finally{
+   release?.();
+   if(outstanding)await outstanding.catch(()=>{});
+   fs.unlink=original;
+ }
+}));
+test('a stale on-disk writer guard denies all input until explicit owner recovery',
+ ()=>ownFile(async file=>{
+  const store=createGuiInputIncidentStore({file});
+  const guard=file+'.writer-guard';
+  await fs.mkdir(guard,{mode:0o700});
+  await assert.rejects(store.pending(),error=>
+    error?.guiCode==='GUI_INCIDENT_STORAGE_UNAVAILABLE');
+  await assert.rejects(store.begin('gui_key_press'),error=>
+    error?.guiCode==='GUI_INCIDENT_STORAGE_UNAVAILABLE');
+  await assert.rejects(store.resolve({id:'stale-synthetic',tool:'gui_key_press'}),error=>
+    error?.guiCode==='GUI_INCIDENT_STORAGE_UNAVAILABLE');
+  assert.equal((await fs.lstat(guard)).isDirectory(),true);
+  await assert.rejects(fs.lstat(file),{code:'ENOENT'});
+}));
+test('a second genuine Node process cannot bypass an active GUI journal writer',
+ ()=>ownFile(async file=>{
+  const store=createGuiInputIncidentStore({file}),a=await store.begin('gui_key_press');
+  const native=fs.unlink;
+  let entered,release,paused=false,outstanding;
+  const held=new Promise(resolve=>entered=resolve);
+  fs.unlink=async function(p,...args){
+    if(p===file&&!paused){
+      paused=true;entered();await new Promise(resolve=>release=resolve);
+    }
+    return native.call(fs,p,...args);
+  };
+  try{
+    outstanding=store.resolve(a);
+    await held;
+    const source=[
+      'import {createGuiInputIncidentStore} from '+JSON.stringify(
+       new URL('../src/gui-incident-store.mjs',import.meta.url).href)+';',
+      'const s=createGuiInputIncidentStore({file:process.argv.at(-1)});',
+      "for(const action of [()=>s.pending(),()=>s.begin('gui_key_press')]){",
+      "try{await action();process.exitCode=91;break;}",
+      "catch(e){if(e.guiCode!=='GUI_INCIDENT_STORAGE_UNAVAILABLE'){process.exitCode=92;break;}}}"
+    ].join('\n');
+    const child=spawnSync(process.execPath,['--input-type=module','-e',source,file],{
+      encoding:'utf8',timeout:10000,windowsHide:true
+    });
+    assert.equal(child.status,0,'second process must fail closed on active guard');
+    release();await outstanding;outstanding=null;
+    assert.equal(await store.pending(),null);
+  }finally{
+    release?.();
+    if(outstanding)await outstanding.catch(()=>{});
+    fs.unlink=native;
+  }
+}));
 test('two processes cannot begin the same desktop input concurrently',()=>ownFile(async file=>{
  const x=createGuiInputIncidentStore({file}),y=createGuiInputIncidentStore({file});
  const [a,b]=await Promise.allSettled([x.begin('gui_mouse_click'),y.begin('gui_mouse_click')]);
