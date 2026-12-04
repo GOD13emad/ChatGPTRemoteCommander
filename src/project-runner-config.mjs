@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import path from 'node:path';
 import { codexLaunchAuthorized, isCodexExecutable } from './no-codex-policy.mjs';
 
 const RUNNER_ALLOWED_TOOLS = Object.freeze([
@@ -29,6 +30,37 @@ function executableFile(file, platform = process.platform) {
   } catch {
     return false;
   }
+}
+
+// Explicit local Codex runner admission must not trust a file merely because
+// a configured name resolves and has the execute bit. Check the actual binary
+// and its directory custody as well as symlink ownership. A safe owner-managed
+// symlink to a protected binary remains supported.
+function ownerControlledCodexFile(file, platform) {
+  if (!executableFile(file, platform)) return false;
+  try {
+    const canonical=fs.realpathSync.native(file);
+    const binary=fs.lstatSync(canonical);
+    if (!binary.isFile()||binary.isSymbolicLink()) return false;
+    if (platform==='win32') return true; // Windows token/ACL/signer admission is separate.
+    const uid=process.getuid?.();
+    if (!Number.isSafeInteger(uid)||uid<0) return false;
+    const ownerControlled=st=>st.uid===uid||st.uid===0;
+    if (!ownerControlled(binary)||(binary.mode&0o022)!==0) return false;
+    const entry=fs.lstatSync(file);
+    if (!ownerControlled(entry)||(!entry.isFile()&&!entry.isSymbolicLink())) return false;
+    for (const leaf of [path.resolve(file),canonical]) {
+      for (let dir=path.dirname(leaf);;dir=path.dirname(dir)) {
+        const st=fs.lstatSync(dir);
+        if (!st.isDirectory()||st.isSymbolicLink()||!ownerControlled(st)) return false;
+        // A root-owned, sticky /tmp is expected; other writable parents are
+        // mutable by a different principal and cannot anchor an executable.
+        if ((st.mode&0o022)!==0&&!(st.uid===0&&(st.mode&0o1000)!==0)) return false;
+        if (path.dirname(dir)===dir) break;
+      }
+    }
+    return true;
+  }catch{return false;}
 }
 
 export function discoverQualifiedProjectProvider() {
@@ -153,7 +185,7 @@ export function applyProjectRunnerConfig(config, { platform = process.platform }
     const authorizedCodex = existing?.enabled === true
       && provider?.kind === 'codex'
       && isCodexExecutable(executable)
-      && executableFile(executable, platform)
+      && ownerControlledCodexFile(executable, platform)
       && codexLaunchAuthorized(next);
     if (authorizedCodex) {
       next.durableWorkflows.runner = normalizedExplicitRunner(existing);

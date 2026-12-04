@@ -268,3 +268,26 @@ test('runner normalization never opts in absent or nonboolean automation flags',
     assert.equal(actual.worker.enabled,enabled===true);
   }
 });
+
+test('Codex executable admission rejects other-user-mutable binary and retains safe owner symlink', {skip:process.platform==='win32'}, () => {
+  const root=temp();
+  try{
+    const target=path.join(root,'actual-codex-binary');
+    const alias=path.join(root,'codex');
+    fs.writeFileSync(target,'stub',{mode:0o755});
+    fs.symlinkSync(target,alias);
+    const cfg=base({runner:{enabled:true,autoTick:false,provider:{kind:'codex',executable:alias}}});
+    cfg.powerMode.codexControl={allowLaunch:true};
+    const safe=applyProjectRunnerConfig(cfg,{platform:process.platform});
+    assert.equal(safe.status,'PRESERVED_EXPLICIT_OWNER_CODEX_PROVIDER');
+    fs.chmodSync(target,0o777);
+    const unsafe=applyProjectRunnerConfig(cfg,{platform:process.platform});
+    assert.equal(unsafe.status,'CODEX_FORBIDDEN');
+    assert.equal(unsafe.config.durableWorkflows.runner.enabled,false);
+    fs.chmodSync(target,0o755);
+    fs.chmodSync(root,0o777);
+    const parentMutable=applyProjectRunnerConfig(cfg,{platform:process.platform});
+    assert.equal(parentMutable.status,'CODEX_FORBIDDEN');
+    assert.equal(parentMutable.config.durableWorkflows.runner.enabled,false);
+  }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
