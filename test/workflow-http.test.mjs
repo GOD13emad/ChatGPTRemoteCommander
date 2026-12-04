@@ -108,7 +108,7 @@ async function fixture(enabled,{forceNoCessation=false,forcedFirstBindError=null
      break;
     }
     try{
-     const response=await fetch(`http://127.0.0.1:${p}/health`,{signal:AbortSignal.timeout(500)});
+     const response=await fetch(`http://127.0.0.1:${p}/health`,{headers:{Connection:'close'},signal:AbortSignal.timeout(500)});
      const health=await response.json();
      assert.equal(health.configSha256,expectedHash);
      return;
@@ -121,7 +121,7 @@ async function fixture(enabled,{forceNoCessation=false,forcedFirstBindError=null
  const stop=async()=>{if(child&&child.exitCode===null){const closed=once(child,'close');child.kill();await closed;}};
  const rpc=async(name,args={})=>{
   const uri='http://127.0.0.1:'+p+'/mcp';
-  const init={method:'POST',headers:{'Content-Type':'application/json'},
+  const init={method:'POST',headers:{'Content-Type':'application/json',Connection:'close'},
     body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}}),
     signal:AbortSignal.timeout(30000)};
   let response;
