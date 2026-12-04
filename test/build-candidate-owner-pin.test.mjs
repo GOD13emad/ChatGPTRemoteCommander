@@ -111,6 +111,62 @@ test('candidate builder rejects linked and oversized JSON inputs without output'
   assertDenied(run(defaults,['--existing',linked]));
 });
 
+test('candidate retains explicitly authorized existing non-Codex runner and ignores CLI transport paths',t=>{
+  const root=fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(),'rc012-owner-runner-preservation-')));
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  const active=JSON.parse(fs.readFileSync(defaults,'utf8'));
+  active.capabilityProfile={tier:'FULL_POWER',explicitlyAuthorized:true,persistAcrossUpdates:true};
+  active.powerMode={...active.powerMode,enabled:true,fullFilesystem:true,allowShell:true};
+  active.durableWorkflows={enabled:true,runner:{
+    enabled:true,autoTick:false,provider:{kind:'command',executable:process.execPath},
+    allowedTools:['read_text'],maxActions:2
+  }};
+  const saved=path.join(root,'active.json');
+  fs.writeFileSync(saved,JSON.stringify(active),{mode:0o600});
+  const run=(variant,extra=[])=>{
+    const dir=path.join(root,variant);
+    fs.mkdirSync(dir,{mode:0o700});
+    const output=path.join(dir,'candidate.json');
+    const result=spawnSync(process.execPath,[builder,'--default',defaults,'--existing',saved,
+      '--output',output,'--profile-id','v012qa','--port','49998',
+      '--state-dir',path.join(dir,'mutable-state'),'--mode','preserve',...extra],
+      {cwd:repo,encoding:'utf8',timeout:15000,maxBuffer:16384});
+    assert.equal(result.status,0,result.stderr);
+    return JSON.parse(fs.readFileSync(output,'utf8'));
+  };
+  const clean=run('baseline');
+  const moved=run('moved',['--workflow-dir',path.join(root,'untrusted-workflow'),
+    '--provider-root',path.join(root,'untrusted-provider')]);
+  assert.equal(clean.durableWorkflows.runner.enabled,true);
+  assert.equal(clean.durableWorkflows.runner.provider.kind,'command');
+  assert.equal(clean.durableWorkflows.runner.provider.executable,process.execPath);
+  assert.equal(clean.durableWorkflows.runner.autoTick,false);
+  assert.deepEqual(moved.durableWorkflows.runner,clean.durableWorkflows.runner);
+});
+test('caller-controlled state and workflow roots are data, not runner authority',t=>{
+  const root=fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(),'rc012-cli-runner-policy-')));
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  const run=(variant,extra=[])=>{
+    const dir=path.join(root,variant);
+    fs.mkdirSync(dir,{mode:0o700});
+    const dest=path.join(dir,'candidate.json');
+    const args=[builder,'--default',defaults,'--output',dest,'--profile-id','v012qa',
+      '--port','49998','--state-dir',path.join(dir,'untrusted-codex-root'),
+      '--mode','standard',...extra];
+    const result=spawnSync(process.execPath,args,{
+      cwd:repo,encoding:'utf8',timeout:15000,maxBuffer:16384
+    });
+    assert.equal(result.status,0,result.stderr);
+    return {config:JSON.parse(fs.readFileSync(dest,'utf8')),report:JSON.parse(result.stdout)};
+  };
+  const neutral=run('default');
+  const changed=run('changed',['--workflow-dir',path.join(root,'untrusted-planner'),
+    '--provider-root',path.join(root,'untrusted-provider'),'--device-name','untrusted']);
+  assert.deepEqual(changed.config.durableWorkflows.runner,neutral.config.durableWorkflows.runner);
+  assert.deepEqual(changed.report.projectRunner,neutral.report.projectRunner);
+  assert.notEqual(changed.config.durableWorkflows.runner?.enabled,true);
+  assert.equal(changed.config.deviceName,'untrusted');
+});
 test('unverified device label cannot influence candidate runner authority',t=>{
   const root=fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(),'rc012-device-runner-separation-')));
   t.after(()=>fs.rmSync(root,{recursive:true,force:true}));

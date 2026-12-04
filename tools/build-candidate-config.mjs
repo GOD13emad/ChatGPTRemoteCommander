@@ -86,8 +86,19 @@ if(config.durableWorkflows.enabled===true){
   config.durableWorkflows.directory=workflowDirectory;
   if(a.providerRoot) config.durableWorkflows.rootLeaseDirectory=path.join(path.resolve(a.providerRoot),'shared','root-leases');
 }
-const runner=applyProjectRunnerConfig(config);
-config=runner.config;
+// Runner authorization consumes only its explicit, owner-authorized policy.
+// CLI transport paths, mutable runtime state, device labels, and delivery
+// locations must not enter the executable admission decision.
+const runnerPolicy={
+  capabilityProfile:config.capabilityProfile,
+  powerMode:{codexControl:config.powerMode?.codexControl},
+  durableWorkflows:{
+    enabled:config.durableWorkflows?.enabled,
+    runner:config.durableWorkflows?.runner
+  }
+};
+const runner=applyProjectRunnerConfig(runnerPolicy);
+config.durableWorkflows.runner=runner.config.durableWorkflows.runner;
 // A caller-supplied label is display/transport metadata, never input to
 // executable/runner permission admission. Pinned owner identity is applied
 // here as well, after the independent runner authority decision.
