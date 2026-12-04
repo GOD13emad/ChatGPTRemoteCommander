@@ -64,7 +64,13 @@ if(Test-Path -LiteralPath $logRoot -PathType Container){
       $status='NON_TAP_FAILURE_UNCLASSIFIED'
       foreach($line in [IO.File]::ReadLines($source.FullName)){
         $line=[regex]::Replace($line,'^\s*#\s+(?=R157_ASYNC_HTTP_)','')
-        if($line -cmatch '^\s*(STAGING_(?:ROOT|CHILD)_(?:UNSAFE|DACL_UNPROVEN|OWNER_UNPROVEN|ACE_UNTRUSTED)|STAGING_NATIVE_PROOF_FAILED)\s*$'){
+        # Actual Node TAP wraps an assertion message in:
+        # "AssertionError [ERR_ASSERTION]: STAGING_CHILD_OWNER_UNPROVEN".
+        # Accept ONLY a whole-line, allowlisted enum, optionally with this
+        # exact Node prefix or TAP comment marker. Strip ANSI color codes
+        # before matching; never copy raw failure text into the receipt.
+        $safeLine=[regex]::Replace($line,([string][char]27)+'\[[0-9;]*m','')
+        if($safeLine -cmatch '^\s*(?:#\s*)?(?:AssertionError\s+\[ERR_ASSERTION\]:\s*)?(STAGING_(?:ROOT|CHILD)_(?:UNSAFE|DACL_UNPROVEN|OWNER_UNPROVEN|ACE_UNTRUSTED)|STAGING_NATIVE_PROOF_FAILED)\s*$'){
           # Only fixed enum codes, never any raw path, principal/SID or ACL.
           $failureCode=[string]$Matches[1]
           if($stagingAclFailureCodes.Count -lt 8 -and $stagingAclFailureCodes -notcontains $failureCode){

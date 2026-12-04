@@ -245,12 +245,25 @@ test('R470 reports only bounded staging root/child ACL failure categories',t=>{
   fs.mkdirSync(log,{recursive:true});
   const filename='qualification-output-qualification-test-'+sha.slice(0,12)+'-fixture.stdout.log';
   const privateSentinel='S-1-5-21-1234567-000-333333';
-  fs.writeFileSync(path.join(log,filename),[
-   '✖ Windows native updater staging is protected before release bytes and survives only by owner policy',
-   ' STAGING_CHILD_OWNER_UNPROVEN',
-   ' STAGING_FAKE_CODE_IGNORED '+privateSentinel,
-   'ℹ tests 1','ℹ pass 0','ℹ fail 1'
-  ].join('\n'));
+  // Generate REAL standalone Node spec output, not a fictional naked enum.
+  // Nested node:test inherits a binary child-v8 protocol; opt out only for
+  // this process so R470 receives its actual standalone stdout contract.
+  const source=[
+   "import test from 'node:test';",
+   "import assert from 'node:assert/strict';",
+   "test('Windows native updater staging is protected before release bytes and survives only by owner policy',()=>{",
+   "  assert.equal(1,0,'STAGING_CHILD_OWNER_UNPROVEN');",
+   "});"
+  ].join('\n');
+  const nativeEnv={...process.env};
+  delete nativeEnv.NODE_TEST_CONTEXT;
+  const actual=spawnSync(process.execPath,
+    ['--test-reporter=spec','--input-type=module','-e',source],
+    {env:nativeEnv,encoding:'utf8',timeout:10000,windowsHide:true});
+  assert.notEqual(actual.status,0);
+  assert.match(actual.stdout,/AssertionError \[ERR_ASSERTION\]: STAGING_CHILD_OWNER_UNPROVEN/);
+  fs.writeFileSync(path.join(log,filename),actual.stdout+'\n'
+    +'  AssertionError [ERR_ASSERTION]: STAGING_FAKE_CODE_IGNORED '+privateSentinel+'\n');
   const r=spawnSync('pwsh.exe',['-NoProfile','-NonInteractive','-File',
    path.join(root,'tools/diagnose-updater-gate-r470.ps1'),'-Root',tmp,'-ExpectedCommit',sha],
    {encoding:'utf8',timeout:15000});
