@@ -24,8 +24,20 @@ test('Windows native updater staging is protected before release bytes and survi
  const {spawnSync}=await import('node:child_process');
  const {ensureWindowsPrivateNativeUpdaterStage,windowsNativePowerShell}=
   await import('../tools/universal-install/signed-native-provenance.mjs');
+ // R157 deliberately runs an actual STANDARD Windows identity while
+ // redirecting USERPROFILE/HOME to a disposable sandbox. This is a forged
+ // home from the native updater's perspective and MUST fail closed, not
+ // attempt private staging outside the qualified owner home. Normal real
+ // profiles continue through the full native DACL root + child proof below.
+ const nativeHome=os.userInfo().homedir,environmentHome=os.homedir();
+ if(path.win32.normalize(nativeHome).toLowerCase()!==
+    path.win32.normalize(environmentHome).toLowerCase()){
+  assert.throws(()=>stageDirectory(),
+   {code:'RC012_AUTO_UPDATE_OWNER_HOME_MISMATCH'});
+  return;
+ }
  const root=stageDirectory(),existed=fs.existsSync(root);
- const expected=path.join(os.userInfo().homedir,'.rc012-native-auto-update-staging');
+ const expected=path.join(nativeHome,'.rc012-native-auto-update-staging');
  assert.equal(root.toLowerCase(),expected.toLowerCase());
  const checked=ensureWindowsPrivateNativeUpdaterStage();
  assert.equal(checked.toLowerCase(),root.toLowerCase());
