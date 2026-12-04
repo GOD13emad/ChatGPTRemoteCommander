@@ -146,3 +146,18 @@ test('staging and scheduler share native owner roots and reject redirected envir
   assert.deepEqual(fs.readdirSync(tmp),[]);
  }finally{fs.rmSync(tmp,{recursive:true,force:true});}
 });
+
+
+test('trusted root-owned Linux package sources are allowed only as non-writable inputs',async()=>{
+ const {trustedLinuxUpdaterSourceMetadata}=await import('../tools/universal-install/managed-update-scheduler.mjs');
+ const me=typeof process.getuid==='function'?process.getuid():1000;
+ const source={uid:0,mode:0o100644,size:1200,nlink:1,
+   isFile:()=>true,isSymbolicLink:()=>false};
+ assert.equal(trustedLinuxUpdaterSourceMetadata(source,{ownerUid:me}),true);
+ assert.equal(trustedLinuxUpdaterSourceMetadata({...source,mode:0o100666},{ownerUid:me}),false);
+ assert.equal(trustedLinuxUpdaterSourceMetadata({...source,uid:999999},{ownerUid:me}),false);
+ assert.equal(trustedLinuxUpdaterSourceMetadata({...source,nlink:2},{ownerUid:me}),false);
+ assert.equal(trustedLinuxUpdaterSourceMetadata({...source,isSymbolicLink:()=>true},{ownerUid:me}),false);
+ assert.equal(trustedLinuxUpdaterSourceMetadata({...source,size:256*1024+1},{ownerUid:me}),false);
+ assert.equal(trustedLinuxUpdaterSourceMetadata({...source,uid:me,mode:0o100600},{ownerUid:me}),true);
+});

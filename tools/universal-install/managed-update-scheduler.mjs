@@ -68,13 +68,22 @@ export function linuxUnitFiles({nodeBinary,ghBinary,runner}){
   ].join('\n');
   return {service,timer};
 }
-function ownerRegularFile(file,{privateMode=true}={}){
+// A packaged application may be immutable root-owned input on Linux while
+// the per-user destination must remain writable exclusively by that user.
+export function trustedLinuxUpdaterSourceMetadata(st,{ownerUid=typeof process.getuid==='function'?process.getuid():null}={}){
+  return Boolean(st?.isFile()&&!st.isSymbolicLink()&&st.nlink===1
+    &&st.size<=256*1024&&(st.mode&0o022)===0
+    &&(ownerUid===null||st.uid===ownerUid||st.uid===0));
+}
+function ownerRegularFile(file,{privateMode=true,allowTrustedRootSource=false}={}){
   const st=fs.lstatSync(file,{throwIfNoEntry:false});
   if(!st||!st.isFile()||st.isSymbolicLink()||st.nlink!==1
     ||st.size>256*1024
-    ||(typeof process.getuid==='function'
-      &&(st.uid!==process.getuid()
-        ||(privateMode&&(st.mode&0o077)!==0))))
+    ||(allowTrustedRootSource&&process.platform==='linux'
+      ?!trustedLinuxUpdaterSourceMetadata(st)
+      :(typeof process.getuid==='function'
+        &&(st.uid!==process.getuid()
+          ||(privateMode&&(st.mode&0o077)!==0)))))
     fail('RC012_AUTO_UPDATE_TIMER_INSTALLED_SOURCE_UNTRUSTED');
 }
 function atomicOwnerReplace(target,raw){
@@ -109,7 +118,7 @@ export function deployManagedUpdaterSources({
   // Preflight all source files before changing either dependency.
   const files=sourceNames.map(name=>{
     const src=path.join(sourceDir,name),target=path.join(destinationDir,name);
-    ownerRegularFile(src,{privateMode:false});
+    ownerRegularFile(src,{privateMode:false,allowTrustedRootSource:true});
     const raw=fs.readFileSync(src);
     if(raw.length<100)fail('RC012_AUTO_UPDATE_TIMER_SOURCE_TOO_SHORT');
     const st=fs.lstatSync(target,{throwIfNoEntry:false});

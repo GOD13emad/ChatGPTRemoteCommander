@@ -1142,9 +1142,12 @@ if(ownerLocalDevSetting!==undefined&&(
 const ownerLocalDevRequested=ownerLocalDevSetting?.enabled===true;
 let ownerLocalDevIpc=null;
 // Both protected runtime and local development socket need inode-safe cleanup.
+let stopProtectedCore=null;
 if (protectedPrivateRuntime || ownerLocalDevRequested) {
   let stopping = false;
-  const stopProtectedCore = async () => {
+  let requestedExitCode=0;
+  stopProtectedCore = async (exitCode=0) => {
+    if(exitCode!==0)requestedExitCode=1;
     if (stopping) return;
     stopping = true;
     const watchdog = setTimeout(() => {
@@ -1167,19 +1170,22 @@ if (protectedPrivateRuntime || ownerLocalDevRequested) {
         process.exit(1);
       }
       clearTimeout(watchdog);
-      process.exit(0);
+      process.exit(requestedExitCode);
     } catch {
       console.error('V012_PROTECTED_CORE_SHUTDOWN_FAILED');
       process.exit(1);
     }
   };
-  process.on('SIGTERM', stopProtectedCore);
-  process.on('SIGINT', stopProtectedCore);
+  process.on('SIGTERM', ()=>void stopProtectedCore(0));
+  process.on('SIGINT', ()=>void stopProtectedCore(0));
 }
 
 server.on('error', error => {
   console.error('HTTP_LISTEN_FAILED', error);
-  process.exitCode = 1;
+  // An unsuccessful bind must never leave the protected owner socket alive.
+  // The host supervisor must observe a nonzero exit, not a headless process.
+  if(stopProtectedCore)void stopProtectedCore(1);
+  else{browserCompanionMonitor?.stop();process.exit(1);}
 });
 server.listen(config.port, config.host, async () => {
   try {

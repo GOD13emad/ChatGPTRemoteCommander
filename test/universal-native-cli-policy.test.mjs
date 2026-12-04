@@ -285,3 +285,25 @@ test('activation Witness emits only bounded broker denial categories',async()=>{
   assert.equal(activationWitnessFailureCode(new Error('untrusted detail')),
     'RC012_ACTIVATION_WITNESS_PROOF_FAILED');
 });
+
+
+test('native approval always displays the effective rollback or removal destination',async()=>{
+ const {nativeApprovalDescription,windowsGuiApprovalScript}=await import('../tools/universal-install/native-cli.mjs');
+ const plan={installedVersion:'0.12.1',
+   candidate:{version:'0.12.1'},rollbackTarget:'0.12.0-dev.98',
+   transactionId:'review-rollback-identity'};
+ const upgrade=nativeApprovalDescription(plan,{action:'apply'});
+ assert.match(upgrade,/APPLY/);
+ assert.match(upgrade,/0.12.1 -> 0.12.1/);
+ const rollback=nativeApprovalDescription(plan,{action:'rollback'});
+ assert.match(rollback,/ROLLBACK/);
+ assert.match(rollback,/0.12.1 -> 0.12.0-dev.98/);
+ assert.doesNotMatch(rollback,/0.12.1 -> 0.12.1/);
+ const win=windowsGuiApprovalScript(plan,'rollback');
+ const encoded=win.match(/FromBase64String\('([^']+)'\)/)?.[1];
+ assert.ok(encoded);
+ assert.match(Buffer.from(encoded,'base64').toString('utf8'),/0.12.1 -> 0.12.0-dev.98/);
+ const absent=nativeApprovalDescription({...plan,rollbackTarget:'NATIVE_ABSENCE'},{action:'rollback'});
+ assert.match(absent,/NATIVE_ABSENCE.*uninstall/);
+ assert.throws(()=>nativeApprovalDescription(plan,{action:'erase'}),/UNIVERSAL_NATIVE_ACTION_INVALID/);
+});

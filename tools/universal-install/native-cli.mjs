@@ -67,12 +67,25 @@ function readManifest(file){
     fail('UNIVERSAL_NATIVE_PROVENANCE_PATH_INVALID');
   return {input,provenanceManifestPath};
 }
-export function windowsGuiApprovalScript(plan){
+export function nativeApprovalDescription(plan,{action='apply'}={}){
+  if(!['apply','rollback'].includes(action))
+    fail('UNIVERSAL_NATIVE_ACTION_INVALID');
+  // Approval must describe the effect, not merely the candidate in the manifest.
+  const destination=action==='rollback'
+    ?plan.rollbackTarget==='NATIVE_ABSENCE'
+      ?'NATIVE_ABSENCE (uninstall)':plan.rollbackTarget
+    :plan.candidate.version;
+  if(typeof destination!=='string'||!destination)
+    fail('UNIVERSAL_NATIVE_APPROVAL_TARGET_INVALID');
+  return (action==='rollback'?'ROLLBACK':'APPLY')+'\n'+
+    (plan.installedVersion??'NATIVE_ABSENCE')+' -> '+destination;
+}
+export function windowsGuiApprovalScript(plan,action='apply'){
   // Do not interpolate untrusted manifest values into PowerShell instructions.
-  const message='ChatGPT Commander - package only\n'+plan.installedVersion+
-    ' -> '+plan.candidate.version+'\nTransaction: '+plan.transactionId+
+  const message='ChatGPT Commander - package only\n'+
+    nativeApprovalDescription(plan,{action})+'\nTransaction: '+plan.transactionId+
     '\nActive 0.11 Core and Tunnel stay untouched.\n'+
-    'No account enrollment, Worker grant or chat binding.\nApprove installation?';
+    'No account enrollment, Worker grant or chat binding.\nApprove '+action+'?';
   const b64=Buffer.from(message,'utf8').toString('base64');
   return [
     "$ErrorActionPreference='Stop'",
@@ -176,10 +189,10 @@ export function resolveLinuxOwnerGuiSession({
   fail('UNIVERSAL_NATIVE_GUI_OWNER_SESSION_REQUIRED');
 }
 export async function nativeApproval(plan,{
-  guiApproval=false,ownerSeatResolver=resolveLinuxOwnerGuiSession
+  guiApproval=false,action='apply',ownerSeatResolver=resolveLinuxOwnerGuiSession
 }={}){
   if(guiApproval&&process.platform==='win32'){
-    const source=windowsGuiApprovalScript(plan);
+    const source=windowsGuiApprovalScript(plan,action);
     const encoded=Buffer.from(source,'utf16le').toString('base64');
     const shell=windowsNativePowerShell();
     const result=spawnSync(shell,['-NoLogo','-NoProfile','-NonInteractive',
@@ -194,8 +207,8 @@ export async function nativeApproval(plan,{
     const seat=ownerSeatResolver();
     // Show the exact package scope. Never obtain consent from a redirected
     // stdin, an environment boolean, a fake pin, or an external IPC message.
-    const prompt='Commander native package only\n'+plan.installedVersion+
-      ' → '+plan.candidate.version+'\nTransaction: '+plan.transactionId+
+    const prompt='Commander native package only\n'+
+      nativeApprovalDescription(plan,{action})+'\nTransaction: '+plan.transactionId+
       '\nActive 0.11 Tunnel remains untouched.\nApprove this package operation?';
     const result=spawnSync('/usr/bin/zenity',[
       '--question','--title=ChatGPT Commander - Owner approval',
@@ -213,8 +226,8 @@ export async function nativeApproval(plan,{
   const rl=createInterface({input:process.stdin,output:process.stdout});
   try{
     // Read-only display contains no credentials and cannot be used for Worker.
-    console.error('Package-only native '+plan.platform+' '+plan.installedVersion+
-      ' -> '+plan.candidate.version+' (NO TUNNEL CUTOVER).');
+    console.error('Package-only native '+plan.platform+' '+
+      nativeApprovalDescription(plan,{action})+' (NO TUNNEL CUTOVER).');
     console.error('Type EXACT transaction ID to approve this native package effect:');
     const got=await rl.question('ID> ');
     if(got.trim()!==plan.transactionId)
@@ -330,7 +343,7 @@ export async function nativeCli(argv=process.argv.slice(2)){
   const journal=mode==='plan'?undefined:createNativeFileJournal();
   const result=await executeNativeTransaction({
     action:mode,input,adapter,journal,
-    approve:plan=>nativeApproval(plan,{guiApproval})
+    approve:plan=>nativeApproval(plan,{guiApproval,action:mode})
   });
   return result;
 }

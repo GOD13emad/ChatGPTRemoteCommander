@@ -118,6 +118,31 @@ test('privileged candidate blocks anonymous/forged legacy JSON RPC and browser-o
       assert.equal(await fs.readFile(marker,'utf8'),'closed');
       await assert.rejects(fs.lstat(socketPath),{code:'ENOENT'});
       child=null;
+      // Negative integration: protected socket starts, but the HTTP port is
+      // already in use. The process must exit nonzero and close the socket.
+      await fs.rm(marker);
+      const competingListener=net.createServer();
+      competingListener.listen(port,'127.0.0.1');
+      await once(competingListener,'listening');
+      try{
+        child=spawn(process.execPath,[path.join(root,'src','server-v0.3.mjs')],{
+          env:{...process.env,REMOTE_COMMANDER_CONFIG:path.join(root,'config.json'),
+            REMOTE_COMMANDER_PRIVATE_BOOTSTRAP_MODULE:bootstrap},
+          stdio:['ignore','ignore','pipe']});
+        let failed='';child.stderr.on('data',data=>failed+=data);
+        const ended=await Promise.race([
+          once(child,'exit'),wait(3500).then(()=>null)
+        ]);
+        assert.ok(ended,'HTTP bind failure must exit, not leave protected socket alive');
+        assert.equal(ended[0],1,'HTTP bind failure must produce failure exit');
+        assert.match(failed,/HTTP_LISTEN_FAILED/);
+        assert.equal(await fs.readFile(marker,'utf8'),'closed');
+        await assert.rejects(fs.lstat(socketPath),{code:'ENOENT'});
+        child=null;
+      }finally{
+        if(child){child.kill();await Promise.race([once(child,'close'),wait(1600)]);child=null;}
+        await new Promise(resolve=>competingListener.close(resolve));
+      }
     }
   } finally {
     if(child){child.kill();await Promise.race([once(child,'close'),wait(2000)]);}
