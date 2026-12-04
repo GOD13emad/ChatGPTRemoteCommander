@@ -139,9 +139,12 @@ export function ensureWindowsMonitorDirectories(roots,{create=true,allowSystemOw
     return Promise.reject(Error('BROWSER_COMPANION_WINDOWS_ROOT_INVALID'));
   return new Promise((resolve,reject)=>{
     execFile(POWERSHELL,['-NoLogo','-NoProfile','-NonInteractive','-Command',SCRIPT],{
-      // PowerShell cold starts can exceed 8 seconds on a loaded hosted Windows
-      // runner; keep the native ACL proof bounded without failing valid roots.
-      windowsHide:true,timeout:20000,maxBuffer:4096,
+      // Hosted Windows may stall native PowerShell initialization under CI
+      // load: exact-head CI observed NATIVE_TIMEOUT at 20s while the same
+      // security test passed on its predecessor. Keep a finite hard deadline
+      // and the identical fail-closed native owner/DACL proof, with enough
+      // headroom for the slowest hosted initialization.
+      windowsHide:true,timeout:45000,maxBuffer:4096,
       env:{...process.env,RC_MONITOR_DIRS_JSON:JSON.stringify(roots),RC_MONITOR_DIRS_CREATE:create?'1':'0',
         RC_MONITOR_DIRS_SYSTEM_OWNER:allowSystemOwnedRoot?'1':'0',
         RC_MONITOR_OWNER_FILES_JSON:JSON.stringify(ownerFiles)}

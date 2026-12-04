@@ -19,6 +19,15 @@ test('Windows monitor denial diagnostics expose only fixed categories',()=>{
   assert.equal(classifyWindowsMonitorFailure(null,'','unexpected receipt'),'NATIVE_RECEIPT_INVALID');
 });
 
+test('native private-directory proof keeps finite hosted-Windows budget and fail-closed result',async()=>{
+ const source=await readFile(new URL('../src/browser-companion-windows-private.mjs',import.meta.url),'utf8');
+ // A longer bounded security proof is NOT an ACL bypass or a retry that ignores denial.
+ assert.match(source,/windowsHide:true,timeout:45000,maxBuffer:4096,/);
+ assert.match(source,/if\(error\|\|stderr\.trim\(\)\|\|stdout!=='RC_MONITOR_PRIVATE_DIRECTORIES_OK'\)/);
+ assert.match(source,/return reject\(denied\)/);
+ assert.equal(classifyWindowsMonitorFailure({killed:true},'irrelevant',''),'NATIVE_TIMEOUT');
+ assert.equal(classifyWindowsMonitorFailure(null,'','INVALID_RECEIPT'),'NATIVE_RECEIPT_INVALID');
+});
 test('Windows private monitor admits only NTFS/ReFS with the owner-DACL proof intact',async()=>{
   const source=await readFile(new URL('../src/browser-companion-windows-private.mjs',import.meta.url),'utf8');
   assert.ok(source.includes("DriveFormat -notin @('NTFS','ReFS')"),
