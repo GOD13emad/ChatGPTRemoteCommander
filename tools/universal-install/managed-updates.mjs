@@ -378,6 +378,21 @@ export async function downloadPublicReleaseAsset({
   let fd=fs.openSync(temp,'wx',0o600);
   const hash=createHash('sha256');
   let bytes=0,complete=false,created,opened;
+  // Detach the shared temporary pathname atomically before deleting it.
+  // Never unlink that mutable name after a separate lstat: another same-owner
+  // writer may replace the pathname between those two operations. A foreign
+  // replacement is retained under the fresh custody name, not deleted.
+  const retireOwnedTemp=()=>{
+    const retired=temp+'.retired-'+randomUUID();
+    try{fs.renameSync(temp,retired);}
+    catch(error){if(error?.code==='ENOENT')return false;throw error;}
+    const node=fs.lstatSync(retired,{bigint:true,throwIfNoEntry:false});
+    if(!created||!node?.isFile()||node.isSymbolicLink()
+      ||node.dev!==created.dev||node.ino!==created.ino)
+      fail('RC012_AUTO_UPDATE_STAGE_CHANGED');
+    fs.unlinkSync(retired);
+    return true;
+  };
   const currentStage=()=>{
     const node=fs.lstatSync(temp,{bigint:true,throwIfNoEntry:false});
     return created&&node?.isFile()&&node.dev===created.dev&&node.ino===created.ino
@@ -430,7 +445,7 @@ export async function downloadPublicReleaseAsset({
       ||published.size!==opened.size)
       fail('RC012_AUTO_UPDATE_ASSET_PUBLICATION_CHANGED');
     if(!currentStage())fail('RC012_AUTO_UPDATE_STAGE_CHANGED');
-    fs.unlinkSync(temp);
+    if(!retireOwnedTemp())fail('RC012_AUTO_UPDATE_STAGE_CHANGED');
     complete=true;
   }finally{
     if(fd!==undefined)try{fs.closeSync(fd);}catch{}
@@ -441,8 +456,8 @@ export async function downloadPublicReleaseAsset({
     // the destination as an UNAPPROVED cache candidate. On a subsequent
     // stage attempt its exact size/digest and independent Sigstore proof are
     // revalidated before any owner approval (see stageApprovedUpdate).
-    // Temporary unique source cleanup is separate from destination custody.
-    if(!complete&&currentStage())fs.unlinkSync(temp);
+    // In failure paths as well, never stat-then-unlink the mutable source name.
+    if(!complete)retireOwnedTemp();
   }
   return destination;
 }

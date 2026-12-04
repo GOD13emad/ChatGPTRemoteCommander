@@ -712,3 +712,32 @@ test('public GitHub metadata forbids redirects and caps response bytes before pa
  });
  assert.deepEqual(result,[{id:1}]);
 });
+
+test('asset cleanup preserves a substituted same-owner temp instead of unlinking it',async t=>{
+  const os=await import('node:os'),path=await import('node:path');
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-temp-detach-race-'));
+  const name='Remote-Commander-Unified-0.12.1-Linux-amd64.deb';
+  const dest=path.join(root,name),bytes=Buffer.alloc(1536,81);
+  const replacement=Buffer.from('other-writer-must-survive-detachment');
+  const original=fs.renameSync;
+  let swapped=false,retired;
+  const mocked=t.mock.method(fs,'renameSync',function(source,target){
+    if(source.startsWith(dest+'.partial-')&&!swapped){
+      fs.unlinkSync(source);
+      fs.writeFileSync(source,replacement,{flag:'wx',mode:0o600});
+      swapped=true;retired=target;
+    }
+    return original.call(fs,source,target);
+  });
+  try{
+    await assert.rejects(downloadPublicReleaseAsset({tag:'v0.12.1',name,
+      destination:dest,expectedSha256:'0'.repeat(64),expectedBytes:bytes.length,
+      fetcher:async()=>({status:200,url:'https://release-assets.githubusercontent.com/fixture',
+        body:(async function*(){yield bytes;})()})
+    }),/RC012_AUTO_UPDATE_STAGE_CHANGED/);
+    assert.equal(swapped,true);
+    assert.equal(fs.existsSync(dest),false);
+    assert.equal(fs.readFileSync(retired).toString(),replacement.toString(),
+      'the substituted file must be preserved, not deleted or approved');
+  }finally{mocked.mock.restore();fs.rmSync(root,{recursive:true,force:true});}
+});
