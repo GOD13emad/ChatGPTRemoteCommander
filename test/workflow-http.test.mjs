@@ -184,18 +184,20 @@ test('live MCP create/write/read/checkpoint/restart/resume without repeating sid
   phase='read';r=await f.invoke('workflow_call',{id:'e2e',stepId:'read',expectedRevision:3,tool:'read_text',arguments:{path:'proof.txt'}});assert.equal(r.result.text,'one');
   const commandRequest={id:'e2e',stepId:'command',expectedRevision:5,
     tool:'run_project_command',arguments:{program:'node',args:['--version'],cwd:f.project}};
-  phase='containment-available';if(!(await processContainmentAvailable())){
+  phase='containment-probe';const containmentAvailable=await processContainmentAvailable();
+  if(!containmentAvailable){phase='containment-unavailable-denial';
     // A rootless/ephemeral Linux container without a real systemd user cgroup
     // is not qualified to prove owned process cessation. Assert the production
     // fail-closed result instead of weakening oneWriterPerRoot or forging a
     // command success. Full positive execution runs on a qualified host.
     const denied=await f.rpc('workflow_call',commandRequest);
+    phase='containment-unavailable-assertions';
     assert.equal(denied.result?.isError,true,JSON.stringify(denied));
     assert.equal(denied.result.content?.[0]?.text,'WORKFLOW_CESSATION_PROVIDER_UNAVAILABLE');
     assert.equal(fs.readFileSync(path.join(f.project,'proof.txt'),'utf8'),'one');
     return t.skip('native process cessation unavailable; exact fail-closed refusal verified');
   }
-  phase='command';r=await f.invoke('workflow_call',commandRequest);assert.equal(r.result.exitCode,0);
+  phase='containment-positive-command';r=await f.invoke('workflow_call',commandRequest);phase='command';assert.equal(r.result.exitCode,0);
   phase='checkpoint';await f.invoke('workflow_checkpoint',{id:'e2e',expectedRevision:7,files:['proof.txt'],nextAction:'Review acceptance',summary:'Readback matches'});
   phase='restart';await f.stop();await f.start();phase='replay';r=await f.invoke('workflow_call',request);assert.equal(r.cachedReceipt,true);assert.equal(fs.readFileSync(path.join(f.project,'proof.txt'),'utf8'),'one');
   phase='resume';const resume=await f.invoke('workflow_resume',{id:'e2e'});assert.deepEqual(resume.blockers,[]);assert.equal(resume.acceptanceStatus,'UNVALIDATED');
@@ -208,6 +210,9 @@ test('live MCP create/write/read/checkpoint/restart/resume without repeating sid
     /^(?:ERR_ASSERTION|WORKFLOW_[A-Z0-9_]{1,60}|EACCES|EPERM|ENOENT|EADDRINUSE)$/.test(error.code)
     ?error.code:null;
   if(code)console.log('R157_WORKFLOW_HTTP_FAILURE_CODE='+code);
+  const safeName=['AssertionError','TypeError','Error','AggregateError','SystemError','SyntaxError','ReferenceError'].includes(error?.name)
+    ?error.name:'UNCLASSIFIED';
+  console.log('R157_WORKFLOW_HTTP_FAILURE_NAME='+safeName);
   if(code==='ERR_ASSERTION'){
     const scalar=value=>typeof value==='boolean'||(typeof value==='number'&&Number.isFinite(value))
       ?value:typeof value==='string'&&['QUEUED','RUNNING','SUCCEEDED','FAILED','TIMED_OUT','CANCELLED','UNCERTAIN','UNVERIFIED','RECORDED_NOT_VALIDATED'].includes(value)?value:null;

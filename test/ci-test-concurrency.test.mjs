@@ -1076,6 +1076,25 @@ test('R470 check failure emits bounded counts and contiguous unfinished phase wi
     {operator:'strictEqual',actual:false,expected:true});
   assert.match(valid.out,/R470_SAFE_WORKFLOW_HTTP_STAGE=command/);
   assert.match(valid.out,/R470_SAFE_WORKFLOW_HTTP_CODE=ERR_ASSERTION/);
+  const secretStage=probe('untrusted-error',[
+    'R157_WORKFLOW_HTTP_FAILURE_STAGE=containment-unavailable-assertions',
+    'R157_WORKFLOW_HTTP_FAILURE_NAME=TypeError',
+    'R157_WORKFLOW_HTTP_FAILURE_CODE=UNAUTHORIZED_SECRET_NAME',
+    'R157_WORKFLOW_HTTP_FAILURE_ASSERTION={"operator":"strictEqual","actual":"fixture-secret-123","expected":"/private-path"}',
+    '# fail 1']);
+  assert.equal(secretStage.report.workflowHttpFailureStage,'containment-unavailable-assertions');
+  assert.equal(secretStage.report.workflowHttpFailureName,'TypeError');
+  assert.equal(secretStage.report.workflowHttpFailureCode,null);
+  assert.deepEqual(secretStage.report.workflowHttpFailureAssertion,
+    {operator:'strictEqual',actual:null,expected:null});
+  assert.match(secretStage.out,/R470_SAFE_WORKFLOW_HTTP_NAME=TypeError/);
+  const malformed=probe('malformed-error',[
+    'R157_WORKFLOW_HTTP_FAILURE_STAGE=containment-positive-command',
+    'R157_WORKFLOW_HTTP_FAILURE_NAME=TypeError',
+    'R157_WORKFLOW_HTTP_FAILURE_ASSERTION={"operator":INVALID}',
+    '# fail 1']);
+  assert.equal(malformed.report.workflowHttpFailureAssertion,null);
+  assert.equal(malformed.report.workflowHttpFailureStage,'containment-positive-command');
   const invalid=probe('invalid',['RC_QUAL_PHASE_START_00','RC_QUAL_PHASE_PASS_00',
     'RC_QUAL_PHASE_START_02','\u2139 fail 1']);
   assert.equal(invalid.report.failurePhaseIndex,null);
