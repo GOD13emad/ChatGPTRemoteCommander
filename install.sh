@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# A root-only bootstrap must keep its *public* Core and Node executable
+# traversable by the dedicated unprivileged qualification account.
+# User-local installs and all private state retain owner-only defaults.
+if (( EUID == 0 )); then umask 022; else umask 077; fi
 
 REPO_URL="${REMOTE_COMMANDER_REPO_URL:-https://github.com/GOD13emad/ChatGPTRemoteCommander.git}"
 INSTALL_DIR="${HOME}/.local/share/ChatGPTRemoteCommander"
@@ -479,6 +483,9 @@ install_cua_driver() {
 }
 
 write_local_config() {
+  local saved_umask
+  saved_umask="$(umask)"
+  umask 077
   local workspace="$HOME/source/repos"
   local state_root="${XDG_STATE_HOME:-$HOME/.local/state}/chatgpt-remote-commander"
   local backup_root="$HOME/.chatgpt-remote-commander/backups"
@@ -540,6 +547,7 @@ write_local_config() {
   else
     echo "Standard local policy active."
   fi
+  umask "$saved_umask"
 }
 
 install_linux_gui_backend() {
