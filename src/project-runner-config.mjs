@@ -37,7 +37,10 @@ function executableFile(file, platform = process.platform) {
 // and its directory custody as well as symlink ownership. A safe owner-managed
 // symlink to a protected binary remains supported.
 function ownerControlledCodexFile(file, platform) {
-  if (!executableFile(file, platform)) return false;
+  // The platform hint may be supplied by a caller: it never authorizes
+  // skipping the executable custody checks of the running host.
+  if (platform !== process.platform) return false;
+  if (!executableFile(file, process.platform)) return false;
   try {
     const canonical=fs.realpathSync.native(file);
     const binary=fs.lstatSync(canonical);

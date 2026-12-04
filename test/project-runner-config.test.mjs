@@ -291,3 +291,19 @@ test('Codex executable admission rejects other-user-mutable binary and retains s
     assert.equal(parentMutable.config.durableWorkflows.runner.enabled,false);
   }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
+
+test('owner custody cannot be bypassed with a caller-provided platform', () => {
+  const root=temp();
+  try{
+    const executable=path.join(root,process.platform==='win32'?'codex.exe':'codex');
+    fs.writeFileSync(executable,'stub');
+    if(process.platform!=='win32')fs.chmodSync(executable,0o777);
+    const cfg=base({runner:{enabled:true,autoTick:true,provider:{kind:'codex',executable}}});
+    cfg.powerMode.codexControl={allowLaunch:true};
+    const forgedPlatform=process.platform==='win32'?'linux':'win32';
+    const result=applyProjectRunnerConfig(cfg,{platform:forgedPlatform});
+    assert.equal(result.status,'CODEX_FORBIDDEN');
+    assert.equal(result.config.durableWorkflows.runner.enabled,false);
+    assert.equal(result.config.durableWorkflows.runner.autoTick,false);
+  }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
