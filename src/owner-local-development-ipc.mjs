@@ -16,6 +16,8 @@ function checkDirectory(dir,uid){
 }
 function checkPower(config,access){
  const p=config?.capabilityProfile,m=config?.powerMode;
+ if(config?.ownerLocalDevelopmentIpc?.enabled!==true)
+  fail('RC012_DEV_IPC_OWNER_CONFIG_OPT_IN_REQUIRED');
  if(p?.explicitlyAuthorized!==true
   ||!['FULL_POWER','FULL_ACCESS'].includes(p?.tier)
   ||!['FULL_POWER','FULL_ACCESS'].includes(access?.effectiveTier)

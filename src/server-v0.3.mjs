@@ -1126,12 +1126,20 @@ const server = http.createServer(async (req, res) => {
 // Owner-local development IPC is opt-in and never an HTTP/Tunnel fallback.
 // The developer socket binds only under the current non-root OS user's private
 // runtime directory; normal Core tools still enforce FULL_POWER/OS-token policy.
-const ownerLocalDevRequested=process.env.REMOTE_COMMANDER_OWNER_LOCAL_DEV_IPC==='1';
-if (process.env.REMOTE_COMMANDER_OWNER_LOCAL_DEV_IPC !== undefined
-    && !['0','1'].includes(process.env.REMOTE_COMMANDER_OWNER_LOCAL_DEV_IPC)) {
+// An inherited/forgeable process environment must never enroll privileged
+// developer transport. Enrollment is explicit in the owner-pinned config file
+// (readBoundHostConfiguration above) and is rechecked at socket admission.
+const ownerLocalDevSetting=config.ownerLocalDevelopmentIpc;
+if(ownerLocalDevSetting!==undefined&&(
+  !ownerLocalDevSetting||typeof ownerLocalDevSetting!=='object'||
+  Array.isArray(ownerLocalDevSetting)||
+  typeof ownerLocalDevSetting.enabled!=='boolean'||
+  Object.keys(ownerLocalDevSetting).some(k=>k!=='enabled')
+)){
   throw Object.assign(new Error('RC012_DEV_IPC_MODE_INVALID'),
     {code:'RC012_DEV_IPC_MODE_INVALID'});
 }
+const ownerLocalDevRequested=ownerLocalDevSetting?.enabled===true;
 let ownerLocalDevIpc=null;
 // Both protected runtime and local development socket need inode-safe cleanup.
 if (protectedPrivateRuntime || ownerLocalDevRequested) {

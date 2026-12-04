@@ -30,7 +30,8 @@ d.update({'host':'127.0.0.1','port':int(port),
  'auditLog':root+'/audit.jsonl',
  'durableWorkflows':{'enabled':False},
  'browserCompanionMonitor':{'enabled':False},
- 'autoUpdate':{'enabled':False,'zeroDowntime':False}})
+ 'autoUpdate':{'enabled':False,'zeroDowntime':False},
+  'ownerLocalDevelopmentIpc':{'enabled':True}})
 with open(dest,'w') as out:json.dump(d,out,indent=2)
 PY
 chmod 600 "$q/app/config.json"
@@ -38,7 +39,6 @@ chmod 600 "$q/app/config.json"
  cd "$q/app"
  exec env -u REMOTE_COMMANDER_PRIVATE_BOOTSTRAP_MODULE \
  REMOTE_COMMANDER_CONFIG="$q/app/config.json" \
- REMOTE_COMMANDER_OWNER_LOCAL_DEV_IPC=1 \
  COMMANDER_ONE_REQUIRE_TRUSTED_INGRESS=1 \
  "$nodebin" src/server-v0.3.mjs > "$q/server.log" 2>&1
 ) &
