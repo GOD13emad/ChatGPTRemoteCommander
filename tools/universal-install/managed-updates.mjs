@@ -489,21 +489,33 @@ const MAX_UNAPPROVED_STAGE_RETRIES=8;
 // A failed download leaves a zero-byte unapproved marker because unlinking a
 // previously checked pathname is unsafe against concurrent same-owner writers.
 // Retry in a fresh private directory; do not delete, overwrite or trust markers.
-export function selectRetryCandidateDirectory({root,tag,commit,name,expectedBytes}={}){
+export function selectRetryCandidateDirectory({root,tag,commit,name,expectedBytes,expectedSha256}={}){
   if(typeof root!=='string'||!path.isAbsolute(root)||!TAG.test(tag??'')
     ||!COMMIT.test(commit??'')||typeof name!=='string'
     ||path.basename(name)!==name||!Number.isSafeInteger(expectedBytes)
-    ||expectedBytes<1024)fail('RC012_AUTO_UPDATE_ASSET_DOWNLOAD_ARGS_INVALID');
+    ||expectedBytes<1024||!SHA256.test(expectedSha256??''))
+    fail('RC012_AUTO_UPDATE_ASSET_DOWNLOAD_ARGS_INVALID');
   const label=tag+'-'+commit.slice(0,12);
   const primary=path.join(root,label);
   assertUnaliasedDirectoryChain(primary);
   fs.mkdirSync(primary,{recursive:true,mode:0o700});
   assertUnaliasedDirectoryChain(primary);
-  const current=fs.lstatSync(path.join(primary,name),{bigint:true,throwIfNoEntry:false});
-  if(!current)return primary;
-  if(!current.isFile()||current.isSymbolicLink()||current.nlink!==1n)
-    fail('RC012_AUTO_UPDATE_ASSET_UNTRUSTED');
-  if(current.size!==0n)return primary;
+  // Interrupted writes can leave a nonzero partial file. Correct-sized bytes
+  // are not sufficient either: an abandoned corrupt digest must be retriable.
+  // Never unlink/overwrite these uncertain inodes. Size and SHA-256 are only
+  // selection hints; stageApprovedUpdate separately repeats SHA + Sigstore.
+  const status=file=>{
+    const node=fs.lstatSync(file,{bigint:true,throwIfNoEntry:false});
+    if(!node)return {exists:false,complete:false};
+    if(!node.isFile()||node.isSymbolicLink()||node.nlink!==1n)
+      fail('RC012_AUTO_UPDATE_ASSET_UNTRUSTED');
+    if(node.size!==BigInt(expectedBytes))return {exists:true,complete:false};
+    try{return {exists:true,
+      complete:hashBoundNativeCandidate(file,node).sha256===expectedSha256};}
+    catch{return {exists:true,complete:false};}
+  };
+  const current=status(path.join(primary,name));
+  if(!current.exists||current.complete)return primary;
   const prefix=label+'-attempt-';
   const attempts=fs.readdirSync(root,{withFileTypes:true})
     .filter(entry=>entry.name.startsWith(prefix))
@@ -517,9 +529,7 @@ export function selectRetryCandidateDirectory({root,tag,commit,name,expectedByte
       fail('RC012_AUTO_UPDATE_STAGE_UNTRUSTED');
     const dir=path.join(root,entry.name);
     assertUnaliasedDirectoryChain(dir);
-    const st=fs.lstatSync(path.join(dir,name),{bigint:true,throwIfNoEntry:false});
-    if(st?.isFile()&&!st.isSymbolicLink()&&st.nlink===1n
-       &&st.size===BigInt(expectedBytes))return dir;
+    if(status(path.join(dir,name)).complete)return dir;
   }
   if(attempts.length>=MAX_UNAPPROVED_STAGE_RETRIES)
     fail('RC012_AUTO_UPDATE_STAGE_RECONCILIATION_REQUIRED');
@@ -551,7 +561,8 @@ export async function stageApprovedUpdate({run=spawnSync,api=publicGitHubJson}={
   }else fs.mkdirSync(root,{recursive:true,mode:0o700});
   assertUnaliasedDirectoryChain(root);
   const dir=selectRetryCandidateDirectory({root,tag:selected.tag,
-    commit,name:asset.name,expectedBytes:asset.size});
+    commit,name:asset.name,expectedBytes:asset.size,
+    expectedSha256:asset.digest.slice(7)});
   const dst=path.join(dir,asset.name);
   if(!fs.existsSync(dst))
     await downloadPublicReleaseAsset({tag:selected.tag,name:asset.name,

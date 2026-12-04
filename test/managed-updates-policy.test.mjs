@@ -672,7 +672,7 @@ test('native updater recovers a failed zero-byte marker in a new private attempt
  const name='Remote-Commander-Unified-0.12.1-Linux-amd64.deb';
  const bytes=Buffer.alloc(1536,23), expectedBytes=bytes.length;
  const digest=createHash('sha256').update(bytes).digest('hex');
- const choose=()=>selectRetryCandidateDirectory({root,tag,commit,name,expectedBytes});
+ const choose=()=>selectRetryCandidateDirectory({root,tag,commit,name,expectedBytes,expectedSha256:digest});
  const fetcher=async()=>({status:200,url:'https://release-assets.githubusercontent.com/fixture',
    body:(async function*(){yield bytes;})()});
  try{
@@ -704,7 +704,7 @@ test('native retry staging bounds failed attempts and rejects shadowing',async()
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-retry-bounded-'));
  const tag='v0.12.1',commit='b'.repeat(40);
  const name='Remote-Commander-Unified-0.12.1-Linux-amd64.deb';
- const select=()=>selectRetryCandidateDirectory({root,tag,commit,name,expectedBytes:1536});
+ const select=()=>selectRetryCandidateDirectory({root,tag,commit,name,expectedBytes:1536,expectedSha256:'0'.repeat(64)});
  try{
    const first=select();
    fs.writeFileSync(path.join(first,name),'',{flag:'wx',mode:0o600});
@@ -722,5 +722,31 @@ test('native retry staging bounds failed attempts and rejects shadowing',async()
    fs.writeFileSync(fake,'unrelated',{flag:'wx',mode:0o600});
    assert.throws(select,/STAGE_RECONCILIATION_REQUIRED|STAGE_UNTRUSTED/);
    assert.equal(fs.readFileSync(fake,'utf8'),'unrelated');
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
+
+test('native updater crash recovery skips partial and bad-hash candidates without unlinking or trusting them',async()=>{
+ const os=await import('node:os'),path=await import('node:path');
+ const {createHash}=await import('node:crypto');
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-retry-crash-'));
+ const tag='v0.12.1',commit='c'.repeat(40);
+ const name='Remote-Commander-Unified-0.12.1-Linux-amd64.deb';
+ const bytes=Buffer.alloc(1536,77),expectedBytes=bytes.length;
+ const digest=createHash('sha256').update(bytes).digest('hex');
+ const choose=()=>selectRetryCandidateDirectory({root,tag,commit,name,expectedBytes,expectedSha256:digest});
+ try{
+   const first=choose(),firstFile=path.join(first,name);
+   fs.writeFileSync(firstFile,bytes.subarray(0,217),{flag:'wx',mode:0o600});
+   const second=choose(); // crash left an unfinished nonzero file
+   assert.notEqual(first,second,'interrupted nonzero file must not strand the updater');
+   const secondFile=path.join(second,name);
+   fs.writeFileSync(secondFile,Buffer.alloc(expectedBytes,88),{flag:'wx',mode:0o600});
+   const third=choose(); // correctly sized but invalid hash must not strand updater
+   assert.notEqual(second,third,'invalid same-size digest must not strand updater');
+   fs.writeFileSync(path.join(third,name),bytes,{flag:'wx',mode:0o600});
+   assert.equal(choose(),third,'only matching SHA-256 may be considered for further signer verification');
+   assert.deepEqual(fs.readFileSync(firstFile),bytes.subarray(0,217),'interrupted file kept');
+   assert.deepEqual(fs.readFileSync(secondFile),Buffer.alloc(expectedBytes,88),'foreign candidate kept');
  }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
