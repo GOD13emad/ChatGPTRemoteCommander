@@ -15,15 +15,15 @@ function run(program, args, options = {}) {
   return result.stdout.trim();
 }
 function write(file, text, executable = false) {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, text);
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  fs.writeFileSync(file, text, { mode: 0o600 });
   if (executable) fs.chmodSync(file, 0o755);
 }
 function fixture(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'rc-linux-install-isolation-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const source = path.join(root, 'source'), target = path.join(root, 'custom-install');
-  fs.mkdirSync(source);
+  fs.mkdirSync(source, { mode: 0o700 });
   for (const name of ['config.json', 'tools/build-candidate-config.mjs', 'tools/capability-migrate.mjs', 'tools/json-field.mjs', 'tools/tunnel-client-pin.json', 'tools/cua-driver-pin.json', 'src/capability-profile.mjs', 'src/project-runner-config.mjs', 'src/no-codex-policy.mjs', 'src/pinned-power-file-read.mjs', 'src/pinned-file-read-sync.mjs', 'src/delivery-store.mjs', 'src/platform.mjs']) {
     write(path.join(source, name), fs.readFileSync(path.join(repository, name)));
   }
@@ -55,7 +55,7 @@ function fixture(t) {
   const git = (...args) => run('git', args, { cwd: source });
   git('init'); git('config', 'user.name', 'Installer Fixture'); git('config', 'user.email', 'fixture@example.invalid');
   git('add', '.'); git('commit', '-m', 'fixture');
-  run('git', ['clone', '--no-hardlinks', source, target]);
+  run('bash', ['-c', 'umask 077; exec git clone --no-hardlinks "$1" "$2"', 'qa-fixture', source, target]);
   write(path.join(source, 'updated.txt'), 'new source revision\n');
   git('add', 'updated.txt'); git('commit', '-m', 'fixture update');
   const commit = git('rev-parse', 'HEAD');
