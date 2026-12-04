@@ -5,6 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
+import {assertHostedNativePkexecArgs} from './universal-native-coordinator-hosted.mjs';
+import {LINUX_PRIVILEGED_DPKG_STAGE} from '../tools/universal-install/native-os-adapters.mjs';
 
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const script=path.join(root,'test','universal-native-coordinator-hosted.mjs');
@@ -62,4 +64,22 @@ test('native lifecycle runs on genuine runner account before fixture suites',()=
   const source=fs.readFileSync(script,'utf8');
   assert.doesNotMatch(source,/process[.]env[.]HOME\s*=/);
   assert.match(source,/cleanFreshLinuxOwnerState\(ownerHome\)/);
+});
+
+test('hosted native effect admits only signed pinned Python and exact dpkg removal',()=>{
+ const path='/tmp/rc-test/core.deb',digest='a'.repeat(64);
+ const valid=['/usr/bin/python3','-I','-c',LINUX_PRIVILEGED_DPKG_STAGE,path,digest];
+ assert.equal(assertHostedNativePkexecArgs(valid,path,digest),true);
+ assert.equal(assertHostedNativePkexecArgs(['/usr/bin/dpkg','--remove','chatgpt-remote-commander'],path,digest),true);
+ for(const args of [
+   ['/usr/bin/dpkg','--install',path],
+   ['/usr/bin/dpkg','--remove','other-package'],
+   ['/usr/bin/python3','-I','-c',LINUX_PRIVILEGED_DPKG_STAGE+'\\nprint("unsanctioned")',path,digest],
+   ['/usr/bin/python3','-I','-c',LINUX_PRIVILEGED_DPKG_STAGE,'/tmp/other.deb',digest],
+   ['/usr/bin/python3','-I','-c',LINUX_PRIVILEGED_DPKG_STAGE,path,'b'.repeat(64)],
+   ['/usr/bin/python3','-I','-c',LINUX_PRIVILEGED_DPKG_STAGE,path,digest,'extra'],
+   ['bash','-c','sudo dpkg --install ../other.deb']
+ ]){
+   assert.throws(()=>assertHostedNativePkexecArgs(args,path,digest),{code:'RC012_HOSTED_NATIVE_EFFECT_ARGUMENT_DENIED'});
+ }
 });
