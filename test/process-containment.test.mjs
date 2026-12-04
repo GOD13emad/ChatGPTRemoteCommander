@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { spawnSync } from 'node:child_process';
 import { randomUUID, createHash } from 'node:crypto';
 import { gunzipSync } from 'node:zlib';
 import { readPinnedFileSync } from '../src/pinned-file-read-sync.mjs';
@@ -316,9 +317,77 @@ test('Windows Job wrapper executes pinned in-memory bytes, never reopens a repla
   assert.deepEqual(gunzipSync(Buffer.from(match[1],'base64')),bytes,
     'late replacement must not affect the executed script block');
   assert.match(encoded,/& \$runner -Program /);
-  assert.match(encoded,/-WorkingDirectory 'C:\\owner workspace'/);
-  assert.match(encoded,/-ReportPath 'C:\\private\\report\.json'/);
+  assert.match(encoded,/-WorkingDirectory \$payload\.cwd/);
+  assert.match(encoded,/-ReportPath \$payload\.reportPath/);
   assert.throws(()=>encodePinnedWindowsJobRunner(fs.readFileSync(staged),{
     program:'x',args:[],cwd:'x',runId:'x',timeoutMs:1000,reportPath:'x'
   }),{workflowCode:'PROCESS_CONTAINMENT_UNTRUSTED_SCRIPT'});
+});
+
+
+test('PowerShell smart quotes remain inert payload data, never script source',()=>{
+  const helper=path.resolve(path.dirname(fileURLToPath(import.meta.url)),
+    '..','tools','run-owned-process-tree-windows.ps1');
+  const bytes=fs.readFileSync(helper);
+  const hostile="’$(Write-Output RC_UNSAFE_SENTINEL)’";
+  const values={
+    program:'C:\\test\\owner'+hostile+'.exe',
+    args:['literal'+hostile,'prefix‘$(Write-Output RC_UNSAFE_SENTINEL)’suffix',"apostrophe'and\\backslash",'\u2028Unicode'],
+    cwd:'C:\\work\\'+hostile,runId:'rid-'+hostile,
+    timeoutMs:5000,reportPath:'C:\\private\\'+hostile+'.json'
+  };
+  const argv=encodePinnedWindowsJobRunner(bytes,values);
+  assert.deepEqual(argv.slice(0,3),['-NoProfile','-NonInteractive','-EncodedCommand']);
+  const script=Buffer.from(argv[3],'base64').toString('utf16le');
+  assert.ok(!script.includes('RC_UNSAFE_SENTINEL'),
+    'untrusted smart quotes or subexpressions may not become executable PowerShell source');
+  assert.match(script,/\$payloadJson=/,
+    'launcher must decode the data payload rather than quote user values in PowerShell');
+  const data=script.match(/\$payloadJson=\[Text\.Encoding\]::UTF8\.GetString\(\[Convert\]::FromBase64String\('([A-Za-z0-9+/=]+)'\)\)/);
+  assert.ok(data,'authenticated parameters must cross as Base64 JSON data');
+  const restored=JSON.parse(Buffer.from(data[1],'base64').toString('utf8'));
+  assert.deepEqual(restored,{
+    program:values.program,cwd:values.cwd,
+    argsJson:JSON.stringify(values.args),runId:values.runId,reportPath:values.reportPath
+  });
+});
+
+
+test('native PowerShell parser accepts encoded data without evaluating smart-quote payloads',t=>{
+  if(process.platform!=='win32')return t.skip('requires native Windows PowerShell7 parser');
+  const ps='C:\\Program Files\\PowerShell\\7\\pwsh.exe';
+  if(!fs.existsSync(ps))return t.skip('pinned PowerShell7 executable unavailable');
+  const helper=path.resolve(path.dirname(fileURLToPath(import.meta.url)),
+    '..','tools','run-owned-process-tree-windows.ps1');
+  const hostile='‘$(Write-Output RC_UNSAFE_SENTINEL)’';
+  const values={
+    program:'C:\\Owner\\'+hostile+'.exe',
+    args:['literal'+hostile,"x'and'"+hostile,'line\r\nUnicode\u2028'],
+    cwd:'C:\\Work\\'+hostile,runId:'qa-'+hostile,
+    timeoutMs:5000,reportPath:'C:\\Private\\'+hostile+'.json'
+  };
+  const argv=encodePinnedWindowsJobRunner(fs.readFileSync(helper),values);
+  const source=Buffer.from(argv[3],'base64').toString('utf16le');
+  const payloadMatch=source.match(/\$payloadJson=\[Text\.Encoding\]::UTF8\.GetString\(\[Convert\]::FromBase64String\('([A-Za-z0-9+/=]+)'\)\)/);
+  assert.ok(payloadMatch,'opaque payload required');
+  const probe=[
+    "$ErrorActionPreference='Stop'",
+    "$scriptText=[Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('"+argv[3]+"'))",
+    "$tokens=$null;$errors=$null",
+    "$null=[System.Management.Automation.Language.Parser]::ParseInput($scriptText,[ref]$tokens,[ref]$errors)",
+    "if($errors.Count -ne 0){throw 'PS_AST_PARSE_ERROR'}",
+    "$payloadJson=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('"+payloadMatch[1]+"'))",
+    "$payload=ConvertFrom-Json -InputObject $payloadJson -AsHashtable",
+    "[Console]::Out.Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject $payload -Compress -Depth 10))))"
+  ].join('\n');
+  const result=spawnSync(ps,['-NoProfile','-NonInteractive','-Command','-'],{
+    input:probe,encoding:'utf8',timeout:12000,windowsHide:true,maxBuffer:16384
+  });
+  assert.equal(result.error,undefined,result.error?.message);
+  assert.equal(result.status,0,result.stderr);
+  assert.deepEqual(JSON.parse(Buffer.from(result.stdout.trim(),'base64').toString('utf8')),{
+    program:values.program,cwd:values.cwd,
+    argsJson:JSON.stringify(values.args),runId:values.runId,reportPath:values.reportPath
+  });
+  assert.doesNotMatch(result.stdout,/RC_UNSAFE_SENTINEL\s*$/);
 });

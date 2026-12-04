@@ -39,20 +39,27 @@ export function encodePinnedWindowsJobRunner(bytes,{
 }){
   if(!Buffer.isBuffer(bytes)||createHash('sha256').update(bytes).digest('hex')!==WINDOWS_JOB_RUNNER_SHA256)
     throw commandError('PROCESS_CONTAINMENT_UNTRUSTED_SCRIPT');
-  const quote=value=>"'"+String(value).replaceAll("'","''")+"'";
+  // PowerShell treats typographic quotes as delimiters. Never place untrusted
+  // owner paths, arguments or IDs in PowerShell source, even with ASCII quote
+  // escaping. Transmit them as UTF-8 JSON bytes behind a Base64 data boundary.
   const compressed=gzipSync(bytes,{level:9}).toString('base64');
+  const payload=Buffer.from(JSON.stringify({
+    program,cwd,argsJson:JSON.stringify(args),runId,reportPath
+  }),'utf8').toString('base64');
   const code=[
     "$ErrorActionPreference='Stop'",
-    "$raw=[Convert]::FromBase64String("+quote(compressed)+")",
+    "$raw=[Convert]::FromBase64String('"+compressed+"')",
+    "$payloadJson=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('"+payload+"'))",
+    "$payload=ConvertFrom-Json -InputObject $payloadJson -AsHashtable",
     "$memory=[IO.MemoryStream]::new($raw)",
     "$zip=[IO.Compression.GZipStream]::new($memory,[IO.Compression.CompressionMode]::Decompress)",
     "$reader=[IO.StreamReader]::new($zip,[Text.Encoding]::UTF8)",
     "try { $script=$reader.ReadToEnd() } finally { $reader.Dispose();$zip.Dispose();$memory.Dispose() }",
     "$runner=[ScriptBlock]::Create($script)",
-    "& $runner -Program "+quote(program)+" -WorkingDirectory "+quote(cwd)
-      +" -ArgumentsJson "+quote(JSON.stringify(args))+" -RunId "+quote(runId)
+    "& $runner -Program $payload.program -WorkingDirectory $payload.cwd"
+      +" -ArgumentsJson $payload.argsJson -RunId $payload.runId"
       +" -TimeoutSeconds "+String(Math.max(1,Math.ceil(timeoutMs/1000)))
-      +" -DrainGraceMs 2000 -ReportPath "+quote(reportPath)
+      +" -DrainGraceMs 2000 -ReportPath $payload.reportPath"
   ].join('\n');
   const encoded=Buffer.from(code,'utf16le').toString('base64');
   // Windows CreateProcessW command-line bound, including executable/options.
