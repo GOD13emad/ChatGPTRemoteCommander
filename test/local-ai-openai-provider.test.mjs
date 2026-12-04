@@ -47,9 +47,9 @@ test('remote, hostname, wildcard, HTTPS and malformed endpoints are rejected',()
     ['LOCAL_AI_ENDPOINT_INVALID','LOCAL_AI_ENDPOINT_NOT_LOOPBACK'].includes(e.code));
   assert.throws(()=>normalizeLocalProviderEndpoint('unknown'),{code:'LOCAL_AI_PROVIDER_INVALID'});
 });
-test('Colibri health and model catalog are observed with a bounded bearer token',async()=>{
+test('Colibri health and model catalog use no unauthenticated bearer',async()=>{
   const {fetchImpl,calls}=colibriFetch();
-  const result=await probeLocalColibri({fetchImpl,apiKey:'unit-test-secret'});
+  const result=await probeLocalColibri({fetchImpl});
   assert.equal(result.available,true);
   assert.equal(result.provider,'colibri');
   assert.equal(result.endpoint,'http://127.0.0.1:8000');
@@ -57,8 +57,7 @@ test('Colibri health and model catalog are observed with a bounded bearer token'
     name:'qwen36-35b',sizeBytes:null,capabilities:['tools','thinking'],contextLength:8192
   }]);
   assert.deepEqual(calls.map(x=>new URL(x.url).pathname),['/health','/v1/models']);
-  assert.ok(calls.every(x=>x.init.headers.authorization==='Bearer unit-test-secret'));
-  assert.ok(!JSON.stringify(result).includes('unit-test-secret'));
+  assert.ok(calls.every(x=>!Object.hasOwn(x.init.headers,'authorization')));
 });
 test('Colibri readiness failure does not proceed to model discovery',async()=>{
   const {fetchImpl,calls}=colibriFetch({health:{status:'restarting'}});
@@ -67,12 +66,17 @@ test('Colibri readiness failure does not proceed to model discovery',async()=>{
   assert.equal(result.reason,'LOCAL_AI_PROVIDER_NOT_READY');
   assert.equal(calls.length,1);
 });
-test('missing or incorrect API key fails closed without leaking the key',async()=>{
-  const fetchImpl=async()=>json({error:'unauthorized'},401);
-  const result=await probeLocalColibri({fetchImpl,apiKey:'do-not-log-this-secret'});
+test('unattested loopback bearer never reaches a fake listener, including key failures',async()=>{
+  let requests=0;
+  const fetchImpl=async()=>{requests++;return json({error:'unauthorized'},401);};
+  const key='do-not-log-this-secret';
+  const result=await probeLocalColibri({fetchImpl,apiKey:key});
   assert.equal(result.available,false);
-  assert.equal(result.reason,'LOCAL_AI_HTTP_STATUS');
-  assert.ok(!JSON.stringify(result).includes('do-not-log-this-secret'));
+  assert.equal(result.reason,'LOCAL_AI_BEARER_ENDPOINT_UNATTESTED');
+  assert.ok(!JSON.stringify(result).includes(key));
+  await assert.rejects(generateLocalColibri({model:'qwen36-35b',prompt:'SAFE',fetchImpl,apiKey:key}),
+    {code:'LOCAL_AI_BEARER_ENDPOINT_UNATTESTED'});
+  assert.equal(requests,0,'neither catalog nor inference can deliver a bearer');
 });
 test('OpenAI-compatible model catalogs exclude cloud aliases and reject duplicates',async()=>{
   const {fetchImpl}=colibriFetch({models:[
@@ -163,7 +167,7 @@ test('cloud fallback is declarative and requires explicit connection and privacy
 test('Colibri generation sends bounded non-streaming OpenAI payload and returns exact model identity',async()=>{
   const {fetchImpl,calls}=colibriFetch();
   const result=await generateLocalColibri({
-    model:'qwen36-35b',prompt:'Reply with READY only.',numPredict:16,apiKey:'unit-test-secret',fetchImpl
+    model:'qwen36-35b',prompt:'Reply with READY only.',numPredict:16,fetchImpl
   });
   assert.equal(result.provider,'colibri');
   assert.equal(result.model,'qwen36-35b');
@@ -172,7 +176,7 @@ test('Colibri generation sends bounded non-streaming OpenAI payload and returns 
   assert.equal(result.finishReason,'stop');
   const request=calls.at(-1);
   assert.equal(new URL(request.url).pathname,'/v1/chat/completions');
-  assert.equal(request.init.headers.authorization,'Bearer unit-test-secret');
+  assert.equal(Object.hasOwn(request.init.headers,'authorization'),false);
   const payload=JSON.parse(request.init.body);
   assert.equal(payload.model,'qwen36-35b');
   assert.equal(payload.max_tokens,16);

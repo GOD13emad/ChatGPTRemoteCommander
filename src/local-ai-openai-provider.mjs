@@ -57,7 +57,10 @@ async function requestJson(base,route,{
   if(typeof fetchImpl!=='function')throw failure('LOCAL_AI_FETCH_UNAVAILABLE');
   if(!Number.isSafeInteger(maxBytes)||maxBytes<1||maxBytes>1024*1024)
     throw failure('LOCAL_AI_RESPONSE_BUDGET_INVALID');
-  const token=checkedApiKey(apiKey);
+  // Loopback alone never authenticates the listening process. Until a
+  // native PID+binary+socket attestor exists, NEVER transmit bearer secrets.
+  // Preserve the API argument for compatibility but explicitly fail closed.
+  if(checkedApiKey(apiKey)!==null)throw failure('LOCAL_AI_BEARER_ENDPOINT_UNATTESTED');
   const controller=new AbortController();
   const timer=setTimeout(()=>controller.abort(),timeoutMs);
   timer.unref?.();
@@ -65,7 +68,6 @@ async function requestJson(base,route,{
   try{
     const headers={accept:'application/json'};
     if(payload!==undefined)headers['content-type']='application/json';
-    if(token!==null)headers.authorization='Bearer '+token;
     response=await fetchImpl(base+route,{
       method:payload===undefined?'GET':'POST',headers,
       ...(payload===undefined?{}:{body:JSON.stringify(payload)}),

@@ -133,6 +133,57 @@ export function cleanFreshLinuxOwnerState(home=os.homedir()){
   const st=fs.lstatSync(journal);
   return st.isDirectory()&&!st.isSymbolicLink();
 }
+// Track the actual loaded native Core/tunnel profile services, not only old 0.11 Core.
+const PROFILE_UNIT=/^chatgpt-remote-commander(?:-tunnel)?@[A-Za-z0-9][A-Za-z0-9._-]{0,62}\.service$/;
+const UNIT_STATE=new Set(['active','inactive','activating','deactivating','reloading','failed']);
+export function linuxNativeRuntimeFingerprint(run,{requireInactiveForFresh=false}={}){
+  check(typeof run==='function','UNIVERSAL_NATIVE_RUNTIME_UNAVAILABLE');
+  const list=run('systemctl',['--user','list-units','--all','--plain',
+    '--no-legend','--no-pager','--type=service',
+    'chatgpt-remote-commander@*.service',
+    'chatgpt-remote-commander-tunnel@*.service'],{timeoutMs:8000});
+  check(list.code===0&&typeof list.stdout==='string'&&list.stdout.length<32768,
+    'UNIVERSAL_NATIVE_RUNTIME_UNAVAILABLE');
+  const rows=list.stdout.split(/\r?\n/).filter(Boolean);
+  check(rows.length<=32,'UNIVERSAL_NATIVE_RUNTIME_UNAVAILABLE');
+  const names=new Set();
+  for(const row of rows){
+    const normalized=row.replace(/^●\s+/u,'').trim();
+    const m=/^(\S+)\s+(loaded|not-found|error|bad-setting|masked)\s+(active|inactive|activating|deactivating|failed|reloading)\s+(\S+)(?:\s+.*)?$/.exec(normalized);
+    check(!!m&&PROFILE_UNIT.test(m[1])&&m[2]==='loaded'&&!names.has(m[1]),
+      'UNIVERSAL_NATIVE_RUNTIME_UNAVAILABLE');
+    names.add(m[1]);
+  }
+  const units=['chatgpt-remote-commander.service',...names].sort();
+  const active=[];
+  for(const name of units){
+    const observed=run('systemctl',['--user','show',name,'-p','MainPID','-p','ExecStart',
+      '-p','ActiveState','-p','InvocationID','-p','ActiveEnterTimestampMonotonic'],{timeoutMs:8000});
+    check(observed.code===0&&typeof observed.stdout==='string'
+      &&observed.stdout.length>0&&observed.stdout.length<32768,
+      'UNIVERSAL_NATIVE_RUNTIME_UNAVAILABLE');
+    const props={};
+    for(const line of observed.stdout.split(/\r?\n/).filter(Boolean)){
+      const at=line.indexOf('=');
+      check(at>0&&!Object.hasOwn(props,line.slice(0,at)),
+        'UNIVERSAL_NATIVE_RUNTIME_UNAVAILABLE');
+      props[line.slice(0,at)]=line.slice(at+1);
+    }
+    const state=props.ActiveState,pid=props.MainPID;
+    check(UNIT_STATE.has(state)&&/^(0|[1-9]\d*)$/.test(pid??'')
+      &&Number.isSafeInteger(Number(pid))&&typeof props.ExecStart==='string',
+      'UNIVERSAL_NATIVE_RUNTIME_UNAVAILABLE');
+    if(state==='inactive'&&pid==='0')continue;
+    if(requireInactiveForFresh)fail('UNIVERSAL_NATIVE_FRESH_ACTIVE_LEGACY_CORE');
+    check(state==='active'&&pid!=='0'
+      &&/^[a-f0-9]{32}$/i.test(props.InvocationID??'')
+      &&/^\d+$/.test(props.ActiveEnterTimestampMonotonic??''),
+      'UNIVERSAL_NATIVE_RUNTIME_UNAVAILABLE');
+    active.push({unit:name,state,mainPID:Number(pid),execStart:props.ExecStart,
+      invocationId:props.InvocationID,activeEnter:props.ActiveEnterTimestampMonotonic});
+  }
+  return shaOfRuntime(JSON.stringify({schema:3,active}));
+}
 /** Effects are internal methods; executeNativeTransaction supplies owner
  * approval, exclusive journal and pre/post-effect reconciliation. */
 export function createNativeOsAdapter({
@@ -144,25 +195,7 @@ export function createNativeOsAdapter({
     &&typeof run==='function','UNIVERSAL_NATIVE_PLATFORM_UNSUPPORTED');
   const win=platform==='windows';
   function getRuntime({requireInactiveForFresh=false}={}){
-    if(!win){
-      const r=run('systemctl',['--user','show',
-        'chatgpt-remote-commander.service','-p','MainPID',
-        '-p','ExecStart','-p','ActiveState'],{timeoutMs:8000});
-      check(r.stdout.includes('MainPID=')&&r.stdout.includes('ActiveState='),
-        'UNIVERSAL_NATIVE_RUNTIME_UNAVAILABLE');
-      // A previously absent, inactive user unit can appear after first
-      // package installation. Its *unit file*, not the active Core, changed.
-      // Preserve active service identity, but normalize inactive/zero-PID.
-      const main=/^MainPID=(\d+)$/m.exec(r.stdout);
-      const state=/^ActiveState=([a-z-]+)$/m.exec(r.stdout);
-      check(!!main&&!!state,'UNIVERSAL_NATIVE_RUNTIME_UNAVAILABLE');
-      // Failed units and zero-package but live legacy Core must not be
-      // interpreted as a clean native install target.
-      const inactive=main[1]==='0'&&state[1]==='inactive';
-      if(requireInactiveForFresh&&!inactive)
-        fail('UNIVERSAL_NATIVE_FRESH_ACTIVE_LEGACY_CORE');
-      return shaOfRuntime(inactive?'NO_ACTIVE_COMMANDER_CORE':r.stdout);
-    }
+    if(!win)return linuxNativeRuntimeFingerprint(run,{requireInactiveForFresh});
     // Protect the owner-bound Commander Core/Router/Tunnel identity, not
     // unrelated OS listeners. A positive identity mismatch fails closed.
     const script=[

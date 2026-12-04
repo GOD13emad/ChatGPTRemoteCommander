@@ -40,7 +40,7 @@ function mockedAdapter(platform,events){
         stdout:installed.replace('-dev.','~dev.')+'|install ok installed',stderr:''};
       if(bin==='dpkg')return {code:0,stdout:'',stderr:''};
       if(bin==='systemctl')return {code:0,
-        stdout:'ActiveState=active\nMainPID=111\nExecStart=/unchanged/old-core',stderr:''};
+        stdout:args[1]==='list-units'?'':'ActiveState=active\nMainPID=111\nExecStart=/unchanged/old-core\nInvocationID=11111111111111111111111111111111\nActiveEnterTimestampMonotonic=100',stderr:''};
       if(bin==='pkexec'){installed=args[2].includes('dev.9')
         ?'0.12.0-dev.9':'0.12.0-dev.8';
         return {code:0,stdout:'',stderr:''};}
