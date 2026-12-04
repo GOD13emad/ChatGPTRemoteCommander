@@ -459,3 +459,46 @@ test('Linux privileged dpkg stages digest-bound bytes after consent for install 
   assert.match(result.stdout,/QA_PRIVILEGED_STAGE_DIGEST_BOUND_PASS/);
   assert.equal(createHash('sha256').update(fs.readFileSync(valid.path)).digest('hex'),valid.sha256);
 });
+
+
+test('privileged Linux stage refuses post-consent FIFO without waiting for a writer on install and restore',async t=>{
+  if(process.platform!=='linux')return t.skip('Linux FIFO file-type gate');
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc-dpkg-fifo-after-consent-'));
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  // Isolated fixture invokes the exact privileged stage minus its actual
+  // effective-root guard and dpkg effect, never invoking pkexec or dpkg.
+  const simulated=LINUX_PRIVILEGED_DPKG_STAGE
+    .replace('if os.geteuid() != 0:\n    deny("ROOT_REQUIRED")','if False:\n    deny("ROOT_REQUIRED")')
+    .replaceAll('st.st_uid != 0','st.st_uid != os.geteuid()')
+    .replace('subprocess.run(["/usr/bin/dpkg", "--install", dest], check=True, timeout=165)',
+      'print("UNEXPECTED_NATIVE_DPKG_SIMULATION")');
+  for(const [which,verb] of [['candidate','install'],['previous','restore']]){
+    const dir=path.join(root,verb);
+    fs.mkdirSync(dir);
+    const input=spec('linux',dir);
+    const target=input[which];
+    let invoked=0;
+    const adapter=createNativeOsAdapter({platform:'linux',architecture:'x64',run:(binary,args)=>{
+      invoked++;
+      assert.equal(binary,'pkexec');
+      assert.equal(args[3],LINUX_PRIVILEGED_DPKG_STAGE);
+      // The untrusted owner can unlink/replace a .deb during polkit consent.
+      fs.unlinkSync(target.path);
+      const fifo=spawnSync('/usr/bin/python3',['-I','-c',
+        'import os,sys;os.mkfifo(sys.argv[1],0o600)',target.path],{
+        encoding:'utf8',timeout:1500
+      });
+      assert.equal(fifo.status,0,fifo.stderr);
+      const checked=spawnSync('/usr/bin/python3',['-I','-c',
+        simulated,args[4],args[5]],{encoding:'utf8',timeout:1100});
+      assert.equal(checked.error,undefined,
+        'root must not block opening a substituted FIFO after consent');
+      assert.notEqual(checked.status,0,'root must refuse a FIFO without invoking dpkg');
+      assert.match(checked.stderr,/UNIVERSAL_NATIVE_PRIVILEGED_STAGE_SOURCE_UNTRUSTED/);
+      assert.doesNotMatch(checked.stdout,/UNEXPECTED_NATIVE_DPKG_SIMULATION/);
+      throw Error('ROOT_FIFO_DENIED');
+    }});
+    await assert.rejects(adapter[verb](target,input),/ROOT_FIFO_DENIED/);
+    assert.equal(invoked,1);
+  }
+});

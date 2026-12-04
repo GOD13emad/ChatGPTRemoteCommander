@@ -119,7 +119,8 @@ try:
     st = os.lstat(stage)
     if not stat.S_ISDIR(st.st_mode) or st.st_uid != 0 or st.st_mode & 0o077:
         deny("ROOT_DIRECTORY_UNTRUSTED")
-    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC
+    # O_NONBLOCK prevents a swapped FIFO from hanging before fstat rejection.
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK
     sourcefd = os.open(source, flags)
     try:
         st = os.fstat(sourcefd)
