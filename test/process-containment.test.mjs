@@ -118,11 +118,16 @@ test('Windows Job Object waits for detached descendants before issuing proof', {
   const {root,binding}=fixture();
   try{
     const marker=path.join(root,'descendant-completed.txt');
-    const childScript=path.join(root,'child.ps1');
-    const escapedMarker=marker.replaceAll("'","''");
-    fs.writeFileSync(childScript,`Start-Sleep -Seconds 1\nSet-Content -LiteralPath '${escapedMarker}' -Value 'completed'\n`);
-    const childArgs=`-NoProfile -NonInteractive -File "${childScript}"`;
-    const parentScript=`Start-Process -FilePath 'pwsh.exe' -ArgumentList '${childArgs}' | Out-Null; Write-Output 'parent-done'`;
+    // Keep the positive drain fixture below the existing 2s security grace.
+    // PowerShell child cold-start can exceed that bound on a busy Windows host;
+    // the separate long-lived descendant test still exercises forced cleanup.
+    const childScript=path.join(root,'short-descendant.cjs');
+    fs.writeFileSync(childScript,
+      'const fs=require("node:fs");setTimeout(()=>fs.writeFileSync('+
+      JSON.stringify(marker)+',"completed"),250);\n');
+    const nodeExe=process.execPath.replaceAll("'","''");
+    const childArg=childScript.replaceAll("'","''");
+    const parentScript=`Start-Process -FilePath '${nodeExe}' -ArgumentList '"${childArg}"' | Out-Null; Write-Output 'parent-done'`;
     const result=await runContainedProjectCommand({
       program:'pwsh.exe',args:['-NoProfile','-NonInteractive','-Command',parentScript],
       cwd:root,timeoutMs:10000,outputLimit:32768,env:process.env,binding
@@ -272,7 +277,11 @@ test('pinned Windows job script read rejects replacement after inspected snapsho
   }finally{
     t.mock.restoreAll();
     assert.deepEqual(fs.readFileSync(old),expected);
-    assert.deepEqual(fs.readFileSync(target),replacement);
+    // Observe the substituted path through its own pinned descriptor, not a
+    // later pathname read after the original inode identity snapshot.
+    const replacementFd=fs.openSync(target,'r');
+    try{assert.deepEqual(fs.readFileSync(replacementFd),replacement);}
+    finally{fs.closeSync(replacementFd);}
     fs.rmSync(dir,{recursive:true,force:true});
   }
 });
