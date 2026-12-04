@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {compareReleaseVersions,approvedRelease,expectedArtifact,discoverApprovedUpdate,publicGitHubJson,publicGitHubBackoffStore,
- githubApiRateLimitMs,downloadPublicReleaseAsset,assertUnaliasedDirectoryChain}
+ githubApiRateLimitMs,downloadPublicReleaseAsset,assertUnaliasedDirectoryChain,stageDirectory}
  from '../tools/universal-install/managed-updates.mjs';
 import fs from 'node:fs';
 const base=JSON.parse(fs.readFileSync(new URL('../docs/release-train-0.12.json',import.meta.url)));
@@ -17,6 +17,64 @@ const valid=(tag,extra={})=>({
  channel:'stable',...extra
 });
 const r=tag=>({tag_name:tag,draft:false,prerelease:false,assets:['Windows-x64.exe','Linux-amd64.deb'].map((suffix,i)=>({name:'Remote-Commander-Unified-'+tag.slice(1)+'-'+suffix,state:'uploaded',size:1500,digest:'sha256:'+String(i+1).repeat(64)}))});
+test('Windows native updater staging is protected before release bytes and survives only by owner policy',
+ {skip:process.platform!=='win32'},async()=>{
+ const os=await import('node:os'),path=await import('node:path');
+ const {randomUUID}=await import('node:crypto');
+ const {spawnSync}=await import('node:child_process');
+ const {ensureWindowsPrivateNativeUpdaterStage,windowsNativePowerShell}=
+  await import('../tools/universal-install/signed-native-provenance.mjs');
+ const root=stageDirectory(),existed=fs.existsSync(root);
+ const expected=path.join(os.userInfo().homedir,'.rc012-native-auto-update-staging');
+ assert.equal(root.toLowerCase(),expected.toLowerCase());
+ const checked=ensureWindowsPrivateNativeUpdaterStage();
+ assert.equal(checked.toLowerCase(),root.toLowerCase());
+ const child=path.join(root,'qa-root-probe-'+randomUUID());
+ try{
+  fs.mkdirSync(child,{mode:0o700});
+  const script=String.raw`
+$ErrorActionPreference='Stop'
+$user=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+$allow=@($user,'S-1-5-18','S-1-5-32-544')
+foreach($target in @($env:RC012_QA_STAGE_ROOT,$env:RC012_QA_STAGE_CHILD)){
+ $item=Get-Item -LiteralPath $target -Force
+ if(-not $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)){
+  throw 'STAGING_UNSAFE'
+ }
+ $acl=([IO.DirectoryInfo]::new($target)).GetAccessControl(
+  [Security.AccessControl.AccessControlSections]'Owner,Access')
+ # The protected root passes only owner/SYSTEM/Admin entries to children.
+ # Inherited child DACL need not itself be protected.
+ if(($target -eq $env:RC012_QA_STAGE_ROOT -and -not $acl.AreAccessRulesProtected) -or
+  $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $user){
+  throw 'STAGING_ACL_UNPROVEN'
+ }
+ foreach($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){
+  if($rule.AccessControlType -ne 'Allow' -or
+   $rule.IdentityReference.Value -notin $allow){throw 'STAGING_BROAD_ACL'}
+ }
+}
+[Console]::Write('PRIVATE_STAGE_NATIVE_PASS')
+`;
+  const r=spawnSync(windowsNativePowerShell(),
+   ['-NoLogo','-NoProfile','-NonInteractive','-Command',script],
+   {encoding:'utf8',timeout:45000,maxBuffer:2048,windowsHide:true,
+    env:{...process.env,RC012_QA_STAGE_ROOT:root,RC012_QA_STAGE_CHILD:child}});
+  assert.equal(r.status,0,/STAGING_[A-Z_]+/.exec(r.stderr||'')?.[0]||'NATIVE_ACL_PROOF_FAILED');
+  assert.equal(r.stdout,'PRIVATE_STAGE_NATIVE_PASS');
+ }finally{
+  fs.rmSync(child,{recursive:true,force:true});
+  if(!existed&&fs.existsSync(root)&&fs.readdirSync(root).length===0)
+   fs.rmdirSync(root);
+ }
+});
+test('updater stage enrollment invokes owner-native DACL validation before downloaded bytes',()=>{
+ const source=fs.readFileSync(new URL('../tools/universal-install/managed-updates.mjs',import.meta.url),'utf8');
+ assert.match(source,/const root=stageDirectory\(\);[\s\S]*ensureWindowsPrivateNativeUpdaterStage\(\)/);
+ assert.match(source,/return path\.join\(nativeUpdaterOwnerHome\(\),'\.rc012-native-auto-update-staging'\)/);
+ assert.match(source,/nativeUpdaterWindowsLocal\(\)/);
+ assert.match(source,/if\(process\.platform==='win32'\)/);
+});
 test('signed update staging validates ancestor aliases and dot components before mutation',async()=>{
  const os=await import('node:os');
  const path=await import('node:path');

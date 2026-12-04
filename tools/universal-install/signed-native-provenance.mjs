@@ -31,7 +31,7 @@ export function windowsNativePowerShell({env=process.env}={}){
   return 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe';
 }
 
-const PRIVATE_SCRATCH_PREFIXES=new Set(['rc012-native-trusted-root-','rc012-native-sigstore-','rc012-release-pair-']);
+const PRIVATE_SCRATCH_PREFIXES=new Set(['rc012-native-trusted-root-','rc012-native-sigstore-','rc012-release-pair-','rc012-native-updater-staging']);
 const WINDOWS_PRIVATE_NATIVE_SCRATCH=String.raw`
 $ErrorActionPreference='Stop'
 $user=[Security.Principal.WindowsIdentity]::GetCurrent().User
@@ -63,10 +63,12 @@ foreach($r in $baseAcl.GetAccessRules($true,$true,[Security.Principal.SecurityId
 }
 if(-not $ownerFull){throw 'OWNER_HOME_ACL_UNSAFE'}
 $prefix=$env:RC012_PRIVATE_SCRATCH_PREFIX
-if($prefix -notin @('rc012-native-trusted-root-','rc012-native-sigstore-','rc012-release-pair-')){
+if($prefix -notin @('rc012-native-trusted-root-','rc012-native-sigstore-','rc012-release-pair-','rc012-native-updater-staging')){
  throw 'PRIVATE_SCRATCH_PREFIX_INVALID'
 }
-$dir=[IO.Path]::Combine($ownerHome,$prefix+[guid]::NewGuid().ToString('N'))
+$fixed=$prefix -eq 'rc012-native-updater-staging'
+$dir=[IO.Path]::Combine($ownerHome,
+ $(if($fixed){'.rc012-native-auto-update-staging'}else{$prefix+[guid]::NewGuid().ToString('N')}))
 $acl=New-Object Security.AccessControl.DirectorySecurity
 $acl.SetOwner($user)
 $acl.SetAccessRuleProtection($true,$false)
@@ -81,18 +83,28 @@ foreach($sid in $allowed){
 }
 $created=$false
 try{
- ([IO.DirectoryInfo]::new($dir)).Create($acl)
- $created=$true
- $proof=([IO.DirectoryInfo]::new($dir)).GetAccessControl(
+ if(-not $fixed -or -not [IO.Directory]::Exists($dir)){
+  ([IO.DirectoryInfo]::new($dir)).Create($acl)
+  $created=$true
+ }
+ $leaf=[IO.DirectoryInfo]::new($dir)
+ if(-not $leaf.Exists -or ($leaf.Attributes -band [IO.FileAttributes]::ReparsePoint)){
+  throw 'PRIVATE_SCRATCH_UNSAFE'
+ }
+ $proof=$leaf.GetAccessControl(
   [Security.AccessControl.AccessControlSections]'Owner,Access')
  if(-not $proof.AreAccessRulesProtected -or
   $proof.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $user.Value){
   throw 'PRIVATE_SCRATCH_ACL_UNSAFE'
  }
+ $ownFull=$false
  foreach($r in $proof.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){
   if($r.AccessControlType -ne 'Allow' -or
     $r.IdentityReference.Value -notin $allowed){throw 'PRIVATE_SCRATCH_ACL_UNSAFE'}
+  if($r.IdentityReference.Value -eq $user.Value -and
+   ($r.FileSystemRights -band $full) -eq $full){$ownFull=$true}
  }
+ if(-not $ownFull){throw 'PRIVATE_SCRATCH_ACL_UNSAFE'}
  [Console]::Out.Write($dir)
 }catch{
  if($created){try{[IO.Directory]::Delete($dir)}catch{}}
@@ -108,24 +120,27 @@ export function createOwnerPrivateNativeScratch(prefix){
  if(process.platform==='win32'){
   const result=spawnSync(windowsNativePowerShell(),[
    '-NoLogo','-NoProfile','-NonInteractive','-Command',WINDOWS_PRIVATE_NATIVE_SCRATCH
-  ],{encoding:'utf8',timeout:20000,maxBuffer:2048,windowsHide:true,
+  ],{encoding:'utf8',timeout:45000,maxBuffer:2048,windowsHide:true,
     env:{...process.env,RC012_PRIVATE_SCRATCH_PREFIX:prefix}});
   if(result.error||result.signal||result.status!==0||
    typeof result.stdout!=='string')
    fail('UNIVERSAL_NATIVE_PRIVATE_SCRATCH_UNAVAILABLE');
   const dir=result.stdout.trim();
   const home=fs.realpathSync.native(os.userInfo().homedir);
+  const fixed=prefix==='rc012-native-updater-staging';
+  const expectedLeaf=fixed?'.rc012-native-auto-update-staging':null;
   if(!path.win32.isAbsolute(dir)||
    path.win32.normalize(path.win32.dirname(dir)).toLowerCase()!==
     path.win32.normalize(home).toLowerCase()||
-   !new RegExp('^'+prefix+'[a-f0-9]{32}$').test(path.win32.basename(dir)))
+   (fixed?path.win32.basename(dir)!==expectedLeaf:
+    !new RegExp('^'+prefix+'[a-f0-9]{32}$').test(path.win32.basename(dir))))
    fail('UNIVERSAL_NATIVE_PRIVATE_SCRATCH_UNTRUSTED');
   const stat=fs.lstatSync(dir);
   if(!stat.isDirectory()||stat.isSymbolicLink())
    fail('UNIVERSAL_NATIVE_PRIVATE_SCRATCH_UNTRUSTED');
   return dir;
  }
- if(process.platform!=='linux')
+ if(process.platform!=='linux'||prefix==='rc012-native-updater-staging')
   fail('UNIVERSAL_NATIVE_PRIVATE_SCRATCH_PLATFORM_UNSUPPORTED');
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),prefix));
  fs.chmodSync(dir,0o700);
@@ -133,6 +148,13 @@ export function createOwnerPrivateNativeScratch(prefix){
  if(!stat.isDirectory()||stat.isSymbolicLink()||stat.uid!==process.getuid()||
   (stat.mode&0o077)!==0)fail('UNIVERSAL_NATIVE_PRIVATE_SCRATCH_UNTRUSTED');
  return dir;
+}
+// Persistent single owner-only staging cache. Separate from transient
+// Sigstore/TUF input, never controlled by HOME/LOCALAPPDATA or a CLI path.
+export function ensureWindowsPrivateNativeUpdaterStage(){
+ if(process.platform!=='win32')
+  fail('UNIVERSAL_NATIVE_PRIVATE_SCRATCH_PLATFORM_UNSUPPORTED');
+ return createOwnerPrivateNativeScratch('rc012-native-updater-staging');
 }
 const MAX_NATIVE_CANDIDATE_BYTES=1536n*1024n*1024n;
 const sameCandidateSnapshot=(a,b)=>a.dev===b.dev&&a.ino===b.ino

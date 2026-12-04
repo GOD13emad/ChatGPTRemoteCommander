@@ -125,7 +125,7 @@ test('staging and scheduler share native owner roots and reject redirected envir
   const scheduler=JSON.stringify(new URL('../tools/universal-install/managed-update-scheduler.mjs',import.meta.url).href);
   const imports='import {stageDirectory} from '+updater+';import {targetRoot} from '+scheduler;
   const local=path.join(home,'AppData','Local','ChatGPTRemoteCommander');
-  const expectedStage=process.platform==='win32'?path.join(local,'native-auto-update-staging'):
+  const expectedStage=process.platform==='win32'?path.join(home,'.rc012-native-auto-update-staging'):
    path.join(home,'.cache','chatgpt-remote-commander','native-auto-update-staging');
   const expectedTarget=process.platform==='win32'?path.join(local,'native-auto-updater'):
    path.join(home,'.local','lib','ChatGPTRemoteCommander','native-auto-updater');

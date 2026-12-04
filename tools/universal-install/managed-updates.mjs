@@ -7,7 +7,7 @@ import path from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {createHash,randomUUID} from 'node:crypto';
-import {hashBoundNativeCandidate,verifyPublicSignedNativeRelease,windowsNativePowerShell} from './signed-native-provenance.mjs';
+import {hashBoundNativeCandidate,verifyPublicSignedNativeRelease,windowsNativePowerShell,ensureWindowsPrivateNativeUpdaterStage} from './signed-native-provenance.mjs';
 import {verifyV012Publication,nativeV012ReleaseAssetSet,isV012InstalledVersion} from './release-admission-0.12.mjs';
 
 const REPO='GOD13emad/ChatGPTRemoteCommander';
@@ -290,11 +290,14 @@ export function nativeUpdaterWindowsLocal(){
   return local;
 }
 export function stageDirectory(){
-  return process.platform==='win32'
-    ?path.join(nativeUpdaterWindowsLocal(),
-      'ChatGPTRemoteCommander','native-auto-update-staging')
-    :path.join(nativeUpdaterOwnerHome(),'.cache','chatgpt-remote-commander',
-      'native-auto-update-staging');
+  if(process.platform==='win32'){
+    // Preserve native owner / forged LOCALAPPDATA rejection, but do not inherit
+    // the broader AppData\Local DACL for unsigned download quarantine.
+    nativeUpdaterWindowsLocal();
+    return path.join(nativeUpdaterOwnerHome(),'.rc012-native-auto-update-staging');
+  }
+  return path.join(nativeUpdaterOwnerHome(),'.cache','chatgpt-remote-commander',
+    'native-auto-update-staging');
 }
 export async function discoverApprovedUpdate({
   api=publicGitHubJson,readInstalled=installedNativeVersion
@@ -459,7 +462,12 @@ export async function stageApprovedUpdate({run=spawnSync,api=publicGitHubJson}={
     fail('RC012_AUTO_UPDATE_SOURCE_HEAD_UNAVAILABLE');
   const root=stageDirectory();
   assertUnaliasedDirectoryChain(root);
-  fs.mkdirSync(root,{recursive:true,mode:0o700});
+  if(process.platform==='win32'){
+    const created=ensureWindowsPrivateNativeUpdaterStage();
+    if(path.win32.normalize(created).toLowerCase()!==
+       path.win32.normalize(root).toLowerCase())
+      fail('RC012_AUTO_UPDATE_STAGE_UNTRUSTED');
+  }else fs.mkdirSync(root,{recursive:true,mode:0o700});
   assertUnaliasedDirectoryChain(root);
   const dir=path.join(root,selected.tag+'-'+commit.slice(0,12));
   assertUnaliasedDirectoryChain(dir);
