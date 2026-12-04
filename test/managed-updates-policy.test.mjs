@@ -828,3 +828,69 @@ test('native attestation proof opens the inode before path revalidation (no lsta
    fs.rmSync(root,{recursive:true,force:true});
  }
 });
+
+
+test('interrupted attestation receipt recovers in a new private attempt without deleting an existing inode',async()=>{
+ const os=await import('node:os'),path=await import('node:path');
+ const {createHash}=await import('node:crypto');
+ const {prepareCandidateAttestationProof}=await import('../tools/universal-install/managed-updates.mjs');
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-proof-crash-retry-'));
+ const tag='v0.12.1',commit='a'.repeat(40),platform='linux';
+ const name='Remote-Commander-Unified-0.12.1-Linux-amd64.deb';
+ const bytes=Buffer.alloc(1536,74),expectedBytes=bytes.length;
+ const digest=createHash('sha256').update(bytes).digest('hex');
+ const choose=()=>selectRetryCandidateDirectory({root,tag,commit,platform,name,expectedBytes,expectedSha256:digest});
+ try{
+   const first=choose(),firstAsset=path.join(first,name);
+   fs.writeFileSync(firstAsset,bytes,{flag:'wx',mode:0o600});
+   const proof=prepareCandidateAttestationProof({dir:first,commit,platform,digest,bytes:expectedBytes});
+   const damaged=Buffer.from('INTERRUPTED_PROOF_BYTES');
+   fs.writeFileSync(proof,damaged);
+   const second=choose();
+   assert.notEqual(second,first,'corrupt deterministic proof must not strand future staging');
+   assert.deepEqual(fs.readFileSync(proof),damaged,'must retain interrupted proof, never pathname-unlink it');
+   assert.deepEqual(fs.readFileSync(firstAsset),bytes,'must not modify original downloaded asset');
+   const nextAsset=path.join(second,name);
+   fs.writeFileSync(nextAsset,bytes,{flag:'wx',mode:0o600});
+   assert.equal(choose(),second,'fresh matching attempt should remain reusable');
+   const validated=prepareCandidateAttestationProof({dir:second,commit,platform,digest,bytes:expectedBytes});
+   assert.deepEqual(JSON.parse(fs.readFileSync(validated,'utf8')),
+      {sourceHead:commit,platform,candidate:{sha256:digest,bytes:expectedBytes}});
+   assert.equal(fs.readdirSync(root).length,2,'one failed receipt creates only one new attempt');
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
+
+test('interrupted proof retries are bounded and preserve all competing file bytes',async()=>{
+ const os=await import('node:os'),path=await import('node:path');
+ const {createHash}=await import('node:crypto');
+ const {prepareCandidateAttestationProof}=await import('../tools/universal-install/managed-updates.mjs');
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-proof-crash-cap-'));
+ const tag='v0.12.1',commit='f'.repeat(40),platform='linux';
+ const name='Remote-Commander-Unified-0.12.1-Linux-amd64.deb';
+ const bytes=Buffer.alloc(1536,81),expectedBytes=bytes.length;
+ const digest=createHash('sha256').update(bytes).digest('hex');
+ const choose=()=>selectRetryCandidateDirectory({root,tag,commit,platform,name,expectedBytes,expectedSha256:digest});
+ const damaged=Buffer.from('FOREIGN_PROOF_UNAPPROVED');
+ const earlier=[];
+ try{
+   for(let i=0;i<9;i++){
+     const dir=choose();
+     assert.ok(!earlier.includes(dir),'only unused private candidate directory is selected');
+     const asset=path.join(dir,name);
+     fs.writeFileSync(asset,bytes,{flag:'wx',mode:0o600});
+     const proof=prepareCandidateAttestationProof({dir,commit,platform,digest,bytes:expectedBytes});
+     fs.writeFileSync(proof,damaged);
+     earlier.push(dir);
+   }
+   assert.throws(choose,/STAGE_RECONCILIATION_REQUIRED/,
+      'bounded retry must stop without deleting any third-party pathname');
+   assert.equal(fs.readdirSync(root).length,9);
+   for(const dir of earlier){
+     assert.deepEqual(fs.readFileSync(path.join(dir,name)),bytes);
+     const proof=fs.readdirSync(dir).find(entry=>entry.startsWith('.candidate-attestation-'));
+     assert.ok(proof);
+     assert.deepEqual(fs.readFileSync(path.join(dir,proof)),damaged);
+   }
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
