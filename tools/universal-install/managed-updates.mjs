@@ -377,7 +377,7 @@ export async function downloadPublicReleaseAsset({
   const temp=destination+'.partial-'+randomUUID();
   let fd=fs.openSync(temp,'wx',0o600);
   const hash=createHash('sha256');
-  let bytes=0,complete=false,created,opened,publishedByThisCall=false;
+  let bytes=0,complete=false,created,opened;
   const currentStage=()=>{
     const node=fs.lstatSync(temp,{bigint:true,throwIfNoEntry:false});
     return created&&node?.isFile()&&node.dev===created.dev&&node.ino===created.ino
@@ -424,7 +424,6 @@ export async function downloadPublicReleaseAsset({
       if(error?.code==='EEXIST')fail('RC012_AUTO_UPDATE_ASSET_DESTINATION_EXISTS');
       throw error;
     }
-    publishedByThisCall=true;
     const published=fs.lstatSync(destination,{bigint:true});
     if(!published.isFile()||published.isSymbolicLink()
       ||published.dev!==opened.dev||published.ino!==opened.ino
@@ -435,15 +434,14 @@ export async function downloadPublicReleaseAsset({
     complete=true;
   }finally{
     if(fd!==undefined)try{fs.closeSync(fd);}catch{}
-    if(!complete&&publishedByThisCall&&opened){
-      // A failure AFTER atomic link publication must not leave a staged,
-      // not-fully-verified asset at the candidate path. Only unlink the exact
-      // inode created by this invocation, never an intervening replacement.
-      const published=fs.lstatSync(destination,{bigint:true,throwIfNoEntry:false});
-      if(published?.isFile()&&!published.isSymbolicLink()
-        &&published.dev===opened.dev&&published.ino===opened.ino)
-        fs.unlinkSync(destination);
-    }
+    // Never unlink destination here: lstat(path) then unlink(path) is not
+    // an atomic compare-and-delete. Another same-owner writer can replace
+    // the pathname between those calls and an unconditional unlink would
+    // delete its unrelated file. If post-link checks fail, throw and leave
+    // the destination as an UNAPPROVED cache candidate. On a subsequent
+    // stage attempt its exact size/digest and independent Sigstore proof are
+    // revalidated before any owner approval (see stageApprovedUpdate).
+    // Temporary unique source cleanup is separate from destination custody.
     if(!complete&&currentStage())fs.unlinkSync(temp);
   }
   return destination;

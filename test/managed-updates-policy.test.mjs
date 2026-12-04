@@ -43,10 +43,13 @@ foreach($target in @($env:RC012_QA_STAGE_ROOT,$env:RC012_QA_STAGE_CHILD)){
  }
  $acl=([IO.DirectoryInfo]::new($target)).GetAccessControl(
   [Security.AccessControl.AccessControlSections]'Owner,Access')
- # The protected root passes only owner/SYSTEM/Admin entries to children.
- # Inherited child DACL need not itself be protected.
- if(($target -eq $env:RC012_QA_STAGE_ROOT -and -not $acl.AreAccessRulesProtected) -or
-  $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $user){
+ # The protected root must be owned by the user with protected DACL.
+ # On elevated hosted Windows, a fresh child may have the local
+ # Administrators SID as default owner, but must inherit only safe ACEs.
+ $isRoot=$target -eq $env:RC012_QA_STAGE_ROOT
+ $owner=$acl.GetOwner([Security.Principal.SecurityIdentifier]).Value
+ if(($isRoot -and (-not $acl.AreAccessRulesProtected -or $owner -ne $user)) -or
+  (-not $isRoot -and $owner -notin $allow)){
   throw 'STAGING_ACL_UNPROVEN'
  }
  foreach($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){
@@ -510,7 +513,7 @@ test('stable updater uses atomic no-clobber publication when destination appears
  }finally{mock.mock.restore();fs.rmSync(root,{recursive:true,force:true});}
 });
 
-test('failed post-link verification removes only this updater-published inode',async t=>{
+test('failed post-link verification leaves the SHA-checked candidate unapproved for revalidation',async t=>{
  const os=await import('node:os'),path=await import('node:path');
  const {createHash}=await import('node:crypto');
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-postlink-cleanup-'));
@@ -539,7 +542,10 @@ test('failed post-link verification removes only this updater-published inode',a
    }),/SYNTHETIC_POST_LINK_READ_FAILURE/);
    assert.equal(linked,true);
    assert.equal(interrupted,true);
-   assert.deepEqual(fs.readdirSync(root),[]);
+   // No approved return is produced; the previously SHA-checked bytes remain
+   // unapproved and must be reverified before any owner-bound staging.
+   assert.deepEqual(fs.readdirSync(root),[name]);
+   assert.deepEqual(fs.readFileSync(dest),bytes);
  }finally{
    mockStat.mock.restore();mockLink.mock.restore();
    fs.rmSync(root,{recursive:true,force:true});
@@ -574,6 +580,53 @@ test('failed post-link verification cannot delete another actor replacement',asy
    assert.deepEqual(fs.readdirSync(root),[name]);
  }finally{
    mock.mock.restore();fs.rmSync(root,{recursive:true,force:true});
+ }
+});
+test('failed post-link proof never performs a second destination stat-and-unlink race',async t=>{
+ const os=await import('node:os'),path=await import('node:path');
+ const {createHash}=await import('node:crypto');
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-postlink-between-stat-unlink-'));
+ const name='Remote-Commander-Unified-0.12.1-Linux-amd64.deb';
+ const dest=path.join(root,name),bytes=Buffer.alloc(1536,45);
+ const replacement=Buffer.from('other-writer-after-stat-before-unlink');
+ const digest=createHash('sha256').update(bytes).digest('hex');
+ const link=fs.linkSync,stat=fs.lstatSync;
+ let linked=false,interrupted=false,swapped=false;
+ const mockLink=t.mock.method(fs,'linkSync',function(source,target){
+   const out=link.call(fs,source,target);
+   if(target===dest)linked=true;
+   return out;
+ });
+ const mockStat=t.mock.method(fs,'lstatSync',function(file,...args){
+   if(file===dest&&linked&&!interrupted){
+     interrupted=true;
+     throw Error('SYNTHETIC_POST_LINK_READ_FAILURE');
+   }
+   if(file===dest&&linked&&interrupted&&!swapped){
+     const old=stat.call(fs,file,...args);
+     fs.unlinkSync(dest);
+     fs.writeFileSync(dest,replacement,{flag:'wx',mode:0o600});
+     swapped=true;
+     return old; // successful stale-stat snapshot just before old cleanup's unlink
+   }
+   return stat.call(fs,file,...args);
+ });
+ try{
+   await assert.rejects(downloadPublicReleaseAsset({tag:'v0.12.1',name,
+     destination:dest,expectedSha256:digest,expectedBytes:bytes.length,
+     fetcher:async()=>({status:200,url:'https://release-assets.githubusercontent.com/fixture',
+       body:(async function*(){yield bytes;})()})
+   }),/SYNTHETIC_POST_LINK_READ_FAILURE/);
+   assert.equal(linked,true);
+   assert.equal(interrupted,true);
+   // Before the fix a second destination stat returned an old inode while
+   // another writer swapped the pathname. The old cleanup deleted it.
+   // No post-failure destination pathname stat means no unsafe unlink window.
+   assert.equal(swapped,false);
+   assert.deepEqual(fs.readFileSync(dest),bytes);
+ }finally{
+   mockStat.mock.restore();mockLink.mock.restore();
+   fs.rmSync(root,{recursive:true,force:true});
  }
 });
 test('stable updater refuses a group-readable download staging directory before writes',async t=>{
