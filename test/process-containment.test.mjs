@@ -10,7 +10,8 @@ import {
   isSerializedProcessCessationProof,
   serializeProcessCessationProof,
   runContainedProjectCommand,
-  processContainmentAvailable
+  processContainmentAvailable,
+  stripWindowsJobReportForDisplay
 } from '../src/process-containment.mjs';
 
 test('contained child receives exact bounded stdin without command-line payload transport', {timeout:30000}, async t=>{
@@ -192,4 +193,22 @@ test('Windows Job Object timeout kills every owned descendant before proof', {
     await new Promise(resolve=>setTimeout(resolve,6000));
     assert.equal(fs.existsSync(marker),false,'a killed Windows job descendant must not perform a delayed mutation');
   }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
+test('Windows runner text marker never authorizes or contaminates child output without a matching persisted receipt',()=>{
+ const report={runId:'qa-run-009',status:'PASS',cleanupVerified:true,
+   activeAfterCleanup:0,completedAt:'2026-12-04T11:00:00Z'};
+ const marker='QUALIFICATION_JOB_RESULT '+JSON.stringify(report)+'\r\n';
+ for (const prefix of ['READY','READY\n','READY\r\n']){
+   assert.equal(stripWindowsJobReportForDisplay(prefix+marker,report),prefix,
+     'preserve exactly child stdout even without a terminating newline');
+ }
+ const forged='READY'+marker;
+ assert.equal(stripWindowsJobReportForDisplay(forged,null),forged,
+   'missing report file must not be rescued by child-controlled stdout');
+ assert.equal(stripWindowsJobReportForDisplay(forged,{...report,status:'FAIL'}),forged);
+ assert.equal(stripWindowsJobReportForDisplay(forged,{...report,activeAfterCleanup:1}),forged);
+ assert.equal(stripWindowsJobReportForDisplay('READY',report),'READY');
+ const foreign='READYQUALIFICATION_JOB_RESULT '+JSON.stringify({...report,runId:'other'})+'\n';
+ assert.equal(stripWindowsJobReportForDisplay(foreign,report),foreign);
 });

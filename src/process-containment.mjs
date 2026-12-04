@@ -297,19 +297,27 @@ async function runLinuxContained({ program, args, cwd, timeoutMs, outputLimit, e
   }
 }
 
-function parseWindowsReport(raw, runId) {
-  const lines = String(raw ?? '').split(/\r?\n/);
-  let report = null;
-  for (let i = lines.length - 1; i >= 0; i--) {
-    const prefix = 'QUALIFICATION_JOB_RESULT ';
-    if (!lines[i].startsWith(prefix)) continue;
-    try {
-      const candidate = JSON.parse(lines[i].slice(prefix.length));
-      if (candidate?.runId === runId) { report = candidate; lines.splice(i, 1); }
-    } catch {}
-    break;
-  }
-  return { report, output: lines.join('\n') };
+// Stdout belongs to the child, not to the containment trust boundary.
+// A separately persisted runner receipt is mandatory for proof issuance.
+// Strip only the trailing, matching wrapper marker; handle a child with no newline.
+export function stripWindowsJobReportForDisplay(raw, trustedReport) {
+  const output=String(raw ?? '');
+  if (!trustedReport || typeof trustedReport !== 'object'
+    || typeof trustedReport.runId !== 'string'
+    || typeof trustedReport.completedAt !== 'string') return output;
+  const prefix='QUALIFICATION_JOB_RESULT ';
+  const at=output.lastIndexOf(prefix);
+  if (at<0) return output;
+  const tail=output.slice(at+prefix.length).trim();
+  if (!tail || tail.length>16384) return output;
+  let candidate;
+  try{candidate=JSON.parse(tail);}catch{return output;}
+  if (candidate?.runId!==trustedReport.runId
+    ||candidate?.status!==trustedReport.status
+    ||candidate?.completedAt!==trustedReport.completedAt
+    ||candidate?.cleanupVerified!==trustedReport.cleanupVerified
+    ||candidate?.activeAfterCleanup!==trustedReport.activeAfterCleanup) return output;
+  return output.slice(0,at);
 }
 
 async function runWindowsContained({ program, args, cwd, timeoutMs, outputLimit, env, binding, input }) {
@@ -337,9 +345,8 @@ async function runWindowsContained({ program, args, cwd, timeoutMs, outputLimit,
     if (run.spawnError) throw commandError('PROCESS_CONTAINMENT_UNAVAILABLE', 'PowerShell 7 Job Object runner unavailable: ' + run.spawnError.message);
     let report = null;
     try { report = JSON.parse(await readFile(reportPath, 'utf8')); } catch {}
-    const parsed = parseWindowsReport(run.stdout, runId);
-    if (!report && parsed.report) report = parsed.report;
-    const output = report ? parsed.output : run.stdout;
+    // Never use a marker supplied on child stdout as an alternate receipt.
+    const output = stripWindowsJobReportForDisplay(run.stdout,report);
     const verified = run.code !== null && report?.runId === runId
       && ['PASS','FAIL','FAIL_CLEANED','DESCENDANT_LEAK_CLEANED','TIMEOUT_CLEANED'].includes(report.status)
       && report.cleanupVerified === true && report.activeAfterCleanup === 0
