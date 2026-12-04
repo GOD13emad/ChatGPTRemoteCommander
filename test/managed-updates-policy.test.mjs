@@ -713,31 +713,33 @@ test('public GitHub metadata forbids redirects and caps response bytes before pa
  assert.deepEqual(result,[{id:1}]);
 });
 
-test('asset cleanup preserves a substituted same-owner temp instead of unlinking it',async t=>{
+test('asset cleanup preserves a substituted same-owner temp instead of unlinking it',async()=>{
   const os=await import('node:os'),path=await import('node:path');
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-temp-detach-race-'));
   const name='Remote-Commander-Unified-0.12.1-Linux-amd64.deb';
   const dest=path.join(root,name),bytes=Buffer.alloc(1536,81);
   const replacement=Buffer.from('other-writer-must-survive-detachment');
-  const original=fs.renameSync;
-  let swapped=false,retired;
-  const mocked=t.mock.method(fs,'renameSync',function(source,target){
-    if(source.startsWith(dest+'.partial-')&&!swapped){
-      fs.unlinkSync(source);
-      fs.writeFileSync(source,replacement,{flag:'wx',mode:0o600});
-      swapped=true;retired=target;
-    }
-    return original.call(fs,source,target);
-  });
+  let swapped=false;
   try{
     await assert.rejects(downloadPublicReleaseAsset({tag:'v0.12.1',name,
       destination:dest,expectedSha256:'0'.repeat(64),expectedBytes:bytes.length,
       fetcher:async()=>({status:200,url:'https://release-assets.githubusercontent.com/fixture',
-        body:(async function*(){yield bytes;})()})
+        body:(async function*(){
+          yield bytes;
+          // Inject between stream completion and hash validation without
+          // replacing global fs methods shared by other parallel CI tests.
+          const names=fs.readdirSync(root).filter(n=>n.startsWith(name+'.partial-'));
+          assert.equal(names.length,1);
+          const temp=path.join(root,names[0]);
+          fs.unlinkSync(temp);
+          fs.writeFileSync(temp,replacement,{flag:'wx',mode:0o600});
+          swapped=true;
+        })()})
     }),/RC012_AUTO_UPDATE_STAGE_CHANGED/);
     assert.equal(swapped,true);
     assert.equal(fs.existsSync(dest),false);
-    assert.equal(fs.readFileSync(retired).toString(),replacement.toString(),
-      'the substituted file must be preserved, not deleted or approved');
-  }finally{mocked.mock.restore();fs.rmSync(root,{recursive:true,force:true});}
+    const retired=fs.readdirSync(root).find(n=>n.includes('.retired-'));
+    assert.ok(retired,'the foreign inode must remain in custody for reconciliation');
+    assert.deepEqual(fs.readFileSync(path.join(root,retired)),replacement);
+  }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
