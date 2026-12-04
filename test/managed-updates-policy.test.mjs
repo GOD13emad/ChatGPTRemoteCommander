@@ -750,3 +750,53 @@ test('native updater crash recovery skips partial and bad-hash candidates withou
    assert.deepEqual(fs.readFileSync(secondFile),Buffer.alloc(expectedBytes,88),'foreign candidate kept');
  }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
+
+
+test('native updater proof is deterministic, owner-private and bounded across repeated staging',async()=>{
+ const os=await import('node:os'),path=await import('node:path');
+ const {prepareCandidateAttestationProof}=await import('../tools/universal-install/managed-updates.mjs');
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-proof-bound-'));
+ const commit='a'.repeat(40),digest='b'.repeat(64),bytes=1536,platform='linux';
+ try{
+   const first=prepareCandidateAttestationProof({dir:root,commit,platform,digest,bytes});
+   for(let i=0;i<20;i++)assert.equal(prepareCandidateAttestationProof({dir:root,commit,platform,digest,bytes}),first);
+   assert.deepEqual(fs.readdirSync(root),[path.basename(first)]);
+   assert.deepEqual(JSON.parse(fs.readFileSync(first,'utf8')),
+     {sourceHead:commit,platform,candidate:{sha256:digest,bytes}});
+   assert.equal(fs.statSync(first).nlink,1);
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
+test('native updater proof never overwrites a substituted or corrupted existing inode',async()=>{
+ const os=await import('node:os'),path=await import('node:path');
+ const {prepareCandidateAttestationProof}=await import('../tools/universal-install/managed-updates.mjs');
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-proof-tamper-'));
+ const args={dir:root,commit:'c'.repeat(40),platform:'linux',digest:'d'.repeat(64),bytes:1536};
+ try{
+   const proof=prepareCandidateAttestationProof(args);
+   fs.writeFileSync(proof,'foreign-inode-data');
+   await assert.rejects(async()=>prepareCandidateAttestationProof(args),/ATTESTATION_UNTRUSTED/);
+   assert.equal(fs.readFileSync(proof,'utf8'),'foreign-inode-data');
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
+test('interrupted empty retry directory is reused and competing writers cannot overwrite',async()=>{
+ const os=await import('node:os'),path=await import('node:path');
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-empty-attempt-'));
+ const tag='v0.12.1',commit='e'.repeat(40),name='Remote-Commander-Unified-0.12.1-Linux-amd64.deb';
+ const select=()=>selectRetryCandidateDirectory({root,tag,commit,name,expectedBytes:1536,expectedSha256:'f'.repeat(64)});
+ try{
+   const primary=select();
+   fs.writeFileSync(path.join(primary,name),'',{flag:'wx',mode:0o600});
+   const empty=select();
+   assert.notEqual(empty,primary);
+   assert.equal(select(),empty,'interrupted mkdir before opening asset must reuse empty attempt');
+   const file=path.join(empty,name);
+   fs.writeFileSync(file,Buffer.from('writer-one'),{flag:'wx',mode:0o600});
+   assert.throws(()=>fs.writeFileSync(file,Buffer.from('writer-two'),{flag:'wx',mode:0o600}),{code:'EEXIST'});
+   assert.equal(fs.readFileSync(file,'utf8'),'writer-one');
+   const next=select();
+   assert.notEqual(next,empty,'incomplete attempt must switch to fresh directory');
+   assert.equal(fs.statSync(file).size,10);
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});

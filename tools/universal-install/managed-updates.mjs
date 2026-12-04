@@ -529,7 +529,15 @@ export function selectRetryCandidateDirectory({root,tag,commit,name,expectedByte
       fail('RC012_AUTO_UPDATE_STAGE_UNTRUSTED');
     const dir=path.join(root,entry.name);
     assertUnaliasedDirectoryChain(dir);
-    if(status(path.join(dir,name)).complete)return dir;
+    const attempt=status(path.join(dir,name));
+    if(!attempt.exists){
+      // A killed process may leave mkdir without ever creating the asset.
+      // Reuse only a genuinely empty private directory; O_EXCL serializes
+      // concurrent download writers without exposing another actor's bytes.
+      if(fs.readdirSync(dir).length===0)return dir;
+      fail('RC012_AUTO_UPDATE_STAGE_UNTRUSTED');
+    }
+    if(attempt.complete)return dir;
   }
   if(attempts.length>=MAX_UNAPPROVED_STAGE_RETRIES)
     fail('RC012_AUTO_UPDATE_STAGE_RECONCILIATION_REQUIRED');
@@ -537,6 +545,70 @@ export function selectRetryCandidateDirectory({root,tag,commit,name,expectedByte
   fs.mkdirSync(next,{mode:0o700});
   assertUnaliasedDirectoryChain(next);
   return next;
+}
+
+
+/**
+ * A stable proof for identical bytes keeps periodic candidate staging bounded.
+ * The file is created only with O_EXCL and never path-unlinked. Reuse requires
+ * exact bounded content and file-handle identity checks; the verifier still
+ * independently checks the candidate SHA-256 and pinned Sigstore signature.
+ */
+export function prepareCandidateAttestationProof({dir,commit,platform,digest,bytes}={}){
+  if(typeof dir!=='string'||!path.isAbsolute(dir)
+    ||!COMMIT.test(commit??'')||!SHA256.test(digest??'')
+    ||!['win32','linux'].includes(platform)
+    ||!Number.isSafeInteger(bytes)||bytes<1024)
+    fail('RC012_AUTO_UPDATE_ATTESTATION_ARGS_INVALID');
+  assertUnaliasedDirectoryChain(dir);
+  const payload=Buffer.from(JSON.stringify({sourceHead:commit,platform,
+    candidate:{sha256:digest,bytes}}),'utf8');
+  const name='.candidate-attestation-'+
+    createHash('sha256').update(payload).digest('hex')+'.json';
+  const proof=path.join(dir,name);
+  let newFd;
+  try{
+    newFd=fs.openSync(proof,'wx',0o600);
+  }catch(error){
+    if(error?.code!=='EEXIST')throw error;
+  }
+  if(newFd!==undefined){
+    try{fs.writeFileSync(newFd,payload);fs.fsyncSync(newFd);}
+    finally{fs.closeSync(newFd);}
+  }
+  let fd;
+  const valid=st=>st?.isFile()&&!st.isSymbolicLink()
+    &&st.nlink===1n&&st.size===BigInt(payload.length)
+    &&(process.platform==='win32'||(
+      st.uid===BigInt(process.getuid())&&(st.mode&0o077n)===0n));
+  const same=(a,b)=>a&&b&&a.dev===b.dev&&a.ino===b.ino
+    &&a.size===b.size&&a.mtimeNs===b.mtimeNs&&a.ctimeNs===b.ctimeNs
+    &&a.nlink===b.nlink;
+  try{
+    const before=fs.lstatSync(proof,{bigint:true});
+    if(!valid(before))fail('RC012_AUTO_UPDATE_ATTESTATION_UNTRUSTED');
+    const flags=fs.constants.O_RDONLY|(process.platform==='win32'
+      ?0:((fs.constants.O_NOFOLLOW??0)|(fs.constants.O_NONBLOCK??0)));
+    fd=fs.openSync(proof,flags);
+    if(!same(before,fs.fstatSync(fd,{bigint:true})))
+      fail('RC012_AUTO_UPDATE_ATTESTATION_UNTRUSTED');
+    const read=Buffer.alloc(payload.length);
+    let offset=0;
+    while(offset<read.length){
+      const size=fs.readSync(fd,read,offset,read.length-offset,null);
+      if(size<=0)fail('RC012_AUTO_UPDATE_ATTESTATION_UNTRUSTED');
+      offset+=size;
+    }
+    if(!read.equals(payload)
+      ||!same(before,fs.fstatSync(fd,{bigint:true}))
+      ||!same(before,fs.lstatSync(proof,{bigint:true})))
+      fail('RC012_AUTO_UPDATE_ATTESTATION_UNTRUSTED');
+    assertUnaliasedDirectoryChain(dir);
+    return proof;
+  }catch(error){
+    if(error?.code==='RC012_AUTO_UPDATE_ATTESTATION_UNTRUSTED')throw error;
+    fail('RC012_AUTO_UPDATE_ATTESTATION_UNTRUSTED');
+  }finally{if(fd!==undefined)fs.closeSync(fd);}
 }
 
 export async function stageApprovedUpdate({run=spawnSync,api=publicGitHubJson}={}){
@@ -579,11 +651,10 @@ export async function stageApprovedUpdate({run=spawnSync,api=publicGitHubJson}={
   if(digest!==asset.digest.slice(7))fail('RC012_AUTO_UPDATE_ASSET_HASH_MISMATCH');
   // This is a candidate-only provenance receipt, not an authorized
   // upgrade manifest or rollback approval.
-  // A random owner-private proof is preserved for owner reconciliation.
-  // Never perform an existence-check-then-unlink on another mutable pathname.
-  const proof=path.join(dir,'.candidate-attestation-'+randomUUID()+'.json');
-  fs.writeFileSync(proof,JSON.stringify({sourceHead:commit,platform,
-    candidate:{sha256:digest,bytes:Number(st.size)}}),{flag:'wx',mode:0o600});
+  // Stable content-addressed proof is revalidated and bounded to one per
+  // candidate identity; never unlink or overwrite any mutable pathname.
+  const proof=prepareCandidateAttestationProof({dir,commit,platform,
+    digest,bytes:Number(st.size)});
   const checked=await verifyPublicSignedNativeRelease({
     manifestPath:proof,candidatePath:dst,
     expectedCommit:commit,
