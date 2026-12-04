@@ -18,6 +18,17 @@ test('contained local AI denies cloud aliases and missing owner-bound workflow s
  await assert.rejects(runContainedLocalAiInference({...args,model,endpoint:'https://remote.invalid'}),/LOCAL_AI_ENDPOINT_NOT_LOOPBACK/);
  assert.equal(executed,0);
 });
+test('unattested API keys are rejected before worker stdin or PATH-controlled helper receives input',async()=>{
+ let launches=0;
+ const denied=()=>{launches++;throw Error('MUST_NOT_EXECUTE');};
+ for(const provider of ['colibri','llama-cpp','ollama']){
+  await assert.rejects(runContainedLocalAiInference({provider,apiKey:'SYNTHETIC_TEST_KEY',
+   endpoint:'http://127.0.0.1:8000',model:'synthetic-local',prompt:'SAFE',
+   workflowScope:fakeScope(),runContained:denied}),
+   {code:'LOCAL_AI_BEARER_ENDPOINT_UNATTESTED'});
+ }
+ assert.equal(launches,0,'no helper, network, or stdin should receive a key');
+});
 test('contained worker refuses fabricated cessation proofs and does not inherit ambient secrets',async()=>{
  let observed=null;const args={provider:'ollama',endpoint:'http://127.0.0.1:11434',model,prompt:'SAFE',workflowScope:fakeScope(),
  runContained:async opts=>{observed=opts;return {exitCode:0,timedOut:false,isError:false,truncated:false,stdout:JSON.stringify({provider:'ollama',model,done:true,response:'READY'}),processCessationProof:{...fakeScope(),activeProcesses:0,verified:true}};}};

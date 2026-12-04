@@ -212,3 +212,30 @@ test('Windows runner text marker never authorizes or contaminates child output w
  const foreign='READYQUALIFICATION_JOB_RESULT '+JSON.stringify({...report,runId:'other'})+'\n';
  assert.equal(stripWindowsJobReportForDisplay(foreign,report),foreign);
 });
+
+test('Windows PATH-shadow pwsh.exe cannot intercept bounded stdin before native job proof', {
+  timeout:30000
+},async t=>{
+  if(process.platform!=='win32'||!(await processContainmentAvailable()))
+    return t.skip('requires trusted native Windows PowerShell7 and Job Object');
+  const {root,binding}=fixture();
+  const old=process.env.PATH;
+  try{
+    const shadow=path.join(root,'pwsh.exe');
+    fs.writeFileSync(shadow,'INVALID_SHADOW_EXECUTABLE_DO_NOT_RUN');
+    process.env.PATH=root;
+    const result=await runContainedProjectCommand({
+      program:process.execPath,
+      args:['-e','process.stdin.resume();process.stdin.on("end",()=>process.stdout.write("READY"))'],
+      cwd:root,timeoutMs:10000,outputLimit:4096,env:{...process.env},
+      binding,input:'SYNTHETIC_TEST_KEY_DO_NOT_DISCLOSE'
+    });
+    assert.equal(result.stdout,'READY');
+    assert.equal(result.exitCode,0);
+    assert.ok(isTrustedProcessCessationProof(result.processCessationProof,binding));
+    assert.equal(fs.readFileSync(shadow,'utf8'),'INVALID_SHADOW_EXECUTABLE_DO_NOT_RUN');
+  }finally{
+    if(old===undefined)delete process.env.PATH;else process.env.PATH=old;
+    fs.rmSync(root,{recursive:true,force:true});
+  }
+});

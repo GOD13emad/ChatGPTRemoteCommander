@@ -1,10 +1,71 @@
-import { spawn } from 'node:child_process';
+import { spawn,spawnSync } from 'node:child_process';
+import fs from 'node:fs';
 import { chmod, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { terminateProcessTree } from './platform.mjs';
+
+// Command identity must not be inherited from PATH: stdin can contain an
+// owner-sensitive prompt. Windows PowerShell 5.1 is only used as the OS-pinned
+// read-only verifier for Microsoft's signed PowerShell 7 executable.
+const WINDOWS_NATIVE_PS5='C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe';
+const WINDOWS_NATIVE_PWSH='C:\\Program Files\\PowerShell\\7\\pwsh.exe';
+const WINDOWS_JOB_RUNNER_SHA256='f4fa1c8564b87d45bc0844384816810bebb578b3a815ff87bcc0b4055871f99c';
+export function trustedWindowsContainmentPwsh(){
+  if(process.platform!=='win32')throw commandError('PROCESS_CONTAINMENT_UNAVAILABLE');
+  const canonical=p=>path.win32.normalize(p).toLowerCase();
+  for(const name of [
+    'C:\\Windows','C:\\Windows\\System32','C:\\Windows\\System32\\WindowsPowerShell',
+    'C:\\Windows\\System32\\WindowsPowerShell\\v1.0',
+    'C:\\Program Files','C:\\Program Files\\PowerShell','C:\\Program Files\\PowerShell\\7'
+  ]){
+    const st=fs.lstatSync(name,{throwIfNoEntry:false});
+    if(!st?.isDirectory()||st.isSymbolicLink()
+      ||canonical(fs.realpathSync.native(name))!==canonical(name))
+      throw commandError('PROCESS_CONTAINMENT_UNTRUSTED_EXECUTABLE');
+  }
+  for(const file of [WINDOWS_NATIVE_PS5,WINDOWS_NATIVE_PWSH]){
+    const st=fs.lstatSync(file,{throwIfNoEntry:false});
+    if(!st?.isFile()||st.isSymbolicLink()||st.nlink<1
+      ||(file===WINDOWS_NATIVE_PWSH&&st.nlink!==1)
+      ||canonical(fs.realpathSync.native(file))!==canonical(file))
+      throw commandError('PROCESS_CONTAINMENT_UNTRUSTED_EXECUTABLE');
+  }
+  const script=path.resolve(path.dirname(fileURLToPath(import.meta.url)),
+    '..','tools','run-owned-process-tree-windows.ps1');
+  const st=fs.lstatSync(script,{throwIfNoEntry:false});
+  if(!st?.isFile()||st.isSymbolicLink()||st.nlink!==1||st.size>65536)
+    throw commandError('PROCESS_CONTAINMENT_UNTRUSTED_SCRIPT');
+  const bytes=fs.readFileSync(script);
+  if(createHash('sha256').update(bytes).digest('hex')!==WINDOWS_JOB_RUNNER_SHA256)
+    throw commandError('PROCESS_CONTAINMENT_UNTRUSTED_SCRIPT');
+  const psCode=[
+    "$ErrorActionPreference='Stop'",
+    "$target='C:\\Program Files\\PowerShell\\7\\pwsh.exe'",
+    "$sig=Get-AuthenticodeSignature -LiteralPath $target -ErrorAction Stop",
+    "if($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch '^CN=Microsoft Corporation(,|$)'){exit 19}",
+    "$allowed=@('S-1-5-18','S-1-5-32-544',([Security.Principal.NTAccount]'NT SERVICE\\TrustedInstaller').Translate([Security.Principal.SecurityIdentifier]).Value)",
+    "$danger=([Security.AccessControl.FileSystemRights]::Write -bor [Security.AccessControl.FileSystemRights]::Delete -bor [Security.AccessControl.FileSystemRights]::ChangePermissions -bor [Security.AccessControl.FileSystemRights]::TakeOwnership)",
+    "foreach($p in @('C:\\Program Files','C:\\Program Files\\PowerShell','C:\\Program Files\\PowerShell\\7',$target)){",
+    " $acl=Get-Acl -LiteralPath $p -ErrorAction Stop",
+    " foreach($ace in $acl.Access){",
+    "  if($ace.AccessControlType -ne 'Allow' -or ([int]($ace.FileSystemRights -band $danger)) -eq 0){continue}",
+    "  $sid=$ace.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value",
+    "  if($allowed -notcontains $sid){exit 20}",
+    " }",
+    "}",
+    "[Console]::Out.Write('TRUSTED')"
+  ].join('\n');
+  const checked=spawnSync(WINDOWS_NATIVE_PS5,['-NoProfile','-NonInteractive','-Command',psCode],{
+    encoding:'utf8',windowsHide:true,timeout:10000,maxBuffer:8192,shell:false,
+    env:{SystemRoot:'C:\\Windows',windir:'C:\\Windows',PATH:'C:\\Windows\\System32'}
+  });
+  if(checked.error||checked.signal||checked.status!==0||checked.stdout?.trim()!=='TRUSTED')
+    throw commandError('PROCESS_CONTAINMENT_UNTRUSTED_EXECUTABLE');
+  return WINDOWS_NATIVE_PWSH;
+}
 
 const trustedProofs = new WeakSet();
 const BINDING_FIELDS = Object.freeze([
@@ -323,6 +384,7 @@ export function stripWindowsJobReportForDisplay(raw, trustedReport) {
 async function runWindowsContained({ program, args, cwd, timeoutMs, outputLimit, env, binding, input }) {
   const moduleDirectory = path.dirname(fileURLToPath(import.meta.url));
   const scriptPath = path.resolve(moduleDirectory, '..', 'tools', 'run-owned-process-tree-windows.ps1');
+  const pwsh=trustedWindowsContainmentPwsh();
   try { await stat(scriptPath); } catch { throw commandError('PROCESS_CONTAINMENT_UNAVAILABLE', 'Windows Job Object runner missing'); }
   const runId = binding.operationId;
   const tempDir = await mkdtemp(path.join(os.tmpdir(), 'rc-wf-job-'));
@@ -338,7 +400,7 @@ async function runWindowsContained({ program, args, cwd, timeoutMs, outputLimit,
       '-DrainGraceMs', '2000',
       '-ReportPath', reportPath
     ];
-    const run = await captureProcess('pwsh.exe', helperArgs, {
+    const run = await captureProcess(pwsh, helperArgs, {
       cwd, env, timeoutMs: timeoutMs + 12000, outputLimit, input,
       onTimeout: child => { if (child.pid) terminateProcessTree(child.pid, { signal: 'SIGKILL' }); }
     });
@@ -406,7 +468,8 @@ export async function processContainmentAvailable() {
     const scriptPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'tools', 'run-owned-process-tree-windows.ps1');
     try {
       await stat(scriptPath);
-      const version = await captureProcess('pwsh.exe', ['-NoProfile','-NonInteractive','-Command','$PSVersionTable.PSVersion.Major'], {
+      const pwsh=trustedWindowsContainmentPwsh();
+      const version = await captureProcess(pwsh, ['-NoProfile','-NonInteractive','-Command','$PSVersionTable.PSVersion.Major'], {
         cwd:process.cwd(), env:process.env, timeoutMs:3000, outputLimit:4096
       });
       return version.code === 0 && Number(version.stdout.trim()) >= 7;

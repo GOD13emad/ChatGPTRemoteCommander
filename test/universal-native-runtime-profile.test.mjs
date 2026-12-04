@@ -67,3 +67,15 @@ test('untrusted profile names, duplicate units, contradictory state and unreadab
    return {code:0,stdout:'MainPID=1\nActiveState=active\nExecStart=/bin/test',stderr:''};
  }),{code:'UNIVERSAL_NATIVE_RUNTIME_UNAVAILABLE'});
 });
+
+test('fresh hosted Linux legacy unit has no ExecStart property and still normalizes to no active Core',()=>{
+ const run=(cmd,args)=>{
+   assert.equal(cmd,'systemctl');
+   if(args[1]==='list-units')return {code:0,stdout:'',stderr:''};
+   assert.equal(args[2],'chatgpt-remote-commander.service');
+   return {code:0,stdout:'ActiveState=inactive\nMainPID=0\nInvocationID=\nActiveEnterTimestampMonotonic=0',stderr:''};
+ };
+ const fingerprint=linuxNativeRuntimeFingerprint(run,{requireInactiveForFresh:true});
+ assert.match(fingerprint,/^[a-f0-9]{64}$/);
+ assert.equal(fingerprint,linuxNativeRuntimeFingerprint(run));
+});

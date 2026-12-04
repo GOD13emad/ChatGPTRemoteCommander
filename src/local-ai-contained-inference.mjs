@@ -35,6 +35,8 @@ export async function runContainedLocalAiInference({
 }={}){
  if(!scopeOK(workflowScope)||typeof runContained!=='function')
   deny('LOCAL_AI_CONTAINMENT_SCOPE_REQUIRED');
+ // No optional secret can enter a child process before native executable custody.
+ if(apiKey!==undefined&&apiKey!==null)deny('LOCAL_AI_BEARER_ENDPOINT_UNATTESTED');
  if(!isLocalAiProvider(provider)||typeof model!=='string'||!MODEL.test(model)
    ||isCloudOllamaModel(model)
    ||typeof prompt!=='string'||prompt.length<1||prompt.length>16384||prompt.includes('\0')
@@ -44,7 +46,7 @@ export async function runContainedLocalAiInference({
    ||(provider==='ollama'&&apiKey!=null))deny('LOCAL_AI_CONTAINED_ARGUMENTS_INVALID');
  const base=normalizeLocalProviderEndpoint(provider,endpoint);
  const script=trustedWorkerFile();
- const input=JSON.stringify({provider,endpoint:base,model,prompt,numPredict,...(apiKey==null?{}:{apiKey})});
+ const input=JSON.stringify({provider,endpoint:base,model,prompt,numPredict});
  let native;
  try{
   native=await runContained({program:process.execPath,args:[script],cwd:path.dirname(script),

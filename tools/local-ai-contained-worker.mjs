@@ -10,6 +10,7 @@ for await (const chunk of process.stdin){
 try{
  if(denied)throw Error('LIMIT');
  const input=JSON.parse(Buffer.concat(chunks).toString('utf8'));
+ if(Object.hasOwn(input??{},'apiKey'))throw Error('UNATTESTED_BEARER');
  if(!input||Object.getPrototypeOf(input)!==Object.prototype
    ||Object.keys(input).some(k=>!['provider','endpoint','model','prompt','numPredict','apiKey'].includes(k))
    ||!['provider','endpoint','model','prompt'].every(k=>typeof input[k]==='string')

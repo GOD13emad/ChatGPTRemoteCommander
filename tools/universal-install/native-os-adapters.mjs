@@ -171,9 +171,13 @@ export function linuxNativeRuntimeFingerprint(run,{requireInactiveForFresh=false
     }
     const state=props.ActiveState,pid=props.MainPID;
     check(UNIT_STATE.has(state)&&/^(0|[1-9]\d*)$/.test(pid??'')
-      &&Number.isSafeInteger(Number(pid))&&typeof props.ExecStart==='string',
+      &&Number.isSafeInteger(Number(pid)),
       'UNIVERSAL_NATIVE_RUNTIME_UNAVAILABLE');
+    // On a fresh host systemd reports inactive/0-PID for the missing legacy unit
+    // without an ExecStart property. No active runtime means no executable to pin.
     if(state==='inactive'&&pid==='0')continue;
+    check(typeof props.ExecStart==='string',
+      'UNIVERSAL_NATIVE_RUNTIME_UNAVAILABLE');
     if(requireInactiveForFresh)fail('UNIVERSAL_NATIVE_FRESH_ACTIVE_LEGACY_CORE');
     check(state==='active'&&pid!=='0'
       &&/^[a-f0-9]{32}$/i.test(props.InvocationID??'')
