@@ -332,3 +332,35 @@ test('shared boundary preserves approved runner while isolating unrelated runtim
  assert.equal(disabled.config.durableWorkflows.runner.enabled,false);
  assert.equal(disabled.status,'AUTHORITY_DISABLED');
 });
+test('shared runner boundary retains owner-authorized Codex without enabling unauthorized launch',()=>{
+ const root=temp();
+ try{
+  const executable=path.join(root,process.platform==='win32'?'codex.exe':'codex');
+  fs.writeFileSync(executable,'inert never-executed policy test fixture',{mode:0o700});
+  if(process.platform!=='win32')fs.chmodSync(executable,0o700);
+  const c=base({runner:{enabled:true,autoTick:false,provider:{
+   kind:'codex',executable,timeoutMs:30000
+  }}});
+  c.powerMode.codexControl={allowLaunch:true};
+  const original=JSON.stringify(c);
+  const allowed=applyProjectRunnerBoundary(c);
+  assert.equal(allowed.status,'PRESERVED_EXPLICIT_OWNER_CODEX_PROVIDER');
+  assert.equal(allowed.config.durableWorkflows.runner.enabled,true);
+  assert.equal(allowed.config.durableWorkflows.runner.provider.executable,executable);
+  assert.equal(JSON.stringify(c),original,'owner config must be immutable');
+  for(const deny of [
+    c=>{c.powerMode.enabled=false;},
+    c=>{c.powerMode.codexControl.allowLaunch=false;},
+    c=>{c.capabilityProfile.explicitlyAuthorized=false;},
+    c=>{c.capabilityProfile.tier='STANDARD';}
+  ]){
+   const candidate=JSON.parse(JSON.stringify(c));
+   deny(candidate);
+   candidate.runtimeState='untrusted-runtime';
+   candidate.allowedRoots=['attacker-controlled-root'];
+   const rejected=applyProjectRunnerBoundary(candidate);
+   assert.notEqual(rejected.config.durableWorkflows.runner.enabled,true);
+   assert.notEqual(rejected.status,'PRESERVED_EXPLICIT_OWNER_CODEX_PROVIDER');
+  }
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});

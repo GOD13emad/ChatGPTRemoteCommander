@@ -111,6 +111,43 @@ test('candidate builder rejects linked and oversized JSON inputs without output'
   assertDenied(run(defaults,['--existing',linked]));
 });
 
+test('candidate preserve retains owner-approved Codex provider, but never invents or launches it',t=>{
+ const root=fs.realpathSync.native(fs.mkdtempSync(path.join(os.homedir(),'.rc012-codex-policy-')));
+ t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ const exe=path.join(root,process.platform==='win32'?'codex.exe':'codex');
+ fs.writeFileSync(exe,'inert fixture only, no executable launched',{mode:0o700});
+ if(process.platform!=='win32')fs.chmodSync(exe,0o700);
+ const old=JSON.parse(fs.readFileSync(defaults,'utf8'));
+ old.capabilityProfile={tier:'FULL_POWER',explicitlyAuthorized:true,persistAcrossUpdates:true};
+ old.powerMode={...old.powerMode,enabled:true,fullFilesystem:true,
+  allowShell:true,codexControl:{allowLaunch:true}};
+ old.durableWorkflows={enabled:true,runner:{enabled:true,autoTick:false,
+  provider:{kind:'codex',executable:exe,timeoutMs:30000}}};
+ const current=path.join(root,'owner-approved.json');
+ fs.writeFileSync(current,JSON.stringify(old),{mode:0o600});
+ const run=(key,mode='preserve',extra=[])=>{
+  const dir=path.join(root,key);
+  fs.mkdirSync(dir,{mode:0o700});
+  const output=path.join(dir,'candidate.json');
+  const result=spawnSync(process.execPath,[builder,'--default',defaults,'--existing',current,
+   '--output',output,'--profile-id','v012qa','--port','49998',
+   '--state-dir',path.join(dir,'mutable-state'),'--mode',mode,...extra],
+   {cwd:repo,encoding:'utf8',timeout:15000,maxBuffer:16384});
+  assert.equal(result.status,0,result.stderr);
+  return {config:JSON.parse(fs.readFileSync(output,'utf8')),report:JSON.parse(result.stdout)};
+ };
+ const initial=run('initial');
+ assert.equal(initial.report.projectRunner.status,'PRESERVED_EXPLICIT_OWNER_CODEX_PROVIDER');
+ assert.equal(initial.config.durableWorkflows.runner.enabled,true);
+ assert.equal(initial.config.durableWorkflows.runner.provider.executable,exe);
+ assert.equal(initial.config.durableWorkflows.runner.autoTick,false);
+ const moved=run('changed','preserve',['--workflow-dir',path.join(root,'untrusted-workflow'),
+  '--provider-root',path.join(root,'untrusted-provider'),'--device-name','untrusted']);
+ assert.deepEqual(moved.config.durableWorkflows.runner,initial.config.durableWorkflows.runner);
+ const standard=run('standard','standard');
+ assert.notEqual(standard.config.durableWorkflows.runner.enabled,true);
+ assert.notEqual(standard.report.projectRunner.status,'PRESERVED_EXPLICIT_OWNER_CODEX_PROVIDER');
+});
 test('candidate retains explicitly authorized existing non-Codex runner and ignores CLI transport paths',t=>{
   const root=fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(),'rc012-owner-runner-preservation-')));
   t.after(()=>fs.rmSync(root,{recursive:true,force:true}));

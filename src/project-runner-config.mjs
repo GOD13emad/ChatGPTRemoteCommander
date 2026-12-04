@@ -167,7 +167,7 @@ export function mergeExplicitOwnerRunnerPolicy(activeConfig, canonicalConfig, { 
 export function applyProjectRunnerBoundary(config, opts) {
   const policy={
     capabilityProfile:config?.capabilityProfile,
-    powerMode:{codexControl:config?.powerMode?.codexControl},
+    powerMode:{enabled:config?.powerMode?.enabled===true,codexControl:config?.powerMode?.codexControl},
     durableWorkflows:{
       enabled:config?.durableWorkflows?.enabled,
       runner:config?.durableWorkflows?.runner
