@@ -74,7 +74,6 @@ const migrated=migrateCapabilityConfig({
 let config=migrated.config;
 if(a.allowedRoots.length)config.allowedRoots=[...a.allowedRoots];
 if(a.allowedPrograms.length)config.allowedPrograms=[...a.allowedPrograms];
-if(a.deviceName)config.deviceName=a.deviceName;
 config.host='127.0.0.1';
 config.port=a.port;
 config.runtimeState=path.join(a.stateDirectory,'mcp-runtime.json');
@@ -89,6 +88,10 @@ if(config.durableWorkflows.enabled===true){
 }
 const runner=applyProjectRunnerConfig(config);
 config=runner.config;
+// A caller-supplied label is display/transport metadata, never input to
+// executable/runner permission admission. Pinned owner identity is applied
+// here as well, after the independent runner authority decision.
+if(a.deviceName)config.deviceName=a.deviceName;
 config.capabilityProfile=normalizeCapabilityProfile(config.capabilityProfile,config,{id:a.profileId,legacyExplicit:!!existing});
 if(a.profileId!=='default'){
   config.instance={profile:a.profileId,isolated:true};

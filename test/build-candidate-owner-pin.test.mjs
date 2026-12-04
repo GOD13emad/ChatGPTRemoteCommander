@@ -110,3 +110,26 @@ test('candidate builder rejects linked and oversized JSON inputs without output'
   assertDenied(run(linked));
   assertDenied(run(defaults,['--existing',linked]));
 });
+
+test('unverified device label cannot influence candidate runner authority',t=>{
+  const root=fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(),'rc012-device-runner-separation-')));
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  const run=(label,idx)=>{
+    const dest=path.join(root,'candidate-'+idx+'.json');
+    const args=[builder,'--default',defaults,'--output',dest,'--profile-id','v012qa',
+      '--port','49998','--state-dir',path.join(root,'state-'+idx),'--mode','standard'];
+    if(label!==null)args.push('--device-name',label);
+    const result=spawnSync(process.execPath,args,{
+      cwd:repo,encoding:'utf8',timeout:15000,maxBuffer:16384
+    });
+    assert.equal(result.status,0,result.stderr);
+    return {config:JSON.parse(fs.readFileSync(dest,'utf8')),report:JSON.parse(result.stdout)};
+  };
+  const neutral=run(null,'baseline');
+  const label='user-supplied-codex-runner-label';
+  const supplied=run(label,'untrusted');
+  assert.equal(supplied.config.deviceName,label);
+  assert.deepEqual(supplied.config.durableWorkflows.runner,neutral.config.durableWorkflows.runner);
+  assert.deepEqual(supplied.report.projectRunner,neutral.report.projectRunner);
+  assert.notEqual(supplied.config.durableWorkflows.runner?.enabled,true);
+});
