@@ -278,59 +278,42 @@ test('public attestation stream enforces its size limit before materializing the
   }),/PUBLIC_ATTESTATION_UNTRUSTED/);
   assert.equal(consumed,5);
 });
-test('public offline bundle verifier demands official gh success and pinned subject',async()=>{
- const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-public-sigstore-test-'));
- const artifact=path.join(dir,'Remote-Commander-Unified-0.12.0-dev.10-Linux-amd64.deb');
- const manifest=path.join(dir,'receipt.json');
- try{
-  const bytes=Buffer.alloc(4096,80);
-  fs.writeFileSync(artifact,bytes,{flag:'wx'});
-  const sha=(await import('node:crypto')).createHash('sha256').update(bytes).digest('hex');
-  fs.writeFileSync(manifest,JSON.stringify({schema:1,sourceHead:head,
-    platform:'linux',candidate:{sha256:sha,bytes:4096}}),{flag:'wx'});
-  let url,verifiedBundlePath;
-  const fetcher=async u=>{
-   url=u;return {status:200,text:async()=>JSON.stringify({attestations:[
-     {bundle:{mediaType:'application/vnd.dev.sigstore.bundle.v0.3+json',
-       verificationMaterial:{},dsseEnvelope:{}}}]})};
-  };
-  const fakeVerifier=(_exe,args)=>{
-   if(args[0]==='--version'){
-     assert.deepEqual(args,['--version'],'gh version gate must never receive a Sigstore bundle');
-     return ghOk;
-   }
-   assert.deepEqual(args.slice(0,2),['attestation','verify']);
-   const i=args.indexOf('--bundle');
-   assert.ok(i>0);
-   verifiedBundlePath=args[i+1];
-   assert.match(fs.readFileSync(verifiedBundlePath,'utf8'),/dsseEnvelope/);
-   assert.ok(args.includes('--deny-self-hosted-runners'));
-   assert.ok(args.includes('--source-digest')&&args.includes(head));
-   return {status:0,stdout:verifiedJson(path.basename(artifact),sha)};
-  };
-  const result=await verifyPublicSignedNativeRelease({
-   manifestPath:manifest,candidatePath:artifact,
-   expectedCommit:head,platform:'linux'
-  },{fetcher,run:fakeVerifier});
-  assert.equal(result.signedCandidateVerified,true);
-  assert.ok(url.endsWith('sha256:'+sha));
-  assert.equal(fs.existsSync(verifiedBundlePath),false,'temp bundle must be removed');
-  let rejectedBundle;
-  await assert.rejects(verifyPublicSignedNativeRelease({
-   manifestPath:manifest,candidatePath:artifact,
-   expectedCommit:head,platform:'linux'
-  },{fetcher,run:(_exe,args)=>{
-    if(args[0]==='--version')return ghOk;
-    rejectedBundle=args[args.indexOf('--bundle')+1];
-    const fd=fs.openSync(rejectedBundle,'r');
-    try{if(process.platform!=='win32')assert.equal(fs.fstatSync(fd).mode&0o777,0o600);}
-    finally{fs.closeSync(fd);}
-    return {status:1,stdout:''};
-  }}),/SIGSTORE_VERIFICATION_FAILED/);
-  assert.ok(rejectedBundle,'official verifier received quarantined bundle');
-  assert.throws(()=>fs.openSync(rejectedBundle,'r'),{code:'ENOENT'});
-  assert.throws(()=>fs.readdirSync(path.dirname(rejectedBundle)),{code:'ENOENT'});
- }finally{fs.rmSync(dir,{recursive:true,force:true});}
+test('public verifier fetches directly via pinned gh and never writes a bundle',async()=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-public-sigstore-test-'));
+  const artifact=path.join(dir,'Remote-Commander-Unified-0.12.0-dev.10-Linux-amd64.deb');
+  const manifest=path.join(dir,'receipt.json');
+  try{
+    const bytes=Buffer.alloc(4096,80);
+    fs.writeFileSync(artifact,bytes,{flag:'wx'});
+    const sha=createHash('sha256').update(bytes).digest('hex');
+    fs.writeFileSync(manifest,JSON.stringify({schema:1,sourceHead:head,
+      platform:'linux',candidate:{sha256:sha,bytes:4096}}),{flag:'wx'});
+    let url,verifyCalls=0;
+    const fetcher=async u=>{
+      url=u;return {status:200,text:async()=>JSON.stringify({attestations:[
+        {bundle:{mediaType:'application/vnd.dev.sigstore.bundle.v0.3+json',
+          verificationMaterial:{},dsseEnvelope:{}}}]})};
+    };
+    const fakeVerifier=(_exe,args)=>{
+      if(args[0]==='--version')return ghOk;
+      verifyCalls++;
+      assert.deepEqual(args.slice(0,2),['attestation','verify']);
+      assert.equal(args.includes('--bundle'),false);
+      assert.ok(args.includes('--deny-self-hosted-runners'));
+      assert.ok(args.includes('--source-digest')&&args.includes(head));
+      return {status:0,stdout:verifiedJson(path.basename(artifact),sha)};
+    };
+    const args={manifestPath:manifest,candidatePath:artifact,expectedCommit:head,platform:'linux'};
+    const result=await verifyPublicSignedNativeRelease(args,{fetcher,run:fakeVerifier});
+    assert.equal(result.signedCandidateVerified,true);
+    assert.ok(url.endsWith('sha256:'+sha));
+    assert.equal(verifyCalls,1);
+    await assert.rejects(verifyPublicSignedNativeRelease(args,{
+      fetcher,run:(_exe,argv)=>argv[0]==='--version'?ghOk:{status:1,stdout:''}
+    }),/SIGSTORE_VERIFICATION_FAILED/);
+    assert.deepEqual(fs.readdirSync(dir).sort(),
+      [path.basename(artifact),path.basename(manifest)].sort());
+  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
 
 test('gh verifier is patched before --signer-workflow can authorize a candidate',()=>{

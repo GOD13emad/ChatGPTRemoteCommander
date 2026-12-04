@@ -593,33 +593,18 @@ export async function publicNativeAttestationBundles(sha256,{fetcher=fetch}={}){
   return bundles;
 }
 export async function verifyPublicSignedNativeRelease(args,{
-  fetcher=fetch,run=spawnSync
+  fetcher,run=spawnSync
 }={}){
-  // All SHA, platform and immutable manifest checks are still enforced
-  // by verifySignedNativeRelease; never trust an HTTP bundle by itself.
+  // The pinned official gh verifier obtains GitHub's signed attestations.
+  // Its online mode validates the currently named repository and avoids
+  // persisting untrusted network metadata to a local filesystem.
   const candidate=args?.candidatePath,manifest=args?.manifestPath;
   if(typeof candidate!=='string'||!path.isAbsolute(candidate)
     ||typeof manifest!=='string'||!path.isAbsolute(manifest))
     fail('UNIVERSAL_NATIVE_SIGSTORE_ARGUMENT_INVALID');
   const previousCandidate=hashBoundNativeCandidate(candidate);
-  const sha=previousCandidate.sha256;
-  const bundles=await publicNativeAttestationBundles(sha,{fetcher});
-  const dir=createOwnerPrivateNativeScratch('rc012-native-sigstore-');
-  const bundlePath=path.join(dir,'bundle.jsonl');
-  try{
-    fs.chmodSync(dir,0o700);
-    fs.writeFileSync(bundlePath,bundles.map(b=>JSON.stringify(b)).join('\n')+'\n',
-      {flag:'wx',mode:0o600});
-    // The bundle is an option of `gh attestation verify`, not `gh --version`.
-    // Preserve the independent minimum-version check exactly as issued.
-    return verifyNativeRelease(args,{previousCandidate,run:(exe,argv,opts)=>{
-      if(argv.length===1&&argv[0]==='--version')
-        return run(exe,argv,opts);
-      if(argv[0]!=='attestation'||argv[1]!=='verify')
-        fail('UNIVERSAL_NATIVE_SIGSTORE_GH_COMMAND_INVALID');
-      return run(exe,[...argv,'--bundle',bundlePath],opts);
-    }});
-  }finally{
-    fs.rmSync(dir,{recursive:true,force:true});
-  }
+  // A test-injected transport is bounded and parsed, but never becomes proof.
+  if(fetcher!==undefined)
+    await publicNativeAttestationBundles(previousCandidate.sha256,{fetcher});
+  return verifyNativeRelease(args,{previousCandidate,run});
 }

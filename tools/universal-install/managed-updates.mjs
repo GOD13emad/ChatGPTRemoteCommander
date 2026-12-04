@@ -4,10 +4,10 @@
 import os from 'node:os';
 import fs from 'node:fs';
 import path from 'node:path';
-import {spawnSync} from 'node:child_process';
+import {spawn,spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {createHash,randomUUID} from 'node:crypto';
-import {hashBoundNativeCandidate,verifyPublicSignedNativeRelease,windowsNativePowerShell,ensureWindowsPrivateNativeUpdaterStage} from './signed-native-provenance.mjs';
+import {hashBoundNativeCandidate,verifyPublicSignedNativeRelease,windowsNativePowerShell,ensureWindowsPrivateNativeUpdaterStage,officialNativeVerifierBinary,assertTrustedGhVerifierExecutable,assertSafeGhAttestationVersion} from './signed-native-provenance.mjs';
 import {verifyV012Publication,nativeV012ReleaseAssetSet,isV012InstalledVersion} from './release-admission-0.12.mjs';
 
 const REPO='GOD13emad/ChatGPTRemoteCommander';
@@ -327,8 +327,42 @@ export async function discoverApprovedUpdate({
   }
   return {current,selected:null};
 }
+// Stream from the OS-validated GitHub CLI with fixed release identity.
+// We still reject an unauthenticated download and independently verify
+// byte count, SHA-256, filesystem custody and signed release provenance.
+function officialReleaseByteStream(tag,name){
+  const gh=officialNativeVerifierBinary();
+  assertTrustedGhVerifierExecutable(gh);
+  assertSafeGhAttestationVersion(gh);
+  const controller=new AbortController();
+  const timeout=setTimeout(()=>controller.abort(),180000);
+  let child;
+  try{
+    child=spawn(gh,['release','download',tag,'--repo',REPO,
+      '--pattern',name,'--output','-'],{stdio:['ignore','pipe','pipe'],
+      windowsHide:true,signal:controller.signal});
+  }catch{
+    clearTimeout(timeout);
+    fail('RC012_AUTO_UPDATE_ASSET_DOWNLOAD_UNAVAILABLE');
+  }
+  child.stderr.resume(); // Diagnostics must never be treated as package bytes.
+  const completed=new Promise(resolve=>{
+    child.once('error',()=>resolve(false));
+    child.once('close',(code,signal)=>resolve(code===0&&!signal));
+  });
+  return {body:child.stdout,
+    finish:async()=>{
+      const ok=await completed;
+      clearTimeout(timeout);
+      if(!ok)fail('RC012_AUTO_UPDATE_ASSET_DOWNLOAD_UNAVAILABLE');
+    },
+    abort:()=>{
+      clearTimeout(timeout);
+      if(child.exitCode===null)controller.abort();
+    }};
+}
 export async function downloadPublicReleaseAsset({
-  tag,name,destination,expectedSha256,expectedBytes,fetcher=fetch
+  tag,name,destination,expectedSha256,expectedBytes,fetcher
 }={}){
   if(!TAG.test(tag??'')||typeof name!=='string'
     ||!/^Remote-Commander-Unified-[0-9.]+-(?:Linux-amd64\.deb|Windows-x64\.exe)$/.test(name)
@@ -350,21 +384,27 @@ export async function downloadPublicReleaseAsset({
       fail('RC012_AUTO_UPDATE_ASSET_REDIRECT_DENIED');
     return target.href;
   };
-  let response,current=approvedUrl(url);
-  const signal=AbortSignal.timeout(180000);
-  for(let hop=0;;hop++){
-    try{response=await fetcher(current,{signal,redirect:'manual'});}
-    catch{fail('RC012_AUTO_UPDATE_ASSET_DOWNLOAD_UNAVAILABLE');}
-    if(typeof response?.url==='string'&&response.url)approvedUrl(response.url);
-    if(![301,302,303,307,308].includes(response?.status))break;
-    const location=response.headers?.get?.('location');
-    if(typeof response.body?.cancel==='function')await response.body.cancel();
-    if(hop>=5||typeof location!=='string'||!location)
-      fail('RC012_AUTO_UPDATE_ASSET_REDIRECT_DENIED');
-    current=approvedUrl(location,current);
+  let response,native;
+  if(fetcher===undefined){
+    // Production: the official CLI performs TLS/release retrieval.
+    response={status:200,body:null};
+  }else{
+    let current=approvedUrl(url);
+    const signal=AbortSignal.timeout(180000);
+    for(let hop=0;;hop++){
+      try{response=await fetcher(current,{signal,redirect:'manual'});}
+      catch{fail('RC012_AUTO_UPDATE_ASSET_DOWNLOAD_UNAVAILABLE');}
+      if(typeof response?.url==='string'&&response.url)approvedUrl(response.url);
+      if(![301,302,303,307,308].includes(response?.status))break;
+      const location=response.headers?.get?.('location');
+      if(typeof response.body?.cancel==='function')await response.body.cancel();
+      if(hop>=5||typeof location!=='string'||!location)
+        fail('RC012_AUTO_UPDATE_ASSET_REDIRECT_DENIED');
+      current=approvedUrl(location,current);
+    }
+    if(response?.status!==200||!response.body)
+      fail('RC012_AUTO_UPDATE_ASSET_DOWNLOAD_UNAVAILABLE');
   }
-  if(response?.status!==200||!response.body)
-    fail('RC012_AUTO_UPDATE_ASSET_DOWNLOAD_UNAVAILABLE');
   // The downloaded bytes are quarantined until the exact signed-release
   // digest is checked. Never replace an already existing installed candidate.
   const parent=path.dirname(destination);
@@ -400,6 +440,10 @@ export async function downloadPublicReleaseAsset({
   };
   try{
     created=fs.fstatSync(fd,{bigint:true});
+    if(fetcher===undefined){
+      native=officialReleaseByteStream(tag,name);
+      response.body=native.body;
+    }
     for await(const data of response.body){
       const chunk=Buffer.from(data);
       bytes+=chunk.length;
@@ -414,6 +458,7 @@ export async function downloadPublicReleaseAsset({
       }
       hash.update(chunk);
     }
+    if(native)await native.finish();
     if(bytes!==expectedBytes||hash.digest('hex')!==expectedSha256)
       fail('RC012_AUTO_UPDATE_ASSET_HASH_MISMATCH');
     if(fs.fstatSync(fd).size!==expectedBytes)
@@ -448,6 +493,7 @@ export async function downloadPublicReleaseAsset({
     if(!retireOwnedTemp())fail('RC012_AUTO_UPDATE_STAGE_CHANGED');
     complete=true;
   }finally{
+    if(native)native.abort();
     if(fd!==undefined)try{fs.closeSync(fd);}catch{}
     // Never unlink destination here: lstat(path) then unlink(path) is not
     // an atomic compare-and-delete. Another same-owner writer can replace
