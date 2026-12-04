@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {inspectNativeReleaseInventory} from './native-release-inventory.mjs';
-import {verifySignedNativeRelease} from './signed-native-provenance.mjs';
+import {verifySignedNativeRelease,createOwnerPrivateNativeScratch} from './signed-native-provenance.mjs';
 
 const VERSION='0.12.1';
 const TAG='v'+VERSION;
@@ -16,7 +16,7 @@ export async function verifyTaggedNativePair({version,tag,expectedCommit,directo
    typeof directory!=='string'||!path.isAbsolute(directory))deny();
  const inventory=await inspectNativeReleaseInventory({version,directory});
  const root=fs.realpathSync.native(directory);
- const scratch=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-release-pair-'));
+ const scratch=createOwnerPrivateNativeScratch('rc012-release-pair-');
  const created=[];
  try{
   fs.chmodSync(scratch,0o700);

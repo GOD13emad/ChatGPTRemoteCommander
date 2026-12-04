@@ -31,7 +31,7 @@ export function windowsNativePowerShell({env=process.env}={}){
   return 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe';
 }
 
-const PRIVATE_SCRATCH_PREFIXES=new Set(['rc012-native-trusted-root-','rc012-native-sigstore-']);
+const PRIVATE_SCRATCH_PREFIXES=new Set(['rc012-native-trusted-root-','rc012-native-sigstore-','rc012-release-pair-']);
 const WINDOWS_PRIVATE_NATIVE_SCRATCH=String.raw`
 $ErrorActionPreference='Stop'
 $user=[Security.Principal.WindowsIdentity]::GetCurrent().User
@@ -63,7 +63,7 @@ foreach($r in $baseAcl.GetAccessRules($true,$true,[Security.Principal.SecurityId
 }
 if(-not $ownerFull){throw 'OWNER_HOME_ACL_UNSAFE'}
 $prefix=$env:RC012_PRIVATE_SCRATCH_PREFIX
-if($prefix -notin @('rc012-native-trusted-root-','rc012-native-sigstore-')){
+if($prefix -notin @('rc012-native-trusted-root-','rc012-native-sigstore-','rc012-release-pair-')){
  throw 'PRIVATE_SCRATCH_PREFIX_INVALID'
 }
 $dir=[IO.Path]::Combine($ownerHome,$prefix+[guid]::NewGuid().ToString('N'))

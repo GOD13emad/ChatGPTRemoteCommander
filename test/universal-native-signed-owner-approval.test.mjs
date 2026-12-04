@@ -16,7 +16,7 @@ import {windowsGuiApprovalScript}
 test('public Sigstore and TUF scratch are owner-private before writing network material',()=>{
  assert.throws(()=>createOwnerPrivateNativeScratch('unsafe-prefix-'),
   {code:'UNIVERSAL_NATIVE_PRIVATE_SCRATCH_INVALID'});
- for(const prefix of ['rc012-native-sigstore-','rc012-native-trusted-root-']){
+ for(const prefix of ['rc012-native-sigstore-','rc012-native-trusted-root-','rc012-release-pair-']){
   const dir=createOwnerPrivateNativeScratch(prefix);
   try{
    assert.equal(fs.lstatSync(dir).isDirectory(),true);
