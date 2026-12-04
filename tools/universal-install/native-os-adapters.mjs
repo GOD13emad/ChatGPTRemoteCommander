@@ -89,6 +89,75 @@ function regularArtifact(input,platform,arch){
   check(sha256===input.sha256,'UNIVERSAL_NATIVE_ARTIFACT_SHA256_MISMATCH');
   return p;
 }
+// Only root may hand a verified, privately staged package to dpkg.
+// This fixed -I Python program (not source loaded from a writable script file)
+// runs AFTER pkexec consent; it hashes the ROOT-OWNED copy, not the mutable
+// owner-side input, and keeps that copy private through dpkg/cleanup.
+export const LINUX_PRIVILEGED_DPKG_STAGE=String.raw`import os
+import sys
+import re
+import stat
+import hashlib
+import tempfile
+import shutil
+import subprocess
+import signal
+
+def deny(reason):
+    raise SystemExit("UNIVERSAL_NATIVE_PRIVILEGED_STAGE_" + reason)
+
+if len(sys.argv) != 3 or re.fullmatch("[a-f0-9]{64}", sys.argv[2]) is None:
+    deny("ARGUMENTS")
+if os.geteuid() != 0:
+    deny("ROOT_REQUIRED")
+source, expected = sys.argv[1:]
+if not os.path.isabs(source):
+    deny("SOURCE_NOT_ABSOLUTE")
+stage = tempfile.mkdtemp(prefix="rc012-dpkg-root-", dir="/var/tmp")
+signal.signal(signal.SIGTERM, lambda sig, frame: (_ for _ in ()).throw(SystemExit(128+sig)))
+try:
+    st = os.lstat(stage)
+    if not stat.S_ISDIR(st.st_mode) or st.st_uid != 0 or st.st_mode & 0o077:
+        deny("ROOT_DIRECTORY_UNTRUSTED")
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC
+    sourcefd = os.open(source, flags)
+    try:
+        st = os.fstat(sourcefd)
+        if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or not 1024 < st.st_size < 1024*1024*1024:
+            deny("SOURCE_UNTRUSTED")
+        dest = os.path.join(stage, "verified.deb")
+        outfd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        try:
+            with os.fdopen(sourcefd, "rb", closefd=False) as src, os.fdopen(outfd, "wb", closefd=False) as dst:
+                remaining = st.st_size
+                while remaining:
+                    chunk = src.read(min(1024*1024, remaining))
+                    if not chunk:
+                        deny("SOURCE_CHANGED")
+                    dst.write(chunk)
+                    remaining -= len(chunk)
+                if src.read(1):
+                    deny("SOURCE_CHANGED")
+                dst.flush()
+                os.fsync(dst.fileno())
+        finally:
+            os.close(outfd)
+    finally:
+        os.close(sourcefd)
+    digest = hashlib.sha256()
+    with open(dest, "rb") as f:
+        while True:
+            chunk = f.read(1024*1024)
+            if not chunk:
+                break
+            digest.update(chunk)
+    st = os.lstat(dest)
+    if not stat.S_ISREG(st.st_mode) or st.st_uid != 0 or st.st_nlink != 1 or st.st_mode & 0o077 or digest.hexdigest() != expected:
+        deny("SHA256_MISMATCH")
+    subprocess.run(["/usr/bin/dpkg", "--install", dest], check=True, timeout=165)
+finally:
+    shutil.rmtree(stage)
+`;
 function defaultRun(binary,argv,{timeoutMs=15000,checkExit=true}={}){
   const r=spawnSync(binary,argv,{
     encoding:'utf8',windowsHide:true,timeout:timeoutMs,maxBuffer:256*1024
@@ -335,8 +404,11 @@ export function createNativeOsAdapter({
       'UNIVERSAL_NATIVE_UNEXPECTED_EFFECT_TARGET');
     const p=regularArtifact(artifact,platform,architecture);
     if(!win){
-      // Linux pkexec is OS-native consent; never request/supply a password.
-      run('pkexec',['/usr/bin/dpkg','--install',p],{timeoutMs:180000});
+      // Linux pkexec is OS-native consent. The fixed, isolated root code
+      // validates the STAGED bytes after consent and invokes dpkg only with a
+      // root-owned, mode-0600 path. No second read of the owner-writable .deb.
+      run('pkexec',['/usr/bin/python3','-I','-c',
+        LINUX_PRIVILEGED_DPKG_STAGE,p,artifact.sha256],{timeoutMs:180000});
     }else{
       const script=[
         "$ErrorActionPreference='Stop'",

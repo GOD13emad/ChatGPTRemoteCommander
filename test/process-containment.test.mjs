@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID, createHash } from 'node:crypto';
+import { gunzipSync } from 'node:zlib';
 import { readPinnedFileSync } from '../src/pinned-file-read-sync.mjs';
 import {
   isTrustedProcessCessationProof,
@@ -12,7 +13,8 @@ import {
   serializeProcessCessationProof,
   runContainedProjectCommand,
   processContainmentAvailable,
-  stripWindowsJobReportForDisplay
+  stripWindowsJobReportForDisplay,
+  encodePinnedWindowsJobRunner
 } from '../src/process-containment.mjs';
 
 test('contained child receives exact bounded stdin without command-line payload transport', {timeout:30000}, async t=>{
@@ -287,4 +289,36 @@ test('pinned Windows job script read rejects replacement after inspected snapsho
     finally{fs.closeSync(replacementFd);}
     fs.rmSync(dir,{recursive:true,force:true});
   }
+});
+
+
+test('Windows Job wrapper executes pinned in-memory bytes, never reopens a replaced script path',t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rc-job-after-hash-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const source=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..','tools','run-owned-process-tree-windows.ps1');
+  const staged=path.join(dir,'runner.ps1');
+  fs.copyFileSync(source,staged);
+  const bytes=fs.readFileSync(staged);
+  const hash=createHash('sha256').update(bytes).digest('hex');
+  assert.equal(hash,'f4fa1c8564b87d45bc0844384816810bebb578b3a815ff87bcc0b4055871f99c');
+  const invocation=encodePinnedWindowsJobRunner(bytes,{
+    program:'C:\\test\\owner.exe',args:['hello','with "quote" and \u0027single\u0027'],
+    cwd:'C:\\owner workspace',runId:'owner-proof-123',
+    timeoutMs:5000,reportPath:'C:\\private\\report.json'
+  });
+  assert.deepEqual(invocation.slice(0,3),['-NoProfile','-NonInteractive','-EncodedCommand']);
+  assert.ok(!invocation.includes('-File'),'there must be no second path-based executable read');
+  fs.writeFileSync(staged,'Write-Output "attacker replacement"\n');
+  assert.notEqual(createHash('sha256').update(fs.readFileSync(staged)).digest('hex'),hash);
+  const encoded=Buffer.from(invocation[3],'base64').toString('utf16le');
+  const match=encoded.match(/\$raw=\[Convert\]::FromBase64String\('([A-Za-z0-9+/=]+)'\)/);
+  assert.ok(match,'launcher must embed pinned compressed bytes');
+  assert.deepEqual(gunzipSync(Buffer.from(match[1],'base64')),bytes,
+    'late replacement must not affect the executed script block');
+  assert.match(encoded,/& \$runner -Program /);
+  assert.match(encoded,/-WorkingDirectory 'C:\\owner workspace'/);
+  assert.match(encoded,/-ReportPath 'C:\\private\\report\.json'/);
+  assert.throws(()=>encodePinnedWindowsJobRunner(fs.readFileSync(staged),{
+    program:'x',args:[],cwd:'x',runId:'x',timeoutMs:1000,reportPath:'x'
+  }),{workflowCode:'PROCESS_CONTAINMENT_UNTRUSTED_SCRIPT'});
 });

@@ -2,6 +2,7 @@ import { spawn,spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import { chmod, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
+import { gzipSync } from 'node:zlib';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -14,6 +15,51 @@ import { readPinnedFileSync } from './pinned-file-read-sync.mjs';
 const WINDOWS_NATIVE_PS5='C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe';
 const WINDOWS_NATIVE_PWSH='C:\\Program Files\\PowerShell\\7\\pwsh.exe';
 const WINDOWS_JOB_RUNNER_SHA256='f4fa1c8564b87d45bc0844384816810bebb578b3a815ff87bcc0b4055871f99c';
+// The helper must never be executed from a mutable pathname after validation.
+// Bind its execution to these exact bytes, pinned through one inode/handle.
+function pinnedWindowsJobRunnerBytes(){
+  const script=path.resolve(path.dirname(fileURLToPath(import.meta.url)),
+    '..','tools','run-owned-process-tree-windows.ps1');
+  const st=fs.lstatSync(script,{bigint:true,throwIfNoEntry:false});
+  if(!st?.isFile()||st.isSymbolicLink()||st.nlink!==1n||st.size<1n||st.size>65536n)
+    throw commandError('PROCESS_CONTAINMENT_UNTRUSTED_SCRIPT');
+  let bytes;
+  try { bytes=readPinnedFileSync(script,65536,st,'PROCESS_CONTAINMENT_UNTRUSTED_SCRIPT'); }
+  catch { throw commandError('PROCESS_CONTAINMENT_UNTRUSTED_SCRIPT'); }
+  if(createHash('sha256').update(bytes).digest('hex')!==WINDOWS_JOB_RUNNER_SHA256)
+    throw commandError('PROCESS_CONTAINMENT_UNTRUSTED_SCRIPT');
+  return bytes;
+}
+
+// Pure boundary: this invocation embeds only the pinned script bytes. The
+// on-disk script may be replaced after this point without changing the code
+// that PowerShell runs. No new helper file or second open by -File is allowed.
+export function encodePinnedWindowsJobRunner(bytes,{
+  program,args,cwd,runId,timeoutMs,reportPath
+}){
+  if(!Buffer.isBuffer(bytes)||createHash('sha256').update(bytes).digest('hex')!==WINDOWS_JOB_RUNNER_SHA256)
+    throw commandError('PROCESS_CONTAINMENT_UNTRUSTED_SCRIPT');
+  const quote=value=>"'"+String(value).replaceAll("'","''")+"'";
+  const compressed=gzipSync(bytes,{level:9}).toString('base64');
+  const code=[
+    "$ErrorActionPreference='Stop'",
+    "$raw=[Convert]::FromBase64String("+quote(compressed)+")",
+    "$memory=[IO.MemoryStream]::new($raw)",
+    "$zip=[IO.Compression.GZipStream]::new($memory,[IO.Compression.CompressionMode]::Decompress)",
+    "$reader=[IO.StreamReader]::new($zip,[Text.Encoding]::UTF8)",
+    "try { $script=$reader.ReadToEnd() } finally { $reader.Dispose();$zip.Dispose();$memory.Dispose() }",
+    "$runner=[ScriptBlock]::Create($script)",
+    "& $runner -Program "+quote(program)+" -WorkingDirectory "+quote(cwd)
+      +" -ArgumentsJson "+quote(JSON.stringify(args))+" -RunId "+quote(runId)
+      +" -TimeoutSeconds "+String(Math.max(1,Math.ceil(timeoutMs/1000)))
+      +" -DrainGraceMs 2000 -ReportPath "+quote(reportPath)
+  ].join('\n');
+  const encoded=Buffer.from(code,'utf16le').toString('base64');
+  // Windows CreateProcessW command-line bound, including executable/options.
+  if(encoded.length>28000)throw commandError('PROCESS_CONTAINMENT_UNAVAILABLE');
+  return ['-NoProfile','-NonInteractive','-EncodedCommand',encoded];
+}
+
 export function trustedWindowsContainmentPwsh(){
   if(process.platform!=='win32')throw commandError('PROCESS_CONTAINMENT_UNAVAILABLE');
   const canonical=p=>path.win32.normalize(p).toLowerCase();
@@ -34,18 +80,7 @@ export function trustedWindowsContainmentPwsh(){
       ||canonical(fs.realpathSync.native(file))!==canonical(file))
       throw commandError('PROCESS_CONTAINMENT_UNTRUSTED_EXECUTABLE');
   }
-  const script=path.resolve(path.dirname(fileURLToPath(import.meta.url)),
-    '..','tools','run-owned-process-tree-windows.ps1');
-  const st=fs.lstatSync(script,{bigint:true,throwIfNoEntry:false});
-  if(!st?.isFile()||st.isSymbolicLink()||st.nlink!==1n||st.size<1n||st.size>65536n)
-    throw commandError('PROCESS_CONTAINMENT_UNTRUSTED_SCRIPT');
-  // Bind the bytes being hashed to this verified inode. A pathname read
-  // after lstat would allow a same-user replacement between the two calls.
-  let bytes;
-  try { bytes=readPinnedFileSync(script,65536,st,'PROCESS_CONTAINMENT_UNTRUSTED_SCRIPT'); }
-  catch { throw commandError('PROCESS_CONTAINMENT_UNTRUSTED_SCRIPT'); }
-  if(createHash('sha256').update(bytes).digest('hex')!==WINDOWS_JOB_RUNNER_SHA256)
-    throw commandError('PROCESS_CONTAINMENT_UNTRUSTED_SCRIPT');
+  pinnedWindowsJobRunnerBytes();
   const psCode=[
     "$ErrorActionPreference='Stop'",
     "$target='C:\\Program Files\\PowerShell\\7\\pwsh.exe'",
@@ -387,24 +422,14 @@ export function stripWindowsJobReportForDisplay(raw, trustedReport) {
 }
 
 async function runWindowsContained({ program, args, cwd, timeoutMs, outputLimit, env, binding, input }) {
-  const moduleDirectory = path.dirname(fileURLToPath(import.meta.url));
-  const scriptPath = path.resolve(moduleDirectory, '..', 'tools', 'run-owned-process-tree-windows.ps1');
   const pwsh=trustedWindowsContainmentPwsh();
-  try { await stat(scriptPath); } catch { throw commandError('PROCESS_CONTAINMENT_UNAVAILABLE', 'Windows Job Object runner missing'); }
   const runId = binding.operationId;
   const tempDir = await mkdtemp(path.join(os.tmpdir(), 'rc-wf-job-'));
   const reportPath = path.join(tempDir, 'report.json');
   try {
-    const helperArgs = [
-      '-NoProfile', '-NonInteractive', '-File', scriptPath,
-      '-Program', program,
-      '-WorkingDirectory', cwd,
-      '-ArgumentsJson', JSON.stringify(args),
-      '-RunId', runId,
-      '-TimeoutSeconds', String(Math.max(1, Math.ceil(timeoutMs / 1000))),
-      '-DrainGraceMs', '2000',
-      '-ReportPath', reportPath
-    ];
+    const helperArgs=encodePinnedWindowsJobRunner(pinnedWindowsJobRunnerBytes(),{
+      program,args,cwd,runId,timeoutMs,reportPath
+    });
     const run = await captureProcess(pwsh, helperArgs, {
       cwd, env, timeoutMs: timeoutMs + 12000, outputLimit, input,
       onTimeout: child => { if (child.pid) terminateProcessTree(child.pid, { signal: 'SIGKILL' }); }

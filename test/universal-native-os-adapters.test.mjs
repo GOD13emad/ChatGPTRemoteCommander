@@ -4,8 +4,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
+import {spawnSync} from 'node:child_process';
 import {createNativeOsAdapter,cleanFreshLinuxOwnerState,
-  windowsNativePowerShell}
+  windowsNativePowerShell, LINUX_PRIVILEGED_DPKG_STAGE}
   from '../tools/universal-install/native-os-adapters.mjs';
 import {executeNativeTransaction}
   from '../tools/universal-install/native-transaction.mjs';
@@ -41,7 +42,10 @@ function mockedAdapter(platform,events){
       if(bin==='dpkg')return {code:0,stdout:'',stderr:''};
       if(bin==='systemctl')return {code:0,
         stdout:args[1]==='list-units'?'':'ActiveState=active\nMainPID=111\nExecStart=/unchanged/old-core\nInvocationID=11111111111111111111111111111111\nActiveEnterTimestampMonotonic=100',stderr:''};
-      if(bin==='pkexec'){installed=args[2].includes('dev.9')
+      if(bin==='pkexec'){
+        assert.deepEqual(args.slice(0,3),['/usr/bin/python3','-I','-c']);
+        assert.match(args[3],/tempfile\.mkdtemp/);
+        installed=args.at(-2).includes('dev.9')
         ?'0.12.0-dev.9':'0.12.0-dev.8';
         return {code:0,stdout:'',stderr:''};}
     }else if(bin.toLowerCase().endsWith('powershell.exe')){
@@ -399,4 +403,59 @@ test('Windows native snapshot chooses the native owner roaming directory, not in
   assert.doesNotMatch(registry,/\$env:(?:APPDATA|LOCALAPPDATA)/);
   assert.doesNotMatch(registry,/attacker-controlled-roaming/);
  }
+});
+
+
+test('Linux privileged dpkg stages digest-bound bytes after consent for install and restore',async t=>{
+  if(process.platform!=='linux')return t.skip('Linux -I Python staging fixture');
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rc-dpkg-after-consent-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  // A deliberately unprivileged simulator executes the IDENTICAL privileged
+  // staging body with only its euid gate and real dpkg invocation substituted.
+  // Never run the OS package manager or pkexec in CI fixtures.
+  const source=LINUX_PRIVILEGED_DPKG_STAGE
+    .replace('if os.geteuid() != 0:\n    deny("ROOT_REQUIRED")',
+      'if False:\n    deny("ROOT_REQUIRED")')
+    .replaceAll('st.st_uid != 0','st.st_uid != os.geteuid()')
+    .replace('subprocess.run(["/usr/bin/dpkg", "--install", dest], check=True, timeout=165)',
+      'print("QA_PRIVILEGED_STAGE_DIGEST_BOUND_PASS")');
+  assert.notEqual(source,LINUX_PRIVILEGED_DPKG_STAGE);
+  assert.match(source,/hashlib\.sha256\(\)/);
+  assert.match(source,/os\.O_NOFOLLOW/);
+  assert.match(source,/shutil\.rmtree\(stage\)/);
+  const input=spec('linux',dir);
+  for(const [which,caller] of [['candidate','install'],['previous','restore']]){
+    const target=input[which];
+    let invoked=0;
+    const run=(binary,args)=>{
+      assert.equal(binary,'pkexec');
+      assert.deepEqual(args.slice(0,3),['/usr/bin/python3','-I','-c']);
+      assert.equal(args[3],LINUX_PRIVILEGED_DPKG_STAGE);
+      assert.equal(args[4],target.path);
+      assert.equal(args[5],target.sha256);
+      invoked++;
+      // Simulate the writable owner package changing DURING the OS consent
+      // interval, after the JavaScript-side pin succeeded.
+      fs.writeFileSync(target.path,Buffer.alloc(2048,99));
+      const result=spawnSync('/usr/bin/python3',['-I','-c',source,args[4],args[5]],{
+        encoding:'utf8',timeout:10000
+      });
+      assert.notEqual(result.status,0,'root staging must reject late substituted artifact');
+      assert.match(result.stderr,/UNIVERSAL_NATIVE_PRIVILEGED_STAGE_SHA256_MISMATCH/);
+      assert.doesNotMatch(result.stdout,/QA_PRIVILEGED_STAGE_DIGEST_BOUND_PASS/);
+      throw Error('ROOT_STAGE_REJECTED');
+    };
+    const adapter=createNativeOsAdapter({platform:'linux',architecture:'x64',run});
+    await assert.rejects(adapter[caller](target,input),/ROOT_STAGE_REJECTED/);
+    assert.equal(invoked,1);
+  }
+  const positive=path.join(dir,'positive');
+  fs.mkdirSync(positive);
+  const valid=spec('linux',positive).candidate;
+  const result=spawnSync('/usr/bin/python3',['-I','-c',source,valid.path,valid.sha256],{
+    encoding:'utf8',timeout:10000
+  });
+  assert.equal(result.status,0,result.stderr);
+  assert.match(result.stdout,/QA_PRIVILEGED_STAGE_DIGEST_BOUND_PASS/);
+  assert.equal(createHash('sha256').update(fs.readFileSync(valid.path)).digest('hex'),valid.sha256);
 });
