@@ -413,6 +413,37 @@ ensure_project_provider() {
   echo 'PROJECT_PROVIDER_DISABLED policy=NO_CODEX_VIA_COMMANDER'
 }
 
+# Root bootstrap keeps public Core/Node traversable, but browser profiles
+# are owner-private even when the caller's global umask is 022. Do not repair
+# an existing permissive or aliased state root silently: fail closed.
+ensure_private_browser_profile_root() {
+  local private_parent="$1" profile_root="$2" entry metadata owner mode
+  [[ "$profile_root" == "$private_parent/browser-profiles" ]] || {
+    echo 'BROWSER_PROFILE_PRIVATE_ROOT_UNTRUSTED' >&2; return 1;
+  }
+  for entry in "$private_parent" "$profile_root"; do
+    if [[ -L "$entry" || ( -e "$entry" && ! -d "$entry" ) ]]; then
+      echo 'BROWSER_PROFILE_PRIVATE_ROOT_UNTRUSTED' >&2; return 1
+    fi
+    if [[ ! -d "$entry" ]]; then
+      ( umask 077; mkdir -p -m 700 -- "$entry" ) || {
+        echo 'BROWSER_PROFILE_PRIVATE_ROOT_CREATE_FAILED' >&2; return 1;
+      }
+    fi
+    [[ -d "$entry" && ! -L "$entry" ]] || {
+      echo 'BROWSER_PROFILE_PRIVATE_ROOT_UNTRUSTED' >&2; return 1;
+    }
+    metadata="$(stat -c '%u %a' -- "$entry")" || return 1
+    [[ "$metadata" =~ ^[0-9]+[[:space:]]+[0-7]{3,4}$ ]] || {
+      echo 'BROWSER_PROFILE_PRIVATE_ROOT_UNTRUSTED' >&2; return 1;
+    }
+    read -r owner mode <<< "$metadata"
+    if [[ "$owner" != "$EUID" ]] || (( (8#$mode & 077) != 0 )); then
+      echo 'BROWSER_PROFILE_PRIVATE_ROOT_UNTRUSTED' >&2; return 1
+    fi
+  done
+}
+
 ensure_browser_backend() {
   if [[ "$CUSTOM_NO_START" == 1 ]]; then
     echo 'Browser backend bootstrap deferred for custom/no-start installation.'
@@ -439,12 +470,14 @@ ensure_browser_backend() {
   driver="$(command -v geckodriver 2>/dev/null || true)"
   if [[ -n "$exe" && -x "$exe" && -n "$driver" && -x "$driver" ]]; then
     BROWSER_EXECUTABLE="$exe"
+    local private_browser_parent
     if command -v snap >/dev/null 2>&1 && snap list firefox >/dev/null 2>&1; then
-      BROWSER_PROFILE_ROOT="$HOME/snap/firefox/common/chatgpt-remote-commander/browser-profiles"
+      private_browser_parent="$HOME/snap/firefox/common/chatgpt-remote-commander"
     else
-      BROWSER_PROFILE_ROOT="$state_root/browser-profiles"
+      private_browser_parent="$state_root"
     fi
-    mkdir -p "$BROWSER_PROFILE_ROOT"
+    BROWSER_PROFILE_ROOT="$private_browser_parent/browser-profiles"
+    ensure_private_browser_profile_root "$private_browser_parent" "$BROWSER_PROFILE_ROOT" || return 1
     echo "BROWSER_BACKEND_PASS backend=firefox-webdriver executable=$exe driver=$driver profileRoot=$BROWSER_PROFILE_ROOT"
     return 0
   fi

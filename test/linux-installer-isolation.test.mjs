@@ -422,3 +422,67 @@ test('APT bootstrap delegates safe planning, applies once and verifies package s
   }
  }
 });
+
+
+test('Linux Firefox FULL_POWER bootstrap never creates a public browser profile',linuxOnly,t=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc-firefox-private-root-'));
+ t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ fs.chmodSync(root,0o755);
+ const source=fs.readFileSync(path.join(repository,'install.sh'),'utf8');
+ const start=source.indexOf('ensure_private_browser_profile_root() {');
+ const back=source.indexOf('ensure_browser_backend() {');
+ const end=source.indexOf('install_tunnel_client() {');
+ assert.ok(back>0&&end>back,'installer Firefox bootstrap function must exist');
+ write(path.join(root,'functions.sh'),source.slice(start>=0&&start<back?start:back,end));
+ for(const name of ['firefox','geckodriver'])write(path.join(root,'bin',name),'#!/bin/sh\nexit 0\n',true);
+ const script=[
+  'set -euo pipefail',
+  'QA_ROOT="$1"; export HOME="$QA_ROOT/home" XDG_STATE_HOME="$QA_ROOT/home/state"',
+  'source "$QA_ROOT/../functions.sh"',
+  'command(){ [[ "$1" == -v ]] || { builtin command "$@"; return; }; case "$2" in firefox|geckodriver) printf "%s\\n" "$QA_ROOT/../bin/$2";; *) return 1;; esac; }',
+  'CUSTOM_NO_START=0; POWER_MODE=1; STANDARD_MODE=0; INSTALL_DIR="$QA_ROOT/core"; BROWSER_PROFILE_ROOT=""; BROWSER_EXECUTABLE=""',
+  'umask "$2"',
+  'ensure_browser_backend',
+  'printf "MASK=%s\\n" "$(umask)"'
+ ].join('\n');
+ const runProbe=(suffix,mask,execute=true)=>{
+  const probeRoot=path.join(root,suffix);
+  fs.mkdirSync(path.join(probeRoot,'home'),{recursive:true,mode:0o755});
+  fs.chmodSync(probeRoot,0o755);
+  fs.chmodSync(path.join(probeRoot,'home'),0o755);
+  fs.mkdirSync(path.join(probeRoot,'core'),{mode:0o755});
+  fs.mkdirSync(path.join(probeRoot,'core','.runtime'),{mode:0o755});
+  const result=execute?spawnSync('bash',['-c',script,'firefox-qa',probeRoot,mask],{encoding:'utf8',timeout:10000}):null;
+  if(result)assert.equal(result.error,undefined,result.error?.message);
+  return {result,probeRoot,privateBase:path.join(probeRoot,'home','state','chatgpt-remote-commander')};
+ };
+ for(const mask of ['022','077']){
+  const {result,probeRoot,privateBase}=runProbe('fresh-'+mask,mask);
+  assert.equal(result.status,0,result.stdout+'\n'+result.stderr);
+  assert.match(result.stdout,/BROWSER_BACKEND_PASS backend=firefox-webdriver/);
+  const profile=path.join(privateBase,'browser-profiles');
+  assert.equal(fs.statSync(privateBase).mode&0o777,0o700,'private state root must not be readable by others');
+  assert.equal(fs.statSync(profile).mode&0o777,0o700,'Firefox owner profile must remain private');
+  assert.equal(fs.statSync(path.join(probeRoot,'core','.runtime')).mode&0o777,0o755,'public Core/Node must remain readable for unprivileged qualification');
+  assert.match(result.stdout,new RegExp('MASK=0*'+mask+'$','m'),'Firefox setup cannot change caller umask');
+ }
+ {
+  const {probeRoot,privateBase}=runProbe('existing-public','022',false);
+  fs.mkdirSync(privateBase,{recursive:true,mode:0o755});
+  fs.chmodSync(privateBase,0o755);
+  const result=spawnSync('bash',['-c',script,'firefox-qa',probeRoot,'022'],{encoding:'utf8',timeout:10000});
+  assert.notEqual(result.status,0,'existing permissive state directory must fail closed');
+  assert.equal(fs.statSync(privateBase).mode&0o777,0o755,'installer must not silently mutate previously existing state');
+  assert.equal(fs.existsSync(path.join(privateBase,'browser-profiles')),false,'no private child may be created beneath untrusted public parent');
+ }
+ {
+  const {probeRoot,privateBase}=runProbe('alias-parent','022',false);
+  const outside=path.join(probeRoot,'outside');
+  fs.mkdirSync(outside,{mode:0o700});
+  fs.mkdirSync(path.dirname(privateBase),{recursive:true,mode:0o700});
+  fs.symlinkSync(outside,privateBase,'dir');
+  const result=spawnSync('bash',['-c',script,'firefox-qa',probeRoot,'022'],{encoding:'utf8',timeout:10000});
+  assert.notEqual(result.status,0,'symlinked private state directory must be rejected');
+  assert.equal(fs.existsSync(path.join(outside,'browser-profiles')),false);
+ }
+});
