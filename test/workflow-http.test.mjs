@@ -13,6 +13,19 @@ import { probeWindowsAdministrator } from '../src/windows-admin-token.mjs';
 import { processContainmentAvailable } from '../src/process-containment.mjs';
 const repo=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const pause=ms=>new Promise(r=>setTimeout(r,ms));
+// Never print raw fetch errors, sockets, paths or child stderr in hosted R157.
+function classifyMcpTransportFailure(error,phase,child){
+ const accepted=new Set(['ECONNREFUSED','ECONNRESET','ETIMEDOUT','EPIPE',
+   'EHOSTUNREACH','ENETUNREACH','UND_ERR_SOCKET','UND_ERR_CONNECT_TIMEOUT']);
+ const observed=error?.cause?.code;
+ const cause=typeof observed==='string'&&accepted.has(observed)
+   ?observed:error?.name==='TimeoutError'?'TIMEOUT':'UNCLASSIFIED';
+ const stage=phase==='JSON'?'JSON_INVALID':'FETCH_'+cause;
+ const childState=!child?'UNKNOWN':child.exitCode===null?'RUNNING':'EXITED';
+ const safe=new TypeError('WORKFLOW_HTTP_CLIENT_FAILURE');
+ safe.code='WORKFLOW_HTTP_'+stage+'_'+childState;
+ return safe;
+}
 // A configured Windows ephemeral range can include Fetch-forbidden ports
 // (observed 6667). Reserve an available high loopback port explicitly.
 async function port(){
@@ -96,7 +109,17 @@ async function fixture(enabled,{forceNoCessation=false,forcedFirstBindError=null
   }
  };
  const stop=async()=>{if(child&&child.exitCode===null){const closed=once(child,'close');child.kill();await closed;}};
- const rpc=async(name,args={})=>{const r=await fetch(`http://127.0.0.1:${p}/mcp`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}}),signal:AbortSignal.timeout(30000)});return r.json();};
+ const rpc=async(name,args={})=>{
+  const uri='http://127.0.0.1:'+p+'/mcp';
+  const init={method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}}),
+    signal:AbortSignal.timeout(30000)};
+  let response;
+  try{response=await fetch(uri,init);}
+  catch(error){throw classifyMcpTransportFailure(error,'FETCH',child);}
+  try{return await response.json();}
+  catch(error){throw classifyMcpTransportFailure(error,'JSON',child);}
+ };
  const invoke=async(name,args)=>{const r=await rpc(name,args);assert.ok(!r.error,JSON.stringify(r));assert.equal(r.result.isError,false,JSON.stringify(r));return r.result.structuredContent;};
  return {root,project,get p(){return p;},config,invoke,rpc,start,stop,async dispose(){
   await stop();
@@ -321,4 +344,16 @@ test('native MCP roadmap, owner placement, priority, pause, and restart preserve
   // Read-only calls never execute any approved or new step.
   assert.ok(paused.steps.every(s=>s.status==='pending'));
  }finally{await f.dispose();}
+});
+test('R157 MCP client transport categories exclude untrusted cause messages',()=>{
+ const credentialLike=new TypeError('fixture-secret-123 user-local path');
+ credentialLike.cause={code:'ECONNRESET'};
+ const reset=classifyMcpTransportFailure(credentialLike,'FETCH',{exitCode:null});
+ assert.equal(reset.code,'WORKFLOW_HTTP_FETCH_ECONNRESET_RUNNING');
+ assert.equal(reset.name,'TypeError');
+ assert.doesNotMatch(JSON.stringify(reset),/fixture-secret-123/);
+ const untrusted=classifyMcpTransportFailure({name:'TypeError',cause:{code:'HOME_PRIVATE_PATH'}},'FETCH',{exitCode:1});
+ assert.equal(untrusted.code,'WORKFLOW_HTTP_FETCH_UNCLASSIFIED_EXITED');
+ const badJson=classifyMcpTransportFailure(new SyntaxError('sensitive response text'),'JSON',null);
+ assert.equal(badJson.code,'WORKFLOW_HTTP_JSON_INVALID_UNKNOWN');
 });
