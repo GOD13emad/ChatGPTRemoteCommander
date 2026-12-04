@@ -248,7 +248,12 @@ test('pinned Windows job script read rejects replacement after inspected snapsho
   const target=path.join(dir,'runner.ps1'),old=path.join(dir,'retained-original.ps1');
   const expected=Buffer.alloc(4096,0x41),replacement=Buffer.alloc(4096,0x42);
   fs.writeFileSync(target,expected,{mode:0o600});
-  const inspected=fs.lstatSync(target,{bigint:true});
+  // Snapshot the original file through its opened descriptor; deliberately
+  // swap the pathname later to prove the production reader rejects it.
+  const inspectedFd=fs.openSync(target,'r');
+  let inspected;
+  try{inspected=fs.fstatSync(inspectedFd,{bigint:true});}
+  finally{fs.closeSync(inspectedFd);}
   const originalOpen=fs.openSync;
   let swapped=false;
   try{
