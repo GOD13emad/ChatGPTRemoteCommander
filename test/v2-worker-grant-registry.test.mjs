@@ -407,10 +407,17 @@ test('unlinked regular SQLite sidecar is rechecked without weakening alias guard
     let registry;
     try{registry=create();assert.equal(calls,2);assert.equal(registry.db.prepare('PRAGMA journal_mode').get().journal_mode,'delete');}
     finally{fs.lstatSync=original;registry?.close();}
+    // More than one unlink-stale observation is permitted only for a removed
+    // sidecar, never a still-present hard link, symlink or primary database.
+    let transientReads=0;
+    fs.lstatSync=(entry,...args)=>entry===journal&&++transientReads<=4
+      ?unlinked:original(entry,...args);
+    try{const instance=create();assert.equal(transientReads,5);instance.close();}
+    finally{fs.lstatSync=original;}
     for(const result of [unlinked,hardlinked,symbolic]){
       let reads=0;
       fs.lstatSync=(entry,...args)=>entry===journal ? (++reads===1?unlinked:result):original(entry,...args);
-      try{assert.throws(create,/V2_GRANT_ALIAS_NOT_ALLOWED/);assert.equal(reads,2);}
+      try{assert.throws(create,/V2_GRANT_ALIAS_NOT_ALLOWED/);assert.equal(reads,result===unlinked?9:2);}
       finally{fs.lstatSync=original;}
     }
     let dbReads=0;

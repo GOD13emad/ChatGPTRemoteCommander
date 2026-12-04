@@ -179,10 +179,12 @@ export class V2GrantRegistry {
     for (const suffix of ['', '-journal', '-wal', '-shm']) {
       const entry = this.location + suffix;
       let info = fs.lstatSync(entry, { throwIfNoEntry: false });
-      // POSIX stat can return an already unlinked regular inode (nlink=0)
-      // while SQLite removes a transient sidecar. Recheck the pathname once;
-      // never waive the alias guard for a present entry or the primary DB.
-      if (suffix && info?.isFile() && !info.isSymbolicLink() && info.nlink === 0) {
+      // SQLite rollback-journal unlink is concurrent with separate owner
+      // processes. A single recheck may still observe the just-unlinked inode.
+      // Retry only that precise regular-file/nlink=0 transient, boundedly;
+      // persistent unlinked entries and every present alias still fail closed.
+      for (let attempt = 0; attempt < 8 && suffix && info?.isFile()
+        && !info.isSymbolicLink() && info.nlink === 0; attempt++) {
         info = fs.lstatSync(entry, { throwIfNoEntry: false });
       }
       if (!info) continue;
