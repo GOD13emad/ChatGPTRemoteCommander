@@ -134,7 +134,8 @@ export async function createOwnerPrivatePairBootstrap({profileId,configSha256}={
   if(qaScope!==undefined&&qaScope!=='NO_EFFECTS')
     fail('RC012_OWNER_BOOTSTRAP_QA_SCOPE_INVALID');
   const witness=resolveLinuxNativeOwnerWitnessPaths({
-    home,profile:enrolled.profileId,uid,qa:qaScope==='NO_EFFECTS'
+    home,profile:enrolled.profileId,uid,qa:qaScope==='NO_EFFECTS',
+    socketPath:process.env.RC012_OWNER_WITNESS_SOCKET_PATH
   });
   privateDirectory(witness.runtimeDirectory,uid);
   const owner=createLinuxNativeOwnerSessionProvider({ownerIdentityMode:'host-uid-v2'});

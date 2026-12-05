@@ -99,7 +99,7 @@ export function createLinuxOwnerWorkerKeyEvidence({
     // the private credential directory after its identity has been verified.
     const credentialDir=path.join(parent,'private-pair-security-'+pin.profileId,'worker-identity');
     const capsule=await qualifiedRead('CAPSULE',()=>inspect({
-      directory:credentialDir,profile,
+      home,directory:credentialDir,profile,
       identity:{
         hostId,profileId:profile,expectedOwnerSidHash:beforeSid,
         expectedClientLeafDerSha256:pin.expectedClientLeafDerSha256

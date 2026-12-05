@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 import {mkdtemp,mkdir,writeFile,readFile,rm} from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
+import {fileURLToPath} from 'node:url';
 import {createHash} from 'node:crypto';
-import {runCli} from '../tools/enroll-full-access-profile.mjs';
+import {runCli, inspectRuntime} from '../tools/enroll-full-access-profile.mjs';
 import {requestPrivilegeBroker, privilegeBrokerStatus} from '../src/privilege-client.mjs';
 import {assessAccessStatus} from '../src/full-access-status.mjs';
 import {privilegedOperationStatus, startPrivilegedCommanderUnit} from '../src/privileged-operations.mjs';
@@ -100,6 +101,33 @@ async function writeRuntimeFixture(runtimeRoot,{quarantineModule=true,wireGuard=
   ].join("\n"));
 }
 
+test('current protected private ingress preflight is recognized but is not a native grant', async()=>{
+  const sourceRoot=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
+  const current=await inspectRuntime(sourceRoot);
+  assert.equal(current.checks?.protectedIngressWired,true,
+    'current checked-out private ingress should be recognized by the enrollment inspector');
+  const dir=await mkdtemp(path.join(os.tmpdir(),'rc-native-ingress-structural-'));
+  try {
+    const runtimeRoot=path.join(dir,'runtime');
+    await writeRuntimeFixture(runtimeRoot,{wireProtectedIngress:false});
+    const server=path.join(runtimeRoot,'src','server-v0.3.mjs');
+    const original=await readFile(server,'utf8');
+    const modern=[
+      'const ownerBootstrapModule=process.env.REMOTE_COMMANDER_PRIVATE_BOOTSTRAP_MODULE;',
+      'const provider=await import(pathToFileURL(ownerBootstrapModule).href);',
+      "if(typeof provider.createOwnerPrivatePairBootstrap!=='function') throw Error('DENY');",
+      'await candidate.start();',
+      'protectedPrivateRuntime=candidate;',
+      "const wired=protectedPrivateRuntime?.status?.phase==='LISTENING';",
+      'protectedIngress: protectedIngressStatus()'
+    ].join('\n');
+    await writeFile(server,original+'\n'+modern);
+    assert.equal((await inspectRuntime(runtimeRoot)).checks?.protectedIngressWired,true);
+    await writeFile(server,original+'\n'+modern.replace('protectedPrivateRuntime=candidate;',''));
+    assert.equal((await inspectRuntime(runtimeRoot)).checks?.protectedIngressWired,false,
+      'incomplete private ingress must not pass structural readiness');
+  } finally {await rm(dir,{recursive:true,force:true});}
+});
 test('native broker enrollment preflight: disposable profile and guarded runtime fixture', {
   skip:process.env.RC_NATIVE_FULL_ACCESS_QA!=='1'
 },async()=>{

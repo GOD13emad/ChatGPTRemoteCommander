@@ -132,6 +132,22 @@ test('native signer derives fixed per-user Witness paths without caller override
   assert.equal(qa.publicKeyPath,qa.runtimeDirectory+'/public.pem');
   assert.equal(qa.privateKeyPath,qa.runtimeDirectory+'/private.pem');
 });
+test('owner-installed multi-profile Witness sockets remain UID-bound', {skip:process.platform!=='linux'},()=>{
+  const selected='/run/user/'+uid+'/rc012-mmz-witness/proof.sock';
+  const mapped=resolveLinuxNativeOwnerWitnessPaths({...good(),socketPath:selected});
+  assert.equal(mapped.socketPath,selected);
+  assert.equal(mapped.publicKeyPath,publicKeyPath,'the selected profile retains its own pinned key');
+  for(const candidate of [
+    '/run/user/'+(uid+1)+'/rc012-mmz-witness/proof.sock',
+    '/run/user/'+uid+'/../../tmp/rc012-mmz-witness/proof.sock',
+    '/run/user/'+uid+'/rc012-mmz-witness/other.sock',
+    '/run/user/'+uid+'/rc012-..-witness/proof.sock',
+  ])assert.throws(()=>resolveLinuxNativeOwnerWitnessPaths({...good(),socketPath:candidate}),
+    /RC012_OWNER_WITNESS_PATHS_SCOPE_INVALID/);
+  assert.throws(()=>resolveLinuxNativeOwnerWitnessPaths({...good(),qa:true,socketPath:selected}),
+    /RC012_OWNER_WITNESS_PATHS_SCOPE_INVALID/);
+});
+
 test('native signer rejects invalid identity and any caller-supplied path override',
  {skip:process.platform!=='linux'},()=>{
   const cases=[

@@ -239,20 +239,31 @@ test('historical Windows rollback fetch and attestation share the actual public 
  const job=y.split('\n  native-windows-same-family-cycle:\n')[1];
  assert.ok(job);
  for(const literal of [
-  "$run=46139963234",
+  "$run=45153904956",
   "$oldRepo='GOD13emad/ChatGPTRemoteCommander'",
-  "$oldRef='refs/heads/fix/rc012-https-private-tunnel-supervisor-20261128'",
-  "$oldCommit='d9a847da34c1488959182676d386e20b308cc15a'",
-  'gh run view $run --repo $oldRepo --json headSha,headBranch,conclusion,event',
-  "('refs/heads/'+$record.headBranch) -cne $oldRef",
+  "$oldRef='refs/heads/fix/rc012-dev12-minimatch-runtime-20261123'",
+  "$oldCommit='e2d58bb0d59eb11ac8d6075913ff4258cab32d47'",
+  'gh api "repos/$oldRepo/actions/runs/$run/attempts/$attempt"',
+  "('refs/heads/'+$record.head_branch) -cne $oldRef",
   "$record.event -cne 'workflow_dispatch'",
   'gh run download $run --repo $oldRepo --name rc-unified-windows-nsis-qa',
-  'd7f1bd0fe25b64912927f55df0b283bce2eff21bcd3d9f02a515275ac25bf319',
+  'bd04e3f300985a7e11750b6d34e0210cea354a7243ed04336f860e4bb83edf89',
   'gh attestation verify $old --repo $oldRepo --source-ref $oldRef --source-digest $oldCommit --signer-workflow "$oldRepo/.github/workflows/unified-installer-pilot.yml" --deny-self-hosted-runners'
  ])assert.ok(job.includes(literal),literal);
  assert.ok(!job.includes('--repo $env:GITHUB_REPOSITORY'));
 });
 
+
+test('Windows historical rollback asset guard pins exact dev.12 byte length and SHA-256',()=>{
+ const script=fs.readFileSync(new URL('./unified-windows-same-family-upgrade-smoke.ps1',import.meta.url),'utf8');
+ assert.ok(script.includes("$oldVersion='0.12.0-dev.12'"));
+ assert.ok(script.includes('$old.Length -ne 122149729'));
+ assert.ok(script.includes("'bd04e3f300985a7e11750b6d34e0210cea354a7243ed04336f860e4bb83edf89'"));
+ assert.ok(script.includes("throw 'RC012_NSIS_NATIVE_ASSET_SET_INVALID'"));
+ assert.ok(script.includes("throw 'RC012_NSIS_SOURCE_BYTES_UNVERIFIED'"));
+ assert.ok(!script.includes('122281401'));
+ assert.ok(!script.includes('d7f1bd0fe25b64912927f55df0b283bce2eff21bcd3d9f02a515275ac25bf319'));
+});
 
 test('tagged pair evidence requires two exact proofs and remains non-authorizing',async t=>{
  const directory=fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(),'rc012-tagged-pair-')));

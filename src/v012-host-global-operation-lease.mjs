@@ -6,6 +6,7 @@
 // until a separately authenticated owner reconciliation proves effect cessation.
 import fs from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
 import {randomUUID,createHash} from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
 import {assertWindowsHostLeaseStorage,
@@ -28,12 +29,30 @@ function requireSafePath(directory){
   // an ancestor. Trust only root/current-owner ancestry. A writable shared
   // directory (e.g. /tmp) is acceptable only with sticky-bit protection;
   // each child is still checked independently for ownership and mode.
-  const assertTrustedAncestor=entry=>{
-    if((entry.uid!==0&&entry.uid!==uid)||
+  // Per-user systemd mount namespaces can map only the owner UID; root then
+  // appears as the overflow UID (65534). Accept that mapping solely for
+  // the fixed, non-writable / and /home ancestors of this owner home.
+  let ownerOnlyUserNamespace=false;
+  try{
+    const map=fs.readFileSync('/proc/self/uid_map','utf8').trim().split(/\s+/);
+    ownerOnlyUserNamespace=map.length===3&&map[0]===String(uid)
+      &&map[1]===String(uid)&&map[2]==='1';
+  }catch{ownerOnlyUserNamespace=false;}
+  const ownerHome=os.homedir();
+  const trustedUnmappedSystemAncestor=(entry,location)=>
+    ownerOnlyUserNamespace&&entry.uid===65534
+    &&(location==='/'||location==='/home')
+    &&ownerHome.startsWith('/home/')
+    &&absolute.startsWith(ownerHome+path.sep)
+    &&(entry.mode&0o022)===0
+    &&fs.realpathSync.native(location)===location;
+  const assertTrustedAncestor=(entry,location)=>{
+    if((entry.uid!==0&&entry.uid!==uid
+      &&!trustedUnmappedSystemAncestor(entry,location))||
       ((entry.mode&0o022)!==0&&(entry.mode&0o1000)===0))
       fail('V012_NATIVE_LEASE_ANCESTOR_UNTRUSTED');
   };
-  assertTrustedAncestor(fs.lstatSync('/'));
+  assertTrustedAncestor(fs.lstatSync('/'),'/');
   // Select existing directory entries instead of feeding a requested
   // pathname directly to the lease database. Preserve the canonical
   // physical path and owner-private checks for every participating Core.
@@ -47,7 +66,7 @@ function requireSafePath(directory){
     const entry=fs.lstatSync(cursor);
     if(!entry.isDirectory()||entry.isSymbolicLink())
       fail('V012_NATIVE_LEASE_DIRECTORY_ALIAS_DENIED');
-    if(cursor!==absolute)assertTrustedAncestor(entry);
+    if(cursor!==absolute)assertTrustedAncestor(entry,cursor);
   }
   const s=fs.lstatSync(cursor);
   if(cursor!==absolute||s.uid!==uid||(s.mode&0o077)!==0

@@ -79,7 +79,7 @@ test('production and QA Witness broker entry points have fixed modes and canonic
   const runner=fs.readFileSync(path.join(root,'tools/qa-v012-protected-broker-run-linux.sh'),'utf8');
   assert.match(production,/runLinuxNativeTunnelObserverBroker\(\{qa:false\}\)/);
   assert.match(qa,/runLinuxNativeTunnelObserverBroker\(\{qa:true\}\)/);
-  assert.match(core,/resolveLinuxNativeOwnerWitnessPaths\(\{[\s\S]*?qa\s*\}\)/);
+  assert.match(core,/resolveLinuxNativeOwnerWitnessPaths\(\{[\s\S]*?qa,\s*socketPath:process\.env\.RC012_OWNER_WITNESS_SOCKET_PATH\s*\}\)/);
   assert.match(core,/RC012_NATIVE_BROKER_LEGACY_PATH_MISMATCH/);
   assert.match(runner,/linux-native-tunnel-observer-broker-qa\.mjs/);
 });
