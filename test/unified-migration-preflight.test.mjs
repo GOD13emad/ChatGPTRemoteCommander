@@ -924,11 +924,18 @@ test('one native DEB derives its version from the exact same source and GUI trai
     '0.12.0~dev.1');
   assert.equal(candidateNativeDebianVersion('0.12.0-dev.7','0.12.0-dev.7'),
     '0.12.0~dev.7');
+  assert.equal(candidateNativeDebianVersion('0.12.1','0.12.1'), '0.12.1');
+  assert.equal(candidateNativeDebianVersion('0.12.25','0.12.25'), '0.12.25');
+  assert.equal(candidateNativeDebianVersion('0.12.1','0.12.0-dev.98'),null);
   for(const [source,gui] of [
     ['0.12.0-dev.1','0.12.0-dev.7'],
     ['0.12.0-dev.01','0.12.0-dev.01'],
     ['0.11.0-dev.7','0.11.0-dev.7'],
     ['0.12.0-rc.1','0.12.0-rc.1'],
+    ['0.12.0','0.12.0'],
+    ['0.12.01','0.12.01'],
+    ['0.12.1+other','0.12.1+other'],
+    ['0.12.1-rc.1','0.12.1-rc.1'],
     ['0.12.0-dev.1+other','0.12.0-dev.1+other'],
     [null,null]
   ]) assert.equal(candidateNativeDebianVersion(source,gui),null,

@@ -38,7 +38,10 @@ function unavailableOwnerInventory(platform){
 // unified GUI/native package. Reject an inconsistent or unrecognized train.
 export function candidateNativeDebianVersion(sourceVersion,guiVersion){
   if(typeof sourceVersion!=='string'||sourceVersion!==guiVersion||
-     !/^0\.12\.0-dev\.[1-9][0-9]*$/.test(sourceVersion))return null;
+    !(/^(?:0\.12\.0-dev\.[1-9][0-9]*|0\.12\.[1-9][0-9]*)$/.test(sourceVersion)))
+    return null;
+  // Read-only inventory of a future Stable package is not its release grant.
+  // Native publication and installed migration have separate owner gates.
   return sourceVersion.replace('-dev.','~dev.');
 }
 function readCandidateNativeDebianVersion(){
