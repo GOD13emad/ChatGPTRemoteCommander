@@ -1,5 +1,5 @@
 #requires -Version 7.0
-# Disposable GitHub-hosted Windows ONLY: real same-family dev.45 -> candidate -> dev.45.
+# Disposable GitHub-hosted Windows ONLY: real same-family dev.12 -> candidate -> dev.12.
 param(
  [Parameter(Mandatory)][string]$OldInstaller,
  [Parameter(Mandatory)][string]$CandidateInstaller
@@ -15,7 +15,7 @@ if($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_OS -ne 'Windows' -or
 if((git -C $env:GITHUB_WORKSPACE rev-parse HEAD).Trim() -cne $env:GITHUB_SHA){
  throw 'RC012_NSIS_EXACT_SOURCE_CHANGED'
 }
-$oldVersion='0.12.0-dev.45'
+$oldVersion='0.12.0-dev.12'
 $newVersion=(node -p 'require(process.argv[1]).version' (Join-Path $env:GITHUB_WORKSPACE 'package.json')).Trim()
 $expectedVersion=(node -p 'require(process.argv[1]).sourceVersion' (Join-Path $env:GITHUB_WORKSPACE 'docs/release-train-0.12.json')).Trim()
 if($newVersion -cne $expectedVersion -or $newVersion -notmatch '^0\.12\.0-dev\.[1-9][0-9]*$'){throw 'RC012_NSIS_EXPECTED_CANDIDATE_CHANGED'}
