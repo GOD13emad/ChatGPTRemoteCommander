@@ -286,6 +286,13 @@ test('single native Linux package must contain the actual v0.12 protected Core, 
   fs.writeFileSync(probe,'NONPRODUCTION_QA_MODULE_ONLY');
   fs.writeFileSync(path.join(root,'app/package.json'),'{"version":"0.11.0-dev.23"}');
   assert.equal(inspectLinuxNativeCorePayload(root),false);
+  fs.writeFileSync(path.join(root,'app/package.json'),'{"version":"0.12.1"}');
+  assert.equal(inspectLinuxNativeCorePayload(root),true,
+    'fully intact stable payload must be recognized without granting release');
+  fs.writeFileSync(path.join(root,'app/package.json'),'{"version":"0.12.01"}');
+  assert.equal(inspectLinuxNativeCorePayload(root),false);
+  fs.writeFileSync(path.join(root,'app/package.json'),'{"version":"0.12.1-rc.1"}');
+  assert.equal(inspectLinuxNativeCorePayload(root),false);
   fs.writeFileSync(path.join(root,'app/package.json'),'{"version":"0.12.0-dev.1"}');
   assert.equal(inspectLinuxNativeCorePayload(root),true);
   const native=assessMigration({platform:'linux',connectionMode:'private-tunnel',

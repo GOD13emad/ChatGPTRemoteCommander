@@ -678,7 +678,8 @@ export function inspectLinuxNativeCorePayload(
      ||(process.platform==='linux'&&fs.realpathSync(file)!==file))return false;
   }
   const pkg=JSON.parse(fs.readFileSync(path.join(nativeRoot,'app','package.json'),'utf8'));
-  return /^0\.12\.0-dev\.[1-9][0-9]*$/.test(pkg?.version??'');
+  return typeof pkg?.version==='string'
+    &&recognizedInstalledNativeDebianVersion(pkg.version.replace('-dev.','~dev.'));
  }catch{return false;}
 }
 function linuxFacts({profileName=null}={}){
