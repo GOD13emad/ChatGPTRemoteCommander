@@ -35,7 +35,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD:qa/rc012-owner-confirmation-contract/owner-challenge-verifier.mjs)" = "df75a04807994182dea178a2acb3b819032d6674"
-          test "$(git rev-parse HEAD:qa/rc012-owner-confirmation-contract/owner-challenge-verifier.test.mjs)" = "c29e407f067d81ccc86db2716e4b545ad63e294d"
+          test "$(git rev-parse HEAD:qa/rc012-owner-confirmation-contract/owner-challenge-verifier.test.mjs)" = "9a37f8fa7f5f06432f51b54cf0d4a71897f4b6e0"
           git diff --quiet -- qa/rc012-owner-confirmation-contract/owner-challenge-verifier.mjs qa/rc012-owner-confirmation-contract/owner-challenge-verifier.test.mjs
           echo "ISSUE704_SOURCE_ONLY_BLOBS_PASS"
       - name: Run 22 synthetic verifier cases with no owner or service contact
