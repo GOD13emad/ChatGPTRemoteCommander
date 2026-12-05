@@ -71,7 +71,8 @@ export async function runLinuxNativeTunnelObserverBroker({qa=false,argv=process.
   const pin=readLinuxOwnerTunnelPin({directory:pairDir,ownerUid:uid});
   if(pin.profileId!==profile)fail('RC012_NATIVE_BROKER_PIN_PROFILE_MISMATCH');
   const witness=resolveLinuxNativeOwnerWitnessPaths({
-    home,profile:pin.profileId,uid,qa
+    home,profile:pin.profileId,uid,qa,
+    socketPath:process.env.RC012_OWNER_WITNESS_SOCKET_PATH
   });
   privateDir(witness.runtimeDirectory,uid);
   const socketPath=witness.socketPath,keyFile=witness.privateKeyPath;
