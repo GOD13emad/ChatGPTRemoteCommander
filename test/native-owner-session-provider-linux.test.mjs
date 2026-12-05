@@ -117,6 +117,7 @@ function pinnedWaylandFixture(c={}){
   delete environment.WAYLAND_DISPLAY;
   if(c.explicitDisplay)environment.WAYLAND_DISPLAY=c.explicitDisplay;
   if(c.explicitType)environment.XDG_SESSION_TYPE='wayland';
+  if(c.directSession){environment.XDG_SESSION_ID='4';environment.XDG_SESSION_TYPE='wayland';}
   const calls=[],watchers=[];
   let displayWatcher=null,socketChangedDuringDialog=false;
   const expectedGroup='/user.slice/user-1000.slice/user@1000.service/session.slice/org.gnome.Shell@ubuntu.service';
@@ -153,7 +154,7 @@ function pinnedWaylandFixture(c={}){
       },
       execFileImpl:(file,args,options,callback)=>{
         calls.push({file,args,options});
-        if(file===LOGINCTL&&args[0]==='show-session'&&args[1]==='auto')
+        if(file===LOGINCTL&&args[0]==='show-session'&&args.includes('Id'))
           return callback(null,logind({Type:'wayland',Display:'',...(c.logindOverride||{})}),'');
         if(file===LOGINCTL&&args[0]==='show-session')
           return callback(null,'Service='+(c.sessionService||'gdm-password')+'\n','');
@@ -256,6 +257,24 @@ test('explicit user-service Wayland type cannot skip kernel-bound native seat at
   ]){
     const fixture=pinnedWaylandFixture(c);
     await assert.rejects(fixture.provider.getOwnerSessionSnapshot(),label);
+  }
+});
+
+test('direct Wayland session cannot bypass kernel compositor binding by supplying XDG_SESSION_ID',async()=>{
+  const approved=pinnedWaylandFixture({directSession:true,explicitDisplay:'wayland-0'});
+  const s=await approved.provider.getOwnerSessionSnapshot();
+  assert.equal(s.osSessionId,'linux-logind-4');
+  assert.match(s.waylandSeatBinding,/^[a-f0-9]{64}$/);
+  assert.ok(approved.calls.some(x=>x.file===PYTHON),'SO_PEERCRED must run in direct-session path');
+  for(const [label,c] of [
+    ['explicit nested compositor',{directSession:true,explicitDisplay:'wayland-7'}],
+    ['same-UID but malicious nested socket',{directSession:true,peerPid:5555}],
+    ['user-renamed compositor binary',{directSession:true,executable:'/usr/bin/python3.14'}],
+    ['logind direct seat no longer selected',{directSession:true,nativeDisplay:'9'}]
+  ]){
+    const fixture=pinnedWaylandFixture(c);
+    await assert.rejects(fixture.provider.getOwnerSessionSnapshot(),label);
+    assert.equal(fixture.calls.some(x=>x.file===ZENITY),false);
   }
 });
 

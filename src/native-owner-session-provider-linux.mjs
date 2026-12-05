@@ -412,7 +412,10 @@ export function createLinuxNativeOwnerSessionProvider({
     // Also re-attest the same-owner Wayland seat when a user-scoped launcher
     // supplies XDG_SESSION_TYPE explicitly (e.g. systemd-run -E). Its
     // environment is not proof of compositor ownership or owner consent.
-    const managerSeat=serviceSessionFallback&&p.Type==='wayland'
+    // Every Wayland consent path, including a direct XDG_SESSION_ID, needs
+    // independent kernel compositor/socket binding. Process environment alone
+    // can redirect a native dialog to a nested same-UID compositor.
+    const managerSeat=(serviceSessionFallback||hasDirectSession)&&p.Type==='wayland'
       ?await resolveManagerWaylandSeat(uid,p.Id):null;
     if(managerSeat!==null&&env.WAYLAND_DISPLAY!==undefined
       &&env.WAYLAND_DISPLAY!==managerSeat.display)
