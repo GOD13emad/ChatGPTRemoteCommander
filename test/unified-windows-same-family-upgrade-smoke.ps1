@@ -24,12 +24,12 @@ $new=Get-Item -LiteralPath $CandidateInstaller -ErrorAction Stop
 if($old.FullName -ceq $new.FullName -or
  $old.Name -cne "Remote-Commander-Unified-$oldVersion-Windows-x64.exe" -or
  $new.Name -cne "Remote-Commander-Unified-$newVersion-Windows-x64.exe" -or
- $old.Length -ne 122281401 -or $new.Length -lt 80000000){
+ $old.Length -ne 122149729 -or $new.Length -lt 80000000){
  throw 'RC012_NSIS_NATIVE_ASSET_SET_INVALID'
 }
 $oldHash=(Get-FileHash $old.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
 $newHash=(Get-FileHash $new.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-if($oldHash -cne 'd7f1bd0fe25b64912927f55df0b283bce2eff21bcd3d9f02a515275ac25bf319' -or
+if($oldHash -cne 'bd04e3f300985a7e11750b6d34e0210cea354a7243ed04336f860e4bb83edf89' -or
  $newHash -eq $oldHash){throw 'RC012_NSIS_SOURCE_BYTES_UNVERIFIED'}
 $install=Join-Path $env:LOCALAPPDATA 'Programs\remote-commander-unified'
 $exe=Join-Path $install 'Remote Commander.exe'
