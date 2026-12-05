@@ -18,8 +18,8 @@ ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
   echo RC012_NATIVE_UPGRADE_TEST_OWNER_INSTALL_REFUSED >&2;exit 3;
 }
 cd "$ROOT"
-OLD="$ROOT/dist/qa-historical/Remote-Commander-Unified-0.12.0-dev.45-Linux-amd64.deb"
-OLD_SHA256=64d8ad49a49fff9e78c18a910becba7ceaf4d279fe81851a12ca8a48704171b2
+OLD="$ROOT/dist/qa-historical/Remote-Commander-Unified-0.12.0-dev.88-Linux-amd64.deb"
+OLD_SHA256=9bcc854bec62eca946ae73a7f663c8608fcd1ed824d95fbebdfa6543cc1fa93d
 command -v node >/dev/null || { echo RC012_SOURCE_VERSION_NODE_MISSING >&2; exit 3; }
 VERSION="$(node -p 'require(process.argv[1]).version' "$ROOT/package.json")"
 GUI_VERSION="$(node -p 'require(process.argv[1]).version' "$ROOT/packaging/unified/package.json")"
@@ -40,7 +40,7 @@ for artifact in "$OLD" "$NEW"; do
   test "$(dpkg-deb --field "$artifact" Package)" = chatgpt-remote-commander
   test "$(dpkg-deb --field "$artifact" Architecture)" = amd64
 done
-test "$(dpkg-deb --field "$OLD" Version)" = '0.12.0~dev.45'
+test "$(dpkg-deb --field "$OLD" Version)" = '0.12.0~dev.88'
 test "$(dpkg-deb --field "$NEW" Version)" = "${VERSION/-dev./~dev.}"
 dpkg --compare-versions "$(dpkg-deb --field "$NEW" Version)" gt "$(dpkg-deb --field "$OLD" Version)" || {
   echo RC012_NATIVE_UPGRADE_VERSION_ORDER_INVALID >&2; exit 3;
@@ -55,9 +55,9 @@ prefix="./usr/lib/chatgpt-remote-commander/app/"
 allowed_dirs={"src","tools","vendor","assets"}
 allowed_files={"config.json","package.json","source-manifest.json","packaging/unified/owner-pinned-provenance.mjs","packaging/unified/migration-preflight.mjs","packaging/unified/package.json","packaging/unified/owner-dpapi-profile-recovery.ps1","packaging/unified/owner-systemd-creds-profile-recovery.sh"}
 allowed_scaffolding={"packaging","packaging/unified"}
-# Only the two committed public installer documents belong in candidate Core.
-# The immutable historical DEB keeps its original, narrower allowlist.
-candidate_installer_files={"installer/products.json","installer/universal-install-contract.json"}
+# Both exact-SHA-pinned dev.88 historical and current Core include the two
+# public installer documents. Allow ONLY those two files and require both.
+pinned_installer_files={"installer/products.json","installer/universal-install-contract.json"}
 for pkg in sys.argv[1:]:
     candidate=(pkg==sys.argv[-1])
     listing=subprocess.check_output(["dpkg-deb","--contents",pkg],text=True)
@@ -71,9 +71,9 @@ for pkg in sys.argv[1:]:
         if relative in seen:
             raise SystemExit("RC012_PUBLIC_NATIVE_APP_PATH_DISALLOWED "+relative)
         kind=row.lstrip()[:1]
-        if relative in allowed_files or relative=="src/server-v0.3.mjs" or (candidate and relative in candidate_installer_files):
+        if relative in allowed_files or relative=="src/server-v0.3.mjs" or relative in pinned_installer_files:
             permitted=kind=="-"
-        elif relative in allowed_scaffolding or (candidate and relative=="installer"):
+        elif relative in allowed_scaffolding or relative=="installer":
             permitted=kind=="d"
         else:
             permitted=head in allowed_dirs and kind in {"d","-"}
@@ -81,8 +81,8 @@ for pkg in sys.argv[1:]:
             raise SystemExit("RC012_PUBLIC_NATIVE_APP_PATH_DISALLOWED "+relative)
         seen.add(relative)
     required={"package.json","config.json","source-manifest.json","src/server-v0.3.mjs","packaging/unified/owner-pinned-provenance.mjs"}
+    required.update(pinned_installer_files|{"installer"})
     if candidate:
-        required.update(candidate_installer_files|{"installer"})
         required.update({"packaging/unified/migration-preflight.mjs","packaging/unified/package.json","packaging/unified/owner-dpapi-profile-recovery.ps1","packaging/unified/owner-systemd-creds-profile-recovery.sh"})
     if not required.issubset(seen):
         raise SystemExit("RC012_PUBLIC_NATIVE_APP_REQUIRED_FILE_MISSING")
