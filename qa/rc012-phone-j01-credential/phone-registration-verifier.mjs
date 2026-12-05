@@ -3,6 +3,7 @@
 // The caller must separately obtain genuine owner-confirmed, OS-protected
 // initial enrollment before storing any returned public credential.
 import {createHash, createPublicKey} from 'node:crypto';
+import {isProxy} from 'node:util/types';
 import {verifyRegistrationResponse} from '@simplewebauthn/server';
 import {
   COSEALG,decodeCredentialPublicKey
@@ -12,6 +13,54 @@ const EXACT_B64=/^[A-Za-z0-9_-]+$/;
 const SHA=x=>createHash('sha256').update(x).digest('hex');
 const refuse=code=>Object.assign(new Error(code),{code});
 const fail=code=>{throw refuse(code)};
+/**
+ * Inspect a JSON-style WebAuthn record before structuredClone.
+ * structuredClone invokes ordinary own getters; those objects must never
+ * enter a registration verifier even if cloning would otherwise succeed.
+ * This is a QA-only boundary check; it does not authenticate the caller.
+ */
+function assertDataOnlyJson(root){
+  const seen=new WeakSet();
+  let visited=0;
+  function walk(value,depth){
+    if(depth>16||++visited>4096)fail('RC012_REGISTRATION_RESPONSE_INVALID');
+    if(value===null||typeof value==='boolean')return;
+    if(typeof value==='number'&&Number.isFinite(value))return;
+    if(typeof value==='string'&&value.length<=65536)return;
+    if(!value||typeof value!=='object'||isProxy(value)||seen.has(value))
+      fail('RC012_REGISTRATION_RESPONSE_INVALID');
+    seen.add(value);
+    const array=Array.isArray(value);
+    const proto=Object.getPrototypeOf(value);
+    if(array?proto!==Array.prototype
+      :proto!==Object.prototype&&proto!==null)
+      fail('RC012_REGISTRATION_RESPONSE_INVALID');
+    const keys=Reflect.ownKeys(value);
+    if(keys.length>4097)fail('RC012_REGISTRATION_RESPONSE_INVALID');
+    let indexCount=0;
+    for(const key of keys){
+      if(typeof key!=='string')fail('RC012_REGISTRATION_RESPONSE_INVALID');
+      const d=Object.getOwnPropertyDescriptor(value,key);
+      if(!d||!Object.hasOwn(d,'value'))
+        fail('RC012_REGISTRATION_RESPONSE_INVALID');
+      if(array&&key==='length'){
+        if(d.enumerable||!Number.isSafeInteger(d.value)||d.value>4096)
+          fail('RC012_REGISTRATION_RESPONSE_INVALID');
+        continue;
+      }
+      if(!d.enumerable)fail('RC012_REGISTRATION_RESPONSE_INVALID');
+      if(array){
+        if(!/^(0|[1-9][0-9]*)$/.test(key)||Number(key)>=value.length)
+          fail('RC012_REGISTRATION_RESPONSE_INVALID');
+        indexCount++;
+      }
+      walk(d.value,depth+1);
+    }
+    if(array&&indexCount!==value.length)
+      fail('RC012_REGISTRATION_RESPONSE_INVALID');
+  }
+  walk(root,0);
+}
 const word=(x,n)=>typeof x==='string'&&x.length>0&&x.length<=n
   &&!/[^\x20-\x7e]/.test(x);
 function b64(value,min,max){
@@ -49,6 +98,7 @@ export async function verifyPhoneRegistrationCryptoOnly({
   // objects from remote callers must not be mutable during verification.
   let safe;
   try{
+    assertDataOnlyJson(response);
     safe=structuredClone(response);
     if(Buffer.byteLength(JSON.stringify(safe))>65536)
       fail('RC012_REGISTRATION_RESPONSE_INVALID');

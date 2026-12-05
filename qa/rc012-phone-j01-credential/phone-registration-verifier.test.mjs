@@ -230,3 +230,30 @@ test('Proxy or live accessor response is never accepted as a WebAuthn proof',asy
  const hostile=new Proxy(response,{get(target,key){return target[key]}});
  await fail({...opts(),response:hostile},'RC012_REGISTRATION_RESPONSE_INVALID');
 });
+test('rejects ordinary top-level getter without executing it',async()=>{
+ const {response}=makeRegistration();
+ const id=response.id;
+ let invoked=0;
+ Object.defineProperty(response,'id',{enumerable:true,configurable:true,get(){invoked++;return id;}});
+ await fail({...opts(),response},'RC012_REGISTRATION_RESPONSE_INVALID');
+ assert.equal(invoked,0);
+});
+test('rejects nested ordinary getter without executing it',async()=>{
+ const {response}=makeRegistration();
+ const client=response.response.clientDataJSON;
+ let invoked=0;
+ Object.defineProperty(response.response,'clientDataJSON',{enumerable:true,configurable:true,get(){invoked++;return client;}});
+ await fail({...opts(),response},'RC012_REGISTRATION_RESPONSE_INVALID');
+ assert.equal(invoked,0);
+});
+test('rejects nested Proxy and cyclic or shared subobjects before clone',async()=>{
+ const first=makeRegistration().response;
+ first.response=new Proxy(first.response,{});
+ await fail({...opts(),response:first},'RC012_REGISTRATION_RESPONSE_INVALID');
+ const second=makeRegistration().response;
+ second.clientExtensionResults=second.response;
+ await fail({...opts(),response:second},'RC012_REGISTRATION_RESPONSE_INVALID');
+ const third=makeRegistration().response;
+ third.response.loop=third;
+ await fail({...opts(),response:third},'RC012_REGISTRATION_RESPONSE_INVALID');
+});
