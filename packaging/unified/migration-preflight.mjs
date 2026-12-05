@@ -44,6 +44,12 @@ export function candidateNativeDebianVersion(sourceVersion,guiVersion){
   // Native publication and installed migration have separate owner gates.
   return sourceVersion.replace('-dev.','~dev.');
 }
+export function recognizedInstalledNativeDebianVersion(version){
+  // Recognition alone is not trust: package integrity and independent owner
+  // admission remain mandatory before any installation or cutover.
+  return typeof version==='string'
+    &&/^(?:0\.12\.0~dev\.[1-9][0-9]*|0\.12\.[1-9][0-9]*)$/.test(version);
+}
 function readCandidateNativeDebianVersion(){
   try{
     const source=JSON.parse(fs.readFileSync(new URL('../../package.json',import.meta.url),'utf8'));
@@ -738,7 +744,7 @@ function linuxFacts({profileName=null}={}){
         nativeTunnelCompatible:nativeTunnel&&!legacyTunnel});
     }
   }
-  const nativeVersionOK=exists&&/^0\.12\.0~dev/.test(version||'');
+  const nativeVersionOK=exists&&recognizedInstalledNativeDebianVersion(version);
   const knownNative=exec('test',['-f','/usr/lib/chatgpt-remote-commander/tunnel/native-tunnel-launch.sh']);
   const nativeProtectedCoreFilesPresent=nativeVersionOK
     &&inspectLinuxNativeCorePayload();
