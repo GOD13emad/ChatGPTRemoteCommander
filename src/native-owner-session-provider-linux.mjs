@@ -2,27 +2,12 @@ import {createHash,randomInt} from 'node:crypto';
 import {isProxy} from 'node:util/types';
 import {execFile as execFileDefault,spawn as spawnDefault} from 'node:child_process';
 import fs from 'node:fs';
-import path from 'node:path';
 import {assertTrustedLinuxMappedRootExecutable} from './native-linux-host-owner-identity.mjs';
 import {normalizeV2Route} from './v2-routing-contract.mjs';
 import {compactNativeOwnerBindingMessage} from './native-owner-consent-summary.mjs';
 import {readLinuxHostOwnerSidHash} from './native-linux-host-owner-identity.mjs';
 
 const LOGINCTL='/usr/bin/loginctl';
-const SYSTEMCTL='/usr/bin/systemctl';
-const PYTHON='/usr/bin/python3';
-// Fixed, literal read-only Linux SO_PEERCRED probe. No shell, user code,
-// Wayland messages, authorization, daemon or filesystem write.
-const PEERCRED_PROBE=String.raw`import socket,struct,sys
-s=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM)
-s.settimeout(1.0)
-try:
- s.connect(sys.argv[1])
- p,u,_=struct.unpack("3i",s.getsockopt(socket.SOL_SOCKET,socket.SO_PEERCRED,12))
- print(str(p)+" "+str(u))
-finally:
- s.close()
-`;
 const ZENITY='/usr/bin/zenity';
 const KDIALOG='/usr/bin/kdialog';
 const SESSION_ID=/^[0-9]{1,12}$/;
@@ -149,8 +134,7 @@ function dialogEnvironment(env){
 function sameSnapshot(a,b){
   return a.ownerSidHash===b.ownerSidHash&&a.osSessionId===b.osSessionId
     &&a.seatId===b.seatId&&a.displayId===b.displayId
-    &&a.sessionType===b.sessionType&&a.leaderPid===b.leaderPid
-    &&(a.waylandSeatBinding??null)===(b.waylandSeatBinding??null);
+    &&a.sessionType===b.sessionType&&a.leaderPid===b.leaderPid;
 }
 
 /**
@@ -164,17 +148,13 @@ function sameSnapshot(a,b){
 export function createLinuxNativeOwnerSessionProvider({
   platform=process.platform,execFileImpl=execFileDefault,env=process.env,
   getuid=process.getuid,readFileImpl=fs.readFileSync,
-  readlinkImpl=fs.readlinkSync,lstatImpl=fs.lstatSync,
-  realpathImpl=fs.realpathSync.native,readdirImpl=fs.readdirSync,
-  watchImpl=fs.watch,verifyExecutable=assertTrustedExecutable,
+  readlinkImpl=fs.readlinkSync,verifyExecutable=assertTrustedExecutable,
   commandTimeoutMs=4000,dialogTimeoutMs=120000,
   ownerIdentityMode='namespace-v1'
 }={}){
   if(platform!=='linux'||typeof execFileImpl!=='function'
     ||typeof getuid!=='function'||typeof readFileImpl!=='function'
-    ||typeof readlinkImpl!=='function'||typeof lstatImpl!=='function'
-    ||typeof realpathImpl!=='function'||typeof readdirImpl!=='function'
-    ||typeof watchImpl!=='function'||typeof verifyExecutable!=='function'
+    ||typeof readlinkImpl!=='function'||typeof verifyExecutable!=='function'
     ||!env||typeof env!=='object'
     ||!Number.isSafeInteger(commandTimeoutMs)||commandTimeoutMs<250
     ||commandTimeoutMs>10000||!Number.isSafeInteger(dialogTimeoutMs)
@@ -202,159 +182,6 @@ export function createLinuxNativeOwnerSessionProvider({
     return createHash('sha256').update(
       'commander.os-owner.sid.v1\0linux\0uid='+uid+'\0userns='+namespace
     ).digest('hex');
-  }
-
-  // A mutable user-manager environment is not seat attestation. Allow only
-  // a local GDM/Ubuntu GNOME display when kernel logind and the actual
-  // gnome-shell listening socket independently identify the selected seat.
-  async function resolveManagerWaylandSeat(uid,logindId){
-    verifyNativeExecutable(SYSTEMCTL);
-    const runtime='/run/user/'+uid;
-    const ownerDir=lstatImpl(runtime);
-    if(!ownerDir.isDirectory()||ownerDir.isSymbolicLink()
-      ||ownerDir.uid!==uid||(ownerDir.mode&0o077)!==0
-      ||realpathImpl(runtime)!==runtime)
-      fail('NATIVE_OWNER_WAYLAND_RUNTIME_NOT_PRIVATE');
-    const scopedEnv={PATH:'/usr/bin:/bin',LANG:'C',XDG_RUNTIME_DIR:runtime,
-      DBUS_SESSION_BUS_ADDRESS:'unix:path='+runtime+'/bus'};
-    const opts={encoding:'utf8',timeout:commandTimeoutMs,maxBuffer:16384,env:scopedEnv};
-    const result=await execute(execFileImpl,SYSTEMCTL,['--user','show-environment'],opts);
-    if(result.code!==0||result.stderr.trim()!==''||result.stdout.length>16384)
-      fail('NATIVE_OWNER_WAYLAND_MANAGER_ENV_UNAVAILABLE');
-    const values=new Map();
-    for(const line of result.stdout.split(/\r?\n/)){
-      if(line==='')continue;
-      const eq=line.indexOf('=');
-      if(eq<1)continue;
-      const name=line.slice(0,eq),value=line.slice(eq+1);
-      if(name!=='XDG_SESSION_TYPE'&&name!=='WAYLAND_DISPLAY')continue;
-      if(values.has(name))fail('NATIVE_OWNER_WAYLAND_MANAGER_ENV_DUPLICATE');
-      values.set(name,value);
-    }
-    const display=values.get('WAYLAND_DISPLAY');
-    if(values.get('XDG_SESSION_TYPE')!=='wayland'
-      ||typeof display!=='string'||!/^wayland-[0-9]{1,3}$/.test(display))
-      fail('NATIVE_OWNER_WAYLAND_MANAGER_SEAT_UNVERIFIED');
-    const file=path.posix.join(runtime,display);
-    const socket=lstatImpl(file);
-    if(!socket.isSocket()||socket.isSymbolicLink()||socket.uid!==uid
-      ||!Number.isSafeInteger(socket.ino)||!Number.isSafeInteger(socket.dev))
-      fail('NATIVE_OWNER_WAYLAND_SOCKET_UNVERIFIED');
-
-    // Kernel logind, not the manager's writable variables, chooses the
-    // display session that may receive an owner dialog.
-    const user=await execute(execFileImpl,LOGINCTL,
-      ['show-user',String(uid),'-p','Display','--no-pager'],opts);
-    if(user.code!==0||user.stderr.trim()!==''||user.stdout.trim()!=='Display='+logindId)
-      fail('NATIVE_OWNER_WAYLAND_LOGIND_DISPLAY_MISMATCH');
-    const session=await execute(execFileImpl,LOGINCTL,
-      ['show-session',logindId,'-p','Service','--no-pager'],opts);
-    if(session.code!==0||session.stderr.trim()!==''||session.stdout.trim()!=='Service=gdm-password')
-      fail('NATIVE_OWNER_WAYLAND_SESSION_SERVICE_UNVERIFIED');
-    const target=await execute(execFileImpl,SYSTEMCTL,
-      ['--user','show','gnome-session@ubuntu.target','-p','ActiveState','--no-pager'],opts);
-    if(target.code!==0||target.stderr.trim()!==''||target.stdout.trim()!=='ActiveState=active')
-      fail('NATIVE_OWNER_WAYLAND_GNOME_SESSION_UNAVAILABLE');
-    const unit='org.gnome.Shell@ubuntu.service';
-    const shell=await execute(execFileImpl,SYSTEMCTL,
-      ['--user','show',unit,'-p','MainPID','-p','ActiveState',
-        '-p','ControlGroup','--no-pager'],opts);
-    if(shell.code!==0||shell.stderr.trim()!==''||shell.stdout.length>4096)
-      fail('NATIVE_OWNER_WAYLAND_SHELL_UNVERIFIED');
-    const props=new Map();
-    for(const line of shell.stdout.trim().split(/\r?\n/)){
-      const eq=line.indexOf('=');
-      if(eq<1)fail('NATIVE_OWNER_WAYLAND_SHELL_UNVERIFIED');
-      const key=line.slice(0,eq);
-      if(!['MainPID','ActiveState','ControlGroup'].includes(key)||props.has(key))
-        fail('NATIVE_OWNER_WAYLAND_SHELL_UNVERIFIED');
-      props.set(key,line.slice(eq+1));
-    }
-    const pidString=props.get('MainPID');
-    const expectedGroup='/user.slice/user-'+uid+'.slice/user@'+uid+
-      '.service/session.slice/'+unit;
-    if(typeof pidString!=='string'||!/^[1-9][0-9]{1,9}$/.test(pidString)
-      ||props.get('ActiveState')!=='active'||props.size!==3
-      ||props.get('ControlGroup')!==expectedGroup)
-      fail('NATIVE_OWNER_WAYLAND_SHELL_UNVERIFIED');
-    // The user can override its own systemd service. Require the exact
-    // unmodified, root-owned distro unit (no drop-ins), not a mutable wrapper.
-    const fragments=await execute(execFileImpl,SYSTEMCTL,
-      ['--user','show',unit,'-p','FragmentPath','-p','DropInPaths','--no-pager'],opts);
-    if(fragments.code!==0||fragments.stderr.trim()!==''
-      ||fragments.stdout.trim()!=='FragmentPath=/usr/lib/systemd/user/org.gnome.Shell@.service\nDropInPaths='
-        .replace('\\n','\n'))
-      fail('NATIVE_OWNER_WAYLAND_USER_UNIT_OVERRIDDEN');
-    const fragment='/usr/lib/systemd/user/org.gnome.Shell@.service';
-    const unitFile=lstatImpl(fragment);
-    if(!unitFile.isFile()||unitFile.isSymbolicLink()||unitFile.uid!==0
-      ||(unitFile.mode&0o022)!==0||realpathImpl(fragment)!==fragment)
-      fail('NATIVE_OWNER_WAYLAND_DISTRIBUTION_UNIT_UNTRUSTED');
-    const pid=Number(pidString),proc='/proc/'+pid;
-    const owner=lstatImpl(proc);
-    if(!owner.isDirectory()||owner.isSymbolicLink()||owner.uid!==uid
-      ||readFileImpl(proc+'/comm','utf8').trim()!=='gnome-shell'
-      ||readFileImpl(proc+'/cgroup','utf8').trim()!=='0::'+expectedGroup)
-      fail('NATIVE_OWNER_WAYLAND_SHELL_PROCESS_UNVERIFIED');
-    // /proc/PID/comm is freely mutable by the same UID. Bind the real
-    // executable to a root-owned, non-writable system GNOME Shell binary.
-    const executable='/usr/bin/gnome-shell';
-    const trusted=lstatImpl(executable);
-    if(!trusted.isFile()||trusted.isSymbolicLink()||trusted.uid!==0
-      ||(trusted.mode&0o022)!==0||(trusted.mode&0o111)===0
-      ||realpathImpl(executable)!==executable
-      ||readlinkImpl(proc+'/exe')!==executable)
-      fail('NATIVE_OWNER_WAYLAND_COMPOSITOR_EXECUTABLE_UNTRUSTED');
-    // A pid may be recycled after a compositor restart. Hash kernel start
-    // ticks into the pre/post owner consent snapshot.
-    const stat=readFileImpl(proc+'/stat','utf8');
-    if(typeof stat!=='string'||stat.length>4096)
-      fail('NATIVE_OWNER_WAYLAND_PROCESS_START_UNVERIFIED');
-    const close=stat.lastIndexOf(')');
-    const fields=close<0?[]:stat.slice(close+2).trim().split(/\s+/);
-    const startTicks=fields[19];
-    if(!stat.startsWith(pid+' (')||!/^[1-9][0-9]{0,20}$/.test(startTicks??''))
-      fail('NATIVE_OWNER_WAYLAND_PROCESS_START_UNVERIFIED');
-
-    // Only the kernel LISTEN inode held by the pinned GNOME service can
-    // authorize this display. Same-UID nested/headless compositors fail.
-    const table=readFileImpl('/proc/net/unix','utf8');
-    if(typeof table!=='string'||table.length>2097152)
-      fail('NATIVE_OWNER_WAYLAND_KERNEL_TABLE_INVALID');
-    const listeners=table.split(/\r?\n/).map(line=>line.trim().split(/\s+/))
-      .filter(columns=>columns.length===8&&columns[7]===file
-        &&columns[3]==='00010000'&&columns[4]==='0001'&&columns[5]==='01'
-        &&/^[1-9][0-9]{0,19}$/.test(columns[6]));
-    if(listeners.length!==1)fail('NATIVE_OWNER_WAYLAND_LISTENER_UNVERIFIED');
-    const kernelInode=listeners[0][6];
-    const fds=readdirImpl(proc+'/fd');
-    if(!Array.isArray(fds)||fds.length>4096
-      ||!fds.some(fd=>{
-        if(!/^[0-9]{1,6}$/.test(fd))return false;
-        try{return readlinkImpl(proc+'/fd/'+fd)==='socket:['+kernelInode+']';}
-        catch{return false;}
-      }))
-      fail('NATIVE_OWNER_WAYLAND_SHELL_SOCKET_NOT_OWNED');
-    // A listener's /proc/net/unix pathname can be stale if a different
-    // same-user compositor renamed its socket over the path. Connect to
-    // the actual pathname and ask the kernel for the connected peer's PID.
-    // The pinned GNOME MainPID and UID, never the socket name, must match.
-    const python=realpathImpl(PYTHON);
-    if(typeof python!=='string'||!/^\/usr\/bin\/python3(?:\.[0-9]+)?$/.test(python))
-      fail('NATIVE_OWNER_WAYLAND_PEERCRED_EXECUTABLE_INVALID');
-    verifyNativeExecutable(python);
-    const peer=await execute(execFileImpl,python,
-      ['-I','-S','-c',PEERCRED_PROBE,file],{
-        encoding:'utf8',timeout:commandTimeoutMs,maxBuffer:128,
-        env:{PATH:'/usr/bin:/bin',LANG:'C',PYTHONNOUSERSITE:'1'}
-      });
-    if(peer.code!==0||peer.stderr.trim()!==''
-      ||peer.stdout.trim()!==pid+' '+uid)
-      fail('NATIVE_OWNER_WAYLAND_PEER_CREDENTIALS_MISMATCH');
-    const identity=createHash('sha256').update(
-      ['rc012.logind.gnome.wayland.listener.v1',uid,logindId,display,
-        pid,startTicks,kernelInode,socket.dev,socket.ino].join('|')).digest('hex');
-    return Object.freeze({display,identity});
   }
 
   async function getOwnerSessionSnapshot(){
@@ -407,19 +234,18 @@ export function createLinuxNativeOwnerSessionProvider({
       fail('NATIVE_OWNER_SESSION_NOT_ACTIVE');
     if(env.XDG_SESSION_TYPE!==undefined&&env.XDG_SESSION_TYPE!==p.Type)
       fail('NATIVE_OWNER_SESSION_TYPE_MISMATCH');
-    // For a Wayland seat, require the manager's owner-private socket and
-    // exact logind type, not a guessed display or a spoofed process variable.
-    // Also re-attest the same-owner Wayland seat when a user-scoped launcher
-    // supplies XDG_SESSION_TYPE explicitly (e.g. systemd-run -E). Its
-    // environment is not proof of compositor ownership or owner consent.
-    // Every Wayland consent path, including a direct XDG_SESSION_ID, needs
-    // independent kernel compositor/socket binding. Process environment alone
-    // can redirect a native dialog to a nested same-UID compositor.
-    const managerSeat=(serviceSessionFallback||hasDirectSession)&&p.Type==='wayland'
-      ?await resolveManagerWaylandSeat(uid,p.Id):null;
-    if(managerSeat!==null&&env.WAYLAND_DISPLAY!==undefined
-      &&env.WAYLAND_DISPLAY!==managerSeat.display)
-      fail('NATIVE_OWNER_WAYLAND_DISPLAY_MISMATCH');
+    // Native desktop GUI (including genuine GNOME Shell) is an untrusted
+    // approval channel for a same-UID attacker: user-writable extensions and
+    // injected process code can alter consent without changing logind, PID,
+    // executable path or Wayland SO_PEERCRED. Until a protected independent
+    // owner-confirmation channel is installed, never issue a Wayland owner
+    // snapshot for binding/enrollment or launch a GUI consent prompt.
+    if(p.Type==='wayland')
+      fail('NATIVE_OWNER_WAYLAND_APPROVAL_CHANNEL_UNTRUSTED');
+    // An untyped systemd user manager may display the logind-pinned X11 seat,
+    // but must never guess a Wayland socket or trust a different user/session.
+    if(serviceSessionFallback&&env.XDG_SESSION_TYPE===undefined&&p.Type!=='x11')
+      fail('NATIVE_OWNER_SESSION_TYPE_REQUIRED');
 
     let displayId;
     if(p.Type==='x11'){
@@ -433,21 +259,19 @@ export function createLinuxNativeOwnerSessionProvider({
         fail('NATIVE_OWNER_DISPLAY_MISMATCH');
       displayId=p.Display;
     }else{
-      const verifiedDisplay=managerSeat?.display??env.WAYLAND_DISPLAY;
-      if(!clean(verifiedDisplay,128))fail('NATIVE_OWNER_WAYLAND_DISPLAY_REQUIRED');
-      displayId=verifiedDisplay;
+      if(!clean(env.WAYLAND_DISPLAY,128))fail('NATIVE_OWNER_WAYLAND_DISPLAY_REQUIRED');
+      displayId=env.WAYLAND_DISPLAY;
     }
     const ownerHash=ownerSidHash();
     return Object.freeze({
       source:'native-linux-owner-session',ownerSidHash:ownerHash,
       osSessionId:'linux-logind-'+p.Id,seatId:p.Seat,displayId,
-      sessionType:p.Type,leaderPid:Number(p.Leader),
-      ...(managerSeat?{waylandSeatBinding:managerSeat.identity}:{})
+      sessionType:p.Type,leaderPid:Number(p.Leader)
     });
   }
 
   async function requestConsent(value){
-    let request,watcher=null,displayChanged=false;
+    let request;
     try{
       request=exactRecord(value,[
         'title','message','expectedOwnerSidHash','expectedOsSessionId'
@@ -459,14 +283,6 @@ export function createLinuxNativeOwnerSessionProvider({
       const before=await getOwnerSessionSnapshot();
       if(before.ownerSidHash!==request.expectedOwnerSidHash
         ||before.osSessionId!==request.expectedOsSessionId)return false;
-      if(before.waylandSeatBinding){
-        watcher=watchImpl('/run/user/'+getuid(),{persistent:false},(_event,name)=>{
-          if(name==null||String(name)===before.displayId)displayChanged=true;
-        });
-        if(!watcher||typeof watcher.on!=='function'
-          ||typeof watcher.close!=='function')return false;
-        watcher.on('error',()=>{displayChanged=true;});
-      }
       let dialog=ZENITY;
       try{verifyNativeExecutable(ZENITY);}
       catch(error){
@@ -493,18 +309,15 @@ export function createLinuxNativeOwnerSessionProvider({
         ?execNativeOwnerDialogStreamed:execFileImpl,dialog,args,{
         encoding:'utf8',timeout:dialogTimeoutMs,maxBuffer:4096,
         windowsHide:true,env:dialogEnvironment({
-          ...env,...(before.sessionType==='x11'
-            ?{DISPLAY:before.displayId}
-            :{WAYLAND_DISPLAY:before.displayId,XDG_SESSION_TYPE:'wayland'})
+          ...env,...(before.sessionType==='x11'?{DISPLAY:before.displayId}:{})
         })
       });
       // Deny, close, timeout, absent display and wrong or empty code all deny.
-      if(result.code!==0||(challenge!==null&&result.stdout.trim()!==challenge)
-        ||displayChanged)return false;
+      if(result.code!==0||(challenge!==null&&result.stdout.trim()!==challenge))
+        return false;
       const after=await getOwnerSessionSnapshot();
-      return !displayChanged&&sameSnapshot(before,after);
+      return sameSnapshot(before,after);
     }catch{return false;}
-    finally{try{watcher?.close();}catch{}}
   }
 
   async function observedNativeSession(route){

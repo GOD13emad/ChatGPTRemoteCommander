@@ -9,8 +9,6 @@ import {createNativeOwnerAdministrationAuthorizer,compactNativeOwnerGrantPrompt}
 import {createLinuxV101OwnerSecurityStack} from '../src/v101-linux-owner-security-bootstrap.mjs';
 
 const LOGINCTL='/usr/bin/loginctl';
-const SYSTEMCTL='/usr/bin/systemctl';
-const PYTHON='/usr/bin/python3';
 const ZENITY='/usr/bin/zenity';
 const HASH='a'.repeat(64);
 const BINDING='b'.repeat(64);
@@ -110,236 +108,40 @@ test('Linux systemd owner service without XDG_SESSION_ID resolves only an active
   assert.match(snapshot.ownerSidHash,/^[0-9a-f]{64}$/);
 });
 
-function pinnedWaylandFixture(c={}){
-  const environment=env();
-  delete environment.XDG_SESSION_ID;
-  delete environment.XDG_SESSION_TYPE;
-  delete environment.WAYLAND_DISPLAY;
-  if(c.explicitDisplay)environment.WAYLAND_DISPLAY=c.explicitDisplay;
-  if(c.explicitType)environment.XDG_SESSION_TYPE='wayland';
-  if(c.directSession){environment.XDG_SESSION_ID='4';environment.XDG_SESSION_TYPE='wayland';}
-  const calls=[],watchers=[];
-  let displayWatcher=null,socketChangedDuringDialog=false;
-  const expectedGroup='/user.slice/user-1000.slice/user@1000.service/session.slice/org.gnome.Shell@ubuntu.service';
-  const unit='MainPID='+(c.shellPid||'3909')+'\nActiveState='+
-    (c.shellState||'active')+'\nControlGroup='+(c.shellGroup||expectedGroup)+'\n';
-  const manager=c.manager??'XDG_SESSION_TYPE=wayland\nWAYLAND_DISPLAY=wayland-0\n';
-  const listener=c.listener??'0000000000000000: 00000002 00000000 00010000 0001 01 1051878 /run/user/1000/wayland-0\n';
-  const provider=createLinuxNativeOwnerSessionProvider({
-    ...providerOptions({
-      envValue:environment,
-      readFileImpl:file=>{
-        if(file==='/proc/self/cgroup')
-          return '0::/user.slice/user-1000.slice/user@1000.service/app.slice/commander.service';
-        if(file==='/proc/3909/comm')return (c.shellComm||'gnome-shell')+'\n';
-        if(file==='/proc/3909/cgroup')return '0::'+(c.procGroup||expectedGroup)+'\n';
-        if(file==='/proc/3909/stat'){
-          const parts=Array.from({length:20},(_,i)=>i===0?'S':i===19?
-            (c.rotateStart&&socketChangedDuringDialog?'3392':'3391'):'1');
-          return '3909 (gnome-shell) '+parts.join(' ')+'\n';
-        }
-        if(file==='/proc/net/unix')return 'Num RefCount Protocol Flags Type St Inode Path\n'+listener;
-        throw Error('unexpected read '+file);
-      },
-      readlinkImpl:file=>{
-        if(file==='/proc/self/ns/user')return 'user:[4026531837]';
-        if(file==='/proc/3909/fd/44')return c.fdLink??'socket:[1051878]';
-        if(file==='/proc/3909/exe')return c.executable??'/usr/bin/gnome-shell';
-        return 'socket:[other]';
-      },
-      verifyExecutable:file=>{
-        if(c.untrustedSystemctl&&file===SYSTEMCTL)
-          throw Object.assign(Error('untrusted'),{code:'NATIVE_OWNER_EXECUTABLE_UNTRUSTED'});
-        assert.ok([LOGINCTL,SYSTEMCTL,ZENITY,PYTHON].includes(file));
-      },
-      execFileImpl:(file,args,options,callback)=>{
-        calls.push({file,args,options});
-        if(file===LOGINCTL&&args[0]==='show-session'&&args.includes('Id'))
-          return callback(null,logind({Type:'wayland',Display:'',...(c.logindOverride||{})}),'');
-        if(file===LOGINCTL&&args[0]==='show-session')
-          return callback(null,'Service='+(c.sessionService||'gdm-password')+'\n','');
-        if(file===LOGINCTL&&args[0]==='show-user')
-          return callback(null,'Display='+(c.nativeDisplay||'4')+'\n','');
-        if(file===SYSTEMCTL&&args[1]==='show-environment')
-          return c.managerFailed?callback(Error('manager unavailable'),'','')
-            :callback(null,manager,'');
-        if(file===SYSTEMCTL&&args[1]==='show'&&args[2]==='gnome-session@ubuntu.target')
-          return callback(null,'ActiveState='+(c.targetState||'active')+'\n','');
-        if(file===SYSTEMCTL&&args[1]==='show'&&args[2]==='org.gnome.Shell@ubuntu.service')
-          return callback(null,args.includes('FragmentPath')
-            ?'FragmentPath='+(c.fragmentPath??'/usr/lib/systemd/user/org.gnome.Shell@.service')+'\nDropInPaths='+(c.dropins??'')+'\n'
-            :unit,'');
-        if(file===PYTHON){
-          return callback(null,(c.peerPid??3909)+' '+(c.peerUid??1000)+'\n','');
-        }
-        if(file===ZENITY){
-          if(c.rotateSocket||c.rotateStart)socketChangedDuringDialog=true;
-          if(c.signalSocketChange)displayWatcher?.('rename','wayland-0');
-          return callback(null,'','');
-        }
-        throw Error('unexpected executable');
-      }
-    }),
-    lstatImpl:file=>{
-      if(file==='/run/user/1000')return {
-        isDirectory:()=>true,isSymbolicLink:()=>c.runtimeSymlink===true,
-        uid:c.runtimeUid??1000,mode:c.runtimeMode??0o40700
-      };
-      if(file==='/run/user/1000/wayland-0'||file==='/run/user/1000/wayland-1'){
-        return {isSocket:()=>c.socketType!==false,
-          isSymbolicLink:()=>false,uid:c.socketUid??1000,
-          ino:socketChangedDuringDialog?2324:2323,dev:1};
-      }
-      if(file==='/proc/3909')return {
-        isDirectory:()=>true,isSymbolicLink:()=>false,uid:c.procUid??1000
-      };
-      if(file==='/usr/bin/gnome-shell'||file==='/usr/lib/systemd/user/org.gnome.Shell@.service')
-        return {isFile:()=>true,isSymbolicLink:()=>false,
-          uid:file==='/usr/bin/gnome-shell'?(c.binUid??0):(c.unitUid??0),
-          mode:c.binMode??0o100755};
-      throw Error('unexpected lstat '+file);
-    },
-    realpathImpl:file=>c.runtimeRealpath??file,
-    readdirImpl:file=>{
-      if(file==='/proc/3909/fd')return ['43','44'];
-      throw Error('unexpected readdir '+file);
-    },
-    watchImpl:(dir,options,onChange)=>{
-      assert.equal(dir,'/run/user/1000');
-      displayWatcher=onChange;
-      const watcher={closed:false,on:()=>watcher,close:()=>{watcher.closed=true}};
-      watchers.push(watcher);return watcher;
-    }
-  });
-  return {provider,calls,watchers};
-}
-
-test('Wayland fallback binds logind display to official GNOME kernel listener and native dialog',async()=>{
-  const {provider,calls,watchers}=pinnedWaylandFixture();
-  const snapshot=await provider.getOwnerSessionSnapshot();
-  assert.equal(snapshot.sessionType,'wayland');
-  assert.equal(snapshot.displayId,'wayland-0');
-  assert.equal(snapshot.osSessionId,'linux-logind-4');
-  assert.match(snapshot.waylandSeatBinding,/^[a-f0-9]{64}$/);
-  assert.ok(calls.some(x=>x.file===LOGINCTL&&x.args[0]==='show-user'));
-  assert.ok(calls.some(x=>x.file===SYSTEMCTL
-    &&x.args.includes('org.gnome.Shell@ubuntu.service')));
-  const accepted=await provider.requestConsent({
-    title:'QA local owner dialog',message:'Mock dialog, no OS grant',
-    expectedOwnerSidHash:snapshot.ownerSidHash,
-    expectedOsSessionId:snapshot.osSessionId
-  });
-  assert.equal(accepted,true,'only the mocked dialog succeeds');
-  const dialog=calls.find(x=>x.file===ZENITY);
-  assert.equal(dialog.options.env.WAYLAND_DISPLAY,'wayland-0');
-  assert.equal(dialog.options.env.XDG_SESSION_TYPE,'wayland');
-  assert.equal(watchers.length,1);
-  assert.equal(watchers[0].closed,true);
-});
-
-test('explicit user-service Wayland type cannot skip kernel-bound native seat attestation',async()=>{
-  const valid=pinnedWaylandFixture({explicitType:true,explicitDisplay:'wayland-0'});
-  const snapshot=await valid.provider.getOwnerSessionSnapshot();
-  assert.equal(snapshot.sessionType,'wayland');
-  assert.match(snapshot.waylandSeatBinding,/^[a-f0-9]{64}$/);
-  assert.ok(valid.calls.some(x=>x.file===LOGINCTL&&x.args[0]==='show-user'));
-  assert.ok(valid.calls.some(x=>x.file===SYSTEMCTL
-    &&x.args.includes('org.gnome.Shell@ubuntu.service')));
-  for(const [label,c] of [
-    ['manager redirects to nested compositor',{explicitType:true,
-      manager:'XDG_SESSION_TYPE=wayland\nWAYLAND_DISPLAY=wayland-1\n'}],
-    ['shell listener FD belongs to another process',{explicitType:true,
-      fdLink:'socket:[1051999]'}],
-    ['attested session does not match logind display',{explicitType:true,
-      nativeDisplay:'9'}],
-    ['explicit display mismatches attested compositor',{explicitType:true,
-      explicitDisplay:'wayland-1'}]
+test('Wayland native owner binding fails closed without a protected independent approval channel',async t=>{
+  for(const [name,mutate] of [
+    ['direct native owner seat',e=>{
+      e.XDG_SESSION_ID='4';e.XDG_SESSION_TYPE='wayland';e.WAYLAND_DISPLAY='wayland-0';
+    }],
+    ['same-UID nested compositor',e=>{
+      e.XDG_SESSION_ID='4';e.XDG_SESSION_TYPE='wayland';e.WAYLAND_DISPLAY='wayland-7';
+    }],
+    ['systemd user manager fallback',e=>{
+      delete e.XDG_SESSION_ID;delete e.XDG_SESSION_TYPE;delete e.WAYLAND_DISPLAY;
+    }],
+    ['systemd user manager explicit type',e=>{
+      delete e.XDG_SESSION_ID;e.XDG_SESSION_TYPE='wayland';e.WAYLAND_DISPLAY='wayland-0';
+    }]
   ]){
-    const fixture=pinnedWaylandFixture(c);
-    await assert.rejects(fixture.provider.getOwnerSessionSnapshot(),label);
-  }
-});
-
-test('direct Wayland session cannot bypass kernel compositor binding by supplying XDG_SESSION_ID',async()=>{
-  const approved=pinnedWaylandFixture({directSession:true,explicitDisplay:'wayland-0'});
-  const s=await approved.provider.getOwnerSessionSnapshot();
-  assert.equal(s.osSessionId,'linux-logind-4');
-  assert.match(s.waylandSeatBinding,/^[a-f0-9]{64}$/);
-  assert.ok(approved.calls.some(x=>x.file===PYTHON),'SO_PEERCRED must run in direct-session path');
-  for(const [label,c] of [
-    ['explicit nested compositor',{directSession:true,explicitDisplay:'wayland-7'}],
-    ['same-UID but malicious nested socket',{directSession:true,peerPid:5555}],
-    ['user-renamed compositor binary',{directSession:true,executable:'/usr/bin/python3.14'}],
-    ['logind direct seat no longer selected',{directSession:true,nativeDisplay:'9'}]
-  ]){
-    const fixture=pinnedWaylandFixture(c);
-    await assert.rejects(fixture.provider.getOwnerSessionSnapshot(),label);
-    assert.equal(fixture.calls.some(x=>x.file===ZENITY),false);
-  }
-});
-
-test('Wayland fallback denies spoofed manager, alternate compositor, wrong session and rotating socket',async t=>{
-  const cases=[
-    ['manager type mismatch',{manager:'XDG_SESSION_TYPE=x11\nWAYLAND_DISPLAY=wayland-0\n'}],
-    ['missing manager socket',{manager:'XDG_SESSION_TYPE=wayland\n'}],
-    ['manager path injection',{manager:'XDG_SESSION_TYPE=wayland\nWAYLAND_DISPLAY=../../other\n'}],
-    ['manager keys duplicated',{manager:'XDG_SESSION_TYPE=wayland\nXDG_SESSION_TYPE=wayland\nWAYLAND_DISPLAY=wayland-0\n'}],
-    ['manager failed',{managerFailed:true}],
-    ['foreign socket UID',{socketUid:1001}],
-    ['not a socket',{socketType:false}],
-    ['runtime group writable',{runtimeMode:0o40770}],
-    ['runtime foreign UID',{runtimeUid:1001}],
-    ['runtime symlink',{runtimeSymlink:true}],
-    ['runtime realpath mismatch',{runtimeRealpath:'/tmp/user'}],
-    ['untrusted systemctl',{untrustedSystemctl:true}],
-    ['logind foreign user',{logindOverride:{User:'1001'}}],
-    ['logind remote',{logindOverride:{Remote:'yes'}}],
-    ['logind wrong type',{logindOverride:{Type:'x11'}}],
-    ['logind display session mismatch',{nativeDisplay:'9'}],
-    ['not a GDM owner seat',{sessionService:'ssh'}],
-    ['GNOME target inactive',{targetState:'inactive'}],
-    ['GNOME shell inactive',{shellState:'inactive'}],
-    ['spoofed shell pid',{shellPid:'3908'}],
-    ['shell wrong cgroup',{shellGroup:'/user.slice/user-1000.slice/untrusted.service'}],
-    ['wrong shell process name',{shellComm:'nested-shell'}],
-    ['mutated comm but foreign executable',{executable:'/usr/bin/python3.14'}],
-    ['binary not root-owned',{binUid:1000}],
-    ['binary group writable',{binMode:0o100775}],
-    ['user replacement unit',{fragmentPath:'/home/owner/.config/systemd/user/org.gnome.Shell@ubuntu.service'}],
-    ['service user drop-in',{dropins:'/home/owner/.config/systemd/user/org.gnome.Shell@ubuntu.service.d/custom.conf'}],
-    ['unit not root-owned',{unitUid:1000}],
-    ['foreign shell process UID',{procUid:1001}],
-    ['wrong proc cgroup',{procGroup:'/user.slice/user-1000.slice/untrusted.service'}],
-    ['manager redirected to headless compositor',{manager:'XDG_SESSION_TYPE=wayland\nWAYLAND_DISPLAY=wayland-1\n'}],
-    ['missing kernel listener',{listener:''}],
-    ['duplicate kernel listener',{listener:'0000000000000000: 00000002 00000000 00010000 0001 01 1051878 /run/user/1000/wayland-0\n0000000000000001: 00000002 00000000 00010000 0001 01 1051888 /run/user/1000/wayland-0\n'}],
-    ['listener fd owned by another process',{fdLink:'socket:[1051999]'}],
-    ['renamed nested compositor owns pathname endpoint',{peerPid:5555}],
-    ['connected endpoint belongs to foreign UID',{peerUid:1001}],
-    ['explicit display mismatch',{explicitDisplay:'wayland-9'}]
-  ];
-  for(const [label,c] of cases){
-    await t.test(label,async()=>{
-      const {provider,calls}=pinnedWaylandFixture(c);
-      await assert.rejects(provider.getOwnerSessionSnapshot());
-      assert.equal(calls.filter(x=>x.file===ZENITY).length,0);
-    });
-  }
-  for(const [label,c] of [
-    ['kernel socket replaced while dialog open',{rotateSocket:true}],
-    ['GNOME process lifetime changed during dialog',{rotateStart:true}],
-    ['runtime directory signals socket rename',{signalSocketChange:true}]
-  ]){
-    await t.test(label,async()=>{
-      const {provider,watchers}=pinnedWaylandFixture(c);
-      const before=await provider.getOwnerSessionSnapshot();
-      const accepted=await provider.requestConsent({
-        title:'QA',message:'Mock dialog, no actual grant',
-        expectedOwnerSidHash:before.ownerSidHash,
-        expectedOsSessionId:before.osSessionId
+    await t.test(name,async()=>{
+      const environment=env();mutate(environment);
+      const calls=[];
+      const provider=createLinuxNativeOwnerSessionProvider(providerOptions({
+        envValue:environment,
+        execFileImpl:(file,args,options,callback)=>{
+          calls.push(file);
+          if(file===LOGINCTL)return callback(null,logind({Type:'wayland',Display:''}),'');
+          throw Error('no GUI approval or subprocess is allowed after Wayland logind');
+        }
+      }));
+      await assert.rejects(provider.getOwnerSessionSnapshot(),
+        error=>error?.code==='NATIVE_OWNER_WAYLAND_APPROVAL_CHANNEL_UNTRUSTED');
+      const authorized=await provider.requestConsent({
+        title:'No implicit consent',message:'A real protected channel is required',
+        expectedOwnerSidHash:HASH,expectedOsSessionId:'linux-logind-4'
       });
-      assert.equal(accepted,false);
-      assert.equal(watchers.every(x=>x.closed),true);
+      assert.equal(authorized,false);
+      assert.deepEqual(calls,[LOGINCTL,LOGINCTL],'only trusted logind; no GUI confirmation');
     });
   }
 });
