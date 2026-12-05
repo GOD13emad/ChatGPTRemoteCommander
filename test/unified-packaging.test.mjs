@@ -71,14 +71,14 @@ test('stable-version staged Core is build-only and cannot enter default preview 
 test('pinned minimatch, cross-spawn and tar remediations preserve the builder graph',()=>{
  const gui=JSON.parse(fs.readFileSync(path.join(repo,'packaging/unified/package.json'),'utf8'));
  const lock=JSON.parse(fs.readFileSync(path.join(repo,'packaging/unified/package-lock.json'),'utf8'));
- assert.deepEqual(gui.overrides,{'minimatch@>=7.0.0 <11.0.1':'11.0.9','cross-spawn':'7.1.2','tar@>=7.0.0 <8.1.2':'8.1.2'});
+ assert.deepEqual(gui.overrides,{'minimatch@>=7.0.0 <11.0.1':'11.0.10','cross-spawn':'7.1.2','tar@>=7.0.0 <8.1.2':'8.1.2'});
  const tarPackages=Object.entries(lock.packages).filter(([name])=>name.endsWith('/tar'));
  assert.ok(tarPackages.length>0,'the installer graph must resolve tar');
  for(const [name,pkg] of tarPackages) assert.equal(pkg.version,'8.1.2',name+' must resolve the security pin');
  assert.match(gui.version,/^0\.12\.0-dev\.[1-9][0-9]*$/);
  assert.equal(lock.version,gui.version);
  assert.equal(lock.packages[''].version,gui.version);
- assert.equal(lock.packages['node_modules/minimatch'].version,'11.0.9');
+ assert.equal(lock.packages['node_modules/minimatch'].version,'11.0.10');
  assert.equal(lock.packages['node_modules/cross-spawn'].version,'7.1.2');
  assert.match(lock.packages['node_modules/cross-spawn'].integrity,/^sha512-/);
  for(const name of [
