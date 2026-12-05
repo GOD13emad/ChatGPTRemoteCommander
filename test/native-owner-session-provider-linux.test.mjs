@@ -132,12 +132,18 @@ function pinnedWaylandFixture(c={}){
           return '0::/user.slice/user-1000.slice/user@1000.service/app.slice/commander.service';
         if(file==='/proc/3909/comm')return (c.shellComm||'gnome-shell')+'\n';
         if(file==='/proc/3909/cgroup')return '0::'+(c.procGroup||expectedGroup)+'\n';
+        if(file==='/proc/3909/stat'){
+          const parts=Array.from({length:20},(_,i)=>i===0?'S':i===19?
+            (c.rotateStart&&socketChangedDuringDialog?'3392':'3391'):'1');
+          return '3909 (gnome-shell) '+parts.join(' ')+'\n';
+        }
         if(file==='/proc/net/unix')return 'Num RefCount Protocol Flags Type St Inode Path\n'+listener;
         throw Error('unexpected read '+file);
       },
       readlinkImpl:file=>{
         if(file==='/proc/self/ns/user')return 'user:[4026531837]';
         if(file==='/proc/3909/fd/44')return c.fdLink??'socket:[1051878]';
+        if(file==='/proc/3909/exe')return c.executable??'/usr/bin/gnome-shell';
         return 'socket:[other]';
       },
       verifyExecutable:file=>{
@@ -159,12 +165,14 @@ function pinnedWaylandFixture(c={}){
         if(file===SYSTEMCTL&&args[1]==='show'&&args[2]==='gnome-session@ubuntu.target')
           return callback(null,'ActiveState='+(c.targetState||'active')+'\n','');
         if(file===SYSTEMCTL&&args[1]==='show'&&args[2]==='org.gnome.Shell@ubuntu.service')
-          return callback(null,unit,'');
+          return callback(null,args.includes('FragmentPath')
+            ?'FragmentPath='+(c.fragmentPath??'/usr/lib/systemd/user/org.gnome.Shell@.service')+'\nDropInPaths='+(c.dropins??'')+'\n'
+            :unit,'');
         if(file===PYTHON){
           return callback(null,(c.peerPid??3909)+' '+(c.peerUid??1000)+'\n','');
         }
         if(file===ZENITY){
-          if(c.rotateSocket)socketChangedDuringDialog=true;
+          if(c.rotateSocket||c.rotateStart)socketChangedDuringDialog=true;
           if(c.signalSocketChange)displayWatcher?.('rename','wayland-0');
           return callback(null,'','');
         }
@@ -184,6 +192,10 @@ function pinnedWaylandFixture(c={}){
       if(file==='/proc/3909')return {
         isDirectory:()=>true,isSymbolicLink:()=>false,uid:c.procUid??1000
       };
+      if(file==='/usr/bin/gnome-shell'||file==='/usr/lib/systemd/user/org.gnome.Shell@.service')
+        return {isFile:()=>true,isSymbolicLink:()=>false,
+          uid:file==='/usr/bin/gnome-shell'?(c.binUid??0):(c.unitUid??0),
+          mode:c.binMode??0o100755};
       throw Error('unexpected lstat '+file);
     },
     realpathImpl:file=>c.runtimeRealpath??file,
@@ -271,6 +283,12 @@ test('Wayland fallback denies spoofed manager, alternate compositor, wrong sessi
     ['spoofed shell pid',{shellPid:'3908'}],
     ['shell wrong cgroup',{shellGroup:'/user.slice/user-1000.slice/untrusted.service'}],
     ['wrong shell process name',{shellComm:'nested-shell'}],
+    ['mutated comm but foreign executable',{executable:'/usr/bin/python3.14'}],
+    ['binary not root-owned',{binUid:1000}],
+    ['binary group writable',{binMode:0o100775}],
+    ['user replacement unit',{fragmentPath:'/home/owner/.config/systemd/user/org.gnome.Shell@ubuntu.service'}],
+    ['service user drop-in',{dropins:'/home/owner/.config/systemd/user/org.gnome.Shell@ubuntu.service.d/custom.conf'}],
+    ['unit not root-owned',{unitUid:1000}],
     ['foreign shell process UID',{procUid:1001}],
     ['wrong proc cgroup',{procGroup:'/user.slice/user-1000.slice/untrusted.service'}],
     ['manager redirected to headless compositor',{manager:'XDG_SESSION_TYPE=wayland\nWAYLAND_DISPLAY=wayland-1\n'}],
@@ -290,6 +308,7 @@ test('Wayland fallback denies spoofed manager, alternate compositor, wrong sessi
   }
   for(const [label,c] of [
     ['kernel socket replaced while dialog open',{rotateSocket:true}],
+    ['GNOME process lifetime changed during dialog',{rotateStart:true}],
     ['runtime directory signals socket rename',{signalSocketChange:true}]
   ]){
     await t.test(label,async()=>{

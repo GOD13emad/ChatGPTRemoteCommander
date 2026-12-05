@@ -277,12 +277,44 @@ export function createLinuxNativeOwnerSessionProvider({
       ||props.get('ActiveState')!=='active'||props.size!==3
       ||props.get('ControlGroup')!==expectedGroup)
       fail('NATIVE_OWNER_WAYLAND_SHELL_UNVERIFIED');
+    // The user can override its own systemd service. Require the exact
+    // unmodified, root-owned distro unit (no drop-ins), not a mutable wrapper.
+    const fragments=await execute(execFileImpl,SYSTEMCTL,
+      ['--user','show',unit,'-p','FragmentPath','-p','DropInPaths','--no-pager'],opts);
+    if(fragments.code!==0||fragments.stderr.trim()!==''
+      ||fragments.stdout.trim()!=='FragmentPath=/usr/lib/systemd/user/org.gnome.Shell@.service\nDropInPaths='
+        .replace('\\n','\n'))
+      fail('NATIVE_OWNER_WAYLAND_USER_UNIT_OVERRIDDEN');
+    const fragment='/usr/lib/systemd/user/org.gnome.Shell@.service';
+    const unitFile=lstatImpl(fragment);
+    if(!unitFile.isFile()||unitFile.isSymbolicLink()||unitFile.uid!==0
+      ||(unitFile.mode&0o022)!==0||realpathImpl(fragment)!==fragment)
+      fail('NATIVE_OWNER_WAYLAND_DISTRIBUTION_UNIT_UNTRUSTED');
     const pid=Number(pidString),proc='/proc/'+pid;
     const owner=lstatImpl(proc);
     if(!owner.isDirectory()||owner.isSymbolicLink()||owner.uid!==uid
       ||readFileImpl(proc+'/comm','utf8').trim()!=='gnome-shell'
       ||readFileImpl(proc+'/cgroup','utf8').trim()!=='0::'+expectedGroup)
       fail('NATIVE_OWNER_WAYLAND_SHELL_PROCESS_UNVERIFIED');
+    // /proc/PID/comm is freely mutable by the same UID. Bind the real
+    // executable to a root-owned, non-writable system GNOME Shell binary.
+    const executable='/usr/bin/gnome-shell';
+    const trusted=lstatImpl(executable);
+    if(!trusted.isFile()||trusted.isSymbolicLink()||trusted.uid!==0
+      ||(trusted.mode&0o022)!==0||(trusted.mode&0o111)===0
+      ||realpathImpl(executable)!==executable
+      ||readlinkImpl(proc+'/exe')!==executable)
+      fail('NATIVE_OWNER_WAYLAND_COMPOSITOR_EXECUTABLE_UNTRUSTED');
+    // A pid may be recycled after a compositor restart. Hash kernel start
+    // ticks into the pre/post owner consent snapshot.
+    const stat=readFileImpl(proc+'/stat','utf8');
+    if(typeof stat!=='string'||stat.length>4096)
+      fail('NATIVE_OWNER_WAYLAND_PROCESS_START_UNVERIFIED');
+    const close=stat.lastIndexOf(')');
+    const fields=close<0?[]:stat.slice(close+2).trim().split(/\s+/);
+    const startTicks=fields[19];
+    if(!stat.startsWith(pid+' (')||!/^[1-9][0-9]{0,20}$/.test(startTicks??''))
+      fail('NATIVE_OWNER_WAYLAND_PROCESS_START_UNVERIFIED');
 
     // Only the kernel LISTEN inode held by the pinned GNOME service can
     // authorize this display. Same-UID nested/headless compositors fail.
@@ -321,7 +353,7 @@ export function createLinuxNativeOwnerSessionProvider({
       fail('NATIVE_OWNER_WAYLAND_PEER_CREDENTIALS_MISMATCH');
     const identity=createHash('sha256').update(
       ['rc012.logind.gnome.wayland.listener.v1',uid,logindId,display,
-        pid,kernelInode,socket.dev,socket.ino].join('|')).digest('hex');
+        pid,startTicks,kernelInode,socket.dev,socket.ino].join('|')).digest('hex');
     return Object.freeze({display,identity});
   }
 
