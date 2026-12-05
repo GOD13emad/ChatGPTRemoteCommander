@@ -348,9 +348,11 @@ export function createLinuxNativeOwnerSessionProvider({
       fail('NATIVE_OWNER_SESSION_TYPE_MISMATCH');
     // For a Wayland seat, require the manager's owner-private socket and
     // exact logind type, not a guessed display or a spoofed process variable.
-    const managerSeat=serviceSessionFallback
-      &&env.XDG_SESSION_TYPE===undefined&&p.Type==='wayland'
-        ?await resolveManagerWaylandSeat(uid,p.Id):null;
+    // Also re-attest the same-owner Wayland seat when a user-scoped launcher
+    // supplies XDG_SESSION_TYPE explicitly (e.g. systemd-run -E). Its
+    // environment is not proof of compositor ownership or owner consent.
+    const managerSeat=serviceSessionFallback&&p.Type==='wayland'
+      ?await resolveManagerWaylandSeat(uid,p.Id):null;
     if(managerSeat!==null&&env.WAYLAND_DISPLAY!==undefined
       &&env.WAYLAND_DISPLAY!==managerSeat.display)
       fail('NATIVE_OWNER_WAYLAND_DISPLAY_MISMATCH');

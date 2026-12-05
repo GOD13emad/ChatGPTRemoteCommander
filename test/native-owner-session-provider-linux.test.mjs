@@ -115,6 +115,7 @@ function pinnedWaylandFixture(c={}){
   delete environment.XDG_SESSION_TYPE;
   delete environment.WAYLAND_DISPLAY;
   if(c.explicitDisplay)environment.WAYLAND_DISPLAY=c.explicitDisplay;
+  if(c.explicitType)environment.XDG_SESSION_TYPE='wayland';
   const calls=[],watchers=[];
   let displayWatcher=null,socketChangedDuringDialog=false;
   const expectedGroup='/user.slice/user-1000.slice/user@1000.service/session.slice/org.gnome.Shell@ubuntu.service';
@@ -217,6 +218,29 @@ test('Wayland fallback binds logind display to official GNOME kernel listener an
   assert.equal(dialog.options.env.XDG_SESSION_TYPE,'wayland');
   assert.equal(watchers.length,1);
   assert.equal(watchers[0].closed,true);
+});
+
+test('explicit user-service Wayland type cannot skip kernel-bound native seat attestation',async()=>{
+  const valid=pinnedWaylandFixture({explicitType:true,explicitDisplay:'wayland-0'});
+  const snapshot=await valid.provider.getOwnerSessionSnapshot();
+  assert.equal(snapshot.sessionType,'wayland');
+  assert.match(snapshot.waylandSeatBinding,/^[a-f0-9]{64}$/);
+  assert.ok(valid.calls.some(x=>x.file===LOGINCTL&&x.args[0]==='show-user'));
+  assert.ok(valid.calls.some(x=>x.file===SYSTEMCTL
+    &&x.args.includes('org.gnome.Shell@ubuntu.service')));
+  for(const [label,c] of [
+    ['manager redirects to nested compositor',{explicitType:true,
+      manager:'XDG_SESSION_TYPE=wayland\nWAYLAND_DISPLAY=wayland-1\n'}],
+    ['shell listener FD belongs to another process',{explicitType:true,
+      fdLink:'socket:[1051999]'}],
+    ['attested session does not match logind display',{explicitType:true,
+      nativeDisplay:'9'}],
+    ['explicit display mismatches attested compositor',{explicitType:true,
+      explicitDisplay:'wayland-1'}]
+  ]){
+    const fixture=pinnedWaylandFixture(c);
+    await assert.rejects(fixture.provider.getOwnerSessionSnapshot(),label);
+  }
 });
 
 test('Wayland fallback denies spoofed manager, alternate compositor, wrong session and rotating socket',async t=>{
