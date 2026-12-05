@@ -1,4 +1,4 @@
-# RC012 phone Passkey -> J01 P-256 credential cryptographic bridge
+# RC012 device-neutral WebAuthn credential -> J01 P-256 cryptographic bridge
 
 Status: **source-only / no live enrollment / no Full Access / no install / no merge without review**.
 
@@ -23,11 +23,35 @@ contacts real users, asks for a phone PIN or alters Commander.
     npm ci --ignore-scripts --no-audit --no-fund
     npm test
 
-The 14 fixture tests cover positive none-attestation registration and exact J01
+The 15 fixture tests cover positive none-attestation registration and exact J01
 signature interoperability; forged challenge, wrong origin, wrong RP hash,
 missing UP/UV, unsupported key algorithm, malformed CBOR, mismatched credential
 IDs, schema and expiry, plus one-time nonce replay. Tests use *synthetic P-256
 keys*, not a real phone credential or an authorized owner grant.
+
+## Minimum-equipment/transport-neutral product path (DECISION, NOT IMPLEMENTATION)
+
+Bluetooth, Tailscale, a mobile phone, and a USB security key must NOT be universal
+installation or ordinary-operations prerequisites. The existing Commander
+ChatGPT Tunnel is a different transport from Tailscale. The default product
+should retain available owner-authorized, unprivileged shell/file/headless
+browser work without phone pairing. Normal native install/update can request
+only the OS's real UAC/polkit authorization for the exact package effect.
+
+For optional J01 authentication, prefer a supported OS platform credential
+(e.g. Windows Hello) on the same host if independent owner enrollment and a
+trusted exact-operation display are actually available. A phone browser may
+also authenticate on the phone itself over an independently trusted HTTPS RP,
+without Tailscale or Bluetooth; that is NOT a cross-device/hybrid Passkey QR
+flow, which typically uses Bluetooth proximity. A browser link/QR alone is
+never a signed approval. In restricted/offline environments, retain ordinary
+functionality and fail closed only for operations lacking an acceptable secure
+owner channel. This QA contract proves just the cryptographic distinction:
+platform/internal, absent-transport, and hybrid metadata are NOT authority.
+
+No existing Linux X11, Wayland, Windows OS account, polkit prompt or platform
+WebAuthn UV response by itself proves that a trusted UI showed the exact J01
+privileged action. Do not silently downgrade that security gate.
 
 ## Mandatory independent blockers (NOT implemented here)
 
@@ -38,7 +62,9 @@ keys*, not a real phone credential or an authorized owner grant.
 2. Run an HTTPS RP on an independently trusted host origin. A WebAuthn passkey
    bound to the short-lived http://localhost test cannot be silently reused.
 3. For each J01 operation, show the **exact operation/scope/host/chat** on a
-   separately trusted *phone* UI (not Linux X11 or an ordinary Wayland prompt).
+   independently protected owner UI (such as a separately trusted phone HTTPS
+   page or a qualified OS-protected exact-operation interface; not ordinary
+   Linux X11 or Wayland GUI prompts).
    Require a fresh webauthn.get with UV on the protected trusted origin; its
    challenge must be bound to the canonical J01 operation and approved
    independently. A generic Bluetooth/QR presence flag alone is insufficient.
@@ -56,3 +82,6 @@ References:
 - https://www.w3.org/TR/2026/REC-webauthn-3-20260825/
 - https://simplewebauthn.dev/docs/packages/server
 - https://developers.google.com/identity/passkeys/use-cases
+- https://developers.google.com/identity/passkeys/developer-guides
+- https://www.freedesktop.org/software/polkit/docs/latest/polkit.8.html
+- https://www.w3.org/TR/2026/CRD-secure-payment-confirmation-20261124/

@@ -42,7 +42,8 @@ const challenge=randomBytes(32).toString('base64url');
 const sha=x=>createHash('sha256').update(x).digest();
 function makeRegistration({
   fakeOrigin=origin, fakeChallenge=challenge,flags=0x45,alg=-7,
-  rp=rpId,responseType='public-key',clientType='webauthn.create'
+  rp=rpId,responseType='public-key',clientType='webauthn.create',
+  attachment='cross-platform',transports=['hybrid']
 }={}){
  const keys=generateKeyPairSync('ec',{namedCurve:'prime256v1'});
  const jwk=keys.publicKey.export({format:'jwk'});
@@ -64,11 +65,12 @@ function makeRegistration({
  }));
  const id=credId.toString('base64url');
  const response={
-  id,rawId:id,type:responseType,authenticatorAttachment:'cross-platform',
+  id,rawId:id,type:responseType,authenticatorAttachment:attachment,
   clientExtensionResults:{},
   response:{
    attestationObject:Buffer.from(att).toString('base64url'),
-   clientDataJSON:client.toString('base64url'),transports:['hybrid']
+   clientDataJSON:client.toString('base64url'),
+   ...(transports===null?{}:{transports})
   }
  };
  return {response,keys,credId};
@@ -97,6 +99,24 @@ test('cryptographic phone-style none-attestation derives P256 public key, does N
  const pub2=(await import('node:crypto')).createPublicKey(output.publicKeyPem).export({format:'jwk'});
  assert.equal(pub2.x,jwk1.x);
  assert.equal(pub2.y,jwk1.y);
+});
+
+
+test('platform authenticator registration without Bluetooth or Tailscale stays crypto-only',async()=>{
+ // A same-device platform credential can use an internal transport; no
+ // hybrid/BLE proximity or Tailnet field is required by cryptographic proof.
+ // Transport metadata must never be treated as owner/OS enrollment proof.
+ for(const transports of [[],['internal'],null]){
+  const {response}=makeRegistration({attachment:'platform',transports});
+  const result=await verifyPhoneRegistrationCryptoOnly({...opts(),response});
+  assert.equal(result.status,'CRYPTO_VERIFIED_NO_OWNER_ENROLLMENT');
+  assert.deepEqual(result.transports,transports??[]);
+  assert.equal(result.ownerEnrolled,false);
+  assert.equal(result.ownerApproved,false);
+  assert.equal(result.grantIssued,false);
+  assert.equal(result.allowPrivilegedGUI,false);
+  assert.equal(result.attestedPhoneHardware,false);
+ }
 });
 
 test('live J01 verifier accepts signed exact synthetic request using extracted P256 key, then rejects replay',async()=>{

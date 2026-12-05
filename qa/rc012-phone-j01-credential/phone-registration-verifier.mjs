@@ -1,4 +1,4 @@
-// WebAuthn phone registration verification, isolated from the Commander auth path.
+// Device-neutral WebAuthn registration verification, isolated from the Commander auth path.
 // This accepts cryptographic registration proof, NOT owner enrollment/consent.
 // The caller must separately obtain genuine owner-confirmed, OS-protected
 // initial enrollment before storing any returned public credential.
