@@ -1,0 +1,51 @@
+name: Issue704 detached owner-confirmation QA (NoPromote)
+on:
+  push:
+    branches:
+      - qa/issue704-owner-confirmation-contract-20261205
+    paths:
+      - qa/rc012-owner-confirmation-contract/**
+      - .github/workflows/rc012-owner-confirmation-contract-qa.yml
+permissions:
+  contents: read
+concurrency:
+  group: rc012-owner-confirmation-qa-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  detached-contract:
+    name: synthetic-verifier (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+    steps:
+      - name: Checkout exact branch commit without retaining credentials
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Configure pinned Node runner
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '26.13.1'
+      - name: Verify reviewed QA files in commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD:qa/rc012-owner-confirmation-contract/owner-challenge-verifier.mjs)" = "df75a04807994182dea178a2acb3b819032d6674"
+          test "$(git rev-parse HEAD:qa/rc012-owner-confirmation-contract/owner-challenge-verifier.test.mjs)" = "c29e407f067d81ccc86db2716e4b545ad63e294d"
+          git diff --quiet -- qa/rc012-owner-confirmation-contract/owner-challenge-verifier.mjs qa/rc012-owner-confirmation-contract/owner-challenge-verifier.test.mjs
+          echo "ISSUE704_SOURCE_ONLY_BLOBS_PASS"
+      - name: Run 22 synthetic verifier cases with no owner or service contact
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --test --test-reporter=tap qa/rc012-owner-confirmation-contract/owner-challenge-verifier.test.mjs | tee qa-owner-contract-receipt.tap
+          grep -qx '# tests 22' qa-owner-contract-receipt.tap
+          grep -qx '# pass 22' qa-owner-contract-receipt.tap
+          grep -qx '# fail 0' qa-owner-contract-receipt.tap
+          grep -qx '# skipped 0' qa-owner-contract-receipt.tap
+          rm qa-owner-contract-receipt.tap
+          echo "ISSUE704_SYNTHETIC_22_OF_22_PASS"
