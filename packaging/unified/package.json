@@ -17,7 +17,7 @@
   "author": "Aliakbar Emadoddin <94546844+GOD13emad@users.noreply.github.com>",
   "homepage": "https://github.com/GOD13emad/ChatGPTRemoteCommander",
   "overrides": {
-    "minimatch@>=7.0.0 <11.0.1": "11.0.9",
+    "minimatch@>=7.0.0 <11.0.1": "11.0.10",
     "cross-spawn": "7.1.2",
     "tar@>=7.0.0 <8.1.2": "8.1.2"
   }
