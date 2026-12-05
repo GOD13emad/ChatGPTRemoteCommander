@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {classifyLinuxNativeExecStart,assessMigration,isLinuxOwnerGraphicalRebindUnit,isLinuxOwnerCommanderLegacyTunnelUnit,candidateNativeDebianVersion,inspectLocalPlatform,readLinuxOwnerTunnelBinding,verifyLinuxPrivateProfileBackup,inspectLinuxNativeCorePayload,parseMainTunnelBinding,classifyObservedRouterStatus,classifyWindowsUninstallRegistryResponse,classifyWindowsUnifiedNsisRegistryResponse,readWindowsOwnerTunnelBinding,windowsOwnerDpapiVerifyOutputAccepted} from '../packaging/unified/migration-preflight.mjs';
+import {classifyLinuxNativeExecStart,assessMigration,isLinuxOwnerGraphicalRebindUnit,isLinuxOwnerCommanderLegacyTunnelUnit,candidateNativeDebianVersion,recognizedInstalledNativeDebianVersion,inspectLocalPlatform,readLinuxOwnerTunnelBinding,verifyLinuxPrivateProfileBackup,inspectLinuxNativeCorePayload,parseMainTunnelBinding,classifyObservedRouterStatus,classifyWindowsUninstallRegistryResponse,classifyWindowsUnifiedNsisRegistryResponse,readWindowsOwnerTunnelBinding,windowsOwnerDpapiVerifyOutputAccepted} from '../packaging/unified/migration-preflight.mjs';
 import {planOwnerPrivateTunnelCutover} from '../tools/plan-owner-private-tunnel-cutover.mjs';
 
 const repo=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
@@ -285,6 +285,16 @@ test('single native Linux package must contain the actual v0.12 protected Core, 
   }
   fs.writeFileSync(probe,'NONPRODUCTION_QA_MODULE_ONLY');
   fs.writeFileSync(path.join(root,'app/package.json'),'{"version":"0.11.0-dev.23"}');
+  assert.equal(inspectLinuxNativeCorePayload(root),false);
+  fs.writeFileSync(path.join(root,'app/package.json'),'{"version":"0.12.1"}');
+  assert.equal(inspectLinuxNativeCorePayload(root),true,
+    'fully intact stable payload must be recognized without granting release');
+  fs.writeFileSync(path.join(root,'app/package.json'),'{"version":"0.12.0~dev.1"}');
+  assert.equal(inspectLinuxNativeCorePayload(root),false,
+    'Debian metadata must not be accepted as embedded source SemVer');
+  fs.writeFileSync(path.join(root,'app/package.json'),'{"version":"0.12.01"}');
+  assert.equal(inspectLinuxNativeCorePayload(root),false);
+  fs.writeFileSync(path.join(root,'app/package.json'),'{"version":"0.12.1-rc.1"}');
   assert.equal(inspectLinuxNativeCorePayload(root),false);
   fs.writeFileSync(path.join(root,'app/package.json'),'{"version":"0.12.0-dev.1"}');
   assert.equal(inspectLinuxNativeCorePayload(root),true);
@@ -924,15 +934,37 @@ test('one native DEB derives its version from the exact same source and GUI trai
     '0.12.0~dev.1');
   assert.equal(candidateNativeDebianVersion('0.12.0-dev.7','0.12.0-dev.7'),
     '0.12.0~dev.7');
+  assert.equal(candidateNativeDebianVersion('0.12.1','0.12.1'), '0.12.1');
+  assert.equal(candidateNativeDebianVersion('0.12.25','0.12.25'), '0.12.25');
+  assert.equal(candidateNativeDebianVersion('0.12.1','0.12.0-dev.98'),null);
   for(const [source,gui] of [
     ['0.12.0-dev.1','0.12.0-dev.7'],
     ['0.12.0-dev.01','0.12.0-dev.01'],
     ['0.11.0-dev.7','0.11.0-dev.7'],
     ['0.12.0-rc.1','0.12.0-rc.1'],
+    ['0.12.0','0.12.0'],
+    ['0.12.01','0.12.01'],
+    ['0.12.1+other','0.12.1+other'],
+    ['0.12.1-rc.1','0.12.1-rc.1'],
     ['0.12.0-dev.1+other','0.12.0-dev.1+other'],
     [null,null]
   ]) assert.equal(candidateNativeDebianVersion(source,gui),null,
     String(source)+' / '+String(gui));
+});
+test('installed native Debian version recognition preserves release and migration denial separately',()=>{
+  for(const version of ['0.12.0~dev.1','0.12.0~dev.98','0.12.1','0.12.25'])
+    assert.equal(recognizedInstalledNativeDebianVersion(version),true,version);
+  for(const version of [
+    '0.12.0','0.12.0~dev.0','0.12.0~dev.01','0.12.0~dev.98.bad',
+    '0.12.01','0.12.1-rc.1','0.12.1+build','0.12.1~dev.1','0.11.0',null,1
+  ]) assert.equal(recognizedInstalledNativeDebianVersion(version),false,String(version));
+  // A recognized package version never authorizes release or owner cutover.
+  const preflight=assessMigration({platform:'linux',inventoryReliable:true,
+    connectionMode:'private-tunnel',nativePackageInstalled:true,
+    allNativePayloadPathsAvailable:true,nativePackageIntegrityVerified:true,
+    candidateNativePackageVersionVerified:true,candidateNativePackageDowngrade:false,
+    candidateNativePackageSameVersion:false,units:[]});
+  assert.equal(preflight.decision,'NO_PROMOTE');
 });
 test('Debian current candidate advances installed dev.15 without implying owner admission',{skip:process.platform!=='linux'},()=>{
  const app=JSON.parse(fs.readFileSync(path.join(repo,'package.json'),'utf8'));
