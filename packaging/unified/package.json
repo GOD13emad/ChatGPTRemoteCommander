@@ -18,6 +18,8 @@
   "homepage": "https://github.com/GOD13emad/ChatGPTRemoteCommander",
   "overrides": {
     "minimatch@>=7.0.0 <11.0.1": "11.0.10",
+    "glob": "14.0.7",
+    "@electron/asar": "4.3.4",
     "cross-spawn": "7.1.2",
     "tar@>=7.0.0 <8.1.2": "8.1.2"
   }
