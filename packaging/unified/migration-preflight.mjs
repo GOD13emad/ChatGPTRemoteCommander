@@ -678,8 +678,9 @@ export function inspectLinuxNativeCorePayload(
      ||(process.platform==='linux'&&fs.realpathSync(file)!==file))return false;
   }
   const pkg=JSON.parse(fs.readFileSync(path.join(nativeRoot,'app','package.json'),'utf8'));
-  return typeof pkg?.version==='string'
-    &&recognizedInstalledNativeDebianVersion(pkg.version.replace('-dev.','~dev.'));
+  // Embedded app/package.json carries the source SemVer, never Debian dpkg
+  // metadata such as 0.12.0~dev.N. Use the source validator at this boundary.
+  return candidateNativeDebianVersion(pkg?.version,pkg?.version)!==null;
  }catch{return false;}
 }
 function linuxFacts({profileName=null}={}){
