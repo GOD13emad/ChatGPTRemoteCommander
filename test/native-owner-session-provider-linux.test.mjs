@@ -9,6 +9,7 @@ import {createNativeOwnerAdministrationAuthorizer,compactNativeOwnerGrantPrompt}
 import {createLinuxV101OwnerSecurityStack} from '../src/v101-linux-owner-security-bootstrap.mjs';
 
 const LOGINCTL='/usr/bin/loginctl';
+const SYSTEMCTL='/usr/bin/systemctl';
 const ZENITY='/usr/bin/zenity';
 const HASH='a'.repeat(64);
 const BINDING='b'.repeat(64);
@@ -107,6 +108,107 @@ test('Linux systemd owner service without XDG_SESSION_ID resolves only an active
   assert.deepEqual(calls[0].args.slice(0,3),['show-session','auto','--no-pager']);
   assert.match(snapshot.ownerSidHash,/^[0-9a-f]{64}$/);
 });
+
+test('Wayland user service resolves only a same-owner logind seat and pinned user-manager socket',async()=>{
+  const environment=env();
+  delete environment.XDG_SESSION_ID;
+  delete environment.XDG_SESSION_TYPE;
+  delete environment.WAYLAND_DISPLAY;
+  const calls=[];
+  const provider=createLinuxNativeOwnerSessionProvider({
+    ...providerOptions({
+      envValue:environment,
+      execFileImpl:(file,args,options,callback)=>{
+        calls.push({file,args,options});
+        if(file===LOGINCTL)return callback(null,logind({Type:'wayland',Display:''}),'');
+        if(file===SYSTEMCTL)return callback(null,
+          'XDG_SESSION_TYPE=wayland\nWAYLAND_DISPLAY=wayland-0\n','');
+        if(file===ZENITY)return callback(null,'','');
+        throw Error('unapproved native executable');
+      },
+      verifyExecutable:file=>assert.ok([LOGINCTL,SYSTEMCTL,ZENITY].includes(file))
+    }),
+    lstatImpl:file=>file==='/run/user/1000'
+      ?{isDirectory:()=>true,isSymbolicLink:()=>false,uid:1000,mode:0o40700}
+      :{isSocket:()=>true,isSymbolicLink:()=>false,uid:1000},
+    realpathImpl:file=>file
+  });
+  const snapshot=await provider.getOwnerSessionSnapshot();
+  assert.equal(snapshot.sessionType,'wayland');
+  assert.equal(snapshot.displayId,'wayland-0');
+  assert.equal(snapshot.osSessionId,'linux-logind-4');
+  assert.deepEqual(calls.slice(0,2).map(x=>x.file),[LOGINCTL,SYSTEMCTL]);
+  assert.deepEqual(calls[1].args,['--user','show-environment']);
+  assert.equal(calls[1].options.env.XDG_RUNTIME_DIR,'/run/user/1000');
+  const consent=await provider.requestConsent({
+    title:'QA local owner dialog',message:'No real grant in unit test',
+    expectedOwnerSidHash:snapshot.ownerSidHash,
+    expectedOsSessionId:snapshot.osSessionId
+  });
+  assert.equal(consent,true,'mock dialog returns success only in this unit test');
+  const dialog=calls.find(x=>x.file===ZENITY);
+  assert.equal(dialog.options.env.WAYLAND_DISPLAY,'wayland-0');
+  assert.equal(dialog.options.env.XDG_SESSION_TYPE,'wayland');
+});
+
+test('Wayland service denies untrusted manager, cross-owner socket, duplicates and mismatched seat',async t=>{
+  const cases=[
+    ['manager type mismatch',{manager:'XDG_SESSION_TYPE=x11\nWAYLAND_DISPLAY=wayland-0\n'}],
+    ['missing manager socket',{manager:'XDG_SESSION_TYPE=wayland\n'}],
+    ['manager path injection',{manager:'XDG_SESSION_TYPE=wayland\nWAYLAND_DISPLAY=../../other\n'}],
+    ['duplicate manager type',{manager:'XDG_SESSION_TYPE=wayland\nXDG_SESSION_TYPE=wayland\nWAYLAND_DISPLAY=wayland-0\n'}],
+    ['manager failed',{managerFailed:true}],
+    ['foreign socket uid',{socketUid:1001}],
+    ['not a socket',{socketType:false}],
+    ['runtime group writable',{runtimeMode:0o40770}],
+    ['runtime foreign uid',{runtimeUid:1001}],
+    ['runtime symlink',{runtimeSymlink:true}],
+    ['runtime unexpected realpath',{runtimeRealpath:'/tmp/user'}],
+    ['untrusted systemctl',{untrustedSystemctl:true}],
+    ['logind foreign user',{logindOverride:{User:'1001'}}],
+    ['logind remote',{logindOverride:{Remote:'yes'}}],
+    ['logind wrong type',{logindOverride:{Type:'x11'}}],
+    ['explicit display mismatch',{explicitDisplay:'wayland-9'}]
+  ];
+  for(const [label,c] of cases){
+    await t.test(label,async()=>{
+      const environment=env();
+      delete environment.XDG_SESSION_ID;
+      delete environment.XDG_SESSION_TYPE;
+      delete environment.WAYLAND_DISPLAY;
+      if(c.explicitDisplay)environment.WAYLAND_DISPLAY=c.explicitDisplay;
+      let dialogCalls=0;
+      const provider=createLinuxNativeOwnerSessionProvider({
+        ...providerOptions({
+          envValue:environment,
+          verifyExecutable:file=>{
+            if(c.untrustedSystemctl&&file===SYSTEMCTL)
+              throw Object.assign(Error('untrusted'),{code:'NATIVE_OWNER_EXECUTABLE_UNTRUSTED'});
+          },
+          execFileImpl:(file,args,options,callback)=>{
+            if(file===LOGINCTL)return callback(null,logind({
+              Type:'wayland',Display:'',...(c.logindOverride||{})
+            }),'');
+            if(file===SYSTEMCTL)return c.managerFailed
+              ?callback(Error('manager unavailable'),'','')
+              :callback(null,c.manager??'XDG_SESSION_TYPE=wayland\nWAYLAND_DISPLAY=wayland-0\n','');
+            if(file===ZENITY){dialogCalls++;return callback(null,'','');}
+            throw Error('unexpected command');
+          }
+        }),
+        lstatImpl:file=>file==='/run/user/1000'
+          ?{isDirectory:()=>true,isSymbolicLink:()=>c.runtimeSymlink===true,
+            uid:c.runtimeUid??1000,mode:c.runtimeMode??0o40700}
+          :{isSocket:()=>c.socketType!==false,isSymbolicLink:()=>false,
+            uid:c.socketUid??1000},
+        realpathImpl:file=>c.runtimeRealpath??file
+      });
+      await assert.rejects(provider.getOwnerSessionSnapshot());
+      assert.equal(dialogCalls,0);
+    });
+  }
+});
+
 
 test('Linux systemd logind auto fallback cannot select a foreign, remote or spoofed seat',async t=>{
   const invalid=[

@@ -2,12 +2,14 @@ import {createHash,randomInt} from 'node:crypto';
 import {isProxy} from 'node:util/types';
 import {execFile as execFileDefault,spawn as spawnDefault} from 'node:child_process';
 import fs from 'node:fs';
+import path from 'node:path';
 import {assertTrustedLinuxMappedRootExecutable} from './native-linux-host-owner-identity.mjs';
 import {normalizeV2Route} from './v2-routing-contract.mjs';
 import {compactNativeOwnerBindingMessage} from './native-owner-consent-summary.mjs';
 import {readLinuxHostOwnerSidHash} from './native-linux-host-owner-identity.mjs';
 
 const LOGINCTL='/usr/bin/loginctl';
+const SYSTEMCTL='/usr/bin/systemctl';
 const ZENITY='/usr/bin/zenity';
 const KDIALOG='/usr/bin/kdialog';
 const SESSION_ID=/^[0-9]{1,12}$/;
@@ -148,13 +150,15 @@ function sameSnapshot(a,b){
 export function createLinuxNativeOwnerSessionProvider({
   platform=process.platform,execFileImpl=execFileDefault,env=process.env,
   getuid=process.getuid,readFileImpl=fs.readFileSync,
-  readlinkImpl=fs.readlinkSync,verifyExecutable=assertTrustedExecutable,
+  readlinkImpl=fs.readlinkSync,lstatImpl=fs.lstatSync,
+  realpathImpl=fs.realpathSync.native,verifyExecutable=assertTrustedExecutable,
   commandTimeoutMs=4000,dialogTimeoutMs=120000,
   ownerIdentityMode='namespace-v1'
 }={}){
   if(platform!=='linux'||typeof execFileImpl!=='function'
     ||typeof getuid!=='function'||typeof readFileImpl!=='function'
-    ||typeof readlinkImpl!=='function'||typeof verifyExecutable!=='function'
+    ||typeof readlinkImpl!=='function'||typeof lstatImpl!=='function'
+    ||typeof realpathImpl!=='function'||typeof verifyExecutable!=='function'
     ||!env||typeof env!=='object'
     ||!Number.isSafeInteger(commandTimeoutMs)||commandTimeoutMs<250
     ||commandTimeoutMs>10000||!Number.isSafeInteger(dialogTimeoutMs)
@@ -182,6 +186,47 @@ export function createLinuxNativeOwnerSessionProvider({
     return createHash('sha256').update(
       'commander.os-owner.sid.v1\0linux\0uid='+uid+'\0userns='+namespace
     ).digest('hex');
+  }
+
+  // A persistent same-owner systemd service can start before GNOME imports
+  // its Wayland variables. Use only its own user-manager environment, not
+  // client-supplied headers, MCP arguments or another process's /proc environ.
+  // This discovers a display; it never creates consent or privileged grants.
+  async function resolveManagerWaylandDisplay(uid){
+    verifyNativeExecutable(SYSTEMCTL);
+    const runtime='/run/user/'+uid;
+    const ownerDir=lstatImpl(runtime);
+    if(!ownerDir.isDirectory()||ownerDir.isSymbolicLink()
+      ||ownerDir.uid!==uid||(ownerDir.mode&0o077)!==0
+      ||realpathImpl(runtime)!==runtime)
+      fail('NATIVE_OWNER_WAYLAND_RUNTIME_NOT_PRIVATE');
+    const result=await execute(execFileImpl,SYSTEMCTL,
+      ['--user','show-environment'],{
+        encoding:'utf8',timeout:commandTimeoutMs,maxBuffer:16384,
+        env:{PATH:'/usr/bin:/bin',LANG:'C',
+          XDG_RUNTIME_DIR:runtime,DBUS_SESSION_BUS_ADDRESS:'unix:path='+runtime+'/bus'}
+      });
+    if(result.code!==0||result.stderr.trim()!==''||result.stdout.length>16384)
+      fail('NATIVE_OWNER_WAYLAND_MANAGER_ENV_UNAVAILABLE');
+    const seen=new Set(),values=new Map();
+    for(const line of result.stdout.split(/\r?\n/)){
+      if(line==='')continue;
+      const eq=line.indexOf('=');
+      if(eq<1)continue;
+      const name=line.slice(0,eq),value=line.slice(eq+1);
+      if(name!=='XDG_SESSION_TYPE'&&name!=='WAYLAND_DISPLAY')continue;
+      if(seen.has(name))fail('NATIVE_OWNER_WAYLAND_MANAGER_ENV_DUPLICATE');
+      seen.add(name);
+      values.set(name,value);
+    }
+    const display=values.get('WAYLAND_DISPLAY');
+    if(values.get('XDG_SESSION_TYPE')!=='wayland'
+      ||typeof display!=='string'||!/^wayland-[0-9]{1,3}$/.test(display))
+      fail('NATIVE_OWNER_WAYLAND_MANAGER_SEAT_UNVERIFIED');
+    const socket=lstatImpl(path.join(runtime,display));
+    if(!socket.isSocket()||socket.isSymbolicLink()||socket.uid!==uid)
+      fail('NATIVE_OWNER_WAYLAND_SOCKET_UNVERIFIED');
+    return display;
   }
 
   async function getOwnerSessionSnapshot(){
@@ -234,10 +279,14 @@ export function createLinuxNativeOwnerSessionProvider({
       fail('NATIVE_OWNER_SESSION_NOT_ACTIVE');
     if(env.XDG_SESSION_TYPE!==undefined&&env.XDG_SESSION_TYPE!==p.Type)
       fail('NATIVE_OWNER_SESSION_TYPE_MISMATCH');
-    // An untyped systemd user manager may display the logind-pinned X11 seat,
-    // but must never guess a Wayland socket or trust a different user/session.
-    if(serviceSessionFallback&&env.XDG_SESSION_TYPE===undefined&&p.Type!=='x11')
-      fail('NATIVE_OWNER_SESSION_TYPE_REQUIRED');
+    // For a Wayland seat, require the manager's owner-private socket and
+    // exact logind type, not a guessed display or a spoofed process variable.
+    const managerDisplay=serviceSessionFallback
+      &&env.XDG_SESSION_TYPE===undefined&&p.Type==='wayland'
+        ?await resolveManagerWaylandDisplay(uid):null;
+    if(managerDisplay!==null&&env.WAYLAND_DISPLAY!==undefined
+      &&env.WAYLAND_DISPLAY!==managerDisplay)
+      fail('NATIVE_OWNER_WAYLAND_DISPLAY_MISMATCH');
 
     let displayId;
     if(p.Type==='x11'){
@@ -251,8 +300,9 @@ export function createLinuxNativeOwnerSessionProvider({
         fail('NATIVE_OWNER_DISPLAY_MISMATCH');
       displayId=p.Display;
     }else{
-      if(!clean(env.WAYLAND_DISPLAY,128))fail('NATIVE_OWNER_WAYLAND_DISPLAY_REQUIRED');
-      displayId=env.WAYLAND_DISPLAY;
+      const verifiedDisplay=managerDisplay??env.WAYLAND_DISPLAY;
+      if(!clean(verifiedDisplay,128))fail('NATIVE_OWNER_WAYLAND_DISPLAY_REQUIRED');
+      displayId=verifiedDisplay;
     }
     const ownerHash=ownerSidHash();
     return Object.freeze({
@@ -301,7 +351,9 @@ export function createLinuxNativeOwnerSessionProvider({
         ?execNativeOwnerDialogStreamed:execFileImpl,dialog,args,{
         encoding:'utf8',timeout:dialogTimeoutMs,maxBuffer:4096,
         windowsHide:true,env:dialogEnvironment({
-          ...env,...(before.sessionType==='x11'?{DISPLAY:before.displayId}:{})
+          ...env,...(before.sessionType==='x11'
+            ?{DISPLAY:before.displayId}
+            :{WAYLAND_DISPLAY:before.displayId,XDG_SESSION_TYPE:'wayland'})
         })
       });
       // Deny, close, timeout, absent display and wrong or empty code all deny.
