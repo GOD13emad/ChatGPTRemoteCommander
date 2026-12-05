@@ -109,106 +109,172 @@ test('Linux systemd owner service without XDG_SESSION_ID resolves only an active
   assert.match(snapshot.ownerSidHash,/^[0-9a-f]{64}$/);
 });
 
-test('Wayland user service resolves only a same-owner logind seat and pinned user-manager socket',async()=>{
+function pinnedWaylandFixture(c={}){
   const environment=env();
   delete environment.XDG_SESSION_ID;
   delete environment.XDG_SESSION_TYPE;
   delete environment.WAYLAND_DISPLAY;
-  const calls=[];
+  if(c.explicitDisplay)environment.WAYLAND_DISPLAY=c.explicitDisplay;
+  const calls=[],watchers=[];
+  let displayWatcher=null,socketChangedDuringDialog=false;
+  const expectedGroup='/user.slice/user-1000.slice/user@1000.service/session.slice/org.gnome.Shell@ubuntu.service';
+  const unit='MainPID='+(c.shellPid||'3909')+'\nActiveState='+
+    (c.shellState||'active')+'\nControlGroup='+(c.shellGroup||expectedGroup)+'\n';
+  const manager=c.manager??'XDG_SESSION_TYPE=wayland\nWAYLAND_DISPLAY=wayland-0\n';
+  const listener=c.listener??'0000000000000000: 00000002 00000000 00010000 0001 01 1051878 /run/user/1000/wayland-0\n';
   const provider=createLinuxNativeOwnerSessionProvider({
     ...providerOptions({
       envValue:environment,
+      readFileImpl:file=>{
+        if(file==='/proc/self/cgroup')
+          return '0::/user.slice/user-1000.slice/user@1000.service/app.slice/commander.service';
+        if(file==='/proc/3909/comm')return (c.shellComm||'gnome-shell')+'\n';
+        if(file==='/proc/3909/cgroup')return '0::'+(c.procGroup||expectedGroup)+'\n';
+        if(file==='/proc/net/unix')return 'Num RefCount Protocol Flags Type St Inode Path\n'+listener;
+        throw Error('unexpected read '+file);
+      },
+      readlinkImpl:file=>{
+        if(file==='/proc/self/ns/user')return 'user:[4026531837]';
+        if(file==='/proc/3909/fd/44')return c.fdLink??'socket:[1051878]';
+        return 'socket:[other]';
+      },
+      verifyExecutable:file=>{
+        if(c.untrustedSystemctl&&file===SYSTEMCTL)
+          throw Object.assign(Error('untrusted'),{code:'NATIVE_OWNER_EXECUTABLE_UNTRUSTED'});
+        assert.ok([LOGINCTL,SYSTEMCTL,ZENITY].includes(file));
+      },
       execFileImpl:(file,args,options,callback)=>{
         calls.push({file,args,options});
-        if(file===LOGINCTL)return callback(null,logind({Type:'wayland',Display:''}),'');
-        if(file===SYSTEMCTL)return callback(null,
-          'XDG_SESSION_TYPE=wayland\nWAYLAND_DISPLAY=wayland-0\n','');
-        if(file===ZENITY)return callback(null,'','');
-        throw Error('unapproved native executable');
-      },
-      verifyExecutable:file=>assert.ok([LOGINCTL,SYSTEMCTL,ZENITY].includes(file))
+        if(file===LOGINCTL&&args[0]==='show-session'&&args[1]==='auto')
+          return callback(null,logind({Type:'wayland',Display:'',...(c.logindOverride||{})}),'');
+        if(file===LOGINCTL&&args[0]==='show-session')
+          return callback(null,'Service='+(c.sessionService||'gdm-password')+'\n','');
+        if(file===LOGINCTL&&args[0]==='show-user')
+          return callback(null,'Display='+(c.nativeDisplay||'4')+'\n','');
+        if(file===SYSTEMCTL&&args[1]==='show-environment')
+          return c.managerFailed?callback(Error('manager unavailable'),'','')
+            :callback(null,manager,'');
+        if(file===SYSTEMCTL&&args[1]==='show'&&args[2]==='gnome-session@ubuntu.target')
+          return callback(null,'ActiveState='+(c.targetState||'active')+'\n','');
+        if(file===SYSTEMCTL&&args[1]==='show'&&args[2]==='org.gnome.Shell@ubuntu.service')
+          return callback(null,unit,'');
+        if(file===ZENITY){
+          if(c.rotateSocket)socketChangedDuringDialog=true;
+          if(c.signalSocketChange)displayWatcher?.('rename','wayland-0');
+          return callback(null,'','');
+        }
+        throw Error('unexpected executable');
+      }
     }),
-    lstatImpl:file=>file==='/run/user/1000'
-      ?{isDirectory:()=>true,isSymbolicLink:()=>false,uid:1000,mode:0o40700}
-      :{isSocket:()=>true,isSymbolicLink:()=>false,uid:1000},
-    realpathImpl:file=>file
+    lstatImpl:file=>{
+      if(file==='/run/user/1000')return {
+        isDirectory:()=>true,isSymbolicLink:()=>c.runtimeSymlink===true,
+        uid:c.runtimeUid??1000,mode:c.runtimeMode??0o40700
+      };
+      if(file==='/run/user/1000/wayland-0'||file==='/run/user/1000/wayland-1'){
+        return {isSocket:()=>c.socketType!==false,
+          isSymbolicLink:()=>false,uid:c.socketUid??1000,
+          ino:socketChangedDuringDialog?2324:2323,dev:1};
+      }
+      if(file==='/proc/3909')return {
+        isDirectory:()=>true,isSymbolicLink:()=>false,uid:c.procUid??1000
+      };
+      throw Error('unexpected lstat '+file);
+    },
+    realpathImpl:file=>c.runtimeRealpath??file,
+    readdirImpl:file=>{
+      if(file==='/proc/3909/fd')return ['43','44'];
+      throw Error('unexpected readdir '+file);
+    },
+    watchImpl:(dir,options,onChange)=>{
+      assert.equal(dir,'/run/user/1000');
+      displayWatcher=onChange;
+      const watcher={closed:false,on:()=>watcher,close:()=>{watcher.closed=true}};
+      watchers.push(watcher);return watcher;
+    }
   });
+  return {provider,calls,watchers};
+}
+
+test('Wayland fallback binds logind display to official GNOME kernel listener and native dialog',async()=>{
+  const {provider,calls,watchers}=pinnedWaylandFixture();
   const snapshot=await provider.getOwnerSessionSnapshot();
   assert.equal(snapshot.sessionType,'wayland');
   assert.equal(snapshot.displayId,'wayland-0');
   assert.equal(snapshot.osSessionId,'linux-logind-4');
-  assert.deepEqual(calls.slice(0,2).map(x=>x.file),[LOGINCTL,SYSTEMCTL]);
-  assert.deepEqual(calls[1].args,['--user','show-environment']);
-  assert.equal(calls[1].options.env.XDG_RUNTIME_DIR,'/run/user/1000');
-  const consent=await provider.requestConsent({
-    title:'QA local owner dialog',message:'No real grant in unit test',
+  assert.match(snapshot.waylandSeatBinding,/^[a-f0-9]{64}$/);
+  assert.ok(calls.some(x=>x.file===LOGINCTL&&x.args[0]==='show-user'));
+  assert.ok(calls.some(x=>x.file===SYSTEMCTL
+    &&x.args.includes('org.gnome.Shell@ubuntu.service')));
+  const accepted=await provider.requestConsent({
+    title:'QA local owner dialog',message:'Mock dialog, no OS grant',
     expectedOwnerSidHash:snapshot.ownerSidHash,
     expectedOsSessionId:snapshot.osSessionId
   });
-  assert.equal(consent,true,'mock dialog returns success only in this unit test');
+  assert.equal(accepted,true,'only the mocked dialog succeeds');
   const dialog=calls.find(x=>x.file===ZENITY);
   assert.equal(dialog.options.env.WAYLAND_DISPLAY,'wayland-0');
   assert.equal(dialog.options.env.XDG_SESSION_TYPE,'wayland');
+  assert.equal(watchers.length,1);
+  assert.equal(watchers[0].closed,true);
 });
 
-test('Wayland service denies untrusted manager, cross-owner socket, duplicates and mismatched seat',async t=>{
+test('Wayland fallback denies spoofed manager, alternate compositor, wrong session and rotating socket',async t=>{
   const cases=[
     ['manager type mismatch',{manager:'XDG_SESSION_TYPE=x11\nWAYLAND_DISPLAY=wayland-0\n'}],
     ['missing manager socket',{manager:'XDG_SESSION_TYPE=wayland\n'}],
     ['manager path injection',{manager:'XDG_SESSION_TYPE=wayland\nWAYLAND_DISPLAY=../../other\n'}],
-    ['duplicate manager type',{manager:'XDG_SESSION_TYPE=wayland\nXDG_SESSION_TYPE=wayland\nWAYLAND_DISPLAY=wayland-0\n'}],
+    ['manager keys duplicated',{manager:'XDG_SESSION_TYPE=wayland\nXDG_SESSION_TYPE=wayland\nWAYLAND_DISPLAY=wayland-0\n'}],
     ['manager failed',{managerFailed:true}],
-    ['foreign socket uid',{socketUid:1001}],
+    ['foreign socket UID',{socketUid:1001}],
     ['not a socket',{socketType:false}],
     ['runtime group writable',{runtimeMode:0o40770}],
-    ['runtime foreign uid',{runtimeUid:1001}],
+    ['runtime foreign UID',{runtimeUid:1001}],
     ['runtime symlink',{runtimeSymlink:true}],
-    ['runtime unexpected realpath',{runtimeRealpath:'/tmp/user'}],
+    ['runtime realpath mismatch',{runtimeRealpath:'/tmp/user'}],
     ['untrusted systemctl',{untrustedSystemctl:true}],
     ['logind foreign user',{logindOverride:{User:'1001'}}],
     ['logind remote',{logindOverride:{Remote:'yes'}}],
     ['logind wrong type',{logindOverride:{Type:'x11'}}],
+    ['logind display session mismatch',{nativeDisplay:'9'}],
+    ['not a GDM owner seat',{sessionService:'ssh'}],
+    ['GNOME target inactive',{targetState:'inactive'}],
+    ['GNOME shell inactive',{shellState:'inactive'}],
+    ['spoofed shell pid',{shellPid:'3908'}],
+    ['shell wrong cgroup',{shellGroup:'/user.slice/user-1000.slice/untrusted.service'}],
+    ['wrong shell process name',{shellComm:'nested-shell'}],
+    ['foreign shell process UID',{procUid:1001}],
+    ['wrong proc cgroup',{procGroup:'/user.slice/user-1000.slice/untrusted.service'}],
+    ['manager redirected to headless compositor',{manager:'XDG_SESSION_TYPE=wayland\nWAYLAND_DISPLAY=wayland-1\n'}],
+    ['missing kernel listener',{listener:''}],
+    ['duplicate kernel listener',{listener:'0000000000000000: 00000002 00000000 00010000 0001 01 1051878 /run/user/1000/wayland-0\n0000000000000001: 00000002 00000000 00010000 0001 01 1051888 /run/user/1000/wayland-0\n'}],
+    ['listener fd owned by another process',{fdLink:'socket:[1051999]'}],
     ['explicit display mismatch',{explicitDisplay:'wayland-9'}]
   ];
   for(const [label,c] of cases){
     await t.test(label,async()=>{
-      const environment=env();
-      delete environment.XDG_SESSION_ID;
-      delete environment.XDG_SESSION_TYPE;
-      delete environment.WAYLAND_DISPLAY;
-      if(c.explicitDisplay)environment.WAYLAND_DISPLAY=c.explicitDisplay;
-      let dialogCalls=0;
-      const provider=createLinuxNativeOwnerSessionProvider({
-        ...providerOptions({
-          envValue:environment,
-          verifyExecutable:file=>{
-            if(c.untrustedSystemctl&&file===SYSTEMCTL)
-              throw Object.assign(Error('untrusted'),{code:'NATIVE_OWNER_EXECUTABLE_UNTRUSTED'});
-          },
-          execFileImpl:(file,args,options,callback)=>{
-            if(file===LOGINCTL)return callback(null,logind({
-              Type:'wayland',Display:'',...(c.logindOverride||{})
-            }),'');
-            if(file===SYSTEMCTL)return c.managerFailed
-              ?callback(Error('manager unavailable'),'','')
-              :callback(null,c.manager??'XDG_SESSION_TYPE=wayland\nWAYLAND_DISPLAY=wayland-0\n','');
-            if(file===ZENITY){dialogCalls++;return callback(null,'','');}
-            throw Error('unexpected command');
-          }
-        }),
-        lstatImpl:file=>file==='/run/user/1000'
-          ?{isDirectory:()=>true,isSymbolicLink:()=>c.runtimeSymlink===true,
-            uid:c.runtimeUid??1000,mode:c.runtimeMode??0o40700}
-          :{isSocket:()=>c.socketType!==false,isSymbolicLink:()=>false,
-            uid:c.socketUid??1000},
-        realpathImpl:file=>c.runtimeRealpath??file
-      });
+      const {provider,calls}=pinnedWaylandFixture(c);
       await assert.rejects(provider.getOwnerSessionSnapshot());
-      assert.equal(dialogCalls,0);
+      assert.equal(calls.filter(x=>x.file===ZENITY).length,0);
+    });
+  }
+  for(const [label,c] of [
+    ['kernel socket replaced while dialog open',{rotateSocket:true}],
+    ['runtime directory signals socket rename',{signalSocketChange:true}]
+  ]){
+    await t.test(label,async()=>{
+      const {provider,watchers}=pinnedWaylandFixture(c);
+      const before=await provider.getOwnerSessionSnapshot();
+      const accepted=await provider.requestConsent({
+        title:'QA',message:'Mock dialog, no actual grant',
+        expectedOwnerSidHash:before.ownerSidHash,
+        expectedOsSessionId:before.osSessionId
+      });
+      assert.equal(accepted,false);
+      assert.equal(watchers.every(x=>x.closed),true);
     });
   }
 });
-
 
 test('Linux systemd logind auto fallback cannot select a foreign, remote or spoofed seat',async t=>{
   const invalid=[
