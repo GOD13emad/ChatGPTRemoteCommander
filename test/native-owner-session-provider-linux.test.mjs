@@ -108,6 +108,44 @@ test('Linux systemd owner service without XDG_SESSION_ID resolves only an active
   assert.match(snapshot.ownerSidHash,/^[0-9a-f]{64}$/);
 });
 
+test('Wayland native owner binding fails closed without a protected independent approval channel',async t=>{
+  for(const [name,mutate] of [
+    ['direct native owner seat',e=>{
+      e.XDG_SESSION_ID='4';e.XDG_SESSION_TYPE='wayland';e.WAYLAND_DISPLAY='wayland-0';
+    }],
+    ['same-UID nested compositor',e=>{
+      e.XDG_SESSION_ID='4';e.XDG_SESSION_TYPE='wayland';e.WAYLAND_DISPLAY='wayland-7';
+    }],
+    ['systemd user manager fallback',e=>{
+      delete e.XDG_SESSION_ID;delete e.XDG_SESSION_TYPE;delete e.WAYLAND_DISPLAY;
+    }],
+    ['systemd user manager explicit type',e=>{
+      delete e.XDG_SESSION_ID;e.XDG_SESSION_TYPE='wayland';e.WAYLAND_DISPLAY='wayland-0';
+    }]
+  ]){
+    await t.test(name,async()=>{
+      const environment=env();mutate(environment);
+      const calls=[];
+      const provider=createLinuxNativeOwnerSessionProvider(providerOptions({
+        envValue:environment,
+        execFileImpl:(file,args,options,callback)=>{
+          calls.push(file);
+          if(file===LOGINCTL)return callback(null,logind({Type:'wayland',Display:''}),'');
+          throw Error('no GUI approval or subprocess is allowed after Wayland logind');
+        }
+      }));
+      await assert.rejects(provider.getOwnerSessionSnapshot(),
+        error=>error?.code==='NATIVE_OWNER_WAYLAND_APPROVAL_CHANNEL_UNTRUSTED');
+      const authorized=await provider.requestConsent({
+        title:'No implicit consent',message:'A real protected channel is required',
+        expectedOwnerSidHash:HASH,expectedOsSessionId:'linux-logind-4'
+      });
+      assert.equal(authorized,false);
+      assert.deepEqual(calls,[LOGINCTL,LOGINCTL],'only trusted logind; no GUI confirmation');
+    });
+  }
+});
+
 test('Linux systemd logind auto fallback cannot select a foreign, remote or spoofed seat',async t=>{
   const invalid=[
     ['wrong-owner',{User:'1001'}],
