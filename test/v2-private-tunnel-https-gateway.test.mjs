@@ -636,6 +636,14 @@ test('full isolated mTLS to signed Worker and real Core readText denies replays 
     assert.equal(before.status,503);
     assert.equal(state.effects,0);
     const binding=await send(2,'v2_private_owner_bind',{});
+    if(linux){
+      // Linux graphical X11 approval is untrusted against same-display XTEST.
+      // Keep genuine mTLS/ingress negative coverage; no forged J01 or Core effect.
+      assert.equal(binding.status,503);
+      assert.equal(state.consents,0);
+      assert.equal(state.effects,0);
+      return;
+    }
     assert.equal(binding.status,200);
     assert.equal(binding.body.result.isError,false);
     assert.equal(state.consents,1);
@@ -998,6 +1006,15 @@ test('v0.12 protected Core composition uses J01 and signed worker before real re
     assert.equal(before.status,503);
     assert.equal(state.effects,0);
     const bound=await send(2,'v2_private_owner_bind',{});
+    if(linux){
+      // Synthetic Zenity acceptance never authorizes J01/Worker/Core on X11.
+      assert.equal(bound.status,503);
+      assert.equal(state.consents,0);
+      assert.equal(state.effects,0);
+      await assert.rejects(runtime.ownerAdministration.inspect(),
+        {code:'V2_SESSION_NOT_BOUND'});
+      return;
+    }
     assert.equal(bound.status,200);
     assert.equal(state.consents,1);
     if(adminSocket){

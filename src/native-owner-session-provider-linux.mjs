@@ -283,6 +283,12 @@ export function createLinuxNativeOwnerSessionProvider({
       const before=await getOwnerSessionSnapshot();
       if(before.ownerSidHash!==request.expectedOwnerSidHash
         ||before.osSessionId!==request.expectedOsSessionId)return false;
+      // X11 trusted clients can synthesize real-looking mouse and keyboard
+      // input through XTEST. The same UID may click Zenity or even type a
+      // displayed KDialog challenge. This GUI cannot attest owner presence.
+      // Preserve read-only seat discovery; deny privileged consent until an
+      // independent, OS-protected owner confirmation channel is deployed.
+      if(before.sessionType==='x11')return false;
       let dialog=ZENITY;
       try{verifyNativeExecutable(ZENITY);}
       catch(error){

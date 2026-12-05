@@ -226,135 +226,53 @@ test('Linux provider fails closed when the current process is outside its owner 
     error=>error?.code==='NATIVE_OWNER_EXECUTABLE_UNTRUSTED');
 });
 
-test('owner binding requires explicit Zenity approval and never displays the OAuth bearer digest',async()=>{
-  const calls=[];
-  const provider=createLinuxNativeOwnerSessionProvider(providerOptions({
-    execFileImpl:(file,args,options,callback)=>{
-      calls.push({file,args,options});
-      if(file===LOGINCTL)return callback(null,logind(),'');
-      callback(null,'','');
-    }
-  }));
-  const ownerSidHash=await provider.resolveOwnerSidHash();
-  const snapshot=await provider.getOwnerSessionSnapshot();
-  const approved=await provider.authorizeBinding({
-    sessionHandle:'chat-1',tokenSha256:'9'.repeat(64),route:route(),
-    osSessionId:snapshot.osSessionId,ownerSidHash,bindingId:BINDING
-  });
-  assert.equal(approved,true);
-  const beforeMismatch=calls.length;
-  assert.equal(await provider.authorizeBinding({
-    sessionHandle:'different-chat',tokenSha256:'9'.repeat(64),route:route(),
-    osSessionId:snapshot.osSessionId,ownerSidHash,bindingId:BINDING
-  }),false);
-  assert.equal(calls.length,beforeMismatch);
-  const dialog=calls.find(x=>x.file===ZENITY);
-  assert.ok(dialog);
-  assert.ok(dialog.args.includes('--default-cancel'));
-  assert.ok(dialog.args.includes('--no-markup'));
-  const text=dialog.args.at(dialog.args.indexOf('--text')+1);
-  assert.match(text,/chat-1/);
-  assert.doesNotMatch(text,/9{64}/);
-  assert.equal(dialog.options.env.PATH,'/usr/bin:/bin');
-});
-
-test('KDE KDialog fallback requires an explicitly typed one-time code and retains native session checks',async()=>{
-  const calls=[], KDIALOG='/usr/bin/kdialog';
-  let challenge='';
-  const provider=createLinuxNativeOwnerSessionProvider(providerOptions({
-    verifyExecutable:file=>{
-      if(file===ZENITY)throw Object.assign(new Error('missing'),{code:'NATIVE_OWNER_EXECUTABLE_UNAVAILABLE'});
-      assert.ok([LOGINCTL,KDIALOG].includes(file));
-    },
-    execFileImpl:(file,args,options,callback)=>{
-      calls.push({file,args,options});
-      if(file===LOGINCTL)return callback(null,logind(),'');
-      assert.equal(file,KDIALOG);
-      assert.ok(args.includes('--inputbox'));
-      assert.equal(args.at(-1),'','approval input must initially be blank');
-      const display=args.at(-2);
-      const match=/Type this one-time code to approve:\n(\d{8})$/.exec(display);
-      assert.ok(match,'fresh confirmation code must be shown');
-      challenge=match[1];
-      callback(null,challenge+'\n','');
-    }
-  }));
-  const before=await provider.getOwnerSessionSnapshot();
-  const accepted=await provider.requestConsent({
-    title:'Owner approval QA',message:'Consent for exact local UI QA; no access grant.',
-    expectedOwnerSidHash:before.ownerSidHash,expectedOsSessionId:before.osSessionId
-  });
-  assert.equal(accepted,true);
-  assert.match(challenge,/^\d{8}$/);
-  assert.equal(calls.filter(x=>x.file===KDIALOG).length,1);
-  assert.equal(calls.filter(x=>x.file===LOGINCTL).length,3);
-  assert.equal(calls.find(x=>x.file===KDIALOG).options.env.PATH,'/usr/bin:/bin');
-});
-
-test('KDialog fallback never authorizes empty/wrong/cancelled input or an untrusted Zenity executable',async t=>{
-  for(const [caseName,dialogResult] of [
-    ['blank',{code:0,stdout:'\n'}],['incorrect',{code:0,stdout:'00000000\n'}],
-    ['cancelled',{code:1,stdout:''}],['timed out',{code:null,stdout:''}]
+test('X11 owner binding and consent deny synthetic same-UID GUI approval without launching dialogs',async t=>{
+  for(const [label,missingZenity] of [
+    ['Zenity forged positive button',{missing:false}],
+    ['KDialog forged typed challenge',{missing:true}]
   ]){
-    await t.test(caseName,async()=>{
-      let calls=0;
+    await t.test(label,async()=>{
+      const calls=[],checked=[];
       const provider=createLinuxNativeOwnerSessionProvider(providerOptions({
         verifyExecutable:file=>{
-          if(file===ZENITY)throw Object.assign(new Error('missing'),{code:'NATIVE_OWNER_EXECUTABLE_UNAVAILABLE'});
-          assert.ok([LOGINCTL,'/usr/bin/kdialog'].includes(file));
+          checked.push(file);
+          if(file===ZENITY&&missingZenity.missing)
+            throw Object.assign(new Error('missing'),{code:'NATIVE_OWNER_EXECUTABLE_UNAVAILABLE'});
         },
         execFileImpl:(file,args,options,callback)=>{
+          calls.push(file);
           if(file===LOGINCTL)return callback(null,logind(),'');
-          calls++;
-          const error=dialogResult.code===0?null:Object.assign(new Error('not approved'),{code:dialogResult.code});
-          callback(error,dialogResult.stdout,'');
+          // A malicious X11 client can synthesize this apparent approval.
+          throw Error('untrusted GUI executable must not be started');
         }
       }));
-      const before=await provider.getOwnerSessionSnapshot();
-      const ok=await provider.requestConsent({title:'QA',message:'Exact QA only',
-        expectedOwnerSidHash:before.ownerSidHash,expectedOsSessionId:before.osSessionId});
-      assert.equal(ok,false);assert.equal(calls,1);
+      const snapshot=await provider.getOwnerSessionSnapshot();
+      assert.equal(snapshot.sessionType,'x11');
+      assert.equal(await provider.observedNativeSession(route()),snapshot.osSessionId,
+        'read-only X11 session observation should remain available');
+      assert.equal(await provider.requestConsent({
+        title:'Untrusted X11 approval',message:'Untrusted dialog may be forged',
+        expectedOwnerSidHash:snapshot.ownerSidHash,
+        expectedOsSessionId:snapshot.osSessionId
+      }),false);
+      assert.equal(await provider.authorizeBinding({
+        sessionHandle:'chat-1',tokenSha256:'9'.repeat(64),route:route(),
+        osSessionId:snapshot.osSessionId,ownerSidHash:snapshot.ownerSidHash,
+        bindingId:BINDING
+      }),false);
+      assert.equal(await provider.authorizeRevocation({
+        sessionHandle:'chat-1',route:route(),
+        osSessionId:snapshot.osSessionId,ownerSidHash:snapshot.ownerSidHash,
+        bindingId:BINDING,adminProof:'authenticated-owner'
+      }),false);
+      assert.equal(calls.filter(f=>f!==LOGINCTL).length,0,
+        'no GTK/KDE UI or untrusted executable may run to acquire owner consent');
+      assert.ok(checked.every(f=>f===LOGINCTL));
     });
   }
-  await t.test('owner desktop seat changes after valid KDialog input',async()=>{
-    let loginCalls=0;
-    const provider=createLinuxNativeOwnerSessionProvider(providerOptions({
-      verifyExecutable:file=>{
-        if(file===ZENITY)throw Object.assign(new Error('missing'),{code:'NATIVE_OWNER_EXECUTABLE_UNAVAILABLE'});
-      },
-      execFileImpl:(file,args,options,callback)=>{
-        if(file===LOGINCTL){
-          loginCalls++;
-          return callback(null,logind(loginCalls>=3?{Leader:'3520'}:{}),'');
-        }
-        const match=/Type this one-time code to approve:\n(\d{8})$/.exec(args.at(-2));
-        assert.ok(match);
-        callback(null,match[1]+'\n','');
-      }
-    }));
-    const snap=await provider.getOwnerSessionSnapshot();
-    assert.equal(await provider.requestConsent({title:'QA',message:'No owner grant',
-      expectedOwnerSidHash:snap.ownerSidHash,expectedOsSessionId:snap.osSessionId}),false);
-  });
-  await t.test('untrusted Zenity cannot fall back to KDialog',async()=>{
-    let dialogCalls=0;
-    const provider=createLinuxNativeOwnerSessionProvider(providerOptions({
-      verifyExecutable:file=>{
-        if(file===ZENITY)throw Object.assign(new Error('untrusted'),{code:'NATIVE_OWNER_EXECUTABLE_UNTRUSTED'});
-      },
-      execFileImpl:(file,args,options,callback)=>{
-        if(file!==LOGINCTL)dialogCalls++;
-        callback(null,logind(),'');
-      }
-    }));
-    const snap=await provider.getOwnerSessionSnapshot();
-    assert.equal(await provider.requestConsent({title:'QA',message:'No owner grant',
-      expectedOwnerSidHash:snap.ownerSidHash,expectedOsSessionId:snap.osSessionId}),false);
-    assert.equal(dialogCalls,0);
-  });
 });
 
-test('denial, display loss and session rotation never authorize owner binding',async t=>{
+test('X11 GUI denial and seat mutation never authorize owner binding',async t=>{
   await t.test('explicit deny',async()=>{
     const provider=createLinuxNativeOwnerSessionProvider(providerOptions({
       execFileImpl:(file,args,options,callback)=>{
@@ -368,14 +286,15 @@ test('denial, display loss and session rotation never authorize owner binding',a
       osSessionId:snapshot.osSessionId,ownerSidHash:snapshot.ownerSidHash,bindingId:BINDING
     }),false);
   });
-  await t.test('seat changes while prompt is open',async()=>{
-    let loginCalls=0;
+  await t.test('seat leader changes before consent and no X11 dialog launches',async()=>{
+    let loginCalls=0,dialogCalls=0;
     const provider=createLinuxNativeOwnerSessionProvider(providerOptions({
       execFileImpl:(file,args,options,callback)=>{
         if(file===LOGINCTL){
           loginCalls++;
-          return callback(null,logind(loginCalls>=3?{Leader:'3520'}:{}),'');
+          return callback(null,logind(loginCalls>=2?{Leader:'3520'}:{}),'');
         }
+        dialogCalls++;
         callback(null,'','');
       }
     }));
@@ -385,6 +304,8 @@ test('denial, display loss and session rotation never authorize owner binding',a
       expectedOwnerSidHash:snapshot.ownerSidHash,
       expectedOsSessionId:snapshot.osSessionId
     }),false);
+    assert.equal(dialogCalls,0);
+    assert.equal(loginCalls,2);
   });
 });
 
@@ -476,17 +397,15 @@ test('owner administration rejects an approval returned after the requested gran
   });
 });
 
-test('Linux V1-01 bootstrap composes native session binding and async owner-admin grant approval',async()=>{
+test('Linux V1-01 bootstrap cannot bind or grant through an X11 synthetic GUI approval',async()=>{
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'v101-linux-owner-stack-'));
   let prompts=0;
   const stack=createLinuxV101OwnerSecurityStack({
     directory:path.join(root,'grants'),
     attestPlatformSession:async proof=>{
       assert.equal(proof,'trusted-mtls-proof');
-      return {
-        source:'native-platform-session',sessionHandle:'chat-1',
-        tokenSha256:'9'.repeat(64)
-      };
+      return {source:'native-platform-session',sessionHandle:'chat-1',
+        tokenSha256:'9'.repeat(64)};
     },
     resolveOwnerRoute:async session=>{
       assert.equal(session,'chat-1');
@@ -495,28 +414,17 @@ test('Linux V1-01 bootstrap composes native session binding and async owner-admi
     ownerSessionOptions:providerOptions({
       execFileImpl:(file,args,options,callback)=>{
         if(file===LOGINCTL)return callback(null,logind(),'');
-        if(file===ZENITY){prompts++;return callback(null,'','');}
-        callback(new Error('unexpected command'),'','');
+        prompts++;
+        throw Error('untrusted X11 GUI must not be used for owner approval');
       }
     })
   });
   try{
-    const binding=await stack.nativeSessionBindings.bindTrusted('trusted-mtls-proof');
-    assert.equal(binding.sessionHandle,'chat-1');
-    assert.equal(binding.ownerSidHash,await stack.ownerSession.resolveOwnerSidHash());
-    assert.equal(prompts,1);
-    const context=workerContext({
-      bindingId:binding.bindingId,ownerSidHash:binding.ownerSidHash
-    });
-    const grant=await stack.grantRegistry.changeWorkerGrant({
-      workerContext:context,status:'ACTIVE',expectedRevision:0,
-      actor:'owner-1',reason:'owner approved this worker',
-      expiresAtMs:binding.expiresAtMs-1000
-    });
-    assert.equal(grant.status,'ACTIVE');
-    assert.equal(grant.bindingId,binding.bindingId);
-    assert.equal(stack.grantRegistry.readWorkerGrant(context).revision,1);
-    assert.equal(prompts,2);
+    await assert.rejects(
+      stack.nativeSessionBindings.bindTrusted('trusted-mtls-proof'),
+      error=>error?.code==='V2_SESSION_OWNER_CONSENT_REQUIRED'
+    );
+    assert.equal(prompts,0,'no forged GUI click may create a PRIVATE owner binding');
   }finally{
     stack.close();
     fs.rmSync(root,{recursive:true,force:true});
@@ -606,27 +514,13 @@ test('native grant dialog remains compact for 125 owner-approved scopes while re
  assert.match(text,/Deny if you did not request/);
 });
 
-test('Zenity approval uses bounded dialog layout and explicit default denial',async()=>{
- const calls=[];
- const p=createLinuxNativeOwnerSessionProvider(providerOptions({execFileImpl:(file,args,options,callback)=>{
-   calls.push({file,args});callback(null,file===LOGINCTL?logind():'','');
- }}));
- const snapshot=await p.getOwnerSessionSnapshot();
- assert.equal(await p.requestConsent({title:'Scoped grant',message:'Approve this bounded operation?',expectedOwnerSidHash:snapshot.ownerSidHash,expectedOsSessionId:snapshot.osSessionId}),true);
- const dialog=calls.find(x=>x.file===ZENITY);
- assert.ok(dialog.args.includes('--width=480'));
- assert.ok(dialog.args.includes('--height=300'));
- assert.ok(dialog.args.includes('--default-cancel'));
- assert.ok(!dialog.args.includes('--no-wrap'));
-});
-
-test('owner pair binding and revocation fit a bounded native dialog even with long IDs',async()=>{
+test('long owner-pair identifiers cannot cause an X11 approval dialog to launch',async()=>{
   const seen=[];
   const provider=createLinuxNativeOwnerSessionProvider(providerOptions({
     execFileImpl:(file,args,options,callback)=>{
       if(file===LOGINCTL)return callback(null,logind(),'');
-      seen.push(args.at(args.indexOf('--text')+1));
-      callback(null,'','');
+      seen.push(file);
+      throw Error('X11 consent dialog must never launch');
     }
   }));
   const snap=await provider.getOwnerSessionSnapshot();
@@ -637,19 +531,10 @@ test('owner pair binding and revocation fit a bounded native dialog even with lo
   assert.equal(await provider.authorizeBinding({
     sessionHandle:scope,tokenSha256:'9'.repeat(64),route:r,
     osSessionId:snap.osSessionId,ownerSidHash:snap.ownerSidHash,bindingId:binding
-  }),true);
+  }),false);
   assert.equal(await provider.authorizeRevocation({
     sessionHandle:scope,route:r,osSessionId:snap.osSessionId,
     ownerSidHash:snap.ownerSidHash,bindingId:binding,adminProof:'authenticated-owner'
-  }),true);
-  assert.equal(seen.length,2);
-  for(const message of seen){
-    assert.ok(message.length<600,`oversized owner message: ${message.length}`);
-    assert.ok(message.split('\n').length<=11);
-    assert.doesNotMatch(message,/h{105}|o{105}|p{80}|b{64}|9{64}/);
-    assert.match(message,/Device: h{25}… #[a-f0-9]{8}/);
-    assert.match(message,/Binding: b{12}/);
-  }
-  assert.match(seen[0],/Individual chats are not independently verified/);
-  assert.match(seen[1],/Revocation is immediate/);
+  }),false);
+  assert.deepEqual(seen,[],'no password, grant summary, or bearer displayed in GUI');
 });
