@@ -25,6 +25,11 @@ principal, capability/policy/operation digests, revocation epoch and validity wi
 The verifier rejects changed scope/account/device/route, replay, stale epoch, invalid
 key/signature, noncanonical/duplicate fields, expired/future/long-lived challenge,
 absent protected-review enrollment assurance and unavailable atomic nonce consumption.
+Five additional adversarial regressions verify that an observed revocation epoch,
+operation-policy or enrollment-key drift during the asynchronous nonce-consumption
+window, an expired challenge, or an unavailable *fresh post-consumption authority
+read* fails closed. A recheck callback must read current protected state rather
+than echoing stale request/initial snapshots.
 
 ## **Unimplemented authoritative prerequisites (block deployment)**
 
@@ -41,8 +46,12 @@ absent protected-review enrollment assurance and unavailable atomic nonce consum
    **not** a WebAuthn or CTAP verifier.
 3. Trusted enrollment/expected scope/time must be read from authoritative protected
    state, not caller objects. Nonce consumption must be **durable and atomic** across
-   processes and restarts; test Set is in-memory simulation only. Crash/reboot,
-   persistence and multi-host races are **NOT RUN**.
+   processes and restarts, atomically compare the live enrollment epoch/policy
+   against the signed challenge **inside the nonce-consumption transaction**,
+   and independently read current trust after consumption. Re-reading alone
+   cannot guarantee atomicity or prevent revocation between check and grant.
+   The test Set and fresh-state callback are in-memory simulations only.
+   Crash/reboot, persistence and multi-host CAS are **NOT RUN**.
 4. Positive real device consent, live ChatGPT account/tunnel principal, existing
    WorkerIdentityAuthority, short-lived signed Worker lease, renewal/revocation,
    reinstall/rollback and independent human security review are **NOT RUN**. Do not
