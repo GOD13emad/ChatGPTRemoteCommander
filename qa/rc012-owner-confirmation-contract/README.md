@@ -31,6 +31,35 @@ window, an expired challenge, or an unavailable *fresh post-consumption authorit
 read* fails closed. A recheck callback must read current protected state rather
 than echoing stale request/initial snapshots.
 
+## Additional isolated SQLite atomicity regression (Node 26.13.1)
+
+    node --test qa/rc012-owner-confirmation-contract/atomic-epoch-nonce.test.mjs
+
+The separate **8 test cases** use a temporary SQLite file, Node's built-in
+`node:sqlite`, WAL + `synchronous=FULL` and `BEGIN IMMEDIATE`. A single
+serialized transaction compares the **synthetic** trusted enrollment's
+revocation epoch, key and canonical scope with the fixture challenge,
+and inserts a uniquely indexed spent nonce. Cases include eight independent
+contending processes, concurrent revocation, expired/wrong-scope records, and
+rollback of a child process that exits without COMMIT. Tests delete their own
+temporary database fixtures. The existing 27 verifier cases are unchanged.
+
+**Non-production limit:** `seedQaOnly` stores synthetic QA authority;
+`consumeQaOnly` does **not** verify an arbitrary caller signature by itself.
+Only the *test harness* composes it after `verifyOwnerConfirmation` with
+ephemeral Ed25519 keys. A consumed QA row is **not a grant** and contains no
+real owner enrollment or authenticated ChatGPT account. A successful consume
+can linearize before revocation; later revocation does not undo a prior
+decision. A safe product must bind *actual grant issuance and any effect
+authorization* to the same authoritative revocation and nonce policy, and
+enforce post-revocation effect denial, not copy this isolated simulator into
+`src/`. A working SQLite fixture is not multi-host consensus, protected
+physical human approval, signed Worker lease, or restart/reconnect admission.
+
+SQLite references: [BEGIN IMMEDIATE](https://www.sqlite.org/lang_transaction.html),
+[Isolation in SQLite](https://www.sqlite.org/isolation.html), and
+[Node sqlite API](https://nodejs.org/api/sqlite.html).
+
 ## **Unimplemented authoritative prerequisites (block deployment)**
 
 1. A distinct owner-controlled and **trusted transaction confirmation display** must
