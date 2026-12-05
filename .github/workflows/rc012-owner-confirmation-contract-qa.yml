@@ -34,18 +34,18 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD:qa/rc012-owner-confirmation-contract/owner-challenge-verifier.mjs)" = "df75a04807994182dea178a2acb3b819032d6674"
-          test "$(git rev-parse HEAD:qa/rc012-owner-confirmation-contract/owner-challenge-verifier.test.mjs)" = "9a37f8fa7f5f06432f51b54cf0d4a71897f4b6e0"
+          test "$(git rev-parse HEAD:qa/rc012-owner-confirmation-contract/owner-challenge-verifier.mjs)" = "e6e79b492d3eba7acfcd321af69d417768b31414"
+          test "$(git rev-parse HEAD:qa/rc012-owner-confirmation-contract/owner-challenge-verifier.test.mjs)" = "2ef2289362e859eccbea4959352a44ab0524ae72"
           git diff --quiet -- qa/rc012-owner-confirmation-contract/owner-challenge-verifier.mjs qa/rc012-owner-confirmation-contract/owner-challenge-verifier.test.mjs
           echo "ISSUE704_SOURCE_ONLY_BLOBS_PASS"
-      - name: Run 22 synthetic verifier cases with no owner or service contact
+      - name: Run 27 synthetic verifier cases with no owner or service contact
         shell: bash
         run: |
           set -euo pipefail
           node --test --test-reporter=tap qa/rc012-owner-confirmation-contract/owner-challenge-verifier.test.mjs | tee qa-owner-contract-receipt.tap
-          grep -qx '# tests 22' qa-owner-contract-receipt.tap
-          grep -qx '# pass 22' qa-owner-contract-receipt.tap
+          grep -qx '# tests 27' qa-owner-contract-receipt.tap
+          grep -qx '# pass 27' qa-owner-contract-receipt.tap
           grep -qx '# fail 0' qa-owner-contract-receipt.tap
           grep -qx '# skipped 0' qa-owner-contract-receipt.tap
           rm qa-owner-contract-receipt.tap
-          echo "ISSUE704_SYNTHETIC_22_OF_22_PASS"
+          echo "ISSUE704_SYNTHETIC_27_OF_27_PASS"
