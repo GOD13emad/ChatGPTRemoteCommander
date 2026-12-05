@@ -10,6 +10,7 @@ import {createLinuxV101OwnerSecurityStack} from '../src/v101-linux-owner-securit
 
 const LOGINCTL='/usr/bin/loginctl';
 const SYSTEMCTL='/usr/bin/systemctl';
+const PYTHON='/usr/bin/python3';
 const ZENITY='/usr/bin/zenity';
 const HASH='a'.repeat(64);
 const BINDING='b'.repeat(64);
@@ -142,7 +143,7 @@ function pinnedWaylandFixture(c={}){
       verifyExecutable:file=>{
         if(c.untrustedSystemctl&&file===SYSTEMCTL)
           throw Object.assign(Error('untrusted'),{code:'NATIVE_OWNER_EXECUTABLE_UNTRUSTED'});
-        assert.ok([LOGINCTL,SYSTEMCTL,ZENITY].includes(file));
+        assert.ok([LOGINCTL,SYSTEMCTL,ZENITY,PYTHON].includes(file));
       },
       execFileImpl:(file,args,options,callback)=>{
         calls.push({file,args,options});
@@ -159,6 +160,9 @@ function pinnedWaylandFixture(c={}){
           return callback(null,'ActiveState='+(c.targetState||'active')+'\n','');
         if(file===SYSTEMCTL&&args[1]==='show'&&args[2]==='org.gnome.Shell@ubuntu.service')
           return callback(null,unit,'');
+        if(file===PYTHON){
+          return callback(null,(c.peerPid??3909)+' '+(c.peerUid??1000)+'\n','');
+        }
         if(file===ZENITY){
           if(c.rotateSocket)socketChangedDuringDialog=true;
           if(c.signalSocketChange)displayWatcher?.('rename','wayland-0');
@@ -273,6 +277,8 @@ test('Wayland fallback denies spoofed manager, alternate compositor, wrong sessi
     ['missing kernel listener',{listener:''}],
     ['duplicate kernel listener',{listener:'0000000000000000: 00000002 00000000 00010000 0001 01 1051878 /run/user/1000/wayland-0\n0000000000000001: 00000002 00000000 00010000 0001 01 1051888 /run/user/1000/wayland-0\n'}],
     ['listener fd owned by another process',{fdLink:'socket:[1051999]'}],
+    ['renamed nested compositor owns pathname endpoint',{peerPid:5555}],
+    ['connected endpoint belongs to foreign UID',{peerUid:1001}],
     ['explicit display mismatch',{explicitDisplay:'wayland-9'}]
   ];
   for(const [label,c] of cases){

@@ -10,6 +10,19 @@ import {readLinuxHostOwnerSidHash} from './native-linux-host-owner-identity.mjs'
 
 const LOGINCTL='/usr/bin/loginctl';
 const SYSTEMCTL='/usr/bin/systemctl';
+const PYTHON='/usr/bin/python3';
+// Fixed, literal read-only Linux SO_PEERCRED probe. No shell, user code,
+// Wayland messages, authorization, daemon or filesystem write.
+const PEERCRED_PROBE=String.raw`import socket,struct,sys
+s=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM)
+s.settimeout(1.0)
+try:
+ s.connect(sys.argv[1])
+ p,u,_=struct.unpack("3i",s.getsockopt(socket.SOL_SOCKET,socket.SO_PEERCRED,12))
+ print(str(p)+" "+str(u))
+finally:
+ s.close()
+`;
 const ZENITY='/usr/bin/zenity';
 const KDIALOG='/usr/bin/kdialog';
 const SESSION_ID=/^[0-9]{1,12}$/;
@@ -290,6 +303,22 @@ export function createLinuxNativeOwnerSessionProvider({
         catch{return false;}
       }))
       fail('NATIVE_OWNER_WAYLAND_SHELL_SOCKET_NOT_OWNED');
+    // A listener's /proc/net/unix pathname can be stale if a different
+    // same-user compositor renamed its socket over the path. Connect to
+    // the actual pathname and ask the kernel for the connected peer's PID.
+    // The pinned GNOME MainPID and UID, never the socket name, must match.
+    const python=realpathImpl(PYTHON);
+    if(typeof python!=='string'||!/^\/usr\/bin\/python3(?:\.[0-9]+)?$/.test(python))
+      fail('NATIVE_OWNER_WAYLAND_PEERCRED_EXECUTABLE_INVALID');
+    verifyNativeExecutable(python);
+    const peer=await execute(execFileImpl,python,
+      ['-I','-S','-c',PEERCRED_PROBE,file],{
+        encoding:'utf8',timeout:commandTimeoutMs,maxBuffer:128,
+        env:{PATH:'/usr/bin:/bin',LANG:'C',PYTHONNOUSERSITE:'1'}
+      });
+    if(peer.code!==0||peer.stderr.trim()!==''
+      ||peer.stdout.trim()!==pid+' '+uid)
+      fail('NATIVE_OWNER_WAYLAND_PEER_CREDENTIALS_MISMATCH');
     const identity=createHash('sha256').update(
       ['rc012.logind.gnome.wayland.listener.v1',uid,logindId,display,
         pid,kernelInode,socket.dev,socket.ino].join('|')).digest('hex');
