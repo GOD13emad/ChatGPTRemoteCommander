@@ -10,6 +10,11 @@ const FIELDS = Object.freeze([
   'operationDigest', 'revocationEpoch', 'issuedAtMs', 'expiresAtMs'
 ]);
 const CONTEXT_FIELDS = FIELDS.slice(2, 12);
+const LATEST_EXPECTED_FIELDS = Object.freeze([...CONTEXT_FIELDS, 'revocationEpoch']);
+const LATEST_ENROLLMENT_FIELDS = Object.freeze([
+  'keyId', 'ownerAccountId', 'deviceId', 'revocationEpoch', 'status',
+  'transactionReviewAssurance', 'publicKey'
+]);
 const HEX64 = /^[0-9a-f]{64}$/;
 const HEX32 = /^[0-9a-f]{32}$/;
 const SAFE_ID = /^[a-zA-Z0-9][a-zA-Z0-9_.:@/-]{0,127}$/;
@@ -59,11 +64,15 @@ export function canonicalChallenge(value) {
  * Verify only an isolated synthetic confirmation with already trusted dependencies.
  * Enrollment MUST originate from an independent, protected registration store;
  * expected MUST originate from an authenticated local authority;
- * consumeNonce MUST be an atomic durable compare-and-set. Caller inputs or UI
+ * consumeNonce MUST be an atomic durable compare-and-set and must enforce
+ * revocation at its linearization point. readCurrentTrust MUST fetch fresh
+ * protected authority state after nonce consumption; a cached snapshot is
+ * insufficient. This QA contract cannot itself prove atomic enrollment/nonce
+ * semantics, protected review or cross-process durability. Caller inputs or UI
  * text may never act as those trust anchors. This function issues no grant.
  */
 export async function verifyOwnerConfirmation({
-  challengeJson, signature, enrollment, expected, nowMs, consumeNonce
+  challengeJson, signature, enrollment, expected, nowMs, consumeNonce, readCurrentTrust
 } = {}) {
   if (typeof challengeJson !== 'string' || Buffer.byteLength(challengeJson) > MAX_BYTES ||
       Buffer.byteLength(challengeJson) < 20) deny('OWNER_QA_CHALLENGE_ENCODING');
@@ -101,12 +110,40 @@ export async function verifyOwnerConfirmation({
       !verifySignature(null, Buffer.from(challengeJson, 'utf8'), key, sig))
     deny('OWNER_QA_SIGNATURE_INVALID');
   if (typeof consumeNonce !== 'function') deny('OWNER_QA_DURABLE_NONCE_STORE_MISSING');
+  if (typeof readCurrentTrust !== 'function') deny('OWNER_QA_LIVE_RECHECK_REQUIRED');
+  const originalPublicKey = ownData(enrollment, 'publicKey');
   const challengeHash = createHash('sha256').update(challengeJson).digest('hex');
   let consumed = false;
   try { consumed = await consumeNonce(Object.freeze({
     nonce: c.nonce, issuer: c.issuer, challengeHash, expiresAtMs: c.expiresAtMs
   })); } catch { deny('OWNER_QA_NONCE_CONSUME_UNCERTAIN'); }
   if (consumed !== true) deny('OWNER_QA_NONCE_REPLAY_OR_UNAVAILABLE');
+  // A correct backend must also enforce the revocation epoch in the same
+  // atomic nonce-consumption transaction. The second read prevents this
+  // detached QA model from returning success after an observed async drift.
+  let latest;
+  try { latest = await readCurrentTrust(); }
+  catch { deny('OWNER_QA_LIVE_RECHECK_UNAVAILABLE'); }
+  try {
+    const current = exactRecord(latest, ['expected', 'enrollment', 'nowMs']);
+    const liveExpected = exactRecord(current.expected, LATEST_EXPECTED_FIELDS);
+    const liveEnrollment = exactRecord(current.enrollment, LATEST_ENROLLMENT_FIELDS);
+    if (!Number.isSafeInteger(current.nowMs) || current.nowMs < c.issuedAtMs ||
+        current.nowMs >= c.expiresAtMs) deny('OWNER_QA_POSTCONSUME_CHANGED');
+    for (const field of LATEST_EXPECTED_FIELDS) {
+      if (liveExpected[field] !== c[field]) deny('OWNER_QA_POSTCONSUME_CHANGED');
+    }
+    for (const field of ['keyId', 'ownerAccountId', 'deviceId']) {
+      if (liveEnrollment[field] !== c[field]) deny('OWNER_QA_POSTCONSUME_CHANGED');
+    }
+    if (liveEnrollment.revocationEpoch !== c.revocationEpoch ||
+        liveEnrollment.status !== 'ACTIVE' ||
+        liveEnrollment.transactionReviewAssurance !== 'EXTERNAL_PROTECTED_DISPLAY_ATTESTED' ||
+        liveEnrollment.publicKey !== originalPublicKey)
+      deny('OWNER_QA_POSTCONSUME_CHANGED');
+  } catch {
+    deny('OWNER_QA_POSTCONSUME_CHANGED');
+  }
   return Object.freeze({status: 'QA_CRYPTOGRAPHIC_CHECK_ONLY', challengeHash,
     expiresAtMs: c.expiresAtMs, revocationEpoch: c.revocationEpoch});
 }
