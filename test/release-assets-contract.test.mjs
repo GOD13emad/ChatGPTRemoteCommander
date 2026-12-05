@@ -9,7 +9,7 @@ if (!/^0\.12\.0(?:-dev\.[1-9][0-9]*)?$/.test(pkg.version))
 const firstStableNotes = readFileSync('docs/RELEASE_0.12.1.md','utf8');
 if (!firstStableNotes.includes('NoPromote') ||
     !firstStableNotes.includes('NOT PUBLISHED') ||
-    !firstStableNotes.includes('No unsigned waiver for v0.12.1'))
+    !firstStableNotes.includes('Windows installer: UNSIGNED'))
   throw new Error('RC012_FIRST_STABLE_NOTES_DISCLOSURE_REQUIRED');
 
 const releaseSyncPathSection = workflow.replace(/\r\n/g, '\n').split('  pull_request:\n')[1]?.split('\npermissions:')[0] || '';
