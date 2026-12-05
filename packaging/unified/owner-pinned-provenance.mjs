@@ -20,18 +20,21 @@ function exact(value,keys){
 async function fingerprint(file,maxBytes){
   if(typeof file!=='string'||!path.isAbsolute(file)||file.includes('\0'))
     fail('RC012_PROVENANCE_LOCAL_FILE_REQUIRED');
-  // Windows can ignore O_NOFOLLOW. Reject a linked *leaf* with lstat,
-  // then check canonical target stability across the read. The supplied path
-  // can spell the same trusted file differently (Windows extended paths or
-  // a stable parent junction); that spelling difference is not a link attack.
-  const firstLink=await lstat(file);
-  if(!firstLink.isFile()||firstLink.isSymbolicLink()||firstLink.nlink!==1)
-    fail('RC012_PROVENANCE_FILE_UNTRUSTED');
-  const firstReal=await realpath(file);
+  // Pin the file first, then compare the descriptor with the literal leaf.
+  // Windows can ignore O_NOFOLLOW, so lstat must also reject linked leaves.
+  // Canonical target stability allows Windows extended spelling or a stable
+  // parent junction without accepting a change of identity during the read.
   let handle;
   try{
-    handle=await open(file,fsConstants.O_RDONLY|(fsConstants.O_NOFOLLOW||0));
+    handle=await open(file,fsConstants.O_RDONLY|(fsConstants.O_NOFOLLOW||0)|(fsConstants.O_NONBLOCK||0));
     const before=await handle.stat();
+    const firstLink=await lstat(file);
+    if(!firstLink.isFile()||firstLink.isSymbolicLink()||firstLink.nlink!==1
+      ||firstLink.dev!==before.dev||firstLink.ino!==before.ino
+      ||firstLink.size!==before.size||firstLink.mtimeMs!==before.mtimeMs
+      ||firstLink.ctimeMs!==before.ctimeMs)
+      fail('RC012_PROVENANCE_FILE_UNTRUSTED');
+    const firstReal=await realpath(file);
     if(!before.isFile()||before.nlink!==1||before.size<1
       ||before.size>maxBytes||!Number.isSafeInteger(before.size))
       fail('RC012_PROVENANCE_FILE_UNTRUSTED');
@@ -47,7 +50,9 @@ async function fingerprint(file,maxBytes){
     const lastLink=await lstat(file);
     const lastReal=await realpath(file);
     if(!lastLink.isFile()||lastLink.isSymbolicLink()||lastLink.nlink!==1
-      ||lastLink.ino!==firstLink.ino||lastLink.dev!==firstLink.dev
+      ||lastLink.ino!==before.ino||lastLink.dev!==before.dev
+      ||lastLink.size!==after.size||lastLink.mtimeMs!==after.mtimeMs
+      ||lastLink.ctimeMs!==after.ctimeMs
       ||(process.platform==='win32'
         ?path.resolve(lastReal).toLowerCase()!==path.resolve(firstReal).toLowerCase()
         :path.resolve(lastReal)!==path.resolve(firstReal))
@@ -119,6 +124,51 @@ export async function verifyOwnerPinnedNativeRelease({
     ownerPinnedNativeReleaseVerified:true,
     ownerPinnedRollbackVerified:true,
     candidateSha256:candidate.sha256,rollbackSha256:rollback.sha256,
+    promoteAllowed:false
+  });
+}
+
+/** Initial installation has no previous version. The independently pinned
+ * manifest v2 carries exactly ONE candidate; native OS uninstall + readback
+ * is the rollback target. It cannot pretend to be an already verified rollback. */
+export async function verifyOwnerPinnedFreshNativeRelease({
+  manifestPath,ownerPinnedManifestSha256,ownerPinnedHead,
+  candidatePath,platform
+}={}){
+  if(typeof ownerPinnedManifestSha256!=='string'
+    ||!HASH.test(ownerPinnedManifestSha256)
+    ||typeof ownerPinnedHead!=='string'||!HEAD.test(ownerPinnedHead)
+    ||!['win32','linux'].includes(platform))
+    fail('RC012_PROVENANCE_OWNER_PIN_REQUIRED');
+  const paths=[manifestPath,candidatePath];
+  if(paths.some(p=>typeof p!=='string'||!path.isAbsolute(p))
+    ||new Set(paths.map(p=>path.resolve(p).toLowerCase())).size!==2)
+    fail('RC012_PROVENANCE_DISTINCT_FILES_REQUIRED');
+  const resolved=await Promise.all(paths.map(p=>realpath(p)));
+  if(new Set(resolved.map(p=>p.toLowerCase())).size!==2)
+    fail('RC012_PROVENANCE_DISTINCT_FILES_REQUIRED');
+  const manifest=await fingerprint(manifestPath,MAX_MANIFEST);
+  if(manifest.sha256!==ownerPinnedManifestSha256)
+    fail('RC012_PROVENANCE_OWNER_MANIFEST_MISMATCH');
+  let parsed;
+  try{parsed=JSON.parse(manifest.data);}catch{
+    fail('RC012_PROVENANCE_MANIFEST_INVALID');
+  }
+  if(!exact(parsed,['schema','sourceHead','platform','candidate'])
+    ||parsed.schema!==2||parsed.sourceHead!==ownerPinnedHead
+    ||parsed.platform!==platform||!artifact(parsed.candidate))
+    fail('RC012_PROVENANCE_MANIFEST_INVALID');
+  const candidate=await fingerprint(candidatePath,MAX_ARTIFACT);
+  if(candidate.sha256!==parsed.candidate.sha256
+    ||candidate.bytes!==parsed.candidate.bytes)
+    fail('RC012_PROVENANCE_CANDIDATE_MISMATCH');
+  return Object.freeze({
+    sourceHead:ownerPinnedHead,platform,
+    releaseProvenance:'owner-pinned-sha256',
+    ownerPinnedNativeReleaseVerified:true,
+    ownerPinnedRollbackVerified:false,
+    candidateSha256:candidate.sha256,
+    rollbackTarget:'NATIVE_ABSENCE',
     promoteAllowed:false
   });
 }

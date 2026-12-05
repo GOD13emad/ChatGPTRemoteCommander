@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# A root-only bootstrap must keep its *public* Core and Node executable
+# traversable by the dedicated unprivileged qualification account.
+# User-local installs and all private state retain owner-only defaults.
+if (( EUID == 0 )); then umask 022; else umask 077; fi
 
 REPO_URL="${REMOTE_COMMANDER_REPO_URL:-https://github.com/GOD13emad/ChatGPTRemoteCommander.git}"
 INSTALL_DIR="${HOME}/.local/share/ChatGPTRemoteCommander"
@@ -12,6 +16,7 @@ BROWSER_PROFILE_ROOT=""
 START_SERVER=0
 INSTALL_PREREQS=0
 SKIP_TUNNEL_CLIENT=0
+SKIP_CUA_DRIVER=0
 SOURCE_REF="${REMOTE_COMMANDER_SOURCE_REF:-v0.12.0}"
 EXPECTED_COMMIT="${REMOTE_COMMANDER_EXPECTED_COMMIT:-}"
 CURL_CONNECT_TIMEOUT="${REMOTE_COMMANDER_CURL_CONNECT_TIMEOUT:-15}"
@@ -21,13 +26,14 @@ usage() {
   cat <<'USAGE'
 Usage: install.sh [options]
   --install-dir PATH        Install/update directory
-  --install-prerequisites   Install basic OS packages and portable Node 22+ if needed
+  --install-prerequisites   Refresh OS packages and signed latest compatible Node LTS (native sudo consent)
   --power-mode              Enable Full Power: all current/future capabilities unless explicitly disabled
   --standard-mode           Explicitly select Standard mode
   --disable-capability CAP  Explicit capability opt-out (repeatable)
   --enable-capability CAP   Explicit capability opt-in (repeatable)
   --start-server            Start MCP server with nohup after validation
-  --skip-tunnel-client      Skip tunnel-client download; reuse existing pinned client when present
+  --skip-tunnel-client      Skip tunnel-client download; verify the existing pinned binary
+  --skip-cua-driver         Skip CUA Driver download; verify the existing pinned binary
   --source-ref REF          Git ref to install (default: v0.12.0)
   --expected-commit SHA     Require the fetched ref to peel to this exact 40-hex commit
   -h, --help                Show help
@@ -44,6 +50,7 @@ while [[ $# -gt 0 ]]; do
     --enable-capability) ENABLE_CAPS+=("$2"); shift 2 ;;
     --start-server) START_SERVER=1; shift ;;
     --skip-tunnel-client) SKIP_TUNNEL_CLIENT=1; shift ;;
+    --skip-cua-driver) SKIP_CUA_DRIVER=1; shift ;;
     --source-ref) SOURCE_REF="$2"; shift 2 ;;
     --expected-commit) EXPECTED_COMMIT="$2"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
@@ -70,22 +77,46 @@ install_os_packages() {
     sudo_cmd="sudo"
   fi
   if need apt-get; then
-    # Refresh package metadata between bounded retries when archive/security
-    # mirrors change package versions after the current index was fetched.
+    # APT owns dependency resolution and effects. Retry only catalog refresh,
+    # never a possibly partial package transaction. Native sudo is retained.
+    local native_arch
+    native_arch="$(dpkg --print-architecture)" || return 1
+    [[ "$native_arch" =~ ^[a-z0-9][a-z0-9-]{0,31}$ && "$native_arch" != all ]] || return 1
     local attempt=1
-    while (( attempt <= 3 )); do
-      if $sudo_cmd apt-get -o Acquire::Retries=3 update &&
-         $sudo_cmd apt-get -o Acquire::Retries=3 install -y git curl unzip tar xz-utils ca-certificates python3; then
-        return 0
-      fi
+    local -a packages=(git curl unzip tar xz-utils ca-certificates python3 gpgv libx11-6 libxi6 libxkbcommon0 libatomic1)
+    while ! $sudo_cmd apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update; do
       if (( attempt == 3 )); then
-        echo 'APT_BOOTSTRAP_PREREQUISITES_FAILED_AFTER_3_ATTEMPTS' >&2
+        echo 'APT_BOOTSTRAP_CATALOG_REFRESH_FAILED' >&2
         return 1
       fi
-      echo "APT_BOOTSTRAP_RETRY attempt=$attempt/3" >&2
-      sleep "$((attempt * 4))"
+      sleep "$((attempt * 4))" || return 1
       attempt=$((attempt + 1))
     done
+    local plan
+    plan="$($sudo_cmd env LC_ALL=C apt-get --simulate --no-remove --no-install-recommends install -- "${packages[@]}")" || return 1
+    if grep -Eq '^(Remv|Purg)[[:space:]]' <<< "$plan"; then
+      echo 'APT_BOOTSTRAP_REMOVAL_REJECTED' >&2
+      return 1
+    fi
+    if ! $sudo_cmd apt-get -o Acquire::Retries=3 --no-remove --no-install-recommends install -y -- "${packages[@]}"; then
+      echo 'APT_BOOTSTRAP_EFFECT_RECONCILIATION_REQUIRED' >&2
+      return 1
+    fi
+    local pkg rows
+    for pkg in "${packages[@]}"; do
+      rows="$(dpkg-query -W -f='${Package}|${Architecture}|${Status}|${Version}\n' -- "$pkg")" || return 1
+      # Select exactly one native or architecture-independent record; foreign
+      # instances cannot satisfy readiness. Reject malformed or ambiguous rows.
+      if ! awk -F '|' -v name="$pkg" -v native="$native_arch" '
+        NF != 4 || $1 != name || $2 !~ /^[a-z0-9][a-z0-9-]*$/ || length($2) > 32 || seen[$2]++ || $3 == "" { bad=1; next }
+        $2 == native || $2 == "all" { count++; if ($3 != "install ok installed" || $4 !~ /^[A-Za-z0-9.+:~_-]+$/ || length($4) > 128) bad=1 }
+        END { exit (bad || count != 1) }
+      ' <<< "$rows"; then
+        echo "APT_BOOTSTRAP_POSTCONDITION_FAILED: $pkg" >&2
+        return 1
+      fi
+    done
+    return 0
   elif need dnf; then
     $sudo_cmd dnf install -y git curl unzip tar xz ca-certificates python3
   elif need yum; then
@@ -218,8 +249,99 @@ node_version_patched() {
   esac
 }
 
+node_lts_latest_compatible() {
+  python3 -c 'import json,re,sys
+rows=json.load(sys.stdin); arch=sys.argv[1]; candidates=[]
+for row in rows:
+ m=re.fullmatch(r"v(22|24|26)\.([0-9]{1,3})\.([0-9]{1,3})",row.get("version",""))
+ if m and isinstance(row.get("lts"),str) and arch in row.get("files",[]):
+  candidates.append((tuple(map(int,m.groups())),row["version"]))
+if not candidates: raise SystemExit("NODE_BOOTSTRAP_NO_QUALIFIED_LTS")
+print(max(candidates)[1])' "$1"
+}
+
 install_portable_node() {
-  if need node && node_version_patched; then return 0; fi
+  # The previous owner-local portable release must be checked BEFORE inherited
+  # PATH. An incomplete, replaced or cross-arch node-current is never reused.
+  local local_runtime="$INSTALL_DIR/.runtime" current="$INSTALL_DIR/.runtime/node-current"
+  local force_upgrade=0
+  local prior_local_version=''
+  if [[ -e "$current" || -L "$current" ]]; then
+    local local_stem local_version local_arch current_arch actual_version
+    [[ -d "$local_runtime" && ! -L "$local_runtime" && -L "$current" ]] || {
+      echo 'NODE_BOOTSTRAP_CURRENT_CONFLICT' >&2; return 1;
+    }
+    local_stem="$(readlink -- "$current")" || return 1
+    if [[ ! "$local_stem" =~ ^node-(v(22|24|26)\.[0-9]{1,3}\.[0-9]{1,3})-linux-(x64|arm64)$ ]]; then
+      echo 'NODE_BOOTSTRAP_CURRENT_CONFLICT' >&2; return 1;
+    fi
+    local_version="${BASH_REMATCH[1]}"
+    local_arch="${BASH_REMATCH[3]}"
+    case "$(uname -m)" in
+      x86_64|amd64) current_arch=x64 ;;
+      aarch64|arm64) current_arch=arm64 ;;
+      *) echo 'NODE_BOOTSTRAP_PLATFORM_INVALID' >&2; return 1 ;;
+    esac
+    if [[ "$local_arch" != "$current_arch" || ! -d "$local_runtime/$local_stem" \
+      || -L "$local_runtime/$local_stem" || ! -f "$local_runtime/$local_stem/bin/node" \
+      || ! -x "$local_runtime/$local_stem/bin/node" \
+      || -L "$local_runtime/$local_stem/bin/node" \
+      || ! -x "$local_runtime/$local_stem/bin/npm" \
+      || ! -x "$local_runtime/$local_stem/bin/npx" ]]; then
+      echo 'NODE_BOOTSTRAP_CURRENT_CONFLICT' >&2; return 1;
+    fi
+    actual_version="$("$local_runtime/$local_stem/bin/node" --version)" || return 1
+    [[ "$actual_version" == "$local_version" ]] || {
+      echo 'NODE_BOOTSTRAP_CURRENT_VERSION_MISMATCH' >&2; return 1;
+    }
+    if node_version_patched "$actual_version"; then
+      prior_local_version="$actual_version"
+      if [[ "$INSTALL_PREREQS" != 1 ]]; then
+        export PATH="$local_runtime/node-current/bin:$PATH"
+        echo "Reused owner-local portable Node: $actual_version"
+        return 0
+      fi
+    else
+      force_upgrade=1
+    fi
+    # An old, healthy layout is preserved for an independently verified
+    # candidate replacement below; never delete or overwrite the old release.
+  fi
+  # An explicitly requested prerequisite refresh must consult the upstream
+  # current supported LTS catalog even if an old Node is still patched.
+  # Without that flag the existing offline / no-upgrade behavior is preserved.
+  local latest_version='' node_arch='' index=''
+  if [[ "$INSTALL_PREREQS" == 1 ]]; then
+    case "$(uname -m)" in
+      x86_64|amd64) node_arch=x64 ;;
+      aarch64|arm64) node_arch=arm64 ;;
+      *) echo 'NODE_BOOTSTRAP_PLATFORM_INVALID' >&2; return 1 ;;
+    esac
+    index="$(curl_fetch https://nodejs.org/dist/index.json)" || return 1
+    latest_version="$(printf '%s' "$index" | node_lts_latest_compatible "linux-$node_arch")" || return 1
+    node_version_patched "$latest_version" || {
+      echo 'NODE_BOOTSTRAP_UPSTREAM_BELOW_SECURITY_MINIMUM' >&2; return 1;
+    }
+  fi
+  if [[ -n "$prior_local_version" ]]; then
+    if [[ "$prior_local_version" == "$latest_version" ]]; then
+      export PATH="$local_runtime/node-current/bin:$PATH"
+      echo "Reused latest qualified owner-local Node: $prior_local_version"
+      return 0
+    fi
+    if [[ "$(printf '%s\n' "$latest_version" "$prior_local_version" | sort -V | tail -1)" == "$prior_local_version" ]]; then
+      echo 'NODE_BOOTSTRAP_UPSTREAM_CATALOG_STALE' >&2; return 1
+    fi
+    force_upgrade=1
+  fi
+  # ensure_node_path prefers node-current over inherited PATH; the candidate
+  # is accepted only when the installed version is at least the fresh catalog.
+  if [[ "$force_upgrade" == 0 ]] && need node && node_version_patched; then
+    if [[ "$INSTALL_PREREQS" != 1 || "$(node --version)" == "$latest_version" ]]; then return 0; fi
+    if [[ "$(printf '%s\n' "$latest_version" "$(node --version)" | sort -V | tail -1)" == "$(node --version)" ]]; then
+      echo 'NODE_BOOTSTRAP_UPSTREAM_CATALOG_STALE' >&2; return 1
+    fi
+  fi
   [[ "$INSTALL_PREREQS" == "1" ]] || {
     echo "Patched supported Node.js LTS is required (22.23.4+, 24.22.1+, 26.12.1+). Re-run with --install-prerequisites or update Node." >&2
     exit 1
@@ -231,24 +353,51 @@ install_portable_node() {
     aarch64|arm64) node_arch="arm64" ;;
     *) echo "Unsupported Linux architecture for portable Node: $machine" >&2; exit 1 ;;
   esac
-  local index version asset base tmp expected actual
-  index="$(curl_fetch https://nodejs.org/dist/index.json)"
-  version="$(printf '%s' "$index" | grep -oE '"version"[[:space:]]*:[[:space:]]*"v22\.[^"]+"' | head -n1 | sed -E 's/.*"(v22\.[^"]+)"/\1/')"
-  [[ -n "$version" ]] || { echo "Could not resolve latest Node 22 release" >&2; exit 1; }
-  node_version_patched "$version" || { echo "Upstream Node 22 release is below the minimum security patch" >&2; exit 1; }
-  asset="node-${version}-linux-${node_arch}.tar.xz"
-  base="https://nodejs.org/dist/${version}"
-  tmp="$(mktemp -d)"
-  curl_fetch "$base/$asset" -o "$tmp/$asset"
-  curl_fetch "$base/SHASUMS256.txt" -o "$tmp/SHASUMS256.txt"
-  expected="$(awk -v f="$asset" '$2==f {print $1}' "$tmp/SHASUMS256.txt")"
-  actual="$(sha256sum "$tmp/$asset" | awk '{print $1}')"
-  [[ -n "$expected" && "$actual" == "$expected" ]] || { echo "Node SHA-256 verification failed" >&2; exit 1; }
-  mkdir -p "$INSTALL_DIR/.runtime"
-  rm -rf "$INSTALL_DIR/.runtime/node-${version}-linux-${node_arch}" "$INSTALL_DIR/.runtime/node-current"
-  tar -xJf "$tmp/$asset" -C "$INSTALL_DIR/.runtime"
-  ln -s "node-${version}-linux-${node_arch}" "$INSTALL_DIR/.runtime/node-current"
-  rm -rf "$tmp"
+  local version="$latest_version"
+  [[ -n "$version" ]] || { echo 'NODE_BOOTSTRAP_LATEST_MISSING' >&2; return 1; }
+  node_version_patched "$version" || { echo 'NODE_BOOTSTRAP_UNSAFE_UPSTREAM_VERSION' >&2; return 1; }
+  # Reuse the same official Node keyring pin as the post-bootstrap CLI.
+  # A private stage plus a same-filesystem atomic link switch preserves the
+  # prior runtime if download, signature verification or smoke checks fail.
+  (
+    set -euo pipefail
+    local asset stem base tmp expected pin_commit pin_hash gpgv_bin runtime
+    gpgv_bin=/usr/bin/gpgv
+    [[ -x "$gpgv_bin" ]] || gpgv_bin=/usr/bin/gpgv2
+    [[ -x "$gpgv_bin" ]] || { echo 'NODE_BOOTSTRAP_GPGV_REQUIRED' >&2; exit 1; }
+    read -r pin_commit pin_hash < <(python3 -c 'import json,re,sys; p=json.load(open(sys.argv[1])); assert set(p)=={"commit","sha256"} and re.fullmatch("[a-f0-9]{40}",p["commit"]) and re.fullmatch("[a-f0-9]{64}",p["sha256"]); print(p["commit"],p["sha256"])' "$INSTALL_DIR/tools/node-release-keyring.json") || exit 1
+    [[ "$pin_commit" =~ ^[a-f0-9]{40}$ && "$pin_hash" =~ ^[a-f0-9]{64}$ ]] || exit 1
+    stem="node-$version-linux-$node_arch"
+    asset="$stem.tar.xz"
+    base="https://nodejs.org/dist/$version"
+    runtime="$INSTALL_DIR/.runtime"
+    mkdir -p -- "$runtime" || exit 1
+    [[ -d "$runtime" && ! -L "$runtime" ]] || exit 1
+    [[ ! -e "$runtime/node-current" || -L "$runtime/node-current" ]] || { echo 'NODE_BOOTSTRAP_CURRENT_CONFLICT' >&2; exit 1; }
+    [[ ! -e "$runtime/$stem" && ! -L "$runtime/$stem" ]] || { echo 'NODE_BOOTSTRAP_VERSION_CONFLICT' >&2; exit 1; }
+    tmp="$(mktemp -d "$runtime/.node-stage.XXXXXX")" || exit 1
+    trap 'rm -rf -- "$tmp"' EXIT
+    mkdir -m 700 "$tmp/gnupg" || exit 1
+    curl_fetch "https://raw.githubusercontent.com/nodejs/release-keys/$pin_commit/gpg-only-active-keys/pubring.kbx" -o "$tmp/pubring.kbx" || exit 1
+    printf '%s  %s\n' "$pin_hash" "$tmp/pubring.kbx" | sha256sum -c --status || exit 1
+    curl_fetch "$base/SHASUMS256.txt.asc" -o "$tmp/SHASUMS256.txt.asc" || exit 1
+    "$gpgv_bin" --homedir "$tmp/gnupg" --keyring "$tmp/pubring.kbx" --output "$tmp/SHASUMS256.txt" < "$tmp/SHASUMS256.txt.asc" || exit 1
+    expected="$(awk -v f="$asset" '$2==f {if ($1 !~ /^[a-f0-9]+$/ || length($1)!=64) exit 1; count++; h=$1} END {if(count!=1) exit 1; print h}' "$tmp/SHASUMS256.txt")" || exit 1
+    curl_fetch "$base/$asset" -o "$tmp/$asset" || exit 1
+    printf '%s  %s\n' "$expected" "$tmp/$asset" | sha256sum -c --status || exit 1
+    tar --no-same-owner --no-same-permissions -xJf "$tmp/$asset" -C "$tmp" || exit 1
+    local actual_node
+    actual_node="$("$tmp/$stem/bin/node" --version)" || exit 1
+    test "$actual_node" = "$version" || exit 1
+    local npm_version npx_version
+    npm_version="$(PATH="$tmp/$stem/bin:$PATH" "$tmp/$stem/bin/npm" --version)" || exit 1
+    npx_version="$(PATH="$tmp/$stem/bin:$PATH" "$tmp/$stem/bin/npx" --version)" || exit 1
+    [[ "$npm_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$npm_version" == "$npx_version" ]] || exit 1
+    mv -T --no-clobber -- "$tmp/$stem" "$runtime/$stem" || exit 1
+    [[ ! -e "$tmp/$stem" && -d "$runtime/$stem" ]] || exit 1
+    ln -s "$stem" "$tmp/node-current" || exit 1
+    mv -Tf -- "$tmp/node-current" "$runtime/node-current" || exit 1
+  ) || return 1
   export PATH="$INSTALL_DIR/.runtime/node-current/bin:$PATH"
   echo "Portable Node installed: $(node --version)"
 }
@@ -262,6 +411,37 @@ ensure_node_path() {
 }
 ensure_project_provider() {
   echo 'PROJECT_PROVIDER_DISABLED policy=NO_CODEX_VIA_COMMANDER'
+}
+
+# Root bootstrap keeps public Core/Node traversable, but browser profiles
+# are owner-private even when the caller's global umask is 022. Do not repair
+# an existing permissive or aliased state root silently: fail closed.
+ensure_private_browser_profile_root() {
+  local private_parent="$1" profile_root="$2" entry metadata owner mode
+  [[ "$profile_root" == "$private_parent/browser-profiles" ]] || {
+    echo 'BROWSER_PROFILE_PRIVATE_ROOT_UNTRUSTED' >&2; return 1;
+  }
+  for entry in "$private_parent" "$profile_root"; do
+    if [[ -L "$entry" || ( -e "$entry" && ! -d "$entry" ) ]]; then
+      echo 'BROWSER_PROFILE_PRIVATE_ROOT_UNTRUSTED' >&2; return 1
+    fi
+    if [[ ! -d "$entry" ]]; then
+      ( umask 077; mkdir -p -m 700 -- "$entry" ) || {
+        echo 'BROWSER_PROFILE_PRIVATE_ROOT_CREATE_FAILED' >&2; return 1;
+      }
+    fi
+    [[ -d "$entry" && ! -L "$entry" ]] || {
+      echo 'BROWSER_PROFILE_PRIVATE_ROOT_UNTRUSTED' >&2; return 1;
+    }
+    metadata="$(stat -c '%u %a' -- "$entry")" || return 1
+    [[ "$metadata" =~ ^[0-9]+[[:space:]]+[0-7]{3,4}$ ]] || {
+      echo 'BROWSER_PROFILE_PRIVATE_ROOT_UNTRUSTED' >&2; return 1;
+    }
+    read -r owner mode <<< "$metadata"
+    if [[ "$owner" != "$EUID" ]] || (( (8#$mode & 077) != 0 )); then
+      echo 'BROWSER_PROFILE_PRIVATE_ROOT_UNTRUSTED' >&2; return 1
+    fi
+  done
 }
 
 ensure_browser_backend() {
@@ -290,12 +470,14 @@ ensure_browser_backend() {
   driver="$(command -v geckodriver 2>/dev/null || true)"
   if [[ -n "$exe" && -x "$exe" && -n "$driver" && -x "$driver" ]]; then
     BROWSER_EXECUTABLE="$exe"
+    local private_browser_parent
     if command -v snap >/dev/null 2>&1 && snap list firefox >/dev/null 2>&1; then
-      BROWSER_PROFILE_ROOT="$HOME/snap/firefox/common/chatgpt-remote-commander/browser-profiles"
+      private_browser_parent="$HOME/snap/firefox/common/chatgpt-remote-commander"
     else
-      BROWSER_PROFILE_ROOT="$state_root/browser-profiles"
+      private_browser_parent="$state_root"
     fi
-    mkdir -p "$BROWSER_PROFILE_ROOT"
+    BROWSER_PROFILE_ROOT="$private_browser_parent/browser-profiles"
+    ensure_private_browser_profile_root "$private_browser_parent" "$BROWSER_PROFILE_ROOT" || return 1
     echo "BROWSER_BACKEND_PASS backend=firefox-webdriver executable=$exe driver=$driver profileRoot=$BROWSER_PROFILE_ROOT"
     return 0
   fi
@@ -303,44 +485,40 @@ ensure_browser_backend() {
   return 0
 }
 install_tunnel_client() {
-  local pin helper version machine arch dir actual upstream
-  pin="$INSTALL_DIR/tools/tunnel-client-pin.json"
-  helper="$INSTALL_DIR/tools/install-tunnel-client-linux.sh"
-  [[ -f "$pin" && -f "$helper" ]] || { echo "Pinned tunnel-client installer metadata is missing." >&2; exit 1; }
-
-  version="$(node "$INSTALL_DIR/tools/json-field.mjs" --file "$pin" --field version)"
-  upstream="$(node "$INSTALL_DIR/tools/json-field.mjs" --file "$pin" --field upstreamCommit)"
-  [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$upstream" =~ ^[0-9a-f]{40}$ ]] || {
-    echo "Pinned tunnel-client metadata is invalid." >&2
-    exit 1
-  }
-
+  local helper="$INSTALL_DIR/tools/install-tunnel-client-linux.sh"
+  local pin="$INSTALL_DIR/tools/tunnel-client-pin.json"
+  [[ -f "$pin" && -f "$helper" ]] || { echo 'TUNNEL_CLIENT_PINNED_INSTALLER_MISSING' >&2; return 1; }
   if [[ "$SKIP_TUNNEL_CLIENT" == 1 ]]; then
-    machine="$(uname -m)"
-    case "$machine" in
-      x86_64|amd64) arch="amd64" ;;
-      aarch64|arm64) arch="arm64" ;;
-      *) echo "Unsupported tunnel-client architecture: $machine" >&2; exit 1 ;;
-    esac
-    dir="$INSTALL_DIR/tools/tunnel-client-v$version-linux-$arch"
-    if [[ -x "$dir/tunnel-client" ]]; then
-      actual="$("$dir/tunnel-client" --version 2>/dev/null || true)"
-      [[ "$actual" == "$version+$upstream"* ]] || {
-        echo "Existing pinned tunnel-client provenance mismatch: $actual" >&2
-        exit 1
-      }
-      echo "Reusing existing pinned tunnel-client while skip was requested: $dir/tunnel-client"
-    else
-      echo "TUNNEL_CLIENT_REQUIRED_MISSING: --skip-tunnel-client requires an existing verified pinned executable." >&2
-      return 1
-    fi
-    return 0
+    /bin/bash "$helper" --install-dir "$INSTALL_DIR" --verify-only
+  else
+    /bin/bash "$helper" --install-dir "$INSTALL_DIR"
   fi
+}
 
-  /bin/bash "$helper" --install-dir "$INSTALL_DIR"
+install_cua_driver() {
+  local helper="$INSTALL_DIR/tools/install-cua-driver-linux.sh"
+  local pin="$INSTALL_DIR/tools/cua-driver-pin.json"
+  local cfg="$INSTALL_DIR/config.local.json"
+  local tier data_home
+  [[ -f "$cfg" ]] || { echo 'CUA_DRIVER_CONFIG_MISSING' >&2; return 1; }
+  tier="$(node "$INSTALL_DIR/tools/json-field.mjs" --file "$cfg" --field capabilityProfile.tier 2>/dev/null || true)"
+  [[ "$tier" == "FULL_POWER" ]] || { echo 'CUA_DRIVER_NOT_REQUIRED tier=STANDARD'; return 0; }
+  [[ -f "$pin" && -f "$helper" ]] || { echo 'CUA_DRIVER_PINNED_INSTALLER_MISSING' >&2; return 1; }
+  data_home="${XDG_DATA_HOME:-$HOME/.local/share}"
+  if [[ "$CUSTOM_NO_START" == 1 ]]; then
+    data_home="$INSTALL_DIR/var/isolated/data"
+  fi
+  if [[ "$SKIP_CUA_DRIVER" == 1 ]]; then
+    /bin/bash "$helper" --pin-file "$pin" --data-home "$data_home" --verify-only
+  else
+    /bin/bash "$helper" --pin-file "$pin" --data-home "$data_home"
+  fi
 }
 
 write_local_config() {
+  local saved_umask
+  saved_umask="$(umask)"
+  umask 077
   local workspace="$HOME/source/repos"
   local state_root="${XDG_STATE_HOME:-$HOME/.local/state}/chatgpt-remote-commander"
   local backup_root="$HOME/.chatgpt-remote-commander/backups"
@@ -402,6 +580,7 @@ write_local_config() {
   else
     echo "Standard local policy active."
   fi
+  umask "$saved_umask"
 }
 
 install_linux_gui_backend() {
@@ -561,9 +740,10 @@ else
   ensure_project_provider
   ensure_browser_backend
   write_local_config
+  install_cua_driver
   chmod +x "$INSTALL_DIR/install.sh" "$INSTALL_DIR/connect-chatgpt-account.sh" "$INSTALL_DIR/run-server.sh" \
     "$INSTALL_DIR/autostart-linux.sh" "$INSTALL_DIR/supervisor-routing-linux.sh" "$INSTALL_DIR/auto-update-linux.sh" \
-    "$INSTALL_DIR/tools/install-tunnel-client-linux.sh" \
+    "$INSTALL_DIR/tools/install-tunnel-client-linux.sh" "$INSTALL_DIR/tools/install-cua-driver-linux.sh" \
     "$INSTALL_DIR/enable-autostart-linux.sh" "$INSTALL_DIR/disable-autostart-linux.sh" \
     "$INSTALL_DIR/tools/gui-control-linux.py" "$INSTALL_DIR/tools/install-gnome-gui-extension.sh"
   install_linux_gui_backend "$INSTALL_DIR" "$INSTALL_DIR/config.local.json"

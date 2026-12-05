@@ -44,6 +44,15 @@ function withProgramData(value) {
   return env;
 }
 
+test('fixture replaces all ProgramData spellings without modifying the input',()=>{
+  const original=Object.freeze({PROGRAMDATA:'old-a',ProgramData:'old-b',programdata:'old-c',PATH:'fixture-path'});
+  const result=withProgramData('fixture-only',original);
+  assert.deepEqual(result,{PATH:'fixture-path',PROGRAMDATA:'fixture-only'});
+  assert.equal(original.PROGRAMDATA,'old-a');
+  assert.equal(original.ProgramData,'old-b');
+  assert.equal(original.programdata,'old-c');
+});
+
 const winOnly=process.platform==='win32'?test:test.skip;
 winOnly('native read-only probe rejects missing machine receipt without creating files',()=>{
   const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'rc-v012-prereq-missing-'));

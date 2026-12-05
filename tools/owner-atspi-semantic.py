@@ -23,10 +23,38 @@ def fail(code):
 
 
 def assert_owner_pid(pid):
-    # Existing owner-session helper, not a cross-account GUI bridge.
-    # /proc PID ownership may fail closed for non-dumpable targets.
+    # A caller-supplied PID is an integer identity, never a pathname. Open
+    # its procfs directory only relative to the fixed, no-follow /proc root;
+    # the pinned fd proves UID without following a forged procfs path.
+    if type(pid) is not int or not 1 <= pid <= 2147483647:
+        fail("PID_INVALID")
+    directory_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
     try:
-        process_uid = os.stat("/proc/{}".format(pid)).st_uid
+        root_fd = os.open("/proc", directory_flags)
+        try:
+            # Never pass a caller-derived PID string into a file-system API.
+            # Select the existing numeric name supplied by the kernel's pinned
+            # procfs directory and compare its integer identity to the PID.
+            # The directory entry is still opened with O_NOFOLLOW relative to
+            # that exact FD, preventing a path or symlink redirection.
+            process_name = None
+            with os.scandir(root_fd) as entries:
+                for entry in entries:
+                    name = entry.name
+                    if (name.isascii() and name.isdecimal() and len(name) <= 10
+                            and int(name) == pid):
+                        process_name = name
+                        break
+            if process_name is None:
+                fail("OWNER_PID_UNAVAILABLE")
+            process_fd = os.open(process_name, directory_flags | os.O_NONBLOCK,
+                                 dir_fd=root_fd)
+            try:
+                process_uid = os.fstat(process_fd).st_uid
+            finally:
+                os.close(process_fd)
+        finally:
+            os.close(root_fd)
     except OSError:
         fail("OWNER_PID_UNAVAILABLE")
     if process_uid != os.geteuid():

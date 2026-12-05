@@ -1,5 +1,18 @@
 # Project Brain — ChatGPT Remote Commander
 
+## RC012-20261201-UNIFIED-PRODUCT-CONTINUITY — current, evidence-scoped
+
+**Product identity:** `ChatGPTRemoteCommander` is one product. `v0.12.0` is the first proposed **integrated Stable** release, not a second application and not the first release in the complete historical GitHub release chronology. Current **canonical historical product/public release repository:** `GOD13emad/ChatGPTRemoteCommander` (repository ID `1374266155`, owner ID `94546844`). The organization `TandemVector-Labs/ChatGPTRemoteCommander` is the review fork; `TandemVector-Labs/ChatGPTRemoteCommander-v012` is retained as historical 0.12 staging source, not a second active product.
+
+**Integration bridge:** [Draft PR #787](https://github.com/GOD13emad/ChatGPTRemoteCommander/pull/787); initial two-parent commit `b08bc722c44f292e545c548c18888cd4c35a6b3a` joins original personal `main` `e01fdba4de51c8fabfd817aa2b80ad3d421d4784` (first parent) and 0.12 staging `main` `1b20e11d375b2b4107645da60a4d3fb1b0d6a6ca` (second parent). It preserves both histories and is a source-only branch. Canonical personal-repository rebinding is a subsequent source-only change on this integration branch, requiring independent exact-source and installer/provenance qualification; it does not assert an accepted default-branch merge, installation or public release.
+
+**Verified exact-source staging baseline (not personal repin acceptance):** Linux complete test for staging commit `1b20e11d` on 2026-12-01: 2,009 PASS / 48 SKIP / 0 FAIL, 78 groups, log SHA256 `75903b75b53f9f6f1ad425946b1fa20323014887c931baf934807ea2417f65e5`. The real fleet was earlier observed 8/8 Commander connections on operational `0.11.0-dev.23`, but 0/8 accepted 0.12 host installs. Exact Stable tag, hosted CI/CodeQL, canonical GitHub Sigstore provenance, G1/J01 Native Owner, Signed Worker, positive/negative ingress, rollback and fleet cutover are not accepted. `NoPromote` remains mandatory; no current installed service, recovery state, existing PR or historical Release may be altered as a side effect of this branch.
+
+**Authority and recovery:** Current release admission is [RELEASE_AUTHORITY.md](RELEASE_AUTHORITY.md), [RELEASE_0.12.0.md](RELEASE_0.12.0.md), and [release-train-0.12.json](release-train-0.12.json), with this Brain as a continuity entry and technical Git/CI/receipt evidence as authority for their own scope. The historical records below, including R0 and past hosts/versions, are retained unchanged, not reclassified as current PASS. The separate prior [PROJECT_CONTROL_STATE.md](PROJECT_CONTROL_STATE.md) explicitly declares its own older state historical, and [PROJECT_KNOWLEDGE_EVIDENCE.md](PROJECT_KNOWLEDGE_EVIDENCE.md) preserves earlier engineering findings. Additional old-only release documentation remains recoverable from the unchanged first Git parent; do not delete, flatten, or re-author its immutable history.
+
+**Next ready action:** Finish exact personal-repository identity/binary provenance rebinding, pass cross-OS release/updater/installer regressions, incorporate unique old-only current facts with evidence before default-branch merge, and only then qualify release-specific hosted build/owner/fleet security gates. PR #787 must remain Draft until these admissions are resolved.
+
+
 ## HISTORICAL AUDIT — 2026-10-27: cross-product evidence and architecture
 
 ### RC011-WINDOWS-PARSER-20261027 — dev.8 fail-closed repair

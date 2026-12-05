@@ -1,10 +1,118 @@
-import { spawn } from 'node:child_process';
+import { spawn,spawnSync } from 'node:child_process';
+import fs from 'node:fs';
 import { chmod, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
+import { gzipSync } from 'node:zlib';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { terminateProcessTree } from './platform.mjs';
+import { readPinnedFileSync } from './pinned-file-read-sync.mjs';
+
+// Command identity must not be inherited from PATH: stdin can contain an
+// owner-sensitive prompt. Windows PowerShell 5.1 is only used as the OS-pinned
+// read-only verifier for Microsoft's signed PowerShell 7 executable.
+const WINDOWS_NATIVE_PS5='C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe';
+const WINDOWS_NATIVE_PWSH='C:\\Program Files\\PowerShell\\7\\pwsh.exe';
+const WINDOWS_JOB_RUNNER_SHA256='f4fa1c8564b87d45bc0844384816810bebb578b3a815ff87bcc0b4055871f99c';
+// The helper must never be executed from a mutable pathname after validation.
+// Bind its execution to these exact bytes, pinned through one inode/handle.
+function pinnedWindowsJobRunnerBytes(){
+  const script=path.resolve(path.dirname(fileURLToPath(import.meta.url)),
+    '..','tools','run-owned-process-tree-windows.ps1');
+  const st=fs.lstatSync(script,{bigint:true,throwIfNoEntry:false});
+  if(!st?.isFile()||st.isSymbolicLink()||st.nlink!==1n||st.size<1n||st.size>65536n)
+    throw commandError('PROCESS_CONTAINMENT_UNTRUSTED_SCRIPT');
+  let bytes;
+  try { bytes=readPinnedFileSync(script,65536,st,'PROCESS_CONTAINMENT_UNTRUSTED_SCRIPT'); }
+  catch { throw commandError('PROCESS_CONTAINMENT_UNTRUSTED_SCRIPT'); }
+  if(createHash('sha256').update(bytes).digest('hex')!==WINDOWS_JOB_RUNNER_SHA256)
+    throw commandError('PROCESS_CONTAINMENT_UNTRUSTED_SCRIPT');
+  return bytes;
+}
+
+// Pure boundary: this invocation embeds only the pinned script bytes. The
+// on-disk script may be replaced after this point without changing the code
+// that PowerShell runs. No new helper file or second open by -File is allowed.
+export function encodePinnedWindowsJobRunner(bytes,{
+  program,args,cwd,runId,timeoutMs,reportPath
+}){
+  if(!Buffer.isBuffer(bytes)||createHash('sha256').update(bytes).digest('hex')!==WINDOWS_JOB_RUNNER_SHA256)
+    throw commandError('PROCESS_CONTAINMENT_UNTRUSTED_SCRIPT');
+  // PowerShell treats typographic quotes as delimiters. Never place untrusted
+  // owner paths, arguments or IDs in PowerShell source, even with ASCII quote
+  // escaping. Transmit them as UTF-8 JSON bytes behind a Base64 data boundary.
+  const compressed=gzipSync(bytes,{level:9}).toString('base64');
+  const payload=Buffer.from(JSON.stringify({
+    program,cwd,argsJson:JSON.stringify(args),runId,reportPath
+  }),'utf8').toString('base64');
+  const code=[
+    "$ErrorActionPreference='Stop'",
+    "$raw=[Convert]::FromBase64String('"+compressed+"')",
+    "$payloadJson=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('"+payload+"'))",
+    "$payload=ConvertFrom-Json -InputObject $payloadJson -AsHashtable",
+    "$memory=[IO.MemoryStream]::new($raw)",
+    "$zip=[IO.Compression.GZipStream]::new($memory,[IO.Compression.CompressionMode]::Decompress)",
+    "$reader=[IO.StreamReader]::new($zip,[Text.Encoding]::UTF8)",
+    "try { $script=$reader.ReadToEnd() } finally { $reader.Dispose();$zip.Dispose();$memory.Dispose() }",
+    "$runner=[ScriptBlock]::Create($script)",
+    "& $runner -Program $payload.program -WorkingDirectory $payload.cwd"
+      +" -ArgumentsJson $payload.argsJson -RunId $payload.runId"
+      +" -TimeoutSeconds "+String(Math.max(1,Math.ceil(timeoutMs/1000)))
+      +" -DrainGraceMs 2000 -ReportPath $payload.reportPath"
+  ].join('\n');
+  const encoded=Buffer.from(code,'utf16le').toString('base64');
+  // Windows CreateProcessW command-line bound, including executable/options.
+  if(encoded.length>28000)throw commandError('PROCESS_CONTAINMENT_UNAVAILABLE');
+  return ['-NoProfile','-NonInteractive','-EncodedCommand',encoded];
+}
+
+export function trustedWindowsContainmentPwsh(){
+  if(process.platform!=='win32')throw commandError('PROCESS_CONTAINMENT_UNAVAILABLE');
+  const canonical=p=>path.win32.normalize(p).toLowerCase();
+  for(const name of [
+    'C:\\Windows','C:\\Windows\\System32','C:\\Windows\\System32\\WindowsPowerShell',
+    'C:\\Windows\\System32\\WindowsPowerShell\\v1.0',
+    'C:\\Program Files','C:\\Program Files\\PowerShell','C:\\Program Files\\PowerShell\\7'
+  ]){
+    const st=fs.lstatSync(name,{throwIfNoEntry:false});
+    if(!st?.isDirectory()||st.isSymbolicLink()
+      ||canonical(fs.realpathSync.native(name))!==canonical(name))
+      throw commandError('PROCESS_CONTAINMENT_UNTRUSTED_EXECUTABLE');
+  }
+  for(const file of [WINDOWS_NATIVE_PS5,WINDOWS_NATIVE_PWSH]){
+    const st=fs.lstatSync(file,{throwIfNoEntry:false});
+    if(!st?.isFile()||st.isSymbolicLink()||st.nlink<1
+      ||(file===WINDOWS_NATIVE_PWSH&&st.nlink!==1)
+      ||canonical(fs.realpathSync.native(file))!==canonical(file))
+      throw commandError('PROCESS_CONTAINMENT_UNTRUSTED_EXECUTABLE');
+  }
+  pinnedWindowsJobRunnerBytes();
+  const psCode=[
+    "$ErrorActionPreference='Stop'",
+    "$target='C:\\Program Files\\PowerShell\\7\\pwsh.exe'",
+    "$sig=Get-AuthenticodeSignature -LiteralPath $target -ErrorAction Stop",
+    "if($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch '^CN=Microsoft Corporation(,|$)'){exit 19}",
+    "$allowed=@('S-1-5-18','S-1-5-32-544',([Security.Principal.NTAccount]'NT SERVICE\\TrustedInstaller').Translate([Security.Principal.SecurityIdentifier]).Value)",
+    "$danger=([Security.AccessControl.FileSystemRights]::Write -bor [Security.AccessControl.FileSystemRights]::Delete -bor [Security.AccessControl.FileSystemRights]::ChangePermissions -bor [Security.AccessControl.FileSystemRights]::TakeOwnership)",
+    "foreach($p in @('C:\\Program Files','C:\\Program Files\\PowerShell','C:\\Program Files\\PowerShell\\7',$target)){",
+    " $acl=Get-Acl -LiteralPath $p -ErrorAction Stop",
+    " foreach($ace in $acl.Access){",
+    "  if($ace.AccessControlType -ne 'Allow' -or ([int]($ace.FileSystemRights -band $danger)) -eq 0){continue}",
+    "  $sid=$ace.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value",
+    "  if($allowed -notcontains $sid){exit 20}",
+    " }",
+    "}",
+    "[Console]::Out.Write('TRUSTED')"
+  ].join('\n');
+  const checked=spawnSync(WINDOWS_NATIVE_PS5,['-NoProfile','-NonInteractive','-Command',psCode],{
+    encoding:'utf8',windowsHide:true,timeout:10000,maxBuffer:8192,shell:false,
+    env:{SystemRoot:'C:\\Windows',windir:'C:\\Windows',PATH:'C:\\Windows\\System32'}
+  });
+  if(checked.error||checked.signal||checked.status!==0||checked.stdout?.trim()!=='TRUSTED')
+    throw commandError('PROCESS_CONTAINMENT_UNTRUSTED_EXECUTABLE');
+  return WINDOWS_NATIVE_PWSH;
+}
 
 const trustedProofs = new WeakSet();
 const BINDING_FIELDS = Object.freeze([
@@ -108,6 +216,7 @@ function captureProcess(file, args, {
   env,
   timeoutMs = 30000,
   outputLimit = 32768,
+  input = null,
   onTimeout = null
 } = {}) {
   return new Promise(resolve => {
@@ -119,13 +228,17 @@ function captureProcess(file, args, {
         windowsHide: true,
         shell: false,
         detached: false,
-        stdio: ['ignore', 'pipe', 'pipe']
+        stdio: [input === null ? 'ignore' : 'pipe', 'pipe', 'pipe']
       });
     } catch (error) {
       resolve({ code: null, signal: null, stdout: '', stderr: '', truncated: false, timedOut: false, spawnError: error });
       return;
     }
     let stdout = '';
+    if(input!==null){
+      child.stdin.on('error',()=>{});
+      child.stdin.end(input);
+    }
     let stderr = '';
     let truncated = false;
     let timedOut = false;
@@ -193,9 +306,10 @@ function commandError(code, message = code) {
   return Object.assign(new Error(message), { workflowCode: code });
 }
 
-async function runLinuxContained({ program, args, cwd, timeoutMs, outputLimit, env, binding }) {
-  const runtimeDir = process.env.XDG_RUNTIME_DIR;
-  if (!runtimeDir || !path.isAbsolute(runtimeDir)) throw commandError('PROCESS_CONTAINMENT_UNAVAILABLE');
+async function runLinuxContained({ program, args, cwd, timeoutMs, outputLimit, env, binding, input }) {
+  const uid=process.getuid?.();
+  if(!Number.isSafeInteger(uid)||uid<1)throw commandError('PROCESS_CONTAINMENT_UNAVAILABLE');
+  const runtimeDir=path.resolve('/run/user',String(uid));
   let runtimeInfo;
   try { runtimeInfo = await stat(runtimeDir); } catch { throw commandError('PROCESS_CONTAINMENT_UNAVAILABLE'); }
   if (!runtimeInfo.isDirectory() || (runtimeInfo.mode & 0o077) !== 0
@@ -227,6 +341,7 @@ async function runLinuxContained({ program, args, cwd, timeoutMs, outputLimit, e
       env: process.env,
       timeoutMs: timeoutMs + 12000,
       outputLimit,
+      input,
       onTimeout: async child => {
         await captureProcess('systemctl', ['--user', 'stop', unitName], {
           cwd, env: process.env, timeoutMs: 5000, outputLimit: 4096
@@ -290,49 +405,47 @@ async function runLinuxContained({ program, args, cwd, timeoutMs, outputLimit, e
   }
 }
 
-function parseWindowsReport(raw, runId) {
-  const lines = String(raw ?? '').split(/\r?\n/);
-  let report = null;
-  for (let i = lines.length - 1; i >= 0; i--) {
-    const prefix = 'QUALIFICATION_JOB_RESULT ';
-    if (!lines[i].startsWith(prefix)) continue;
-    try {
-      const candidate = JSON.parse(lines[i].slice(prefix.length));
-      if (candidate?.runId === runId) { report = candidate; lines.splice(i, 1); }
-    } catch {}
-    break;
-  }
-  return { report, output: lines.join('\n') };
+// Stdout belongs to the child, not to the containment trust boundary.
+// A separately persisted runner receipt is mandatory for proof issuance.
+// Strip only the trailing, matching wrapper marker; handle a child with no newline.
+export function stripWindowsJobReportForDisplay(raw, trustedReport) {
+  const output=String(raw ?? '');
+  if (!trustedReport || typeof trustedReport !== 'object'
+    || typeof trustedReport.runId !== 'string'
+    || typeof trustedReport.completedAt !== 'string') return output;
+  const prefix='QUALIFICATION_JOB_RESULT ';
+  const at=output.lastIndexOf(prefix);
+  if (at<0) return output;
+  const tail=output.slice(at+prefix.length).trim();
+  if (!tail || tail.length>16384) return output;
+  let candidate;
+  try{candidate=JSON.parse(tail);}catch{return output;}
+  if (candidate?.runId!==trustedReport.runId
+    ||candidate?.status!==trustedReport.status
+    ||candidate?.completedAt!==trustedReport.completedAt
+    ||candidate?.cleanupVerified!==trustedReport.cleanupVerified
+    ||candidate?.activeAfterCleanup!==trustedReport.activeAfterCleanup) return output;
+  return output.slice(0,at);
 }
 
-async function runWindowsContained({ program, args, cwd, timeoutMs, outputLimit, env, binding }) {
-  const moduleDirectory = path.dirname(fileURLToPath(import.meta.url));
-  const scriptPath = path.resolve(moduleDirectory, '..', 'tools', 'run-owned-process-tree-windows.ps1');
-  try { await stat(scriptPath); } catch { throw commandError('PROCESS_CONTAINMENT_UNAVAILABLE', 'Windows Job Object runner missing'); }
+async function runWindowsContained({ program, args, cwd, timeoutMs, outputLimit, env, binding, input }) {
+  const pwsh=trustedWindowsContainmentPwsh();
   const runId = binding.operationId;
   const tempDir = await mkdtemp(path.join(os.tmpdir(), 'rc-wf-job-'));
   const reportPath = path.join(tempDir, 'report.json');
   try {
-    const helperArgs = [
-      '-NoProfile', '-NonInteractive', '-File', scriptPath,
-      '-Program', program,
-      '-WorkingDirectory', cwd,
-      '-ArgumentsJson', JSON.stringify(args),
-      '-RunId', runId,
-      '-TimeoutSeconds', String(Math.max(1, Math.ceil(timeoutMs / 1000))),
-      '-DrainGraceMs', '2000',
-      '-ReportPath', reportPath
-    ];
-    const run = await captureProcess('pwsh.exe', helperArgs, {
-      cwd, env, timeoutMs: timeoutMs + 12000, outputLimit,
+    const helperArgs=encodePinnedWindowsJobRunner(pinnedWindowsJobRunnerBytes(),{
+      program,args,cwd,runId,timeoutMs,reportPath
+    });
+    const run = await captureProcess(pwsh, helperArgs, {
+      cwd, env, timeoutMs: timeoutMs + 12000, outputLimit, input,
       onTimeout: child => { if (child.pid) terminateProcessTree(child.pid, { signal: 'SIGKILL' }); }
     });
     if (run.spawnError) throw commandError('PROCESS_CONTAINMENT_UNAVAILABLE', 'PowerShell 7 Job Object runner unavailable: ' + run.spawnError.message);
     let report = null;
     try { report = JSON.parse(await readFile(reportPath, 'utf8')); } catch {}
-    const parsed = parseWindowsReport(run.stdout, runId);
-    if (!report && parsed.report) report = parsed.report;
-    const output = report ? parsed.output : run.stdout;
+    // Never use a marker supplied on child stdout as an alternate receipt.
+    const output = stripWindowsJobReportForDisplay(run.stdout,report);
     const verified = run.code !== null && report?.runId === runId
       && ['PASS','FAIL','FAIL_CLEANED','DESCENDANT_LEAK_CLEANED','TIMEOUT_CLEANED'].includes(report.status)
       && report.cleanupVerified === true && report.activeAfterCleanup === 0
@@ -372,8 +485,9 @@ async function runWindowsContained({ program, args, cwd, timeoutMs, outputLimit,
 export async function processContainmentAvailable() {
   if (process.platform === 'linux') {
     try {
-      const runtimeDir = process.env.XDG_RUNTIME_DIR;
-      if (!runtimeDir || !path.isAbsolute(runtimeDir)) return false;
+      const uid=process.getuid?.();
+      if(!Number.isSafeInteger(uid)||uid<1)return false;
+      const runtimeDir=path.resolve('/run/user',String(uid));
       const runtimeInfo = await stat(runtimeDir);
       if (!runtimeInfo.isDirectory() || (runtimeInfo.mode & 0o077) !== 0
         || (typeof process.getuid === 'function' && runtimeInfo.uid !== process.getuid())) return false;
@@ -391,7 +505,8 @@ export async function processContainmentAvailable() {
     const scriptPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'tools', 'run-owned-process-tree-windows.ps1');
     try {
       await stat(scriptPath);
-      const version = await captureProcess('pwsh.exe', ['-NoProfile','-NonInteractive','-Command','$PSVersionTable.PSVersion.Major'], {
+      const pwsh=trustedWindowsContainmentPwsh();
+      const version = await captureProcess(pwsh, ['-NoProfile','-NonInteractive','-Command','$PSVersionTable.PSVersion.Major'], {
         cwd:process.cwd(), env:process.env, timeoutMs:3000, outputLimit:4096
       });
       return version.code === 0 && Number(version.stdout.trim()) >= 7;
@@ -400,14 +515,16 @@ export async function processContainmentAvailable() {
   return false;
 }
 
-export async function runContainedProjectCommand({ program, args, cwd, timeoutMs, outputLimit, env, binding }) {
+export async function runContainedProjectCommand({ program, args, cwd, timeoutMs, outputLimit, env, binding, input = null }) {
   if (!validBinding(binding)) throw commandError('PROCESS_CONTAINMENT_BINDING_REQUIRED');
+  if(input!==null&&((typeof input!=='string'&&!Buffer.isBuffer(input))
+    ||Buffer.byteLength(input)>1024*1024))throw commandError('PROCESS_CONTAINMENT_INPUT_INVALID');
   if (!(await processContainmentAvailable())) throw commandError('PROCESS_CONTAINMENT_UNAVAILABLE');
   if (process.platform === 'linux') {
-    return runLinuxContained({ program, args, cwd, timeoutMs, outputLimit, env, binding });
+    return runLinuxContained({ program, args, cwd, timeoutMs, outputLimit, env, binding, input });
   }
   if (process.platform === 'win32') {
-    return runWindowsContained({ program, args, cwd, timeoutMs, outputLimit, env, binding });
+    return runWindowsContained({ program, args, cwd, timeoutMs, outputLimit, env, binding, input });
   }
   throw commandError('PROCESS_CONTAINMENT_UNAVAILABLE');
 }

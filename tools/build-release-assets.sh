@@ -4,6 +4,12 @@ set -euo pipefail
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 OUT="${1:-$ROOT/dist/release}"
 VERSION="$(node -p "require('$ROOT/package.json').version")"
+# Reject development/RC source before touching any existing distribution tree.
+# The inner ZIP pinning check remains an independent stable-only guard.
+if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  echo RC012_STABLE_RELEASE_VERSION_REQUIRED >&2
+  exit 2
+fi
 COMMIT="$(git -C "$ROOT" rev-parse HEAD)"
 EPOCH="$(git -C "$ROOT" show -s --format=%ct HEAD)"
 TMP="$(mktemp -d)"

@@ -1,5 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {spawnSync} from 'node:child_process';
 import { validateV2OAuthProvider } from '../src/v2-oauth-provider-preflight.mjs';
 import { createV2ProtectedResourceMetadata } from '../src/v2-oauth-resource-metadata.mjs';
 
@@ -61,4 +65,25 @@ test('Commander publishes one Keycloak issuer; Auth0 remains an upstream brokere
   assert.throws(()=>createV2ProtectedResourceMetadata({
     resource,authorizationServers:[issuer,'https://tenant.eu.auth0.com/']
   }),{code:'V2_RESOURCE_AUTHORIZATION_SERVER_REQUIRED'});
+});
+
+test('local Keycloak QA does not accept a receipt rooted in forged LOCALAPPDATA',t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rc-keycloak-forged-root-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const forged=path.join(dir,'ChatGPTRemoteCommander','qa','identity-provider','.rc012-temporary-realm-tls');
+  fs.mkdirSync(forged,{recursive:true});
+  const file=path.join(forged,'metadata.json');
+  const qaIssuer='https://qa-issuer.example/realms/commander-v012';
+  fs.writeFileSync(file,JSON.stringify({...metadata,
+    issuer:qaIssuer,authorization_endpoint:qaIssuer+'/protocol/openid-connect/auth',
+    token_endpoint:qaIssuer+'/protocol/openid-connect/token',
+    jwks_uri:qaIssuer+'/protocol/openid-connect/certs'}));
+  const script=path.join(import.meta.dirname,'v012-keycloak-local-provider-acceptance.mjs');
+  const result=spawnSync(process.execPath,[script,file],{
+    env:{...process.env,LOCALAPPDATA:dir},encoding:'utf8',timeout:5000
+  });
+  assert.equal(result.error,undefined);
+  assert.notEqual(result.status,0,'forged owner root must not authorize QA receipt');
+  assert.match(result.stderr,/RC012_LOCAL_QA_METADATA_SOURCE_REQUIRED/);
+  assert.equal(result.stdout,'');
 });

@@ -1,6 +1,7 @@
 // One-time Linux owner enrollment for the existing account+host Tunnel.
 // No new Tunnel/Plugin, credentials, installation or Full Access. Requires a
 // live pinned process AND a visible native logind/Zenity owner decision.
+import { readPinnedFileSync } from '../src/pinned-file-read-sync.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -12,7 +13,9 @@ import {createLinuxTunnelClientObserver}
   from '../src/native-tunnel-client-observer-linux.mjs';
 import {createNativeTunnelAttestor}
   from '../src/native-tunnel-attestor.mjs';
-import {readLinuxOwnerTunnelPin,enrollLinuxOwnerTunnelPin}
+import {readLinuxOwnerTunnelPin,enrollLinuxOwnerTunnelPin,
+  LINUX_PACKAGED_TUNNEL_EXECUTABLE,planLinuxPackagedTunnelPinMigration,
+  migrateLinuxPackagedTunnelPin,selectOwnerEnrollmentProfile}
   from '../src/linux-private-tunnel-owner-pin.mjs';
 import {resolveLinuxNativeWitnessEnrollmentMode}
   from '../src/linux-native-witness-enrollment-mode.mjs';
@@ -27,11 +30,38 @@ function ownerDirectory(dir,uid){
     fail('RC012_OWNER_PAIR_DIRECTORY_NOT_PRIVATE');
 }
 function ownerFile(file,uid,size=65536){
-  const s=fs.lstatSync(file);
-  if(!s.isFile()||s.isSymbolicLink()||s.uid!==uid||s.nlink!==1
-    ||(s.mode&0o077)!==0||s.size<1||s.size>size)
+  const s=fs.lstatSync(file,{bigint:true});
+  if(!s.isFile()||s.isSymbolicLink()||s.uid!==BigInt(uid)||s.nlink!==1n
+    ||(s.mode&0o077n)!==0n||s.size<1n||s.size>BigInt(size))
     fail('RC012_OWNER_PAIR_FILE_NOT_PRIVATE');
-  return fs.readFileSync(file);
+  return readPinnedFileSync(file,size,s,'RC012_OWNER_PAIR_FILE_NOT_PRIVATE');
+}
+
+/**
+ * Select an exact, existing ordinary owner-private YAML from the native
+ * account's own profile inventory. Raw argv names are only selectors; no
+ * sensitive path component is constructed from caller-supplied text.
+ */
+export {selectOwnerEnrollmentProfile};
+/**
+ * Resolve the owner-local pair directory for the exact Tunnel profile.
+ * Historical single-profile Emad uses the default pair only while the
+ * canonical chatgpt-remote-commander profile YAML is absent. Once that
+ * canonical profile exists, Emad must use its own isolated pair directory.
+ */
+export function resolveLinuxOwnerPairEnrollmentDirectory({home,profileId}={}){
+  if(typeof home!=='string'||!path.isAbsolute(home)||home.includes('\0')
+    ||home.length>4096||typeof profileId!=='string'
+    ||!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(profileId)
+    ||profileId==='.'||profileId==='..')
+    fail('RC012_LINUX_OWNER_PAIR_ENROLLMENT_SCOPE_REQUIRED');
+  const canonical=path.join(home,'.config','tunnel-client',
+    'chatgpt-remote-commander.yaml');
+  const pair=profileId==='chatgpt-remote-commander'
+    ||(profileId==='Emad'&&!fs.existsSync(canonical))
+    ?'default':profileId;
+  return path.join(home,'.config','chatgpt-remote-commander',
+    'private-pair',pair);
 }
 export function activeHealthPort(profile,uid,dir=path.join(os.homedir(),'.config','tunnel-client')){
   if(typeof profile!=='string'||!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(profile))
@@ -71,25 +101,70 @@ function currentTunnelExecutable(profile,uid){
     }catch{}
   }
   if(matches.length!==1)fail('RC012_OWNER_TUNNEL_PROCESS_AMBIGUOUS');
-  const exe=matches[0],s=fs.lstatSync(exe);
-  if(!s.isFile()||s.isSymbolicLink()||(s.mode&0o022)!==0
-    ||(s.uid!==0&&s.uid!==uid)||s.size<10000||s.size>128*1024*1024)
+  const exe=matches[0],s=fs.lstatSync(exe,{bigint:true});
+  if(!s.isFile()||s.isSymbolicLink()||(s.mode&0o022n)!==0n
+    ||(s.uid!==0n&&s.uid!==BigInt(uid))||s.size<10000n||s.size>128n*1024n*1024n)
     fail('RC012_OWNER_TUNNEL_EXECUTABLE_UNTRUSTED');
-  return Object.freeze({exe,sha256:hash(fs.readFileSync(exe))});
+  return Object.freeze({exe,sha256:hash(readPinnedFileSync(exe,128*1024*1024,s,
+    'RC012_OWNER_TUNNEL_EXECUTABLE_UNTRUSTED'))});
 }
+function verifyPackagedRelocationFiles(old,observed,uid){
+  // The target must be an immutable package path, never a caller-selected
+  // executable or writable symlink. The old binary must still match its PIN.
+  for(const [file,expectedUid] of [
+    [old.expectedExecutablePath,null],[LINUX_PACKAGED_TUNNEL_EXECUTABLE,0]
+  ]){
+    const st=fs.lstatSync(file,{bigint:true});
+    if(!st.isFile()||st.isSymbolicLink()||(st.mode&0o022n)!==0n
+      ||(expectedUid===null?![BigInt(uid),0n].includes(st.uid):st.uid!==BigInt(expectedUid))
+      ||fs.realpathSync.native(file)!==file||st.size<10000n
+      ||st.size>128n*1024n*1024n
+      ||hash(readPinnedFileSync(file,128*1024*1024,st,
+        'RC012_LINUX_PACKAGED_TUNNEL_EXECUTABLE_UNTRUSTED'))!==old.expectedExecutableSha256)
+      fail('RC012_LINUX_PACKAGED_TUNNEL_EXECUTABLE_UNTRUSTED');
+  }
+  for(let parent=path.dirname(LINUX_PACKAGED_TUNNEL_EXECUTABLE);;parent=path.dirname(parent)){
+    const st=fs.lstatSync(parent);
+    if(!st.isDirectory()||st.isSymbolicLink()||st.uid!==0||(st.mode&0o022)!==0)
+      fail('RC012_LINUX_PACKAGED_TUNNEL_EXECUTABLE_UNTRUSTED');
+    if(parent==='/')break;
+  }
+  if(observed.expectedExecutablePath!==LINUX_PACKAGED_TUNNEL_EXECUTABLE)
+    fail('RC012_LINUX_PACKAGED_TUNNEL_PIN_MIGRATION_SCOPE');
+}
+function sameSeat(a,b){
+  return a.ownerSidHash===b.ownerSidHash&&a.osSessionId===b.osSessionId
+    &&a.seatId===b.seatId&&a.displayId===b.displayId
+    &&a.leaderPid===b.leaderPid&&a.sessionType===b.sessionType;
+}
+// Never treat an arbitrary argv token as authority to enter the native
+// packaged-executable migration branch. Canonicalize it to a code-owned
+// operation before any credential, process or OS-owner consent checks.
+const ENROLL_OPERATIONS=Object.freeze({
+  '--migrate-packaged-executable':'migrate-packaged'
+});
 async function main(){
-  if(process.platform!=='linux'||process.argv.length!==4)
+  const args=process.argv.slice(2);
+  const operation=Object.hasOwn(ENROLL_OPERATIONS,args[0])
+    ?ENROLL_OPERATIONS[args[0]]:'enroll-existing';
+  if(operation==='migrate-packaged')args.shift();
+  if(process.platform!=='linux'||args.length!==2)
     fail('RC012_LINUX_TUNNEL_OWNER_ENROLL_ARGS_REQUIRED');
-  const [profileId,hostId]=process.argv.slice(2);
-  if(![profileId,hostId].every(s=>typeof s==='string'&&ID.test(s)
+  const [requestedProfile,hostId]=args;
+  if(![requestedProfile,hostId].every(s=>typeof s==='string'&&ID.test(s)
     &&s!=='.'&&s!=='..'))
     fail('RC012_LINUX_TUNNEL_OWNER_ENROLL_ARGS_REQUIRED');
-  const uid=process.getuid();
-  const directory=path.join(os.homedir(),
-    '.config','chatgpt-remote-commander','private-pair',
-    profileId==='chatgpt-remote-commander'?'default':profileId);
+  const uid=process.getuid(),home=os.userInfo().homedir;
+  if(typeof home!=='string'||!path.isAbsolute(home)||home==='/'
+    ||path.relative(home,os.homedir())!=='')
+    fail('RC012_LINUX_TUNNEL_OWNER_HOME_UNTRUSTED');
+  const profileId=selectOwnerEnrollmentProfile({
+    home,requested:requestedProfile,ownerUid:uid
+  });
+  const directory=resolveLinuxOwnerPairEnrollmentDirectory({home,profileId});
   ownerDirectory(directory,uid);
-  const profile=activeHealthPort(profileId,uid);
+  const profile=activeHealthPort(profileId,uid,
+    path.join(home,'.config','tunnel-client'));
   const executable=currentTunnelExecutable(profileId,uid);
   const clientPem=ownerFile(path.join(directory,'client.crt'),uid);
   const cert=new X509Certificate(clientPem);
@@ -141,7 +216,44 @@ async function main(){
     enrolledAtMs:Date.now()
   };
   let result;
-  if(enrolledPin){
+  if(operation==='migrate-packaged'){
+    if(!enrolledPin)fail('RC012_LINUX_PACKAGED_TUNNEL_PIN_MIGRATION_SCOPE');
+    const proposed=planLinuxPackagedTunnelPinMigration({old:enrolledPin,observed:record});
+    verifyPackagedRelocationFiles(enrolledPin,proposed,uid);
+    if(transport.controlPlanePollOk!==true)fail('RC012_NATIVE_OWNER_TUNNEL_NOT_ATTESTED');
+    const seat=await owner.getOwnerSessionSnapshot();
+    if(seat.ownerSidHash!==ownerSidHash)fail('RC012_NATIVE_OWNER_TUNNEL_NOT_ATTESTED');
+    result=await migrateLinuxPackagedTunnelPin({
+      directory,record:proposed,
+      authorizeOwner:async()=>owner.requestConsent({
+        title:'Commander — Relocate verified Tunnel executable to native package',
+        message:[
+          'Approve relocation of this ONE existing owner Tunnel to the installed native package?',
+          'Host: '+hostId,'Profile: '+profileId,
+          'Previous executable: '+enrolledPin.expectedExecutablePath,
+          'Packaged executable: '+LINUX_PACKAGED_TUNNEL_EXECUTABLE,
+          'Unchanged executable SHA-256: '+executable.sha256,
+          'Same owner, host, profile, client certificate and health port.',
+          'Only the executable path and enrollment time change. An exact private backup is kept.',
+          'This does NOT issue tool/Worker grants, change the route or stop/start a service.'
+        ].join('\n'),
+        expectedOwnerSidHash:ownerSidHash,expectedOsSessionId:seat.osSessionId
+      }),
+      verifyCurrent:async()=>{
+        if(!sameSeat(seat,await owner.getOwnerSessionSnapshot()))return false;
+        verifyPackagedRelocationFiles(enrolledPin,proposed,uid);
+        const live=await native.resolveTransportIdentity();
+        const current=currentTunnelExecutable(profileId,uid);
+        return live.authenticated===true&&live.controlPlanePollOk===true
+          &&live.tunnelIdHash===transport.tunnelIdHash
+          &&live.ownerSidHash===ownerSidHash&&current.exe===executable.exe
+          &&current.sha256===executable.sha256
+          &&activeHealthPort(profileId,uid).yamlSha256===profile.yamlSha256
+          &&hash(ownerFile(path.join(directory,'client.crt'),uid))===hash(clientPem)
+          &&sameSeat(seat,await owner.getOwnerSessionSnapshot());
+      }
+    });
+  }else if(enrolledPin){
     const enrolled=enrolledPin;
     for(const key of Object.keys(record).filter(k=>k!=='enrolledAtMs')){
       if(enrolled[key]!==record[key])fail('RC012_OWNER_TUNNEL_ENROLLED_PIN_DRIFT');
@@ -190,7 +302,9 @@ async function main(){
     ||stored.expectedClientLeafDerSha256!==expectedClientLeafDerSha256
     ||final.authenticated!==true)fail('RC012_OWNER_TUNNEL_PIN_READBACK_FAILED');
   console.log(JSON.stringify({
-    result:'RC012_LINUX_OWNER_SINGLE_TUNNEL_PIN_ENROLLED_PASS',
+    result:operation==='migrate-packaged'?'RC012_LINUX_PACKAGED_TUNNEL_PIN_MIGRATED_PASS'
+      :'RC012_LINUX_OWNER_SINGLE_TUNNEL_PIN_ENROLLED_PASS',
+    packagedExecutableMigration:operation==='migrate-packaged',
     host:hostId,profile:profileId,
     source:'actual-native-process-and-owner-consent',
     ownerConsentRequested:result.ownerConsentRequested,

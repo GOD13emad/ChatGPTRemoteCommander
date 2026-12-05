@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import {readWorkspacePreviewFrame} from '../src/workspace-tools.mjs';
 import {createWorkspaceTargetTools,workspaceTargetDefinitions,workspaceOwnerRequestContext} from '../src/workspace-target-tools.mjs';
 
 function mock({windows=[{processId:333,handle:'444',title:'Science - Mozilla Firefox',wmClass:'firefox_firefox',focused:true}],allowInput=false}={}){
@@ -194,4 +198,39 @@ test('multi-monitor target with unverified window monitor fails closed before in
    /WORKSPACE_TARGET_TARGET_MONITOR_UNVERIFIED/);
  assert.equal(calls.at(-1),'gui_session_end');
  assert.equal(calls.includes('gui_screenshot'),false);
+});
+
+test('workspace preview verifies bounded frame and rejects same-inode mutation',async t=>{
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'rc-preview-fixture-'));
+ t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+ const file=path.join(dir,'frame.png');
+ const frame=Buffer.alloc(64);Buffer.from('89504e470d0a1a0a','hex').copy(frame);
+ await fs.writeFile(file,frame);
+ assert.deepEqual(await readWorkspacePreviewFrame(file),frame);
+ await fs.writeFile(file,Buffer.alloc(23));
+ await assert.rejects(readWorkspacePreviewFrame(file),/WORKSPACE_PREVIEW_INVALID_FRAME/);
+ await fs.writeFile(file,Buffer.alloc(64));
+ await assert.rejects(readWorkspacePreviewFrame(file),/WORKSPACE_PREVIEW_INVALID_PNG/);
+ await fs.writeFile(file,frame);
+ const original=fs.open;let changed=false;
+ try{
+  fs.open=async function(candidate,...args){
+   const fd=await original(candidate,...args);
+   if(candidate===file){
+    const read=fd.read.bind(fd);
+    fd.read=async (...opts)=>{
+     const out=await read(...opts);
+     if(!changed){
+      changed=true;
+      await fs.writeFile(file,Buffer.from(frame).fill(1,32));
+      const old=new Date(Date.now()-60000);await fs.utimes(file,old,old);
+     }
+     return out;
+    };
+   }
+   return fd;
+  };
+  await assert.rejects(readWorkspacePreviewFrame(file),/WORKSPACE_PREVIEW_INVALID_FRAME/);
+  assert.equal(changed,true);
+ }finally{fs.open=original;}
 });

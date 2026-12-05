@@ -22,7 +22,11 @@ if (pkg.version !== '0.10.26') {
     fail('development candidate lacks explicit non-promotion release authority');
 }
 const serverSource = read('src/server-v0.3.mjs');
-const serverVersion = serverSource.match(/const VERSION = '([^']+)'/u)?.[1];
+const serverVersion = pkg.version.startsWith('0.12.')
+  ? (/^import \{CORE_VERSION as VERSION\} from '\.\/runtime-version\.mjs';$/mu.test(serverSource)
+      ? read('src/runtime-version.mjs').match(/^export const CORE_VERSION='([^']+)';$/mu)?.[1]
+      : undefined)
+  : serverSource.match(/const VERSION = '([^']+)'/u)?.[1];
 if (serverVersion !== pkg.version) fail(`server runtime version ${serverVersion ?? 'missing'} does not match package version ${pkg.version}`);
 
 for (const p of [
@@ -38,8 +42,14 @@ for (const p of [
 ]) if (!exists(p)) fail(`missing onboarding/plugin artifact: ${p}`);
 
 const start = read('START_HERE.md');
+if (start.includes('releases/latest/download/')) fail('START_HERE references unqualified latest asset');
 for (const required of [
-  'Single source of truth for assisted installation',
+  ...(pkg.version.startsWith('0.12.') ? [
+    'Assisted installation — first public v0.12.0',
+    'NoPromote',
+    'Never install a CI artifact',
+    'one native installation per host'
+  ] : ['Single source of truth for assisted installation']),
   'Full / Power Mode',
   'Never paste it into ChatGPT',
   'Plugins → + → Add custom MCP server',
@@ -56,14 +66,14 @@ for (const required of [
   'No authentication / None',
   'Scan Tools',
   'FINAL PASS checklist',
-  'releases/latest/download/install.ps1',
-  'releases/latest/download/install.sh',
   'docs/PLUGIN_SETUP.md',
+  'GitHub Sigstore provenance',
+  'native transaction',
   'GUI Control — zero-interference by default',
   'gui_screenshot',
   'synthetic input',
-  'ChatGPT-Remote-Commander-Windows-Setup.zip',
-  'ChatGPT-Remote-Commander-Linux-Setup.zip',
+  'Remote-Commander-Unified-0.12.0-Windows-x64.exe',
+  'Remote-Commander-Unified-0.12.0-Linux-amd64.deb',
   'SETUP_WAITING_APP_ID',
   'device-specific Plugin ZIP'
 ]) if (!start.includes(required)) fail(`START_HERE missing: ${required}`);
@@ -137,7 +147,11 @@ if (entry.policy?.installation !== 'INSTALLED_BY_DEFAULT') fail('marketplace plu
 const codexConfig = read('.codex/config.toml');
 if (!codexConfig.includes('[plugins."chatgpt-remote-commander@chatgpt-remote-commander"]') || !codexConfig.includes('enabled = true')) fail('project plugin enablement missing');
 const work = read('WORK_SETUP.md');
-for (const required of ['codex plugin marketplace add GOD13emad/ChatGPTRemoteCommander --ref main','codex plugin add chatgpt-remote-commander@chatgpt-remote-commander','releases/latest/download/install-work-plugin.ps1','releases/latest/download/install-work-plugin.sh','plugin-template.zip','Workspace settings → Plugins','@plugin-creator','plugin_asdk_app_','Do not substitute a fuzzy Plugin Directory search result','GUI Control in Work','gui_screenshot','FINAL PASS in Work','build-device-plugin.ps1','build-device-plugin.sh','Admin → Plugins → Add → Upload plugin']) if (!work.includes(required)) fail(`WORK_SETUP missing ${required}`);
+for (const file of ['WORK_SETUP.md','docs/PLUGIN_SETUP.md','plugin-template/WORK_INSTALL_PROMPT.md']) {
+  const guide = read(file);
+  if (!guide.includes('NoPromote') || guide.includes('releases/latest/download/')) fail(file+' lacks native release boundary');
+}
+for (const required of ['codex plugin marketplace add GOD13emad/ChatGPTRemoteCommander --ref main','codex plugin add chatgpt-remote-commander@chatgpt-remote-commander','NoPromote','exact native v0.12.0','explicit verified local template source','Workspace settings → Plugins','@plugin-creator','plugin_asdk_app_','Do not substitute a fuzzy Plugin Directory search result','GUI Control in Work','gui_screenshot','FINAL PASS in Work','build-device-plugin.ps1','build-device-plugin.sh','Admin → Plugins → Add → Upload plugin']) if (!work.includes(required)) fail(`WORK_SETUP missing ${required}`);
 const workPrompt = read('plugin-template/WORK_INSTALL_PROMPT.md');
 for (const required of ['Read START_HERE.md first','WORK_SETUP.md','@plugin-creator','install-work-plugin.ps1/.sh','real tool invocation','gui_status','gui_screenshot']) if (!workPrompt.includes(required)) fail(`WORK_INSTALL_PROMPT missing ${required}`);
 const skill = read('plugin-template/skills/remote-commander/SKILL.md');
@@ -164,6 +178,8 @@ for (const lang of langs) {
   const p = `docs/SETUP.${lang}.md`;
   const t = read(p);
   if (!t.includes('START_HERE.md')) fail(`${p} does not point to canonical onboarding`);
+  for (const required of ['v0.12.0','NoPromote','RELEASE_0.12.0.md','UNIVERSAL_INSTALLER_V012.md','system_status']) if (!t.includes(required)) fail(p+' missing native admission: '+required);
+  if (t.includes('releases/latest/download/')) fail(p+' references unqualified latest asset');
   for (const stale of ['raw.githubusercontent.com/GOD13emad/ChatGPTRemoteCommander/main/install.ps1','Download ZIP','npm start','keep this window open']) {
     if (t.toLowerCase().includes(stale.toLowerCase())) fail(`${p} contains stale flow: ${stale}`);
   }

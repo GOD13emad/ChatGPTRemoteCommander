@@ -70,7 +70,7 @@ const matchingGrant=(grant,c,revision,t)=>
  */
 export function createV012PrivateNativeWorkerGrantAdapter({
   ownerStack,identity,resolveTrustedToolRoute,
-  authorizeExactArguments,now=Date.now
+  authorizeExactArguments,verifyTrustedOperationRoute=null,now=Date.now
 }={}){
   const i=exact(identity,['hostId','profileId','principalId',
     'expectedTunnelIdHash','expectedOwnerSidHash']);
@@ -83,6 +83,8 @@ export function createV012PrivateNativeWorkerGrantAdapter({
     ||typeof ownerStack?.grantRegistry?.readWorkerGrant!=='function'
     ||typeof ownerStack?.grantRegistry?.isWorkerAllowed!=='function'
     ||typeof resolveTrustedToolRoute!=='function'
+    ||(verifyTrustedOperationRoute!==null
+      &&typeof verifyTrustedOperationRoute!=='function')
     ||typeof authorizeExactArguments!=='function'||typeof now!=='function')
     fail('V012_NATIVE_WORKER_TRUSTED_BOOTSTRAP_REQUIRED');
   const pair=deriveV101PrivatePairSessionHandle({
@@ -90,6 +92,18 @@ export function createV012PrivateNativeWorkerGrantAdapter({
     expectedOwnerSidHash:i.expectedOwnerSidHash
   });
   const registry=ownerStack.grantRegistry;
+  // Record only fixed boundary labels, once per distinct stage per process.
+  // Never log exception objects, native sessions, owner IDs or key material.
+  const ownerDenialsObserved=new Set();
+  const stageLabels=new Set(['SID_PRE','OWNER_SID','BINDING_READ',
+    'BINDING_SCHEMA','PAIR_CONTEXT_READ','ROUTE_READ','SID_POST',
+    'SID_CHANGED','BINDING_FIELDS','BINDING_EXPIRED','PAIR_CONTEXT',
+    'ROUTE_CONTEXT']);
+  function recordOwnerDenial(stage){
+    if(!stageLabels.has(stage)||ownerDenialsObserved.has(stage))return;
+    ownerDenialsObserved.add(stage);
+    try{process.stderr.write('RC012_NATIVE_WORKER_OWNER_DENIAL '+stage+'\n');}catch{}
+  }
   function clock(){
     const t=now();
     if(!Number.isSafeInteger(t)||t<0)
@@ -97,29 +111,49 @@ export function createV012PrivateNativeWorkerGrantAdapter({
     return t;
   }
   async function owner(){
-    const before=await ownerStack.readCurrentOwnerSidHash();
-    if(before!==i.expectedOwnerSidHash)
-      fail('V012_NATIVE_WORKER_OWNER_CHANGED');
-    const raw=await ownerStack.nativeSessionBindings
-      .resolveNativeOwnerContext(pair);
-    const o=exact(raw,OWNER_FIELDS);
-    const pairOwner=await ownerStack.resolveOwnerContext(pair);
-    const nativeRoute=normalizeV2Route(
-      await ownerStack.nativeSessionBindings.resolveNativeRoute(pair));
-    const after=await ownerStack.readCurrentOwnerSidHash();
-    if(after!==before||o.source!=='native-owner-attested'
-      ||o.hostId!==i.hostId||o.profileId!==i.profileId
-      ||o.principalId!==i.principalId||o.conversationId!==pair
-      ||!BINDING.test(o.bindingId)
-      ||o.ownerSidHash!==before||!Number.isSafeInteger(o.expiresAtMs)
-      ||o.expiresAtMs<=clock()
-      ||!pairOwner||pairOwner.tunnelIdHash!==i.expectedTunnelIdHash
-      ||!OWNER_FIELDS.every(key=>pairOwner[key]===o[key])
-      ||nativeRoute.hostId!==o.hostId||nativeRoute.profileId!==o.profileId
-      ||nativeRoute.principalId!==o.principalId
-      ||nativeRoute.conversationId!==o.conversationId)
-      fail('V012_NATIVE_WORKER_OWNER_CONTEXT_REQUIRED');
-    return Object.freeze({context:o,nativeRoute});
+    let stage='SID_PRE';
+    try{
+      const before=await ownerStack.readCurrentOwnerSidHash();
+      stage='OWNER_SID';
+      if(before!==i.expectedOwnerSidHash)
+        fail('V012_NATIVE_WORKER_OWNER_CHANGED');
+      stage='BINDING_READ';
+      const raw=await ownerStack.nativeSessionBindings
+        .resolveNativeOwnerContext(pair);
+      stage='BINDING_SCHEMA';
+      const o=exact(raw,OWNER_FIELDS);
+      stage='PAIR_CONTEXT_READ';
+      const pairOwner=await ownerStack.resolveOwnerContext(pair);
+      stage='ROUTE_READ';
+      const nativeRoute=normalizeV2Route(
+        await ownerStack.nativeSessionBindings.resolveNativeRoute(pair));
+      stage='SID_POST';
+      const after=await ownerStack.readCurrentOwnerSidHash();
+      stage='SID_CHANGED';
+      if(after!==before)fail('V012_NATIVE_WORKER_OWNER_CONTEXT_REQUIRED');
+      stage='BINDING_FIELDS';
+      if(o.source!=='native-owner-attested'
+        ||o.hostId!==i.hostId||o.profileId!==i.profileId
+        ||o.principalId!==i.principalId||o.conversationId!==pair
+        ||!BINDING.test(o.bindingId)
+        ||o.ownerSidHash!==before||!Number.isSafeInteger(o.expiresAtMs))
+        fail('V012_NATIVE_WORKER_OWNER_CONTEXT_REQUIRED');
+      stage='BINDING_EXPIRED';
+      if(o.expiresAtMs<=clock())fail('V012_NATIVE_WORKER_OWNER_CONTEXT_REQUIRED');
+      stage='PAIR_CONTEXT';
+      if(!pairOwner||pairOwner.tunnelIdHash!==i.expectedTunnelIdHash
+        ||!OWNER_FIELDS.every(key=>pairOwner[key]===o[key]))
+        fail('V012_NATIVE_WORKER_OWNER_CONTEXT_REQUIRED');
+      stage='ROUTE_CONTEXT';
+      if(nativeRoute.hostId!==o.hostId||nativeRoute.profileId!==o.profileId
+        ||nativeRoute.principalId!==o.principalId
+        ||nativeRoute.conversationId!==o.conversationId)
+        fail('V012_NATIVE_WORKER_OWNER_CONTEXT_REQUIRED');
+      return Object.freeze({context:o,nativeRoute});
+    }catch(error){
+      recordOwnerDenial(stage);
+      throw error;
+    }
   }
   function workerFromRequest(value){
     const raw=exact(value,[...OWNER_FIELDS,...EXTRA_FIELDS]);
@@ -136,7 +170,7 @@ export function createV012PrivateNativeWorkerGrantAdapter({
     const after=await owner();
     return sameOwner(live.context,after.context)?grant:null;
   }
-  async function authorizeExactInvocation(rawRoute,rawCall,rawWorker){
+  async function authorizeExactInvocation(rawRoute,rawCall,rawWorker,operationRoute=null){
     try{
       const r=exact(rawRoute,['hostId','profileId','principalId','conversationId']);
       const call=exact(rawCall,['tool','arguments']);
@@ -157,9 +191,21 @@ export function createV012PrivateNativeWorkerGrantAdapter({
         return false;
       // Existing native registry must authorize the exact worker epoch and
       // exact operation/tool. No self-issued or blanket Full Access grants.
-      const route=normalizeV2Route(await resolveTrustedToolRoute(
-        Object.freeze({nativeRoute:first.nativeRoute,
-          ownerContext:first.context,tool:call.tool,arguments:call.arguments})));
+      const proposed=operationRoute===null?null:normalizeV2Route(operationRoute);
+      let route;
+      if(proposed&&verifyTrustedOperationRoute!==null){
+        if(await verifyTrustedOperationRoute(Object.freeze({
+          route:proposed,nativeRoute:first.nativeRoute,
+          ownerContext:first.context,tool:call.tool,
+          arguments:call.arguments
+        }))!==true)return false;
+        route=proposed;
+      }else{
+        route=normalizeV2Route(await resolveTrustedToolRoute(
+          Object.freeze({nativeRoute:first.nativeRoute,
+            ownerContext:first.context,tool:call.tool,arguments:call.arguments})));
+        if(proposed&&!sameRoute(proposed,route))return false;
+      }
       if(route.hostId!==first.context.hostId
         ||route.profileId!==first.context.profileId
         ||route.principalId!==first.context.principalId
@@ -173,9 +219,19 @@ export function createV012PrivateNativeWorkerGrantAdapter({
       const last=await owner();
       if(!sameOwner(first.context,last.context)
         ||!sameRoute(first.nativeRoute,last.nativeRoute))return false;
-      const currentRoute=normalizeV2Route(await resolveTrustedToolRoute(
-        Object.freeze({nativeRoute:last.nativeRoute,
-          ownerContext:last.context,tool:call.tool,arguments:call.arguments})));
+      let currentRoute;
+      if(proposed&&verifyTrustedOperationRoute!==null){
+        if(await verifyTrustedOperationRoute(Object.freeze({
+          route:proposed,nativeRoute:last.nativeRoute,
+          ownerContext:last.context,tool:call.tool,
+          arguments:call.arguments
+        }))!==true)return false;
+        currentRoute=proposed;
+      }else{
+        currentRoute=normalizeV2Route(await resolveTrustedToolRoute(
+          Object.freeze({nativeRoute:last.nativeRoute,
+            ownerContext:last.context,tool:call.tool,arguments:call.arguments})));
+      }
       const latest=registry.readWorkerGrant(c);
       return sameRoute(route,currentRoute)
         &&matchingGrant(latest,c,revision,clock())

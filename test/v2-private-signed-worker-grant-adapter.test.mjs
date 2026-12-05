@@ -45,7 +45,8 @@ function fixture(patch={}){
     hostId:'pc1',profileId:'profileA',principalId:'accountA',
     expectedTunnelIdHash:TUNNEL,expectedOwnerSidHash:OWNER,
     issuer:'commander.local',audience:'remote-commander',now:()=>state.now,
-    workerRegistry:{get:async()=>{state.reads++;return state.envelope;}},
+    workerRegistry:{get:async()=>{state.reads++;return state.envelope;},
+      isRevoked:async()=>false},
     workerAuthority:{authorizeWorker:async()=>{
       state.calls++;
       return state.permission?{authorized:true,workerId,keyId,bindingId:BINDING,
@@ -128,7 +129,7 @@ test('signed worker adapter composes with exact private operation gate, lease an
 test('signed private worker verifier requires trusted authority and canonical registry',()=>{
   const f=fixture();
   for(const p of [
-    {workerAuthority:null},{workerRegistry:null},
+    {workerAuthority:null},{workerRegistry:null},{workerRegistry:{get:async()=>null}},
     {resolveCurrentWorkerId:null},{resolveCurrentOwnerRoute:null},
     {expectedTunnelIdHash:null},{expectedOwnerSidHash:null}
   ])assert.throws(()=>createV2PrivateSignedWorkerGrantAdapter({...f.dependency,...p}),
@@ -157,4 +158,138 @@ test('current worker and owner route callbacks receive the independently verifie
   assert.equal(await check(f.request()),true);
   assert.equal(routeChecks,2);
   assert.equal(workerChecks,2);
+});
+
+test('worker grant expiration during final registration lookup fails closed',async()=>{
+  const f=fixture();
+  const expiry=NOW+1000;
+  f.state.envelope=f.register({expiresAtMs:expiry});
+  f.dependency.workerAuthority.authorizeWorker=async()=>({
+    authorized:true,workerId:f.workerId,keyId:f.state.envelope.keyId,
+    bindingId:BINDING,capabilityPolicyDigest:POLICY,grantRevision:1,
+    expiresAtMs:expiry
+  });
+  let reads=0;
+  f.dependency.workerRegistry.get=async()=>{
+    if(++reads===2)f.state.now=expiry;
+    return f.state.envelope;
+  };
+  const check=createV2PrivateSignedWorkerGrantAdapter(f.dependency);
+  assert.equal(await check(f.request()),false);
+});
+
+test('final registration substitution with stale valid signature denies',async()=>{
+  const f=fixture();
+  const initial=f.state.envelope;
+  let reads=0;
+  f.dependency.workerRegistry.get=async()=>{
+    if(++reads===2) return {
+      ...initial,claims:{...initial.claims,grantRevision:2}
+    };
+    return initial;
+  };
+  const check=createV2PrivateSignedWorkerGrantAdapter(f.dependency);
+  assert.equal(await check(f.request()),false,
+    'the final persisted registration must still have a valid signed payload');
+});
+
+test('revocation while final trusted route resolves never admits a signed worker',async()=>{
+  const f=fixture();
+  let routeReads=0;
+  let revoked=false;
+  f.dependency.workerRegistry.isRevoked=async(workerId,bindingId)=>
+    workerId===f.workerId&&bindingId===BINDING&&revoked;
+  f.dependency.resolveCurrentOwnerRoute=async()=>{
+    if(++routeReads===2)revoked=true;
+    return route();
+  };
+  const check=createV2PrivateSignedWorkerGrantAdapter(f.dependency);
+  assert.equal(await check(f.request()),false,
+    'revocation after the initial native authorization must block final admission');
+});
+
+
+test('overlapping signed renewal between first and final registry reads rechecks the new signature',async()=>{
+  const f=fixture();
+  let reads=0;
+  f.dependency.workerRegistry.get=async()=>{
+    reads++;
+    if(reads===2)f.state.envelope=f.register({nonce:'1'.repeat(32)});
+    return f.state.envelope;
+  };
+  const verify=createV2PrivateSignedWorkerGrantAdapter(f.dependency);
+  assert.equal(await verify(f.request()),true);
+  assert.equal(f.state.calls,2,'a new owner authorization must be obtained');
+  assert.equal(reads,4,'two full signed registry read pairs');
+});
+
+test('repeated signed renewal never exceeds one full reauthorization retry',async()=>{
+  const f=fixture();
+  let reads=0;
+  f.dependency.workerRegistry.get=async()=>{
+    reads++;
+    if(reads===2)f.state.envelope=f.register({nonce:'1'.repeat(32)});
+    if(reads===4)f.state.envelope=f.register({nonce:'2'.repeat(32)});
+    return f.state.envelope;
+  };
+  const verify=createV2PrivateSignedWorkerGrantAdapter(f.dependency);
+  assert.equal(await verify(f.request()),false);
+  assert.equal(f.state.calls,2);
+  assert.equal(reads,4);
+});
+
+test('renewal with altered owner grant revision stays denied',async()=>{
+  const f=fixture();let reads=0;
+  f.dependency.workerRegistry.get=async()=>{
+    reads++;
+    if(reads===2)f.state.envelope=f.register({grantRevision:2,nonce:'1'.repeat(32)});
+    return f.state.envelope;
+  };
+  const verify=createV2PrivateSignedWorkerGrantAdapter(f.dependency);
+  assert.equal(await verify(f.request()),false);
+  assert.equal(f.state.calls,1);
+});
+
+test('renewal concurrent with revocation stays denied',async()=>{
+  const f=fixture();let reads=0;
+  f.dependency.workerRegistry.get=async()=>{
+    reads++;
+    if(reads===2)f.state.envelope=f.register({nonce:'1'.repeat(32)});
+    return f.state.envelope;
+  };
+  f.dependency.workerRegistry.isRevoked=async()=>true;
+  const verify=createV2PrivateSignedWorkerGrantAdapter(f.dependency);
+  assert.equal(await verify(f.request()),false);
+  assert.equal(f.state.calls,1);
+});
+
+
+test('authority registration-change race retries with full signed reauthorization',async()=>{
+  const f=fixture();let attempts=0;
+  f.dependency.workerAuthority.authorizeWorker=async()=>{
+    attempts++;
+    if(attempts===1){
+      f.state.envelope=f.register({nonce:'3'.repeat(32)});
+      throw Object.assign(new Error('private'),{code:'WORKER_IDENTITY_REGISTRATION_CHANGED'});
+    }
+    return {authorized:true,workerId:f.workerId,keyId:f.state.envelope.keyId,
+      bindingId:BINDING,capabilityPolicyDigest:POLICY,grantRevision:1,
+      expiresAtMs:NOW+60000};
+  };
+  const verify=createV2PrivateSignedWorkerGrantAdapter(f.dependency);
+  assert.equal(await verify(f.request()),true);
+  assert.equal(attempts,2);
+});
+
+test('authority denies revoke or repeated registration change without a third attempt',async()=>{
+  for(const code of ['WORKER_IDENTITY_REVOKED','WORKER_IDENTITY_REGISTRATION_CHANGED']){
+    const f=fixture();let attempts=0;
+    f.dependency.workerAuthority.authorizeWorker=async()=>{
+      attempts++;
+      throw Object.assign(new Error('private'),{code});
+    };
+    const verify=createV2PrivateSignedWorkerGrantAdapter(f.dependency);
+    assert.equal(await verify(f.request()),false);
+    assert.equal(attempts,code==='WORKER_IDENTITY_REVOKED'?1:2);
+  }
 });

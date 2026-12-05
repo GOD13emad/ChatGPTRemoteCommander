@@ -1,18 +1,20 @@
 #!/usr/bin/env node
 // V1-01 release-source composition gate. No install, listener or grant changes.
 // SOURCE_COVERAGE_PASS is NEVER an authenticated G1 or FULL_ACCESS verdict.
+import {readPinnedFileSync} from '../../src/pinned-file-read-sync.mjs';
 import {createHash} from 'node:crypto';
 import {lstatSync,readFileSync,realpathSync} from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {isVersionAtLeast} from './run-pinned-v2-interop.mjs';
 
-export const V101_ACCEPTED_ADAPTER_SHA256='2b9793250e4a537f19890a3865d05238d6ccb46cb735c88677cb4daba6f00445';
+export const V101_ACCEPTED_ADAPTER_SHA256='ba44ce2bb6bb32d8187144a0baf542678e5bec163d7ebe0cb8464cc194e0e7a6';
 export const V102_ACCEPTED_WIN_JOB_SHA256='57b50598798c328ee6fb06c926e8eb16b4da71dc83ac76344e41952383a848d4';
 // Independently tested V1-03/J01 verifier modules, NOT a protected signer or enrolled credential.
+// Exact reviewed immutable verifier sources from PR #545 (de4efbbde912).
 export const J01_VERIFIER_SHA256=Object.freeze({
-  'src/gui-j01-owner-grant-verifier.mjs':'07c1969c11d2eaffd90bcb7d11b6b4fb0133dd1cb50f8b6af8fb49d047e2a34a',
-  'src/gui-j01-webauthn-verifier.mjs':'1614dbfc7627dfd7aa38f5676716e9a00787f3984f2f8ed45197eb70d89127be'
+  'src/gui-j01-owner-grant-verifier.mjs':'6cf72c4eeb3f03a5f71b4972073adeb4dd5b6cadc2c9a43e566e947b3826837b',
+  'src/gui-j01-webauthn-verifier.mjs':'da99f40d017d786308dc62a28451b187ebf0d71709655b4948f51f6140921fb4'
 });
 export const G1_TRUST_ASSETS_SHA256=Object.freeze({
   'assets/trust/openai/root-ca.pem':'3a565b5c83c83ba2de085de28733e3c6af01af9b347322b93caf3a03d42c5cbe',
@@ -67,10 +69,10 @@ const BASE=Object.freeze({
 function safeFile(root,relative,maxBytes=1024*1024){
   const abs=path.join(root,relative);
   try{
-    const st=lstatSync(abs);
-    if(!st.isFile()||st.isSymbolicLink()||st.size<1||st.size>maxBytes)return null;
+    const st=lstatSync(abs,{bigint:true});
+    if(!st.isFile()||st.isSymbolicLink()||st.size<1n||st.size>BigInt(maxBytes))return null;
     if(realpathSync.native(abs).toLowerCase()!==path.resolve(abs).toLowerCase())return null;
-    return readFileSync(abs);
+    return readPinnedFileSync(abs,maxBytes,st);
   }catch{return null;}
 }
 function digest(bytes){return createHash('sha256').update(bytes).digest('hex');}

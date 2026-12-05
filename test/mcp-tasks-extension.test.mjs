@@ -37,13 +37,13 @@ async function rpc(port,id,method,params,name,signal){
 }
 
 test('MCP Tasks extension maps durable Commander operations without changing fallback behavior',async t=>{
-  const root=await fs.mkdtemp(path.join(os.tmpdir(),'rc-mcp-tasks-'));
+  const root=await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()),'rc-mcp-tasks-'));
   const serverRoot=path.join(root,'server'),dataRoot=path.join(root,'data'),toolsRoot=path.join(serverRoot,'tools');
   const stateRoot=path.join(root,'operations'),port=await freePort();
   let child;
   let phase='fixture-setup';
   try{
-    await fs.mkdir(dataRoot,{recursive:true});await fs.mkdir(toolsRoot,{recursive:true});
+    await fs.mkdir(dataRoot,{recursive:true,mode:0o700});await fs.mkdir(toolsRoot,{recursive:true});
     const canonical=await fs.realpath(dataRoot);
     await fs.cp(new URL('../src/',import.meta.url),path.join(serverRoot,'src'),{recursive:true});
     await fs.copyFile(new URL('../tools/operation-worker.mjs',import.meta.url),path.join(toolsRoot,'operation-worker.mjs'));

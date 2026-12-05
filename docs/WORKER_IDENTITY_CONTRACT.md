@@ -25,6 +25,8 @@ The tunnel ID is transport context, not device identity. The OpenAI tunnel clien
 
 ## Trust boundaries
 
+The optional V1-02 `executionAccess.providerPath` module is authorized by its exact `providerSha256` source bytes, not by a later pathname import. The worker must execute only the previously verified bytes through Node's `data:` ESM loader, preserving per-provider-path module identity; reopening the path after the digest check permits a post-hash substitution. Such a provider must be self-contained or import Node builtins with `node:` specifiers. Relative project imports fail closed. Only the primary provider module bytes are hash-bound by this mechanism: absolute or dynamic imports are not sandboxed and their transitive source integrity is a separate, unaccepted production gate requiring an independently reviewed dependency manifest. Source integrity alone never grants owner consent, Signed Worker status or production admission.
+
 All following functions are mandatory trusted bootstrap dependencies; none may be sourced from model output, tool arguments, a public HTTP body, or an untrusted project file:
 
 - `resolveOwnerContext()`: must return the current native owner-attested route and V1-01 `bindingId`;

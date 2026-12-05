@@ -13,11 +13,12 @@ import {
 import {fileURLToPath} from 'node:url';
 import {createLinuxNativeOwnerSessionProvider}
   from '../src/native-owner-session-provider-linux.mjs';
-import {createPinnedLinuxPrivateTunnelIdentity}
+import {createPinnedLinuxPrivateTunnelIdentity,readLinuxOwnerTunnelPin,resolvePinnedOwnerTunnelDirectory}
   from '../src/linux-private-tunnel-owner-pin.mjs';
 import {assertTrustedLinuxMappedRootExecutable}
   from '../src/native-linux-host-owner-identity.mjs';
 
+export {resolvePinnedOwnerTunnelDirectory};
 const PROFILE=/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const SHA=/^[a-f0-9]{64}$/;
 const CRED_NAME='worker-ed25519-seed';
@@ -40,12 +41,55 @@ function privateDir(p,uid){
     ||(s.mode&0o077)!==0||fs.realpathSync.native(p)!==p)
     fail('RC012_WORKER_KEY_DIRECTORY_NOT_PRIVATE');
 }
+// A lock may be unlinked only by the process holding its original inode.
+// Preserve a replacement lock as an unresolved owner-state conflict.
+function releaseOwnedLock(lockPath,fd,ownerUid){
+  if(fd===undefined)fail('RC012_WORKER_KEY_LOCK_OWNER_DRIFT');
+  let held;
+  try{held=fs.fstatSync(fd);}finally{fs.closeSync(fd);}
+  privateDir(path.dirname(lockPath),ownerUid);
+  let live;
+  try{live=fs.lstatSync(lockPath);}
+  catch{fail('RC012_WORKER_KEY_LOCK_OWNER_DRIFT');}
+  if(!held.isFile()||held.nlink!==1||held.uid!==ownerUid
+    ||!live.isFile()||live.isSymbolicLink()||live.nlink!==1
+    ||live.uid!==ownerUid||(live.mode&0o077)!==0
+    ||live.dev!==held.dev||live.ino!==held.ino)
+    fail('RC012_WORKER_KEY_LOCK_OWNER_DRIFT');
+  fs.unlinkSync(lockPath);
+}
 function privateFile(p,uid,max=262144){
-  const s=fs.lstatSync(p);
-  if(!s.isFile()||s.isSymbolicLink()||s.nlink!==1||s.uid!==uid
-    ||(s.mode&0o077)!==0||s.size<1||s.size>max)
-    fail('RC012_WORKER_KEY_FILE_NOT_PRIVATE');
-  return fs.readFileSync(p);
+  // Pin the inode to a live descriptor before reading owner-key material.
+  // Reopening a path after lstat permits a concurrent symlink swap.
+  let fd;
+  try{
+    fd=fs.openSync(p,fs.constants.O_RDONLY
+      |fs.constants.O_NOFOLLOW|fs.constants.O_CLOEXEC|fs.constants.O_NONBLOCK);
+  }catch{fail('RC012_WORKER_KEY_FILE_NOT_PRIVATE');}
+  try{
+    const opened=fs.fstatSync(fd,{bigint:true}),initial=fs.lstatSync(p,{bigint:true});
+    const same=(a,b)=>b.isFile()&&a.dev===b.dev&&a.ino===b.ino
+      &&a.uid===b.uid&&a.nlink===b.nlink&&a.mode===b.mode
+      &&a.size===b.size&&a.mtimeNs===b.mtimeNs&&a.ctimeNs===b.ctimeNs;
+    if(!opened.isFile()||opened.nlink!==1n||opened.uid!==BigInt(uid)
+      ||(opened.mode&0o077n)!==0n||opened.size<1n||opened.size>BigInt(max)
+      ||!same(opened,initial))
+      fail('RC012_WORKER_KEY_FILE_NOT_PRIVATE');
+    const data=Buffer.alloc(Number(opened.size)+1);
+    let offset=0;
+    while(offset<data.length){
+      const count=fs.readSync(fd,data,offset,data.length-offset,null);
+      if(count===0)break;
+      offset+=count;
+    }
+    const after=fs.fstatSync(fd,{bigint:true});
+    if(BigInt(offset)!==opened.size||!same(opened,after)
+      ||!same(opened,fs.lstatSync(p,{bigint:true}))){
+      data.fill(0);
+      fail('RC012_WORKER_KEY_FILE_CHANGED');
+    }
+    return data.subarray(0,offset);
+  }finally{fs.closeSync(fd);}
 }
 export function keyIdForSeed(seed){
   if(!Buffer.isBuffer(seed)||seed.length!==32)
@@ -78,8 +122,18 @@ function decrypt(file){
   }
   return raw;
 }
+function resolveOwnerWorkerCapsuleDirectory({home,directory,profile}={}){
+  if(typeof home!=='string'||!path.isAbsolute(home)
+    ||typeof profile!=='string'||!PROFILE.test(profile)||profile.includes('..'))
+    fail('RC012_WORKER_KEY_CAPSULE_INSPECT_ARGS_INVALID');
+  const root=path.resolve(home,'.local','state','chatgpt-remote-commander');
+  const expected=path.resolve(root,'private-pair-security-'+profile,'worker-identity');
+  if(!expected.startsWith(root+path.sep)||path.resolve(directory)!==expected)
+    fail('RC012_WORKER_KEY_CAPSULE_PATH_SCOPE_INVALID');
+  return expected;
+}
 function readVerifiedWorkerCapsule({
-  directory,profile,identity,ownerUid=process.getuid?.(),
+  home,directory,profile,identity,ownerUid=process.getuid?.(),
   unseal=decrypt,allowLegacyTunnelChange=false
 }={}){
   if(typeof profile!=='string'||!PROFILE.test(profile)
@@ -87,13 +141,14 @@ function readVerifiedWorkerCapsule({
     ||!Number.isSafeInteger(ownerUid)||ownerUid<1
     ||typeof unseal!=='function')
     fail('RC012_WORKER_KEY_CAPSULE_INSPECT_ARGS_INVALID');
-  privateDir(directory,ownerUid);
-  const existing=fs.readdirSync(directory).sort();
+  const capsuleDirectory=resolveOwnerWorkerCapsuleDirectory({home,directory,profile});
+  privateDir(capsuleDirectory,ownerUid);
+  const existing=fs.readdirSync(capsuleDirectory).sort();
   if(existing.length!==FILES.length
     ||FILES.some(x=>!existing.includes(x)))
     fail('RC012_WORKER_KEY_CAPSULE_UNEXPECTED_FILES');
-  const credential=path.join(directory,FILES[0]);
-  const metaFile=path.join(directory,FILES[1]);
+  const credential=path.join(capsuleDirectory,FILES[0]);
+  const metaFile=path.join(capsuleDirectory,FILES[1]);
   const ciphertext=privateFile(credential,ownerUid);
   const metadata=privateFile(metaFile,ownerUid,4096);
   const content=metadata.toString('utf8');
@@ -136,13 +191,14 @@ export function inspectOwnerWorkerKeyCapsule(args={}){
 // One owner-consented transition; the 32-byte encrypted signing seed is
 // never copied, decrypted into logs, regenerated or re-enrolled.
 export async function rebindOwnerWorkerKeyCapsule({
-  directory,profile,identity,ownerUid=process.getuid?.(),
+  home,directory,profile,identity,ownerUid=process.getuid?.(),
   unseal=decrypt,authorizeOwner,verifyCurrent
 }={}){
   if(typeof authorizeOwner!=='function'||typeof verifyCurrent!=='function'
     ||!identity||!SHA.test(identity.expectedClientLeafDerSha256??''))
     fail('RC012_WORKER_KEY_REBIND_AUTH_REQUIRED');
-  const args={directory,profile,identity,ownerUid,unseal};
+  const capsuleDirectory=resolveOwnerWorkerCapsuleDirectory({home,directory,profile});
+  const args={home,directory:capsuleDirectory,profile,identity,ownerUid,unseal};
   const previous=readVerifiedWorkerCapsule({
     ...args,allowLegacyTunnelChange:true
   });
@@ -155,10 +211,10 @@ export async function rebindOwnerWorkerKeyCapsule({
     fail('RC012_WORKER_KEY_REBIND_OWNER_CONSENT_REQUIRED');
   if(await verifyCurrent()!==true)
     fail('RC012_WORKER_KEY_REBIND_TUNNEL_CHANGED');
-  const parent=path.dirname(directory);
+  const parent=path.dirname(capsuleDirectory);
   privateDir(parent,ownerUid);
   const lock=path.join(parent,'.worker-key-rebind.lock');
-  let fd,temp=null,committed=false,archive=null;
+  let fd,temp=null,committed=false,archive=null,historyFd;
   try{
     fd=fs.openSync(lock,fs.constants.O_WRONLY|fs.constants.O_CREAT
       |fs.constants.O_EXCL|fs.constants.O_NOFOLLOW,0o600);
@@ -168,7 +224,7 @@ export async function rebindOwnerWorkerKeyCapsule({
       ||reread.receiptSha256!==previous.receiptSha256
       ||reread.keyId!==previous.keyId)
       fail('RC012_WORKER_KEY_REBIND_RECEIPT_CHANGED');
-    const receipt=path.join(directory,FILES[1]);
+    const receipt=path.join(capsuleDirectory,FILES[1]);
     const previousBytes=privateFile(receipt,ownerUid,4096);
     if(hash(previousBytes)!==previous.receiptSha256)
       fail('RC012_WORKER_KEY_REBIND_RECEIPT_CHANGED');
@@ -180,24 +236,52 @@ export async function rebindOwnerWorkerKeyCapsule({
     const history=path.join(parent,'worker-identity-receipt-history');
     fs.mkdirSync(history,{recursive:true,mode:0o700});
     privateDir(history,ownerUid);
-    archive=path.join(history,'v1-'+previous.receiptSha256+'.json');
-    if(fs.existsSync(archive)){
-      if(hash(privateFile(archive,ownerUid,4096))!==previous.receiptSha256)
-        fail('RC012_WORKER_KEY_REBIND_ARCHIVE_CONFLICT');
-    }else{
-      const af=fs.openSync(archive,fs.constants.O_WRONLY
+    // Keep the approved owner-private history inode alive for publication,
+    // rollback lookup and fsync. No path-based write after validation.
+    historyFd=fs.openSync(history,fs.constants.O_RDONLY|fs.constants.O_DIRECTORY
+      |fs.constants.O_NOFOLLOW|(fs.constants.O_NONBLOCK??0));
+    const pinnedHistory=fs.fstatSync(historyFd),firstHistory=fs.lstatSync(history);
+    if(!pinnedHistory.isDirectory()||pinnedHistory.uid!==ownerUid
+      ||(pinnedHistory.mode&0o077)!==0||!firstHistory.isDirectory()
+      ||firstHistory.isSymbolicLink()||firstHistory.dev!==pinnedHistory.dev
+      ||firstHistory.ino!==pinnedHistory.ino)
+      fail('RC012_WORKER_KEY_HISTORY_DIRECTORY_CHANGED');
+    const historyIsCurrent=()=>{
+      let current;
+      try{current=fs.lstatSync(history);}
+      catch{fail('RC012_WORKER_KEY_HISTORY_DIRECTORY_CHANGED');}
+      if(!current.isDirectory()||current.isSymbolicLink()
+        ||current.dev!==pinnedHistory.dev||current.ino!==pinnedHistory.ino)
+        fail('RC012_WORKER_KEY_HISTORY_DIRECTORY_CHANGED');
+    };
+    archive=path.posix.join('/proc/self/fd',String(historyFd),
+      'v1-'+previous.receiptSha256+'.json');
+    // Do not pre-check archive existence: a second owner process can publish
+    // the same receipt between that check and exclusive create. Atomic EXCL
+    // elects a single writer; an existing inode is accepted ONLY when its
+    // private pinned bytes exactly match this verified v1 receipt.
+    let af;
+    try{
+      af=fs.openSync(archive,fs.constants.O_WRONLY
         |fs.constants.O_CREAT|fs.constants.O_EXCL
         |fs.constants.O_NOFOLLOW,0o600);
+    }catch(error){
+      if(error?.code!=='EEXIST')throw error;
+      if(hash(privateFile(archive,ownerUid,4096))!==previous.receiptSha256)
+        fail('RC012_WORKER_KEY_REBIND_ARCHIVE_CONFLICT');
+    }
+    if(af!==undefined){
       try{fs.writeFileSync(af,previousBytes);fs.fsyncSync(af);}
       finally{fs.closeSync(af);}
     }
     // The archive directory entry must be durable BEFORE replacing the
     // active owner receipt. A crash must not erase the only v1 rollback copy.
-    const historyFd=fs.openSync(history,fs.constants.O_RDONLY|fs.constants.O_DIRECTORY);
-    try{fs.fsyncSync(historyFd);}finally{fs.closeSync(historyFd);}
+    historyIsCurrent();
+    fs.fsyncSync(historyFd);
     previousBytes.fill(0);
     if(await verifyCurrent()!==true)
       fail('RC012_WORKER_KEY_REBIND_TUNNEL_CHANGED');
+    historyIsCurrent();
     if(hash(privateFile(receipt,ownerUid,4096))!==previous.receiptSha256)
       fail('RC012_WORKER_KEY_REBIND_RECEIPT_CHANGED');
     temp=path.join(parent,'.worker-key-rebind-'
@@ -223,13 +307,32 @@ export async function rebindOwnerWorkerKeyCapsule({
         |fs.constants.O_EXCL|fs.constants.O_NOFOLLOW,0o600);
       try{fs.writeFileSync(out,raw);fs.fsyncSync(out);}
       finally{fs.closeSync(out);raw.fill(0);}
-      fs.renameSync(restore,path.join(directory,FILES[1]));
+      fs.renameSync(restore,path.join(capsuleDirectory,FILES[1]));
     }
     throw e;
   }finally{
+    if(historyFd!==undefined)fs.closeSync(historyFd);
     if(temp&&fs.existsSync(temp))fs.unlinkSync(temp);
-    if(fd!==undefined){fs.closeSync(fd);fs.unlinkSync(lock);}
+    if(fd!==undefined)releaseOwnedLock(lock,fd,ownerUid);
   }
+}
+// An owner cannot provision a security subtree by merely naming it in argv.
+// Select an already-existing ordinary per-pair directory from the verified
+// private native-owner state tree. The returned component is filesystem
+// inventory data, not a caller-controlled path component.
+export function selectOwnerProvisionedProfile({base,requested,ownerUid}={}){
+  if(typeof requested!=='string'||!PROFILE.test(requested)
+    ||requested.includes('..'))
+    fail('RC012_WORKER_KEY_OWNER_ARGS_REQUIRED');
+  privateDir(base,ownerUid);
+  const prefix='private-pair-security-';
+  const selected=fs.readdirSync(base,{withFileTypes:true})
+    .filter(entry=>entry.isDirectory()&&entry.name.startsWith(prefix))
+    .map(entry=>entry.name.slice(prefix.length))
+    .find(candidate=>PROFILE.test(candidate)&&!candidate.includes('..')
+      &&candidate===requested);
+  if(!selected)fail('RC012_WORKER_KEY_PINNED_SECURITY_REQUIRED');
+  return selected;
 }
 function sameSeat(a,b){
   return ['ownerSidHash','osSessionId','seatId','displayId',
@@ -246,14 +349,19 @@ async function main(){
     ||!['--preflight','--enroll','--rebind'].includes(process.argv[2])
     ||!PROFILE.test(process.argv[3])||process.argv[3].includes('..'))
     fail('RC012_WORKER_KEY_OWNER_ARGS_REQUIRED');
-  const mode=process.argv[2],profile=process.argv[3],uid=process.getuid();
-  const home=os.homedir(),base=path.join(home,'.local','state',
-    'chatgpt-remote-commander');
-  const security=path.join(base,'private-pair-security-'+profile);
-  privateDir(base,uid);privateDir(security,uid);
-  const pinnedDirectory=path.join(home,'.config',
-    'chatgpt-remote-commander','private-pair',
-    profile==='chatgpt-remote-commander'?'default':profile);
+  const uid=process.getuid();
+  const home=os.userInfo().homedir;
+  if(typeof home!=='string'||!path.isAbsolute(home)||home==='/'
+    ||path.relative(home,os.homedir())!=='')
+    fail('RC012_WORKER_KEY_OWNER_HOME_UNTRUSTED');
+  const base=path.join(home,'.local','state','chatgpt-remote-commander');
+  const requestedProfile=selectOwnerProvisionedProfile({
+    base,requested:process.argv[3],ownerUid:uid
+  });
+  const mode=process.argv[2];
+  const pinnedDirectory=resolvePinnedOwnerTunnelDirectory({
+    home,profile:requestedProfile,ownerUid:uid
+  });
   const native=createLinuxNativeOwnerSessionProvider({
     ownerIdentityMode:'host-uid-v2'
   });
@@ -261,6 +369,12 @@ async function main(){
   const identity=await createPinnedLinuxPrivateTunnelIdentity({
     directory:pinnedDirectory,resolveOwnerSidHash:native.resolveOwnerSidHash
   });
+  const profile=identity.profileId;
+  if(profile!==requestedProfile)
+    fail('RC012_WORKER_KEY_PINNED_TUNNEL_REQUIRED');
+  // Use the profile read from the verified owner PIN for every private path.
+  const security=path.join(base,'private-pair-security-'+profile);
+  privateDir(security,uid);
   const first=await identity.resolveTransportIdentity();
   if(!sameTunnel(first,first)
     ||first.ownerSidHash!==seat.ownerSidHash
@@ -272,7 +386,7 @@ async function main(){
   if(existing){
     try{
       const proof=inspectOwnerWorkerKeyCapsule({
-        directory,profile,identity,ownerUid:uid
+        home,directory,profile,identity,ownerUid:uid
       });
       legacyReceipt=proof.receiptSchema===1;
     }catch(e){
@@ -280,7 +394,7 @@ async function main(){
       // Only a stale v1 Tunnel *instance* hash may be diagnosed.
       // A corrupt seed/owner/profile/ciphertext still fails closed.
       const legacy=readVerifiedWorkerCapsule({
-        directory,profile,identity,ownerUid:uid,
+        home,directory,profile,identity,ownerUid:uid,
         allowLegacyTunnelChange:true
       });
       if(legacy.receiptSchema!==1)throw e;
@@ -374,7 +488,7 @@ async function main(){
       |fs.constants.O_WRONLY|fs.constants.O_NOFOLLOW,0o600);
     locked=true;
     fs.writeFileSync(lockFd,'RC012_OWNER_WORKER_KEY_PROVISION\n');
-    fs.fsyncSync(lockFd);fs.closeSync(lockFd);lockFd=undefined;
+    fs.fsyncSync(lockFd);
     const name='.worker-key-stage-'+randomBytes(12).toString('hex');
     stage=path.join(security,name);
     fs.mkdirSync(stage,{mode:0o700});
@@ -403,7 +517,7 @@ async function main(){
       |fs.constants.O_WRONLY|fs.constants.O_NOFOLLOW,0o600);
     try{fs.writeFileSync(fd,JSON.stringify(manifest)+'\n');fs.fsyncSync(fd);}
     finally{fs.closeSync(fd);}
-    inspectOwnerWorkerKeyCapsule({directory:stage,profile,identity,ownerUid:uid});
+    inspectOwnerWorkerKeyCapsule({home,directory:stage,profile,identity,ownerUid:uid});
     const finalSeat=await native.getOwnerSessionSnapshot();
     const finalTunnel=await identity.resolveTransportIdentity();
     if(!sameSeat(seat,finalSeat)||!sameTunnel(first,finalTunnel)
@@ -412,7 +526,7 @@ async function main(){
     fs.renameSync(stage,directory);stage=null;
     const parent=fs.openSync(security,fs.constants.O_RDONLY|fs.constants.O_DIRECTORY);
     try{fs.fsyncSync(parent);}finally{fs.closeSync(parent);}
-    inspectOwnerWorkerKeyCapsule({directory,profile,identity,ownerUid:uid});
+    inspectOwnerWorkerKeyCapsule({home,directory,profile,identity,ownerUid:uid});
     console.log(JSON.stringify({
       result:'RC012_NATIVE_OWNER_ENCRYPTED_WORKER_KEY_STAGED_PASS',
       profile,encryptedCurrentUser:true,ownerConsentRequested:true,
@@ -421,9 +535,12 @@ async function main(){
     }));
   }finally{
     secret.fill(0);
-    if(lockFd!==undefined)fs.closeSync(lockFd);
-    if(stage&&fs.existsSync(stage))fs.rmSync(stage,{recursive:true,force:false});
-    if(locked)fs.unlinkSync(lockFile);
+    try{
+      if(stage&&fs.existsSync(stage))fs.rmSync(stage,{recursive:true,force:false});
+    }finally{
+      if(locked)releaseOwnedLock(lockFile,lockFd,uid);
+      else if(lockFd!==undefined)fs.closeSync(lockFd);
+    }
   }
 }
 if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url))

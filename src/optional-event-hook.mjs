@@ -2,7 +2,9 @@
 // No project data, arguments, credentials, outputs, or permission decisions are forwarded.
 import { spawn as nodeSpawn } from 'node:child_process';
 import { createHash, randomUUID as nodeRandomUUID } from 'node:crypto';
-import { lstatSync, readFileSync } from 'node:fs';
+import { lstatSync } from 'node:fs';
+import { readPinnedFileSync } from './pinned-file-read-sync.mjs';
+import os from 'node:os';
 import path from 'node:path';
 
 const TOOLS = new Set([
@@ -19,13 +21,23 @@ function safePath(file, platform) {
     && (platform !== 'win32' || /^[A-Za-z]:[\\/]/.test(file));
 }
 
-function checkPinnedScript(file, digest, stat = lstatSync, read = readFileSync) {
-  if (!/^[a-f0-9]{64}$/.test(digest)) return false;
-  try {
-    const info = stat(file);
-    if (!info.isFile() || info.isSymbolicLink() || info.nlink !== 1 || info.size < 1 || info.size > 1024 * 1024) return false;
-    return createHash('sha256').update(read(file)).digest('hex') === digest;
-  } catch { return false; }
+export const RELAY_DIGEST_ENV = 'COMMANDER_OPTIONAL_RELAY_SHA256';
+const relayPreload = new URL('./optional-event-hook-preload.mjs', import.meta.url).href;
+
+export function readPinnedRelayScript(file, digest, platform = process.platform, home = os.homedir()) {
+  const reason = 'OPTIONAL_RELAY_SCRIPT_UNTRUSTED';
+  const p=platform==='win32'?path.win32:path.posix;
+  const ownerHome=p.resolve(home);
+  const extensionRoot=p.resolve(ownerHome,'.local','share','chatgpt-remote-commander','extensions');
+  const resolved=p.resolve(file);
+  if (!safePath(file, platform) || !extensionRoot.startsWith(ownerHome+p.sep)
+    || !resolved.startsWith(extensionRoot+p.sep)
+    || !/^[a-f0-9]{64}$/.test(digest ?? '')) throw Error(reason);
+  const stat = lstatSync(resolved, { bigint: true });
+  if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1n || stat.size < 1n) throw Error(reason);
+  const bytes = readPinnedFileSync(resolved, 1024 * 1024, stat, reason);
+  if (createHash('sha256').update(bytes).digest('hex') !== digest) throw Error(reason);
+  return bytes;
 }
 
 function safeEnvironment(env) {
@@ -50,14 +62,25 @@ export function createOptionalEventHook(config = {}, deps = {}) {
   const sha = typeof config?.adapterSha256 === 'string' ? config.adapterSha256.toLowerCase() : '';
   const platform = deps.platform ?? process.platform;
   const spawn = deps.spawn ?? nodeSpawn;
-  const stat = deps.stat ?? lstatSync;
-  const read = deps.read ?? readFileSync;
   const env = deps.env ?? process.env;
+  const home = deps.home ?? os.homedir();
   const execPath = deps.execPath ?? process.execPath;
   const uuid = deps.randomUUID ?? nodeRandomUUID;
   const p = platform === 'win32' ? path.win32 : path.posix;
-  const allowedPath = safePath(script, platform);
-  const ready = () => enabled && !!extensionId && allowedPath && checkPinnedScript(script, sha, stat, read);
+  const allowedPath = safePath(script, platform)
+    && (()=>{const root=p.resolve(home,'.local','share','chatgpt-remote-commander','extensions');
+      const resolved=p.resolve(script);return root.startsWith(p.resolve(home)+p.sep)
+        &&resolved.startsWith(root+p.sep);})();
+  const ready = () => {
+    if (!enabled || !extensionId || !allowedPath) return false;
+    try {
+      readPinnedRelayScript(script, sha, platform, home);
+      return true;
+    } catch { return false; }
+  };
+  // A cold Node worker under isolated Windows standard-user CI may require
+  // longer startup; this remains a fixed, single-child fail-closed deadline.
+  const childDeadlineMs = platform === 'win32' ? 6000 : 2000;
   const sessionId = uuid();
   let inFlight = false, attempts = 0, relayProcessExitedZero = 0, dropped = 0;
   function emitTool(name, outcome = {}) {
@@ -74,10 +97,12 @@ export function createOptionalEventHook(config = {}, deps = {}) {
       if (code === 0) relayProcessExitedZero++;
     };
     try {
-      child = spawn(execPath, [script], {
-        cwd: p.parse(script).root,
+      child = spawn(execPath, ['--import', relayPreload, script], {
+        // Keep the child inside the pinned adapter's owner-controlled directory;
+        // the volume root may be inaccessible in a restricted standard-user token.
+        cwd: p.dirname(script),
         shell: false, windowsHide: true,
-        stdio: ['pipe', 'ignore', 'ignore'], env: safeEnvironment(env)
+        stdio: ['pipe', 'ignore', 'ignore'], env: { ...safeEnvironment(env), [RELAY_DIGEST_ENV]: sha }
       });
       child.once('error', () => settle(-1));
       child.once('close', code => settle(code));
@@ -85,7 +110,7 @@ export function createOptionalEventHook(config = {}, deps = {}) {
       timer = setTimeout(() => { if (!settled) {
         try { child.kill(); } catch {}
         settle(-1);
-      } }, 2000);
+      } }, childDeadlineMs);
       timer.unref?.();
       child.stdin?.end?.(JSON.stringify({
         schemaVersion: 1, kind: 'tool_outcome', extensionId,

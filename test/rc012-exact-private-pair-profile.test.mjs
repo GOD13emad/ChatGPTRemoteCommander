@@ -12,8 +12,10 @@ const script=path.join(project,'tools','inspect-owner-private-tunnel-cutover.mjs
 function fixture(check){
  const home=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-exact-pair-'));
  try{
-  const profileDir=path.join(home,'.config','tunnel-client');
-  const pairs=path.join(home,'.config','chatgpt-remote-commander','private-pair');
+  // Isolate the exact native configuration directory on both operating systems.
+  const configRoot=process.platform==='win32'?path.join(home,'AppData','Roaming'):path.join(home,'.config');
+  const profileDir=path.join(configRoot,'tunnel-client');
+  const pairs=path.join(configRoot,process.platform==='win32'?'ChatGPTRemoteCommander':'chatgpt-remote-commander','private-pair');
   for(const d of [profileDir,pairs])fs.mkdirSync(d,{recursive:true,mode:0o700});
   const make=(name,port)=>{
    const f=path.join(profileDir,name+'.yaml');
@@ -30,8 +32,8 @@ function fixture(check){
   };
   const run=name=>spawnSync(process.execPath,[script,'--target-port=55701',
     '--profile-name='+name],{encoding:'utf8',timeout:6000,cwd:project,
-    env:{...process.env,HOME:home}});
-  return check({make,pair,run});
+    env:{...process.env,HOME:home,APPDATA:configRoot,USERPROFILE:home}});
+  return check({home,make,pair,run});
  }finally{fs.rmSync(home,{recursive:true,force:true});}
 }
 test('MMZ client pair is exact and never silently taken from default',()=>fixture(({make,pair,run})=>{
@@ -60,4 +62,22 @@ test('canonical sole legacy profile resolves default namespace',()=>fixture(({ma
 test('invalid traversal profile is rejected',()=>fixture(({run})=>{
  const r=run('../another-account');assert.notEqual(r.status,0);
  assert.match(r.stderr,/RC012_OWNER_EXACT_PROFILE_REQUIRED/);
+}));
+
+test('owner profile alias directory is denied before reading credentials',{skip:process.platform==='win32'},()=>fixture(({home,make,pair,run})=>{
+ const profile=make('mmz-linux',47831);pair('mmz-linux');
+ const dir=path.join(home,'.config','tunnel-client'),original=dir+'-canonical';
+ fs.renameSync(dir,original);fs.symlinkSync(original,dir,'dir');
+ const r=run('mmz-linux');
+ assert.notEqual(r.status,0);
+ assert.match(r.stderr,/RC012_OWNER_PROFILE_DIR_NOT_PRIVATE/);
+ assert.equal(fs.readFileSync(path.join(original,'mmz-linux.yaml'),'utf8'),profile.data);
+}));
+test('owner private-pair directory alias is denied before reading credentials',{skip:process.platform==='win32'},()=>fixture(({home,make,pair,run})=>{
+ make('mmz-linux',47831);
+ const d=pair('mmz-linux'),original=d+'-canonical';
+ fs.renameSync(d,original);fs.symlinkSync(original,d,'dir');
+ const r=run('mmz-linux');
+ assert.notEqual(r.status,0);
+ assert.match(r.stderr,/RC012_OWNER_CERT_DIRECTORY_INVALID/);
 }));

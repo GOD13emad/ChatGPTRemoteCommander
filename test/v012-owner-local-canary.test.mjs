@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
-import {mkdtemp,readFile,writeFile,rm} from 'node:fs/promises';
+import {readFile,writeFile,rm} from 'node:fs/promises';
 import {createServer} from 'node:net';
-import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {makeOwnerPrivateTestTemp} from './helpers/owner-private-temp.mjs';
 
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
@@ -17,7 +17,7 @@ async function portAvailable(){
   return port;
 }
 test('owner-local 0.12 canary boots with full-capability intent while legacy privileged HTTP remains quarantined', {timeout:30000},async()=>{
-  const temp=await mkdtemp(path.join(os.tmpdir(),'rc-v012-canary-'));
+  const temp=await makeOwnerPrivateTestTemp('rc-v012-canary-');
   let child,stderr='';
   try{
     const config=JSON.parse(await readFile(path.join(root,'config.json'),'utf8'));
@@ -36,7 +36,7 @@ test('owner-local 0.12 canary boots with full-capability intent while legacy pri
     config.trustedIngressConfigured=false;
     config.autoUpdate={...config.autoUpdate,enabled:false};
     const file=path.join(temp,'config.json');
-    await writeFile(file,JSON.stringify(config));
+    await writeFile(file,JSON.stringify(config),{mode:0o600});
     child=spawn(process.execPath,[path.join(root,'src','server-v0.3.mjs')],{
       cwd:root,env:{...process.env,REMOTE_COMMANDER_CONFIG:file,COMMANDER_ONE_REQUIRE_TRUSTED_INGRESS:'1'},
       windowsHide:true,stdio:['ignore','ignore','pipe']
@@ -52,7 +52,7 @@ test('owner-local 0.12 canary boots with full-capability intent while legacy pri
       await pause(100);
     }
     assert.ok(health,'CANARY_HEALTH_TIMEOUT '+stderr);
-    assert.equal(health.version,'0.12.0-dev.9');
+    assert.equal(health.version,JSON.parse(await readFile(path.join(root,'package.json'),'utf8')).version);
     assert.equal(health.access.configuredTier,'FULL_ACCESS');
     // A hosted native runner may have an actually elevated OS token; only
     // that worker may truthfully report FULL_ACCESS. User-local canaries
@@ -78,7 +78,7 @@ test('owner-local 0.12 canary boots with full-capability intent while legacy pri
 });
 
 test('explicit broken private bootstrap never downgrades to anonymous STANDARD MCP',{timeout:30000},async()=>{
-  const temp=await mkdtemp(path.join(os.tmpdir(),'rc-v012-protected-failclosed-'));
+  const temp=await makeOwnerPrivateTestTemp('rc-v012-protected-failclosed-');
   let child,stderr='';
   try{
     const config=JSON.parse(await readFile(path.join(root,'config.json'),'utf8'));
@@ -99,7 +99,7 @@ test('explicit broken private bootstrap never downgrades to anonymous STANDARD M
     config.requireTrustedIngress=false;
     config.autoUpdate={...config.autoUpdate,enabled:false};
     const file=path.join(temp,'config.json');
-    await writeFile(file,JSON.stringify(config));
+    await writeFile(file,JSON.stringify(config),{mode:0o600});
     child=spawn(process.execPath,[path.join(root,'src','server-v0.3.mjs')],{
       cwd:root,env:{
         ...process.env,REMOTE_COMMANDER_CONFIG:file,

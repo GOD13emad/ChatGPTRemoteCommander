@@ -20,16 +20,16 @@ test('single-file Linux launcher is byte-reproducible, supports offline plan and
   let result=call(path.join(root,'tools/build-linux-single-file.sh'),out);
   assert.equal(result.status,0,result.stderr||result.stdout);
   assert.match(result.stdout,/LINUX_SINGLE_FILE_BUILD_PASS/);
-  assert.ok(fs.statSync(out).size>5000);
+  const artifact=fs.readFileSync(out);
+  assert.ok(artifact.length>5000);
   // Two independent staging directories across distinct wall-clock seconds must produce identical bytes.
   await new Promise(resolve=>setTimeout(resolve,1200));
   const second=path.join(dir,'Remote-Commander-Linux-Setup-second.run');
   const secondBuild=call(path.join(root,'tools/build-linux-single-file.sh'),second);
   assert.equal(secondBuild.status,0,secondBuild.stderr||secondBuild.stdout);
-  assert.deepEqual(fs.readFileSync(second),fs.readFileSync(out),'Linux .run must be byte-identical across build times');
+  assert.deepEqual(fs.readFileSync(second),artifact,'Linux .run must be byte-identical across build times');
   // Inspect the exact packaged launcher, not merely the source scripts.
   // A nominal newer .run must not install a stale Core default.
-  const artifact=fs.readFileSync(out);
   const marker=Buffer.from('__RC_PRODUCT_PAYLOAD_BEGIN__\n');
   const cut=artifact.indexOf(marker);
   assert.ok(cut>0,'embedded payload marker must occur once');
@@ -81,8 +81,10 @@ test('single-file Linux launcher is byte-reproducible, supports offline plan and
     assert.equal(result.status,4,result.stderr||result.stdout);
     assert.match(result.stderr,/V012_QA_SOURCE_REF_MOVED_OR_MISMATCH/);
   }
-  fs.appendFileSync(out,Buffer.from('tampered'));
-  result=call(out,'--plan-only','--all');
+  const corrupted=path.join(dir,'Remote-Commander-Linux-Setup-corrupted.run');
+  fs.writeFileSync(corrupted,Buffer.concat([artifact,Buffer.from('tampered')]),
+    {flag:'wx',mode:0o700});
+  result=call(corrupted,'--plan-only','--all');
   assert.equal(result.status,3);
   assert.match(result.stderr,/LINUX_PAYLOAD_SHA256_MISMATCH/);
  }finally{fs.rmSync(dir,{recursive:true,force:true});}

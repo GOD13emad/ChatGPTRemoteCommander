@@ -100,6 +100,27 @@ try {
   await child;
   assert.deepEqual(events, ['parent-start', 'parent-end', 'child']);
 
+  // A name beginning with two dots is not necessarily a parent traversal.
+  // Hold a parent while acquiring a real child with that literal name.
+  const dotChild = path.join(root, 'dir', '..cache');
+  await mkdir(dotChild);
+  let releaseDotParent;
+  let dotChildStarted = false;
+  const dotParentHeld = withPathLocks([path.join(root, 'dir')], () =>
+    new Promise(resolve => { releaseDotParent = resolve; }));
+  while (!releaseDotParent) await new Promise(resolve => setImmediate(resolve));
+  const dotChildHeld = withPathLocks([dotChild], async () => { dotChildStarted = true; });
+  try {
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(dotChildStarted, false, 'literal ..prefix child must wait for parent');
+    assert.equal(lockStats().queued, 1);
+  } finally {
+    releaseDotParent();
+    await Promise.all([dotParentHeld, dotChildHeld]);
+  }
+  assert.equal(dotChildStarted, true);
+  assert.equal(lockStats().queued, 0);
+
   let disjointStarted = false;
   let releaseA;
   const a = withPathLocks([path.join(root, 'A')], async () => {

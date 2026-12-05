@@ -77,6 +77,24 @@ test('CLI accepts no raw-output or mutating options',linuxOnly,t=>{
   assert.notEqual(bad.status,0);
 });
 
+test('CLI rejects repeated and unknown keys at equal argument length, accepts reordering',linuxOnly,t=>{
+  const f=fixture(t),db=path.join(f.dir,'delivery.sqlite');
+  const tool=path.join(process.cwd(),'tools','delivery-health-readonly.mjs');
+  const before=shaFile(db);
+  const run=args=>spawnSync(process.execPath,[tool,...args],{encoding:'utf8'});
+  const valid=run(['--expected-active-commit',sha,'--state-root',f.root,'--profile','default']);
+  assert.equal(valid.status,0,valid.stderr);
+  assert.equal(JSON.parse(valid.stdout).pending,2);
+  for(const key of ['--profile','--ack','__proto__','constructor','toString']){
+    const denied=run(['--state-root',f.root,'--profile','default',key,sha]);
+    assert.equal(denied.status,1,key);
+    assert.equal(denied.stderr.split(/\r?\n/,1)[0],'DELIVERY_HEALTH_ARGUMENT',key);
+    assert.equal(denied.stderr.includes(f.root),false);
+    assert.equal(denied.stdout,'');
+  }
+  assert.equal(shaFile(db),before);
+});
+
 test('reject arbitrary external database directory, even with matching scope',linuxOnly,t=>{
  const f=fixture(t);
  const p=f.configPath,c=JSON.parse(fs.readFileSync(p));

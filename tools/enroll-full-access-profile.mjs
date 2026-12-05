@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash, randomUUID } from 'node:crypto';
 import { readFile, lstat, open, rename, unlink } from 'node:fs/promises';
+import { readPinnedPowerFile } from '../src/pinned-power-file-read.mjs';
 import { requestPrivilegeBroker } from '../src/privilege-client.mjs';
 import { verifyPrivilegedBrokerProof } from '../src/full-access-status.mjs';
 
@@ -167,8 +168,9 @@ export async function runCli(argv, { probe=requestPrivilegeBroker, platform=proc
   const runtimeRoot=path.resolve(opts['--runtime-root']);
   const st=await lstat(filename);
   if(!st.isFile() || st.isSymbolicLink())throw Error('REGULAR_CONFIG_REQUIRED');
-  const original=await readFile(filename);
-  if(original.byteLength>4*1024*1024)throw Error('CONFIG_TOO_LARGE');
+  const maxConfigBytes=4*1024*1024;
+  if(st.size>maxConfigBytes)throw Error('CONFIG_TOO_LARGE');
+  const original=await readPinnedPowerFile(filename,maxConfigBytes,{expectedStat:st});
   const originalSha=digest(original);
   if(opts['--expected-sha'] && originalSha!==opts['--expected-sha'])throw Error('CONFIG_SHA_CHANGED');
   const raw=original.toString('utf8');
@@ -191,21 +193,22 @@ export async function runCli(argv, { probe=requestPrivilegeBroker, platform=proc
   if(!runtimeReady)throw Error('FULL_ACCESS_RUNTIME_NOT_DEPLOYED');
   if(!proposed.changed)return {...response,mode:'NO_OP'};
   const updated=Buffer.from(JSON.stringify(proposed.config,null,2)+'\n','utf8');
+  if(updated.length>maxConfigBytes)throw Error('CONFIG_TOO_LARGE');
   const dir=path.dirname(filename);
   const backup=path.join(dir,'.'+path.basename(filename)+'.before-full-access-'+originalSha.slice(0,12));
   const temp=path.join(dir,'.'+path.basename(filename)+'.full-access-stage-'+randomUUID());
   try { await writePrivate(backup,original); }
   catch (error) {
-    if (error?.code !== 'EEXIST' || digest(await readFile(backup)) !== originalSha) {
+    if (error?.code !== 'EEXIST' || digest(await readPinnedPowerFile(backup,maxConfigBytes)) !== originalSha) {
       throw Error('ENROLLMENT_BACKUP_CONFLICT');
     }
   }
   try {
     await writePrivate(temp,updated);
-    if(digest(await readFile(filename))!==originalSha)throw Error('CONFIG_CHANGED_DURING_ENROLLMENT');
+    if(digest(await readPinnedPowerFile(filename,maxConfigBytes,{expectedStat:st}))!==originalSha)throw Error('CONFIG_CHANGED_DURING_ENROLLMENT');
     await rename(temp,filename);
   } finally {await unlink(temp).catch(()=>{});}
-  const confirm=await readFile(filename);
+  const confirm=await readPinnedPowerFile(filename,maxConfigBytes);
   if(digest(confirm)!==digest(updated))throw Error('CONFIG_WRITE_NOT_VERIFIED');
   return {...response,mode:'APPLIED',updatedSha256:digest(updated),
     effectiveTierRequiresRuntimeRestart:true,privilegedActionGrantRequired:true,

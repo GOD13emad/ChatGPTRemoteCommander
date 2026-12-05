@@ -22,6 +22,32 @@ test('doctor reports usable managed backend candidates without personal-session 
  assert.ok(out.backends.some(e=>e.requested==='stagehand'&&e.selected==='stagehand-chromium'));
 
 });
+test('Windows discovery ignores forged vendor roots with misleading names',{
+ skip:process.platform!=='win32'
+},()=>{
+ const fs=fsModule,os=osModule;
+ const base=fs.mkdtempSync(path.join(os.tmpdir(),'rc-hybrid-chrome-parent-'));
+ const vendor=path.join(base,'parent-chrome.exe-marker');
+ const candidate=path.join(vendor,'Mozilla Firefox','firefox.exe');
+ try{
+  fs.mkdirSync(path.dirname(candidate),{recursive:true});
+  fs.writeFileSync(candidate,'not-an-executable',{flag:'wx'});
+  const common={...process.env,PATH:'',RC_BROWSER_EXECUTABLE:'',RC_BROWSER_DEPS:''};
+  const query=env=>{
+   const spawned=spawnSync(process.execPath,[path.join(dir,'cli.mjs'),'doctor'],{
+    cwd:dir,encoding:'utf8',timeout:15000,windowsHide:true,maxBuffer:1024*1024,env
+   });
+   assert.equal(spawned.status,0,spawned.stderr);
+   return JSON.parse(spawned.stdout.trim());
+  };
+  const clean=query(common);
+  const hostile=query({...common,ProgramFiles:vendor,['ProgramFiles(x86)']:vendor,
+    LOCALAPPDATA:path.join(base,'local-app-data'),USERPROFILE:path.join(base,'spoof')});
+  assert.equal(hostile.nativeFirefox,clean.nativeFirefox,'ambient vendor root cannot introduce Firefox');
+  assert.equal(hostile.nativeChromium,clean.nativeChromium,'ambient vendor root cannot introduce Chromium');
+  assert.equal(hostile.geckodriver,clean.geckodriver,'ambient vendor root cannot introduce GeckoDriver');
+ }finally{fs.rmSync(base,{recursive:true,force:true});}
+});
 test('invalid requested engine fails without opening a browser',()=>{
  const {status,out}=call(['run','--engine=personal-profile','--url=https://example.com']);
  assert.equal(status,1);assert.equal(out.status,'FAIL');assert.match(out.reason,/ENGINE_INVALID/);

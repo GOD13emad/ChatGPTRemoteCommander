@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
-import {mkdtemp,readFile,writeFile,rm} from 'node:fs/promises';
+import {mkdtemp,readFile,writeFile,rm,realpath} from 'node:fs/promises';
 import {createServer} from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -17,7 +17,7 @@ async function freePort(){
   return port;
 }
 test('isolated 0.12 standard Core dispatches real read_text without authorizing protected Power', {timeout:30000},async()=>{
-  const temp=await mkdtemp(path.join(os.tmpdir(),'rc-v012-core-tool-'));
+  const temp=await mkdtemp(path.join(await realpath(os.tmpdir()),'rc-v012-core-tool-'));
   let child,stderr='';
   try{
     const fixture=path.join(temp,'fixture.txt');
@@ -54,7 +54,7 @@ test('isolated 0.12 standard Core dispatches real read_text without authorizing 
       await pause(100);
     }
     assert.ok(health,'CORE_HEALTH_TIMEOUT '+stderr);
-    assert.equal(health.version,'0.12.0-dev.9');
+    assert.equal(health.version,JSON.parse(await readFile(path.join(root,'package.json'),'utf8')).version);
     assert.equal(health.access.effectiveTier,'STANDARD');
     const rpc=async(id,method,params)=> {
       const res=await fetch(base+'/mcp',{method:'POST',

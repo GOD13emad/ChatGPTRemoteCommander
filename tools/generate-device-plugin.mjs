@@ -1,3 +1,4 @@
+import { readPinnedFileSync } from '../src/pinned-file-read-sync.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -17,9 +18,13 @@ function parseArgs(argv) {
     const key = argv[i];
     if (!key.startsWith('--')) fail('unexpected argument: ' + key);
     const name = key.slice(2);
-    if (name === 'help') out.set('help', true);
+    if (name === 'help') {
+      if (argv.length !== 1 || out.has('help')) fail('unexpected argument: --help');
+      out.set('help', true);
+    }
     else {
-      if (!allowed.has(name) || out.has(name)) fail('unexpected or duplicate argument: --' + name);
+      if (!allowed.has(name)) fail('unexpected argument: --' + name);
+      if (out.has(name)) fail('duplicate argument: --' + name);
       const value = argv[++i];
       if (value == null || value.startsWith('--')) fail('missing value for --' + name);
       out.set(name, value);
@@ -242,9 +247,9 @@ let identity = null;
 if (useIdentityMap) {
   try {
     const identityFile = path.resolve(args['identity-map']);
-    const stat = fs.lstatSync(identityFile);
+    const stat = fs.lstatSync(identityFile,{bigint:true});
     if (!stat.isFile() || stat.isSymbolicLink()) fail('identity-map must be a regular local file');
-    identity = resolveProfileIdentity(JSON.parse(fs.readFileSync(identityFile,'utf8')), {
+    identity = resolveProfileIdentity(JSON.parse(readPinnedFileSync(identityFile,4*1024*1024,stat).toString('utf8')), {
       hostId: args['host-id'], accountId: args['account-id'], profileName: profile
     });
   } catch (error) {

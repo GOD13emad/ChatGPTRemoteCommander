@@ -13,16 +13,10 @@ test('0.11 development train never masquerades as Stable or approved promotion',
  assert.equal(a.train,'0.11');assert.equal(a.sourceVersion,'0.11.0-dev.105');
  assert.equal(a.sourceBaseSha,'c057494329490257e3d79046ea7599c60dde1e89');
  assert.equal(a.status,'INTEGRATION_CANDIDATE_NOT_FINAL');
- assert.match(read('CHANGELOG.md'),/^# 0\.11\.0-dev\.105 .*NoPromote/m);
- assert.match(read('docs/RELEASE_TRAIN_0.11.md'),/^## 0\.11\.0-dev\.105 .*NoPromote/m);
- assert.match(read('CHANGELOG.md'),/^# 0\.11\.0-dev\.20 .*NoPromote/m);
- assert.match(read('docs/RELEASE_TRAIN_0.11.md'),/^## 0\.11\.0-dev\.20 .*NoPromote/m);
- assert.match(read('CHANGELOG.md'),/^# 0\.11\.0-dev\.19 .*NoPromote/m);
- assert.match(read('docs/RELEASE_TRAIN_0.11.md'),/^## 0\.11\.0-dev\.19 .*NoPromote/m);
- assert.match(read('CHANGELOG.md'),/^# 0\.11\.0-dev\.21 .*NoPromote/m);
- assert.match(read('docs/RELEASE_TRAIN_0.11.md'),/^## 0\.11\.0-dev\.21 .*NoPromote/m);
- assert.match(read('CHANGELOG.md'),/^# 0\.11\.0-dev\.22 .*NoPromote/m);
- assert.match(read('docs/RELEASE_TRAIN_0.11.md'),/^## 0\.11\.0-dev\.22 .*NoPromote/m);
+ // The private 0.11 chronology is archived, not published in this first-
+ // release projection. Keep all false/no-promotion and source safety checks.
+ assert.match(read('docs/RELEASE_TRAIN_0.12.md'),/NoPromote/);
+
  assert.equal(a.targetPrerelease,'0.11.0');assert.equal(a.firstStable,'1.0.0');
  assert.equal(a.isStable,false);assert.equal(a.publishApproved,false);
  assert.equal(a.autoupdateApproved,false);assert.equal(a.installedPromotionApproved,false);
@@ -60,19 +54,37 @@ test('server, plugin, npm package and Windows Control Center development identit
  assert.equal(JSON.parse(read('package.json')).version,ver);
  assert.equal(JSON.parse(read('plugin-template/plugin.json')).version,ver);
  assert.equal(JSON.parse(read('plugin-template/.codex-plugin/plugin.json')).version,ver);
- assert.ok(read('src/server-v0.3.mjs').includes("const VERSION = '"+ver+"';"));
+ assert.ok(read('src/server-v0.3.mjs').includes("import {CORE_VERSION as VERSION} from './runtime-version.mjs'"));
+ assert.ok(read('src/runtime-version.mjs').includes("export const CORE_VERSION='"+ver+"';"));
  const cs=read('desktop/RemoteCommanderDashboard/RemoteCommanderDashboard.csproj');
  assert.ok(cs.includes('<Version>'+ver+'</Version>'));
  const numericVersion='0.12.0.'+ver.split('.').at(-1);
  assert.ok(cs.includes('<FileVersion>'+numericVersion+'</FileVersion>'));
  assert.ok(cs.includes('<AssemblyVersion>'+numericVersion+'</AssemblyVersion>'));
+ const ingress=read('src/v2-private-pair-mcp-http-ingress.mjs');
+ assert.ok(ingress.includes("import {CORE_VERSION} from './runtime-version.mjs'"));
+ assert.ok(ingress.includes('version:CORE_VERSION'),'private MCP ingress identity must use canonical release train');
+ const canary=read('tools/owner-pair-private-source-canary.mjs');
+ assert.ok(canary.includes("import {CORE_VERSION} from '../src/runtime-version.mjs'"));
+ assert.ok(canary.includes('assert.equal(health.version,CORE_VERSION)'),'owner canary must verify canonical runtime version');
+
 });
-test('historical releases are not silently deleted or accepted as product stable',()=>{
+test('historical 0.11 provenance stays archived while first Stable 0.12.1 remains NoPromote',()=>{
  const a=JSON.parse(read('docs/release-train-0.11.json'));
  assert.equal(a.distribution.keepAssetsAndTags,true);
  assert.equal(a.distribution.oldReleaseMetadataPending,true);
  assert.equal(a.distribution.noLatestChannelRetargetUntilUpdaterMigration,true);
- assert.match(read('README.md'),/no currently accepted Stable/);
+ const current=JSON.parse(read('docs/release-train-0.12.json'));
+ assert.equal(current.firstStable,'0.12.1');
+ assert.equal(current.sourceVersion,'0.12.0-dev.98');
+ assert.equal(current.status,'INTEGRATION_CANDIDATE_NOT_FINAL');
+ assert.equal(current.publishApproved,false);
+ assert.equal(current.installedPromotionApproved,false);
+ assert.equal(current.autoupdateApproved,false);
+ const readme=read('README.md');
+ assert.match(readme,/Single personal development candidate/);
+ assert.match(readme,/first planned Stable is .v0\.12\.1./);
+ assert.match(readme,/NoPromote/);
 });
 
 
@@ -82,4 +94,13 @@ test('tracked Windows router PowerShell blob uses LF internally while checkout s
  assert.equal(source.includes(Buffer.from('\r\n')),false,'tracked git blob must be LF normalized');
  const eol=git(['check-attr','eol','--','tools/router-commandline-windows.ps1'],{encoding:'utf8'});
  assert.match(eol,/eol: crlf/);
+});
+
+test('first-publication changelog excludes internal historical entries and does not claim Stable',()=>{
+ const changelog=read('CHANGELOG.md');
+ const headings=changelog.split(/\r?\n/).filter(line=>/^#{1,6}\s/.test(line));
+ assert.deepEqual(headings,['# Changelog','## v0.12.1 — planned first public Stable release']);
+ assert.match(changelog,/not yet released \(NoPromote\)/);
+ assert.equal(JSON.parse(read('docs/release-train-0.12.json')).publishApproved,false);
+ assert.equal(JSON.parse(read('docs/release-train-0.12.json')).isStable,false);
 });

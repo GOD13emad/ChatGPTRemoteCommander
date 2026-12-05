@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { WorkflowStore } from '../src/workflow-store.mjs';
+import {makeOwnerPrivateTestTemp} from './helpers/owner-private-temp.mjs';
 
 const root=path.resolve(import.meta.dirname,'..');
 const read=rel=>fs.readFileSync(path.join(root,rel),'utf8');
@@ -99,8 +100,17 @@ test('desktop access and operations UI is wired to real guarded backends',()=>{
   const dashboard=read('desktop/RemoteCommanderDashboard/Program.cs');
   for(const marker of [
     'Add Profiles','Profiles & Access','Operations Monitor','Admin Runtime',
-    'ToolInstalled','LaunchPendingProfileOnboarding','requested-profiles.txt'
+    'ToolInstalled','LaunchPendingProfileOnboarding',
+    'DashboardRoutingFiles.HasPendingOnboardingRequest(stateRoot)'
   ]) assert.ok(dashboard.includes(marker),marker);
+  assert.equal(dashboard.includes('File.ReadLines(queue)'),false,
+    'Dashboard must not read an unbounded environment-derived onboarding path');
+  const queueGuard=read('desktop/RemoteCommanderDashboard/DashboardRoutingFiles.cs');
+  for(const marker of [
+    'requested-profiles.txt','maxRequestBytes = 32 * 1024',
+    'FileAttributes.ReparsePoint','stream.Length != info.Length',
+    'OrdinaryDirectory(directory)'
+  ]) assert.ok(queueGuard.includes(marker),'bounded onboarding queue guard '+marker);
 });
 
 test('Windows Control Center optional add-ons are checksum-embedded and noninstalling',()=>{
@@ -138,8 +148,11 @@ test('Windows updater can target one named profile without changing default all-
   assert.ok(targets.includes('TARGET_PROFILE_NOT_FOUND'));
 });
 
-test('workflow CLI opens a real store from full Commander config and expands environment roots',()=>{
-  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rc-workflow-cli-'));
+test('workflow CLI opens a real store from full Commander config and expands environment roots',async()=>{
+  // Local QA roots are admitted under the native Windows home, never
+  // through a short-name TMP alias or an existing inherited-ACL child.
+  const dir=await makeOwnerPrivateTestTemp('rc-workflow-cli-');
+  try{
   const workflows=path.join(dir,'workflows');
   const projectRoot=path.join(dir,'project');
   fs.mkdirSync(projectRoot,{recursive:true});
@@ -164,15 +177,44 @@ test('workflow CLI opens a real store from full Commander config and expands env
       enabled:true,directory:workflows,rootLeaseDirectory:path.join(dir,'leases'),
       scheduler:{enabled:true,oneWriterPerRoot:true}
     }
-  },null,2));
+  },null,2),{mode:0o600});
   const run=spawnSync(process.execPath,[path.join(root,'tools','workflow-cli.mjs'),config,'status'],{
     encoding:'utf8',env:{...process.env,RC_CLI_TEST_ROOT:projectRoot}
   });
-  try{
     assert.equal(run.status,0,run.stderr||run.stdout);
     const result=JSON.parse(run.stdout);
     assert.equal(result.scheduler,true);
     assert.equal(result.oneWriterPerRoot,true);
+    // A legacy RC_* variable may name a child of the bound config directory,
+    // but neither an external RC_* value nor a non-allowlisted variable is accepted.
+    const unsupported=path.join(dir,'unsupported-config.json');
+    const unsupportedConfig=JSON.parse(fs.readFileSync(config,'utf8'));
+    unsupportedConfig.allowedRoots=['%RC_CLI_TEST_ROOT%'];
+    fs.writeFileSync(unsupported,JSON.stringify(unsupportedConfig),{mode:0o600});
+    const rejectRoot=(env)=>{
+      const rejected=spawnSync(process.execPath,[path.join(root,'tools','workflow-cli.mjs'),unsupported,'status'],{
+        encoding:'utf8',env
+      });
+      assert.notEqual(rejected.status,0);
+      assert.match(rejected.stderr,/WORKFLOW_CONFIG_PATH_ENV_UNSUPPORTED/);
+    };
+    rejectRoot({...process.env,RC_CLI_TEST_ROOT:path.dirname(dir)});
+    unsupportedConfig.allowedRoots=['%UNAPPROVED_CLI_TEST_ROOT%'];
+    fs.writeFileSync(unsupported,JSON.stringify(unsupportedConfig),{mode:0o600});
+    rejectRoot({...process.env,UNAPPROVED_CLI_TEST_ROOT:projectRoot});
+    // A caller-supplied config alias must not redirect workflow authority.
+    const alias=path.join(dir,'config-alias.json');
+    try{
+      fs.symlinkSync(config,alias,'file');
+      const denied=spawnSync(process.execPath,[path.join(root,'tools','workflow-cli.mjs'),alias,'status'],{
+        encoding:'utf8',env:{...process.env,RC_CLI_TEST_ROOT:projectRoot}
+      });
+      assert.notEqual(denied.status,0);
+      assert.match(denied.stderr,/HOST_CONFIG_PATH_UNTRUSTED/);
+    }catch(error){
+      if(process.platform!=='win32'||error.code!=='EPERM')throw error;
+    }
+
   }finally{
     fs.rmSync(dir,{recursive:true,force:true,maxRetries:4,retryDelay:50});
   }
@@ -191,4 +233,20 @@ test('new Windows desktop/admin scripts parse without execution',t=>{
     const r=spawnSync('pwsh.exe',['-NoLogo','-NoProfile','-NonInteractive','-Command',command],{cwd:root,encoding:'utf8',windowsHide:true});
     assert.equal(r.status,0,script+'\n'+(r.stdout||'')+(r.stderr||''));
   }
+});
+
+test('Dashboard launch routes use fixed native executable paths and literal argument vectors',()=>{
+  const program=read('desktop/RemoteCommanderDashboard/Program.cs');
+  const launch=program.slice(program.indexOf('private static bool ToolInstalled'),program.indexOf('private void CopyDiagnostics'));
+  assert.ok(launch.length>0);
+  assert.doesNotMatch(launch,/UseShellExecute\s*=\s*true|Arguments\s*=|ExecutionPolicy\s+Bypass|pwsh\s*=\s*"pwsh\.exe"/);
+  assert.match(launch,/Environment\.SpecialFolder\.ProgramFiles/);
+  assert.match(launch,/Environment\.SpecialFolder\.Windows/);
+  assert.match(launch,/ArgumentList\.Add\(tool\)/);
+  assert.match(launch,/ArgumentList\.Add\(directory\)/);
+  assert.match(launch,/Path\.IsPathFullyQualified/);
+  assert.match(launch,/fileName switch/);
+  assert.match(launch,/private void OpenStateDirectory\(bool logs\)/);
+  assert.match(program,/OpenStateDirectory\(logs: true\)/);
+  assert.match(program,/OpenStateDirectory\(logs: false\)/);
 });

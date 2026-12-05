@@ -6,11 +6,37 @@ import {randomBytes,createHmac,createHash,timingSafeEqual} from 'node:crypto';
 import {spawn} from 'node:child_process';
 import {mkdtemp,rm,readFile,writeFile,readdir} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
+import {makeOwnerPrivateTestTemp} from './helpers/owner-private-temp.mjs';
 import {DeliveryStore,stableJson} from '../src/delivery-store.mjs';
 import {createAuthenticatedDeliveryTools} from '../src/delivery-authenticated.mjs';
 import {createTrustedDeliveryOriginPublisher} from '../src/delivery-origin-publisher.mjs';
 import {createAsyncOperationTools} from '../src/async-operations.mjs';
 
+// Hosted Windows project checkout/config ACL may be non-private. Synthetic
+// process workers use a separate owner-private, explicitly bound test config
+// rather than weakening the production Host config DACL guard.
+let winConfigRoot=null, priorWinConfig;
+test.before(async()=>{
+ if(process.platform!=='win32')return;
+ winConfigRoot=await makeOwnerPrivateTestTemp('rc-async-worker-config-');
+ const configPath=path.join(winConfigRoot,'config.json');
+ await writeFile(configPath,JSON.stringify({
+  instance:{profile:'test'},powerMode:{enabled:false,fullFilesystem:false},
+  capabilityProfile:{tier:'STANDARD',explicitlyAuthorized:false},
+  asyncOperations:{enabled:true}
+ }));
+ priorWinConfig=process.env.REMOTE_COMMANDER_CONFIG;
+ process.env.REMOTE_COMMANDER_CONFIG=configPath;
+});
+test.after(async()=>{
+ if(process.platform!=='win32')return;
+ if(priorWinConfig===undefined)delete process.env.REMOTE_COMMANDER_CONFIG;
+ else process.env.REMOTE_COMMANDER_CONFIG=priorWinConfig;
+ if(winConfigRoot){
+  await rm(winConfigRoot,{recursive:true,force:true,maxRetries:10,retryDelay:50});
+  await assert.rejects(readFile(path.join(winConfigRoot,'config.json')),{code:'ENOENT'});
+ }
+});
 const fixture=path.join(path.dirname(fileURLToPath(import.meta.url)),
   'async-operation-fixture.mjs');
 const worker=fileURLToPath(new URL('../tools/operation-worker.mjs',import.meta.url));
@@ -1792,7 +1818,7 @@ test('actual independent Node processes serialize V1-06 handoff and reuse a veri
   const gate=path.join(f.root,'allow-native-response.gate');
   const childScript=fileURLToPath(new URL('./async-handoff-cross-process-child.mjs',import.meta.url));
   const launch=()=>{
-    const cp=spawn(process.execPath,[childScript,f.root,operationId,marker,gate],{
+    const cp=spawn(process.execPath,[childScript,operationId,'dispatch'],{
       cwd:f.root,stdio:['ignore','pipe','pipe'],windowsHide:true
     });
     let stdout='',stderr='';
@@ -1860,7 +1886,7 @@ test('process crash preserves the original native claim across a different Node 
   const gate=path.join(f.root,'crashed-process-gate');
   const childScript=fileURLToPath(new URL('./async-handoff-cross-process-child.mjs',import.meta.url));
   const launch=operationId=>{
-    const cp=spawn(process.execPath,[childScript,f.root,operationId,marker,gate],{
+    const cp=spawn(process.execPath,[childScript,operationId,'crash'],{
       cwd:f.root,stdio:['ignore','pipe','pipe'],windowsHide:true
     });
     let stdout='',stderr='';

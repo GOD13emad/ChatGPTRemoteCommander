@@ -8,6 +8,7 @@ import { terminateProcessesUsingBrowserProfile, waitForBrowserDevToolsPort } fro
 import { createInterface } from 'node:readline';
 import { BrowserChatTargetObserver } from '../src/browser-native-chat-observer.mjs';
 import { uploadStagedFileCdp, downloadSameOriginCdp } from './browser-transfer-native.mjs';
+import { pinCdpLoopbackEndpoint } from '../src/browser-local-endpoint-guard.mjs';
 
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const safeCode=e=>/^[A-Z][A-Z0-9_]{1,79}$/.test(e?.browserCode??e?.message??'')?(e.browserCode??e.message):'BROWSER_NATIVE_FAILED';
@@ -33,27 +34,28 @@ const redactUrl=value=>{
  }catch{return {url:null,queryRedacted:false,fragmentRedacted:false,schemeRedacted:false};}
 };
 const exists=p=>{try{return fs.statSync(p).isFile();}catch{return false;}};
-function which(name){
- const exts=process.platform==='win32'?['.exe','.cmd','']:[''];
- for(const dir of String(process.env.PATH??'').split(path.delimiter).filter(Boolean)){
-  for(const ext of exts){const p=path.join(dir,name+ext);if(exists(p))return p;}
- }
- return null;
-}
 function detectBrowser(explicit){
- if(typeof explicit==='string'&&explicit&&exists(explicit))return path.resolve(explicit);
- const candidates=[];
- if(process.platform==='win32'){
-  for(const base of [process.env.LOCALAPPDATA,process.env.PROGRAMFILES,process.env['PROGRAMFILES(X86)']].filter(Boolean)){
-   candidates.push(path.join(base,'Google','Chrome','Application','chrome.exe'));
-   candidates.push(path.join(base,'Microsoft','Edge','Application','msedge.exe'));
-  }
- }else{
-  for(const n of ['google-chrome','google-chrome-stable','chromium','chromium-browser','microsoft-edge','msedge']){
-   const p=which(n);if(p)candidates.push(p);
-  }
-  candidates.push('/usr/bin/google-chrome','/usr/bin/chromium','/usr/bin/chromium-browser','/usr/bin/microsoft-edge');
- }
+ // The installer may pin a deliberate absolute executable path in the
+ // owner-controlled config. Never infer an executable from untrusted PATH,
+ // LOCALAPPDATA or PROGRAMFILES environment values.
+ if(typeof explicit==='string'&&path.isAbsolute(explicit))
+   return exists(explicit)?path.resolve(explicit):null;
+ if(explicit!==undefined&&explicit!==null)return null;
+ const home=os.homedir();
+ const candidates=process.platform==='win32'
+  ?[
+    path.join(home,'AppData','Local','Google','Chrome','Application','chrome.exe'),
+    path.join(home,'AppData','Local','Microsoft','Edge','Application','msedge.exe'),
+    String.raw`C:\Program Files\Google\Chrome\Application\chrome.exe`,
+    String.raw`C:\Program Files (x86)\Google\Chrome\Application\chrome.exe`,
+    String.raw`C:\Program Files\Microsoft\Edge\Application\msedge.exe`,
+    String.raw`C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe`
+   ]:[
+    '/usr/bin/google-chrome','/usr/bin/google-chrome-stable',
+    '/usr/bin/chromium','/usr/bin/chromium-browser',
+    '/usr/bin/microsoft-edge','/usr/bin/msedge',
+    '/opt/google/chrome/chrome','/snap/bin/chromium'
+   ];
  return candidates.find(exists)??null;
 }
 class Cdp {
@@ -189,7 +191,7 @@ async function startBrowser(req){
   let version;try{version=await (await fetch('http://127.0.0.1:'+port+'/json/version')).json();}catch{throw fail('BROWSER_DEVTOOLS_UNAVAILABLE');}
   if(typeof version.webSocketDebuggerUrl!=='string')throw fail('BROWSER_DEVTOOLS_UNAVAILABLE');
   browser.product=version.Browser??null;
-  const cdp=new Cdp(version.webSocketDebuggerUrl);browser.cdp=cdp;await cdp.open();
+  const cdp=new Cdp(pinCdpLoopbackEndpoint(version.webSocketDebuggerUrl,port));browser.cdp=cdp;await cdp.open();
   const observer=new BrowserChatTargetObserver();
   browser.chatObserver=observer;
   cdp.on('Target.targetCreated',p=>observer.ingest(p.targetInfo));

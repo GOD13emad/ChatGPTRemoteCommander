@@ -1,9 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import fsPromises from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
+import {spawnSync} from 'node:child_process';
 import {createWorkspaceController} from '../src/workspace-tools.mjs';
 import {createWorkspaceTargetJournal} from '../src/workspace-target-journal.mjs';
 
@@ -39,6 +41,61 @@ function scenario(t,{focus='PRESERVED',throwAfterInvoke=false}={}){
   }});
  return {journal,calls,controller};
 }
+test('durable workspace pending read rejects same-content post-lstat inode replacement', async t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rc-workspace-pending-inode-'));
+ t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const journal=createWorkspaceTargetJournal({dir});
+ const id='native:3401:80302';
+ const record=await journal.begin(id,'workspace_native_ui_invoke','req-pinned-inode');
+ const targetName=createHash('sha256').update(id).digest('hex')+'.json';
+ const selected=path.join(dir,targetName),alternate=path.join(dir,'alternate.json');
+ const original=path.join(dir,'prior.json');
+ fs.copyFileSync(selected,alternate);
+ const realLstat=fsPromises.lstat;
+ let swapped=false;
+ try {
+  fsPromises.lstat=async function(candidate,...args){
+   const first=await realLstat(candidate,...args);
+   if(candidate===selected&&!swapped){
+    swapped=true;
+    fs.renameSync(selected,original);
+    fs.renameSync(alternate,selected);
+   }
+   return first;
+  };
+  await assert.rejects(journal.pending(id),/WORKSPACE_JOURNAL_UNAVAILABLE/,
+   'replaced inode must fail closed even when JSON content remains valid');
+  assert.equal(swapped,true);
+ }finally{fsPromises.lstat=realLstat;}
+ assert.equal((await journal.pending(id)).id,record.id,
+   'normal pending state still admits the same record');
+});
+test('workspace pending-effect journal fails closed for redirected ambient native state', {
+ skip:!['win32','linux'].includes(process.platform)
+},()=>{
+ const url=new URL('../src/workspace-target-journal.mjs',import.meta.url).href;
+ const workspace=new URL('../src/workspace-tools.mjs',import.meta.url).href;
+ const script=[
+  'import {createWorkspaceTargetJournal} from '+JSON.stringify(url)+';',
+  'const journal=createWorkspaceTargetJournal();',
+  'for(const op of [()=>journal.pending("native:3401:80302"),',
+  '()=>journal.begin("native:3401:80302","workspace_native_ui_invoke","req1"),',
+  '()=>journal.resolve("native:3401:80302",{})]){',
+  'try{await op();process.exitCode=91;}',
+  'catch(e){if(e.code!=="WORKSPACE_JOURNAL_OWNER_ROOT_MISMATCH")process.exitCode=92;}',
+  '}',
+  'await import('+JSON.stringify(workspace)+');',
+  'if(!process.exitCode)process.stdout.write("CORE_STARTUP_NO_EFFECT_PASS\\n");',
+ ].join('\n');
+ const env={...process.env};
+ if(process.platform==='win32')env.LOCALAPPDATA='Z:\\unsafe\\workspace-state';
+ else env.XDG_STATE_HOME='/tmp/rc012-forged-workspace-state';
+ const result=spawnSync(process.execPath,['--input-type=module','-e',script],{
+  env,encoding:'utf8',timeout:10000,windowsHide:true
+ });
+ assert.equal(result.status,0,result.stderr||result.stdout);
+ assert.match(result.stdout,/CORE_STARTUP_NO_EFFECT_PASS/);
+});
 test('real file journal admits native receipt then resolves on preserved foreground',async t=>{
  const {journal,calls,controller}=scenario(t);
  const ctl=controller();

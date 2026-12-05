@@ -16,13 +16,15 @@ import {createV101V2ProtectedDispatcherFactory} from './v101-v2-protected-dispat
  */
 export function createLinuxV101OwnerSecurityStack({
   directory,attestPlatformSession,resolveOwnerRoute,now=Date.now,
-  ownerSessionOptions={}
+  ownerSessionOptions={},nativeBindingTtlMs=300000
 }={}){
   if(typeof directory!=='string'||!path.isAbsolute(directory)
     ||typeof attestPlatformSession!=='function'
     ||typeof resolveOwnerRoute!=='function'||typeof now!=='function'
     ||!ownerSessionOptions||typeof ownerSessionOptions!=='object'
-    ||Array.isArray(ownerSessionOptions))
+    ||Array.isArray(ownerSessionOptions)
+    ||!Number.isSafeInteger(nativeBindingTtlMs)
+    ||nativeBindingTtlMs<1000||nativeBindingTtlMs>3600000)
     throw new TypeError('V101_LINUX_OWNER_STACK_BOOTSTRAP_REQUIRED');
   const ownerSession=createLinuxNativeOwnerSessionProvider(ownerSessionOptions);
   const nativeSessionBindings=createV2NativeOwnerSessionBindings({
@@ -31,7 +33,7 @@ export function createLinuxV101OwnerSecurityStack({
     resolveOwnerSidHash:ownerSession.resolveOwnerSidHash,
     authorizeBinding:ownerSession.authorizeBinding,
     authorizeRevocation:ownerSession.authorizeRevocation,
-    now
+    now,ttlMs:nativeBindingTtlMs
   });
   try{
     const authorizeAdministration=createNativeOwnerAdministrationAuthorizer({

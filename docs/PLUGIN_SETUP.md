@@ -41,7 +41,7 @@ If an admin URL contains a form such as `plugin_asdk_app_...`, use the underlyin
 
 ## 3. Generate the device-specific upload ZIP
 
-Preferred for one ChatGPT account/workspace connected to one or more computers: run the local v0.10+ setup wizard or device builder after the custom MCP app has passed Scan Tools.
+Preferred for one ChatGPT account/workspace connected to one or more computers: use the version-matched local device builder after the admitted native installation and custom MCP app have passed Scan Tools. Current source is NoPromote; see [release admission](RELEASE_0.12.0.md).
 
 Windows:
 ```powershell
@@ -63,7 +63,7 @@ Where ZIP upload is available, eligible workspace owners/admins can use **Admin 
 
 **ChatGPT-only default (no Codex required):** after the local Installer enrolls *this user's* Platform Tunnel Runtime API key and the user's own ChatGPT workspace creates the custom MCP app, install and test that app in ChatGPT. If the eligible workspace supports Plugin ZIP upload, use the device-specific package from step 3 and its bound App ID. Run `system_status` directly in a new ChatGPT conversation before enabling scoped write or GUI tools. A ChatGPT login is not an OpenAI API key; ChatGPT does not transfer its session token to the local Commander process. The local Tunnel client's profile credential supplies its Platform authentication. The MCP endpoint's `No authentication` setting refers only to the local MCP endpoint **behind the authorized Tunnel**, not to an anonymous public network endpoint or proof of the ChatGPT caller's identity.
 
-**Optional Codex/Work distribution only:** `WORK_SETUP.md` and the latest-Release `install-work-plugin.ps1/.sh` one-liners also support installing the private app-bound Plugin via Codex. That route creates a private per-user copy, references the already-registered App ID and verifies the result; it is **not** a prerequisite for using ChatGPT or its full supported MCP tool surface. Keep each user's local Runtime key and Tunnel profile separate from the Plugin ZIP and from other users' OS accounts.
+**Optional Codex/Work distribution only:** `WORK_SETUP.md` describes the separate owner-approved, exact-source local Plugin packaging path via Codex. Use verified local templates; do not execute unqualified Latest scripts. That route creates a private per-user copy, references the already-registered App ID and verifies the result; it is **not** a prerequisite for using ChatGPT or its full supported MCP tool surface. Keep each user's local Runtime key and Tunnel profile separate from the Plugin ZIP and from other users' OS accounts.
 
 OpenAI's `.app.json` format requires the underlying App ID. If the UI/URL shows `plugin_asdk_app_example`, the App ID stored in `.app.json` is `asdk_app_example`.
 

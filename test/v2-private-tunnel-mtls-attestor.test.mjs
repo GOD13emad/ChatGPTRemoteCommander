@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {createV2DirectMtlsTransportAttestor} from '../src/v2-direct-mtls-attestor.mjs';
-import {createV2PrivateTunnelMtlsAttestor,createV2OwnerPinnedPrivatePairAttestor} from '../src/v2-private-tunnel-mtls-attestor.mjs';
+import {createV2PrivateTunnelMtlsAttestor,createV2OwnerPinnedPrivatePairAttestor,safeNativePairTransportFailureCode} from '../src/v2-private-tunnel-mtls-attestor.mjs';
 // Mandatory v0.12 private mTLS source gate must also exercise exact-action owner/lease/receipt admission.
 import './v2-private-pair-operation-gate.test.mjs';
 import './v2-private-signed-worker-grant-adapter.test.mjs';
@@ -34,6 +34,18 @@ function socket(override={}){
 const config=(overrides={})=>({
   profileId,expectedClientLeafDerSha256:sha,
   resolveTransportIdentity:async()=>tunnel(),now:()=>NOW,...overrides
+});
+
+test('native transport diagnostics are fixed codes and cannot leak arbitrary exceptions',()=>{
+ assert.equal(safeNativePairTransportFailureCode(
+   new Error('RC012_BROKER_NATIVE_PROOF_INVALID')),
+   'RC012_BROKER_NATIVE_PROOF_INVALID');
+ assert.equal(safeNativePairTransportFailureCode({code:'RC012_NATIVE_WITNESS_TIMEOUT'}),
+   'RC012_NATIVE_WITNESS_TIMEOUT');
+ assert.equal(safeNativePairTransportFailureCode(new Error('/home/private/key')),
+   'UNCLASSIFIED');
+ assert.equal(safeNativePairTransportFailureCode({get code(){throw Error('secret')}}),
+   'UNCLASSIFIED');
 });
 
 test('tunnel mTLS authenticates only exact pinned local client and fresh native process',async()=>{

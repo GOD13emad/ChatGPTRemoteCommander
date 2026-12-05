@@ -14,6 +14,7 @@ const variants=['anonymous','invalid-bearer-and-chat'];
 function valid(){
   return {matrixVersion:2,observationsOnly:true,installerSha256:SHA,productionChanged:false,realOAuthProved:false,
     cases:caseSpec.map(([mode,flag])=>({mode,flag,passed:false,
+      observationComplete:true,
       healthQuarantine:true,invocations:variants.map(variant=>({
         variant,status:403,match:false,denied:true
       }))}))};
@@ -27,6 +28,18 @@ test('all ten private installed denial cases are necessary but never G1 authoriz
   for(const f of ['authenticatedCallerProved','nativeOwnerGrantProved',
     'signedChatIdentityProved','rollbackProved','productionReleaseAuthorized'])
     assert.equal(out[f],false);
+});
+test('incomplete or nonboolean installed observation cannot satisfy negative admission',()=>{
+  for(const incomplete of [undefined,false,null,0,'true']){
+    const candidate=valid();
+    if(incomplete===undefined)delete candidate.cases[0].observationComplete;
+    else candidate.cases[0].observationComplete=incomplete;
+    const result=gate(candidate);
+    assert.equal(result.status,'BLOCKED',String(incomplete));
+    assert.equal(result.code,'MALFORMED_OBSERVATIONS');
+    assert.equal(result.denialCasesProved,9);
+    assert.deepEqual(result.unsafeCases,['standard:absent']);
+  }
 });
 test('old behavior-matrix PASS is NOT security PASS when Full accepts anonymous calls',()=>{
   const sample=valid();
@@ -80,7 +93,7 @@ test('malformed samples never count as successful denial evidence',()=>{
   }
 });
 test('CLI returns 0 for negative-only, and 3 for insecure installed receipt',()=>{
-  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'v101-denial-gate-'));
+  const dir=fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()),'v101-denial-gate-'));
   const exe=fileURLToPath(new URL('../tools/v1-01/installed-negative-admission-gate.mjs',import.meta.url));
   const file=path.join(dir,'receipt.json');
   try{
@@ -97,7 +110,7 @@ test('CLI returns 0 for negative-only, and 3 for insecure installed receipt',()=
   }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
 test('CLI fails closed for wrong args and mismatching hash',()=>{
-  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'v101-denial-gate-bad-'));
+  const dir=fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()),'v101-denial-gate-bad-'));
   const exe=fileURLToPath(new URL('../tools/v1-01/installed-negative-admission-gate.mjs',import.meta.url));
   const file=path.join(dir,'receipt.json');
   try{
@@ -186,7 +199,7 @@ test('single-command Python child gets no ambient service or provider secret',()
     assert.equal(Object.hasOwn(env,k),false,k);
 });
 test('single-command pin verifier rejects wrong hashes and symlink files',async()=>{
-  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'v101-denial-pin-'));
+  const dir=fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()),'v101-denial-pin-'));
   const file=path.join(dir,'test-file.bin'),alias=path.join(dir,'alias.bin');
   try{
     fs.writeFileSync(file,Buffer.from('public-qa-only'));
@@ -208,7 +221,7 @@ test('single-command pin verifier rejects wrong hashes and symlink files',async(
 test('single-command CLI refuses unpinned package without executing it',()=>{
   const runner=fileURLToPath(new URL(
     '../tools/v1-01/run-installed-denial-acceptance.mjs',import.meta.url));
-  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'v101-denial-runner-'));
+  const dir=fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()),'v101-denial-runner-'));
   const fake=path.join(dir,'fake-installer.run');
   try{
     fs.writeFileSync(fake,'not an executable; never launch this file');
@@ -225,10 +238,30 @@ test('single-command CLI refuses unpinned package without executing it',()=>{
 });
 
 
-import {stagePinnedInstaller} from '../tools/v1-01/run-installed-denial-acceptance.mjs';
+import {stagePinnedInstaller, runInstalledDenialPreflight} from '../tools/v1-01/run-installed-denial-acceptance.mjs';
+
+test('direct denial preflight refuses an unapproved interpreter before accessing artifacts',async()=>{
+  for(const python of ['unapproved-interpreter', '', null, undefined]){
+    await assert.rejects(()=>runInstalledDenialPreflight({
+      installer:path.resolve('missing-installer-fixture'),
+      expectedSha256:SHA,
+      harness:path.resolve('missing-harness-fixture'),
+      python
+    }), error=>error.code==='PYTHON_COMMAND_INVALID');
+  }
+  // Both supported interpreter names still reach the pinned-file gate.
+  for(const python of ['python', 'python3']){
+    await assert.rejects(()=>runInstalledDenialPreflight({
+      installer:path.resolve('missing-installer-fixture'),
+      expectedSha256:SHA,
+      harness:path.resolve('missing-harness-fixture'),
+      python
+    }), error=>error.code==='PINNED_FILE_MISSING');
+  }
+});
 
 test('single-command runner creates owner-only executable copy and preserves origin',async()=>{
-  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'v101-install-source-'));
+  const dir=fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()),'v101-install-source-'));
   const original=path.join(dir,'unsigned-qa.run');
   fs.writeFileSync(original,'harmless package fixture',{mode:0o600});
   const baseline=fs.readFileSync(original);

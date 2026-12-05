@@ -23,9 +23,9 @@ const fixture = (overrides = {}) => {
   const create = (id='sample') => s.create({ id, root, goal: 'Resume safely', acceptance: ['Validate visible outcome'], steps: [{ id: 'first', title: 'Inspect' }, { id: 'second', title: 'Act' }] });
   return { root, options, s, create, dispose() { s.close(); fs.rmSync(root, { recursive: true, force: true }); } };
 };
-function runWorker(args) {
+function runWorker([mode, root]) {
   return new Promise((resolve, reject) => {
-    const p = spawn(process.execPath, [worker, ...args], { stdio: ['ignore','pipe','pipe'] });
+    const p = spawn(process.execPath, [worker, mode], { cwd: root, stdio: ['ignore','pipe','pipe'] });
     let out='', err=''; p.stdout.on('data',d=>out+=d); p.stderr.on('data',d=>err+=d);
     const timer = setTimeout(()=>{p.kill();reject(new Error('worker timeout'));},15000);
     p.once('error',reject); p.once('close',code=>{clearTimeout(timer);resolve({code,out,err});});
@@ -43,6 +43,42 @@ function expireRootLease(f){
 }
 
 const call = (f, extra={}) => f.s.call({ id:'sample',stepId:'first',expectedRevision:1,tool:'read_text',arguments:{path:'x'},...extra },host(async()=>({ok:true})));
+
+
+test('status and health never erase an expired un-reconciled root lease',async()=>{
+  const f=fixture();
+  try{
+    f.create();
+    const original=await f.s.call({
+      id:'sample',stepId:'first',expectedRevision:1,
+      tool:'run_project_command',arguments:{program:'synthetic-child'}
+    },host(async()=>({ok:false})));
+    assert.equal(original.outcome,'UNCERTAIN');
+    expireRootLease(f);
+    f.create('other');
+    for(const status of [()=>f.s.schedulerStatus(),()=>f.s.health().scheduler]){
+      const view=status();
+      assert.equal(view.currentLeases,0,'expired lease is not a live holder');
+      assert.equal(view.rootLeasesBlocking,1,
+        'expired claims still block another writer');
+      assert.equal(view.expiredLeasesRequiringReconciliation,1,
+        'report expired lock without releasing its fencing record');
+      const db=new DatabaseSync(path.join(f.options.directory,'root-leases.sqlite'));
+      try{
+        assert.equal(db.prepare('SELECT COUNT(*) AS count FROM root_leases').get().count,1,
+          'read-only status must retain expired holder for owner reconciliation');
+      }finally{db.close();}
+    }
+    let otherEffects=0;
+    await assert.rejects(f.s.call({
+      id:'other',stepId:'first',expectedRevision:1,
+      tool:'read_text',arguments:{path:'x'}
+    },host(async()=>{otherEffects++;return{ok:true};})),
+    /WORKFLOW_ROOT_LEASE_EXPIRED_RECONCILIATION_REQUIRED/);
+    assert.equal(otherEffects,0);
+  }finally{f.dispose();}
+});
+
 
 test('host-declared read-only inspection tools have safe-retry receipts and verified workflow status',async()=>{
   for(const tool of ['search_files','system_info','list_processes']){
@@ -370,3 +406,30 @@ test('not-applied attestation does not create an automatic retry',async()=>{cons
  f.s.reconcile({id:'sample',stepId:'first',expectedRevision:3,outcome:'not_applied',files:['proof.txt'],explanation:'Independent target inspection'});
  assert.ok(f.s.resume('sample').blockers.includes('WORKFLOW_REPLAN_REQUIRED'));await assert.rejects(call(f),/REQUIRES_RECONCILIATION/);
 }finally{f.dispose();}});
+
+
+test('workflow root scope is checked before any outside-root filesystem probe',t=>{
+ const f=fixture();
+ const outside=f.root+'-outside';
+ fs.mkdirSync(outside);
+ const probe=fs.lstatSync;
+ const observed=[];
+ const watch=t.mock.method(fs,'lstatSync',function(target,...args){
+   if(typeof target==='string'&&(path.resolve(target)===outside||path.resolve(target).startsWith(outside+path.sep)))
+     observed.push(target);
+   return probe.call(this,target,...args);
+ });
+ try{
+  const create=(id,root)=>f.s.create({id,root,goal:'Scope test',acceptance:['No external I/O'],steps:[{id:'one',title:'Inspect'}]});
+  for(const [id,target] of [['outside-existing',outside],['outside-missing',path.join(outside,'missing')],['outside-traversal',f.root+path.sep+'..'+path.sep+path.basename(outside)]]){
+   assert.throws(()=>create(id,target),/WORKFLOW_ROOT_OUT_OF_SCOPE/);
+  }
+  assert.deepEqual(observed,[]);
+  const nested=path.join(f.root,'nested');
+  fs.mkdirSync(nested);
+  assert.doesNotThrow(()=>create('inside-root',nested));
+ }finally{
+  watch.mock.restore();
+  f.dispose();fs.rmSync(outside,{recursive:true,force:true});
+ }
+});

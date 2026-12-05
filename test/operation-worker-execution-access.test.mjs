@@ -1,12 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { randomUUID, createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { cp, mkdir, mkdtemp, rm, writeFile, readFile, realpath } from 'node:fs/promises';
+import { cp, mkdir, rm, writeFile, readFile, realpath } from 'node:fs/promises';
+import { makeOwnerPrivateTestTemp } from './helpers/owner-private-temp.mjs';
 import { v102ActionDigest, v102PreparedPlanDigest } from '../src/execution-access-guard.mjs';
 import { assessAccessStatus } from '../src/full-access-status.mjs';
 import { probeWindowsAdministrator } from '../src/windows-admin-token.mjs';
@@ -45,12 +45,12 @@ async function runWorker(spec, workerPath, workerProjectDir) {
   return { code, signal, stderr: Buffer.concat(stderr).toString('utf8') };
 }
 async function fixture({ authorize = true } = {}) {
-  const workerProjectDir = await mkdtemp(path.join(os.tmpdir(), 'rc-v102-worker-project-'));
+  const workerProjectDir = await makeOwnerPrivateTestTemp('rc-v102-worker-project-');
   await cp(path.join(sourceProjectDir, 'src'), path.join(workerProjectDir, 'src'), { recursive: true });
   await mkdir(path.join(workerProjectDir, 'tools'), { recursive: true });
   const workerPath = path.join(workerProjectDir, 'tools', 'operation-worker.mjs');
   await cp(path.join(sourceProjectDir, 'tools', 'operation-worker.mjs'), workerPath);
-  const createdRoot = await mkdtemp(path.join(os.tmpdir(), 'rc-v102-worker-'));
+  const createdRoot = await makeOwnerPrivateTestTemp('rc-v102-worker-');
   // canonicalize before serializing the allowed root; Windows TEMP may be an 8.3 alias.
   const root = await realpath(createdRoot);
   const providerPath = path.join(workerProjectDir, 'src', 'worker-provider-' + randomUUID() + '.mjs');

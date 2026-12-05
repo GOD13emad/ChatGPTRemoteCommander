@@ -4,16 +4,20 @@
 // enroll signed Workers, issue exact action grants or execute Core effects.
 // A pair scope does NOT independently authenticate any individual ChatGPT chat.
 // Do not use this staging bootstrap as the final Full Access promotion.
+import { readPinnedFileSync } from './pinned-file-read-sync.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {createHash,X509Certificate} from 'node:crypto';
 import {createLinuxNativeOwnerSessionProvider}
   from './native-owner-session-provider-linux.mjs';
-import {readLinuxOwnerTunnelPin}
+import {readLinuxOwnerTunnelPin,resolvePinnedOwnerTunnelDirectory,
+  selectOwnerEnrollmentProfile}
   from './linux-private-tunnel-owner-pin.mjs';
 import {createLinuxSignedBrokerTransport}
   from './linux-native-tunnel-broker-client.mjs';
+import {resolveLinuxNativeOwnerWitnessPaths}
+  from './linux-native-owner-witness-paths.mjs';
 import {deriveV101PrivatePairSessionHandle}
   from './v101-private-pair-native-owner-stack.mjs';
 
@@ -26,11 +30,11 @@ function privateDirectory(dir,uid){
     fail('RC012_OWNER_BOOTSTRAP_DIRECTORY_NOT_PRIVATE');
 }
 function privateFile(p,uid,maxBytes=65536){
-  const s=fs.lstatSync(p);
-  if(!s.isFile()||s.isSymbolicLink()||s.nlink!==1
-    ||s.uid!==uid||(s.mode&0o077)!==0||s.size<1||s.size>maxBytes)
+  const s=fs.lstatSync(p,{bigint:true});
+  if(!s.isFile()||s.isSymbolicLink()||s.nlink!==1n
+    ||s.uid!==BigInt(uid)||(s.mode&0o077n)!==0n||s.size<1n||s.size>BigInt(maxBytes))
     fail('RC012_OWNER_BOOTSTRAP_FILE_NOT_PRIVATE');
-  return fs.readFileSync(p,'utf8');
+  return readPinnedFileSync(p,maxBytes,s,'RC012_OWNER_BOOTSTRAP_FILE_NOT_PRIVATE').toString('utf8');
 }
 const denied=async()=>fail('RC012_OWNER_BOOTSTRAP_NO_GRANT');
 
@@ -66,23 +70,45 @@ export function createV012OwnerPairBindingRoute({
   });
 }
 
+// Owner config and enrolled private Tunnel are independent authorities.
+// Never substitute a device name for an enrolled host, or treat a pair
+// directory alias as proof of host identity.
+export function assertOwnerPairEnrollmentScope({
+  selectedProfile,configuredHostId,enrolledProfile,enrolledHostId
+}={}){
+  if(typeof selectedProfile!=='string'||!ID.test(selectedProfile)
+    ||typeof configuredHostId!=='string'||!ID.test(configuredHostId)
+    ||typeof enrolledProfile!=='string'||typeof enrolledHostId!=='string')
+    fail('RC012_OWNER_BOOTSTRAP_SCOPE_REQUIRED');
+  if(enrolledProfile!==selectedProfile)
+    fail('RC012_OWNER_BOOTSTRAP_TUNNEL_PROFILE_MISMATCH');
+  if(enrolledHostId!==configuredHostId)
+    fail('RC012_OWNER_BOOTSTRAP_TUNNEL_HOST_MISMATCH');
+}
+
 export async function createOwnerPrivatePairBootstrap({profileId,configSha256}={}){
   if(process.platform!=='linux'
     ||process.env.RC012_OWNER_BOOTSTRAP_SCOPE!=='OWNER_ENROLLED_NO_GRANT'
     ||typeof profileId!=='string'||!ID.test(profileId)
     ||typeof configSha256!=='string'||!/^[a-f0-9]{64}$/.test(configSha256))
     fail('RC012_OWNER_BOOTSTRAP_SCOPE_REQUIRED');
-  const selected=process.env.RC012_OWNER_TUNNEL_PROFILE;
+  const requested=process.env.RC012_OWNER_TUNNEL_PROFILE;
   const port=Number(process.env.RC012_OWNER_PRIVATE_HTTPS_PORT);
-  if(typeof selected!=='string'||!ID.test(selected)
+  if(typeof requested!=='string'||!ID.test(requested)
     ||!Number.isSafeInteger(port)||port<1024||port>65535)
     fail('RC012_OWNER_BOOTSTRAP_PROFILE_PORT_REQUIRED');
-  const uid=process.getuid(),home=os.homedir();
-  const configPath=process.env.REMOTE_COMMANDER_CONFIG;
+  const uid=process.getuid(),home=os.userInfo().homedir;
+  if(typeof home!=='string'||!path.isAbsolute(home)||home==='/'
+    ||path.relative(home,os.homedir())!=='')
+    fail('RC012_OWNER_BOOTSTRAP_HOME_UNTRUSTED');
+  const selected=selectOwnerEnrollmentProfile({home,requested,ownerUid:uid});
   const configDir=path.join(home,'.local','state','chatgpt-remote-commander',
     'profiles',profileId);
   privateDirectory(configDir,uid);
-  if(configPath!==path.join(configDir,'config.json'))
+  // The environment only confirms the exact trusted owner file; never
+  // pass it as the actual file path to open.
+  const configPath=path.join(configDir,'config.json');
+  if(process.env.REMOTE_COMMANDER_CONFIG!==configPath)
     fail('RC012_OWNER_BOOTSTRAP_CONFIG_NOT_PINNED');
   const raw=privateFile(configPath,uid,131072);
   if(createHash('sha256').update(raw).digest('hex')!==configSha256)
@@ -90,17 +116,27 @@ export async function createOwnerPrivatePairBootstrap({profileId,configSha256}={
   const config=JSON.parse(raw);
   if(config.instance?.profile!==profileId||config.host!=='127.0.0.1')
     fail('RC012_OWNER_BOOTSTRAP_CORE_PROFILE_MISMATCH');
-  const pairDir=path.join(home,'.config','chatgpt-remote-commander',
-    'private-pair',selected==='chatgpt-remote-commander'?'default':selected);
+  const pairDir=resolvePinnedOwnerTunnelDirectory({
+    home,profile:selected,ownerUid:uid
+  });
   privateDirectory(pairDir,uid);
   const enrolled=readLinuxOwnerTunnelPin({directory:pairDir});
-  if(enrolled.profileId!==selected||enrolled.hostId!==config.deviceName)
-    fail('RC012_OWNER_BOOTSTRAP_TUNNEL_PROFILE_MISMATCH');
+  assertOwnerPairEnrollmentScope({
+    selectedProfile:selected,configuredHostId:config.deviceName,
+    enrolledProfile:enrolled.profileId,enrolledHostId:enrolled.hostId
+  });
   const cert=privateFile(path.join(pairDir,'client.crt'),uid);
   const clientSha=createHash('sha256')
     .update(new X509Certificate(cert).raw).digest('hex');
   if(clientSha!==enrolled.expectedClientLeafDerSha256)
     fail('RC012_OWNER_BOOTSTRAP_CLIENT_CERT_CHANGED');
+  const qaScope=process.env.RC012_CORE_BROKER_QA_SCOPE;
+  if(qaScope!==undefined&&qaScope!=='NO_EFFECTS')
+    fail('RC012_OWNER_BOOTSTRAP_QA_SCOPE_INVALID');
+  const witness=resolveLinuxNativeOwnerWitnessPaths({
+    home,profile:enrolled.profileId,uid,qa:qaScope==='NO_EFFECTS'
+  });
+  privateDirectory(witness.runtimeDirectory,uid);
   const owner=createLinuxNativeOwnerSessionProvider({ownerIdentityMode:'host-uid-v2'});
   const ownerV2Hash=await owner.resolveOwnerSidHash();
   // The live v1 Tunnel enrollment remains owner-approved. Its real process
@@ -112,8 +148,8 @@ export async function createOwnerPrivatePairBootstrap({profileId,configSha256}={
     expectedClientLeafDerSha256:clientSha,
     expectedExecutableSha256:enrolled.expectedExecutableSha256,
     pinFile:path.join(pairDir,'owner-tunnel-trust.json'),
-    socketPath:process.env.RC012_OWNER_WITNESS_SOCKET_PATH,
-    publicKeyPath:process.env.RC012_OWNER_WITNESS_PUBLIC_KEY_PATH,
+    socketPath:witness.socketPath,
+    publicKeyPath:witness.publicKeyPath,
     resolveOwnerSidHash:owner.resolveOwnerSidHash
   });
   const pairBinding=createV012OwnerPairBindingRoute({
@@ -122,6 +158,7 @@ export async function createOwnerPrivatePairBootstrap({profileId,configSha256}={
     tunnelIdHash:signedBroker.expectedTunnelIdHash
   });
   const securityParent=path.join(home,'.local','state','chatgpt-remote-commander');
+  privateDirectory(securityParent,uid);
   const securityDir=path.join(securityParent,'private-pair-security-'+selected);
   fs.mkdirSync(securityDir,{recursive:true,mode:0o700});
   privateDirectory(securityDir,uid);
@@ -148,7 +185,7 @@ export async function createOwnerPrivatePairBootstrap({profileId,configSha256}={
       resolveTrustedToolRoute:denied,
       resolveCurrentOwnerRoute:denied,resolveCurrentWorkerId:denied,
       workerAuthority:{authorizeWorker:denied},
-      workerRegistry:{get:denied},withLease:denied
+      workerRegistry:{get:denied,isRevoked:denied},withLease:denied
     }
   };
 }

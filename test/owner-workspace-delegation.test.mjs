@@ -26,6 +26,10 @@ test('off by default and Windows only, with strict explicit loopback endpoint co
  assert.throws(()=>createOwnerWorkspaceReadOnlyProxy({config:cfg(),platform:'linux'}),/WINDOWS_ONLY/);
  const c=cfg();c.ownerWorkspaceDelegation.port=0;
  assert.throws(()=>createOwnerWorkspaceReadOnlyProxy({config:c,platform:'win32'}),/PORT_INVALID/);
+ for(const port of [48837,48840,65535,'48838']){
+  const incompatible=cfg();incompatible.ownerWorkspaceDelegation.port=port;
+  assert.throws(()=>createOwnerWorkspaceReadOnlyProxy({config:incompatible,platform:'win32',primaryStatus:healthyDenied}),/PORT_INVALID/);
+ }
 });
 test('authorized, native owner CUA list is sanitized and precisely Firefox filtered',async()=>{
  const {broker,calls}=fixture();
@@ -66,7 +70,32 @@ test('blocked, uncertain, healthy-primary and missing native owner status cannot
 });
 test('transport, credential, RPC and response errors fail closed',async()=>{
  await assert.rejects(fixture({secret:'not-a-secret'}).broker.execute('workspace_target_list',{}),/AUTH_INVALID/);
+ await assert.rejects(fixture({secret:'a'.repeat(100000)}).broker.execute('workspace_target_list',{}),/AUTH_INVALID/);
+ await assert.rejects(fixture({secret:Buffer.alloc(64)}).broker.execute('workspace_target_list',{}),/AUTH_INVALID/);
  await assert.rejects(fixture({status:403}).broker.execute('workspace_target_list',{}),/TRANSPORT_REJECTED/);
  await assert.rejects(fixture({extra:{error:{code:-32601,message:'denied'}}}).broker.execute('workspace_target_list',{}),/RPC_REJECTED/);
  await assert.rejects(fixture({rows:[{pid:3,window_id:9,app_name:undefined}]}).broker.execute('workspace_target_list',{}),/WINDOW_ID_INVALID/);
+});
+
+test('read-only owner delegation rejects an oversized stream before fully buffering it',async()=>{
+ let pushed=0;
+ const total=8;
+ const broker=createOwnerWorkspaceReadOnlyProxy({
+  config:cfg(),platform:'win32',primaryStatus:healthyDenied,
+  readFileImpl:async()=>auth,
+  fetchImpl:async()=>new Response(new ReadableStream({
+   pull(controller){if(pushed>=total){controller.close();return;}
+    pushed++;controller.enqueue(new Uint8Array(65536));}
+  }),{status:200})
+ });
+ await assert.rejects(()=>broker.execute('workspace_target_list',{}),/OWNER_WORKSPACE_RESPONSE_TOO_LARGE/);
+ assert.ok(pushed<total,'all chunks were buffered before rejection: '+pushed);
+});
+
+test('candidate read-only proxy uses only reviewed literal port 48839',async()=>{
+ const {broker,calls}=fixture({port:48839});
+ const result=await broker.execute('workspace_target_list',{application:'firefox'});
+ assert.equal(result.handled,true);
+ assert.equal(calls.length,1);
+ assert.equal(calls[0].url,'http://127.0.0.1:48839/mcp');
 });

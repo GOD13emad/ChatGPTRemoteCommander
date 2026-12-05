@@ -2,6 +2,7 @@
 // Commander V1 0.12.0: reproducible V1-01 G1 + V1-03 J01 security-source handoff.
 // This is not a full installer, nor an authenticated production service.
 // No network, no process elevation, no application/Router mutation.
+import { readPinnedFileSync } from '../../src/pinned-file-read-sync.mjs';
 import {createHash} from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -57,11 +58,11 @@ const FILES=Object.freeze([
 const sha=b=>createHash('sha256').update(b).digest('hex');
 function fail(code){throw Object.assign(new Error(code),{code});}
 function readBounded(root,relative){
- const file=path.join(root,relative),st=fs.lstatSync(file);
- if(!st.isFile()||st.isSymbolicLink()||st.size<1||st.size>100*1024*1024
+ const file=path.join(root,relative),st=fs.lstatSync(file,{bigint:true});
+ if(!st.isFile()||st.isSymbolicLink()||st.size<1n||st.size>100n*1024n*1024n
    ||fs.realpathSync.native(file).toLowerCase()!==path.resolve(file).toLowerCase())
    fail('V012_OVERLAY_SOURCE_INVALID:'+relative);
- return fs.readFileSync(file);
+ return readPinnedFileSync(file,100*1024*1024,st,'V012_OVERLAY_SOURCE_INVALID:'+relative);
 }
 export function parseArgs(args){
  if(!Array.isArray(args)||args.length!==2)fail('V012_OVERLAY_ARGS_REQUIRED');

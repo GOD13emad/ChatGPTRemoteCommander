@@ -1,7 +1,9 @@
 // Local owner-pair transport smoke. Reads only the already staged private
 // certificates, binds an ephemeral loopback TLS port, and exits. Never runs a
 // tunnel-client daemon, modifies plugins or logs certificate/private key bytes.
+import { readPinnedFileSync } from '../src/pinned-file-read-sync.mjs';
 import https from 'node:https';
+import tls from 'node:tls';
 import fs from 'node:fs';
 import {execFile as execFileCallback} from 'node:child_process';
 import os from 'node:os';
@@ -24,12 +26,12 @@ async function main(){
   const certs={};
   for(const name of ['ca.crt','server.crt','server.key','client.crt','client.key']){
     const filename=path.join(directory,name);
-    const stat=fs.lstatSync(filename);
-    if(!stat.isFile()||stat.isSymbolicLink()||stat.nlink!==1||stat.size>65536||stat.size<128)
+    const stat=fs.lstatSync(filename,{bigint:true});
+    if(!stat.isFile()||stat.isSymbolicLink()||stat.nlink!==1n||stat.size>65536n||stat.size<128n)
       fail('RC012_MTLS_PROBE_UNSAFE_FILE');
-    if(process.platform!=='win32'&&(stat.mode&0o077)!==0)
+    if(process.platform!=='win32'&&(stat.mode&0o077n)!==0n)
       fail('RC012_MTLS_PROBE_FILE_PERMISSION');
-    certs[name]=fs.readFileSync(filename);
+    certs[name]=readPinnedFileSync(filename,65536,stat,'RC012_MTLS_PROBE_UNSAFE_FILE');
   }
   const clientCert=new X509Certificate(certs['client.crt']);
   const serverCert=new X509Certificate(certs['server.crt']);
@@ -59,9 +61,13 @@ async function main(){
     function probe(authenticated){
       return new Promise(resolve=>{
         const req=https.request({
+          // Use an independent TLS socket for each client identity: otherwise
+          // Node 22 may reuse the prior authenticated HTTPS keep-alive socket.
+          agent:false,
           host:'127.0.0.1',port,path:'/mcp',method:'GET',
-          ca:certs['ca.crt'],minVersion:'TLSv1.3',
-          ...(authenticated?{cert:certs['client.crt'],key:certs['client.key']}:{})
+          secureContext:tls.createSecureContext({ca:certs['ca.crt'],
+            ...(authenticated?{cert:certs['client.crt'],key:certs['client.key']}:{})}),
+          minVersion:'TLSv1.3'
         },res=>{
           const chunks=[];
           // Node may clear IncomingMessage.socket before 'end'.

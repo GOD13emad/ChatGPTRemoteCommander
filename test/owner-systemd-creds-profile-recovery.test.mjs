@@ -10,6 +10,43 @@ import {fileURLToPath} from 'node:url';
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const script=path.join(root,'packaging/unified/owner-systemd-creds-profile-recovery.sh');
 const names=Object.freeze(['ca.crt','client.crt','client.key','server.crt','server.key']);
+// Offline source CI deliberately has no host credentials IPC. Only this
+// exact systemd backend-absent diagnostic may skip native encryption fixtures;
+// malformed source, ownership, permissions and receipt violations remain fatal.
+function missingUserCredentialIpc(stderr){
+  const diagnostic=String(stderr||'');
+  // Mixed diagnostics never turn a denied owner, file or receipt into SKIP.
+  if(/RC012_USER_CREDS_(?!MISSING\b)[A-Z0-9_]+/.test(diagnostic) ||
+     /RC012_OWNER_PROFILE_ARGUMENT_INVALID/.test(diagnostic))return false;
+  return /Failed to connect to io\.systemd\.Credentials: No such file or directory/
+    .test(diagnostic) || /(?:^|\n)RC012_USER_CREDS_MISSING(?:\r?\n|$)/.test(diagnostic);
+}
+
+// Ubuntu 24.04 ships a systemd-creds binary without owner-scoped --user.
+// Absence of the required CLI contract means native encryption is NOT tested;
+// skip only this exact backend incompatibility, never an owner/receipt denial.
+function unsupportedUserCredsFlag(stderr){
+  return String(stderr||'').trim()==="systemd-creds: unrecognized option '--user'";
+}
+
+test('unsupported user credential flag does not conceal owner or receipt denials',()=>{
+  assert.equal(unsupportedUserCredsFlag("systemd-creds: unrecognized option '--user'"),true);
+  assert.equal(unsupportedUserCredsFlag("RC012_USER_CREDS_OWNER_FILE_UNSAFE"),false);
+  assert.equal(unsupportedUserCredsFlag("RC012_USER_CREDS_RECEIPT_INVALID\nsystemd-creds: unrecognized option '--user'"),false);
+  assert.equal(unsupportedUserCredsFlag("systemd-creds: unrecognized option '--refuse-null'"),false);
+});
+
+test('missing user credentials IPC is scoped narrowly and cannot hide security denials',()=>{
+  assert.equal(missingUserCredentialIpc('Failed to connect to io.systemd.Credentials: No such file or directory'),true);
+  assert.equal(missingUserCredentialIpc('Failed to connect to io.systemd.Credentials: Permission denied'),false);
+  assert.equal(missingUserCredentialIpc('RC012_USER_CREDS_OWNER_FILE_UNSAFE'),false);
+  assert.equal(missingUserCredentialIpc('RC012_USER_CREDS_CIPHERTEXT_TAMPERED'),false);
+  assert.equal(missingUserCredentialIpc('RC012_USER_CREDS_MISSING'),true);
+  assert.equal(missingUserCredentialIpc('RC012_USER_CREDS_OWNER_FILE_UNSAFE\nFailed to connect to io.systemd.Credentials: No such file or directory'),false);
+  assert.equal(missingUserCredentialIpc('RC012_USER_CREDS_RECEIPT_INVALID\nFailed to connect to io.systemd.Credentials: No such file or directory'),false);
+  assert.equal(missingUserCredentialIpc('RC012_OWNER_PROFILE_ARGUMENT_INVALID\nFailed to connect to io.systemd.Credentials: No such file or directory'),false);
+});
+
 function run(args,env={}){
   return spawnSync('bash',[script,...args],{
     encoding:'utf8',windowsHide:true,timeout:12000,maxBuffer:8000,
@@ -51,9 +88,8 @@ test('Linux native owner credential recovery stages idempotently, verifies isola
   try{
     const input={HOME:f.home};
     const stage=run(['Stage'],input);
-    if(stage.status!==0&&/RC012_USER_CREDS/.test(stage.stderr||'')
-       &&!/SIZE_LIMIT|FILE_UNSAFE|OWNER_FILE_UNSAFE|OWNER_DIRECTORY_UNSAFE/.test(stage.stderr||'')) {
-      return t.skip('user/host systemd credential key unavailable on this runner');
+    if(stage.status!==0 && (missingUserCredentialIpc(stage.stderr) || unsupportedUserCredsFlag(stage.stderr))) {
+      return t.skip('user/host systemd credential backend unavailable; encryption not qualified on this runner');
     }
     assert.equal(stage.status,0,(stage.stderr||'').slice(-500));
     assert.match(stage.stdout,/RC012_LINUX_OWNER_CREDS_STAGE_PASS_files_6/);
@@ -123,8 +159,8 @@ test('profile-specific owner recovery capsules never share a Tunnel or private T
       assert.match(denied.stderr,/RC012_OWNER_PROFILE_ARGUMENT_INVALID/);
     }
     const a=run(['Stage','--profile-name='+profileA],input);
-    if(a.status!==0 && /RC012_USER_CREDS/.test(a.stderr||''))
-      return t.skip('user/host systemd credential key unavailable on this runner');
+    if(a.status!==0 && (missingUserCredentialIpc(a.stderr) || unsupportedUserCredsFlag(a.stderr)))
+      return t.skip('user/host systemd credential backend unavailable; encryption not qualified on this runner');
     assert.equal(a.status,0,a.stderr);
     assert.ok(fs.existsSync(path.join(capsule(profileA),'owner-pair.cred')));
     const foreignMissing=run(['Verify','--profile-name='+profileB],input);

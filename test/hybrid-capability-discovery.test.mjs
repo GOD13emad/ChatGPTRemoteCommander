@@ -1,12 +1,30 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
 import {discoverHybridCapabilities} from '../src/hybrid-capability-discovery.mjs';
-import {createWorkspaceController} from '../src/workspace-tools.mjs';
+import {createWorkspaceController,defaultOwnerSession,isWindowsInteractiveLogonGroups} from '../src/workspace-tools.mjs';
 import {createMemoryWorkspaceJournal} from '../src/workspace-target-journal.mjs';
 const now=1800000000000;
 const installed={nativeWindowsUIA:true,linuxATSPI:true,ownedBrowser:true,visualFallback:true};
 const receipt=(id)=>({providerId:id,ready:true,ownerSession:true,scope:'CURRENT_HOST',
  observedAtMs:now-1000,expiresAtMs:now+10000});
+test('Windows interactive identity requires OS token SID fields, never display labels',()=>{
+ const row=(name,sid,attrs='Mandatory group, Enabled group')=>
+   '"'+name+'","Well-known group","'+sid+'","'+attrs+'"';
+ const interactive=row('INTERACTIVE','S-1-5-4');
+ assert.equal(isWindowsInteractiveLogonGroups(interactive),true);
+ assert.equal(isWindowsInteractiveLogonGroups(interactive+'\n'+row('SERVICE','S-1-5-6')),false);
+ assert.equal(isWindowsInteractiveLogonGroups(row('S-1-5-4 forged label','S-1-5-11')),false);
+ assert.equal(isWindowsInteractiveLogonGroups(row('SERVICE','S-1-5-6')),false);
+ assert.equal(isWindowsInteractiveLogonGroups('S-1-5-4'),false);
+ assert.equal(isWindowsInteractiveLogonGroups(''),false);
+ assert.equal(isWindowsInteractiveLogonGroups(null),false);
+});
+test('ambient SESSIONNAME cannot change Windows native owner-session result',async()=>{
+ const service=await defaultOwnerSession({platform:'win32',env:{SESSIONNAME:'Services'}});
+ const forged=await defaultOwnerSession({platform:'win32',env:{SESSIONNAME:'Console'}});
+ assert.equal(service,forged);
+});
 test('installed native/owned browser scripts alone cannot assert live readiness',async()=>{
  const r=await discoverHybridCapabilities({platform:'win32',ownerSession:true,installed,nowMs:now});
  assert.equal(r.capabilities.windowsUIA,false);
@@ -85,6 +103,32 @@ test('planner may choose owner-verified native semantic route without changing e
 test('malformed inputs cannot spoof discovery receipts',async()=>{
  for(const x of [{platform:'darwin'},{platform:'linux',installed:[]},{platform:'linux',verify:1},{platform:'win32',nowMs:NaN}])
    await assert.rejects(discoverHybridCapabilities(x),/HYBRID_DISCOVERY_INPUT_INVALID/);
+});
+
+test('Linux owner runtime path never trusts caller-controlled XDG_RUNTIME_DIR alone',async()=>{
+ const uid=process.getuid?.()??0;
+ const canonical='/run/user/'+uid;
+ for(const env of [{},null,{XDG_RUNTIME_DIR:canonical+'-fake'},
+   {XDG_RUNTIME_DIR:canonical+'/subdir'},{XDG_RUNTIME_DIR:canonical+'/'},
+   {XDG_RUNTIME_DIR:'/tmp/run/user/'+uid},{XDG_RUNTIME_DIR:'/run/user/0'},
+   {XDG_RUNTIME_DIR:'/run/user/not-a-uid'}]){
+   assert.equal(await defaultOwnerSession({platform:'linux',env}),false,
+     'spoofed OS runtime cannot assert owner session '+JSON.stringify(env));
+ }
+});
+test('Linux owner runtime uses native uid, private directory mode and realpath',async t=>{
+ const uid=process.getuid?.();
+ if(process.platform!=='linux'||!Number.isSafeInteger(uid)||uid<1)
+   return t.skip('requires nonroot Linux native owner');
+ const dir='/run/user/'+uid;
+ let expected=false;
+ try{
+  const st=await fs.lstat(dir);
+  expected=st.isDirectory()&&!st.isSymbolicLink()&&st.uid===uid&&
+    (st.mode&0o077)===0&&(await fs.realpath(dir))===dir;
+ }catch{}
+ assert.equal(await defaultOwnerSession({platform:'linux',
+   env:{XDG_RUNTIME_DIR:dir,HOME:'/tmp/not-owner',SESSIONNAME:'Console'}}),expected);
 });
 
 import {chooseAgentOSProvider} from '../src/agentos-provider-router.mjs';
@@ -233,14 +277,25 @@ test('workspace planner refuses generic ready provider when exact existing app i
  assert.deepEqual(r.fallbackProviders,[]);assert.equal(r.autoElevate,false);
 });
 test('workspace planner selects exact owner target only from bound internal observation',async()=>{
- const owner='uid:'+process.getuid();
+ // Linux positive binding must use an actual local UID. On a host without
+ // that OS primitive, even an otherwise plausible Linux receipt must deny.
+ const hasUid=typeof process.getuid==='function';
+ const owner=hasUid?'uid:'+process.getuid():'uid:1000';
  const ctl=createWorkspaceController({platform:'linux',ownerSession:async()=>true,
   hybridProbe:async()=>({capabilities:{commanderWorkflow:true,linuxATSPI:true},
    evidence:{'linux-atspi-native':{status:'VERIFIED_READY'}},
    targetReceipt:boundReceipt({ownerPrincipal:owner,observedAtMs:Date.now()-1000,expiresAtMs:Date.now()+7000})})});
  const r=await ctl.execute('workspace_agentos_plan',{target:'existing-app',pid:2345,windowId:4567});
- assert.equal(r.status,'READY');assert.equal(r.provider,'linux-atspi-native');
- assert.equal(r.targetBound,true);assert.equal(r.autoElevate,false);
+ if(hasUid){
+  assert.equal(r.status,'READY');assert.equal(r.provider,'linux-atspi-native');
+  assert.equal(r.targetBound,true);
+ }else{
+  assert.equal(r.status,'BLOCKED');assert.equal(r.provider,null);
+  assert.equal(r.code,'EXACT_OWNER_TARGET_ATTESTATION_REQUIRED');
+  assert.equal(r.attestationReason,'BOUND_TARGET_INPUT_INVALID');
+  assert.deepEqual(r.fallbackProviders,[]);
+ }
+ assert.equal(r.autoElevate,false);
 });
 
 test('real native owner observer memory issues a short-lived exact Windows UIA target plan',async()=>{

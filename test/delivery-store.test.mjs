@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import {gzipSync} from 'node:zlib';
 import { DeliveryStore, digest, stableJson } from '../src/delivery-store.mjs';
 
 function fixture() {
@@ -123,6 +124,64 @@ test('artifact storage is content-addressed bounded and chunk-readable through c
   } finally { store.close(); f.dispose(); }
 });
 
+test('archived delivery rejects same-content regular-file swap after lstat',()=>{
+ const f=fixture(),store=f.open();
+ const nativeLstat=fs.lstatSync;
+ try {
+  const result={type:'completed',privateData:'artifact-in-private-storage'};
+  const ref=store.writeArtifact(result);
+  const archive=store.artifactPaths(ref.id).archive;
+  fs.writeFileSync(archive,gzipSync(Buffer.from(JSON.stringify(result))),{mode:0o600});
+  let hits=0;
+  try {
+   fs.lstatSync=function(target,...options){
+    const st=nativeLstat.call(fs,target,...options);
+    if(target===archive&&++hits===2){
+     fs.renameSync(archive,archive+'.original');
+     fs.copyFileSync(archive+'.original',archive);
+    }
+    return st;
+   };
+   assert.throws(()=>store.readArchivedArtifact(archive,ref),/DELIVERY_(?:STATE_ALIAS|ARTIFACT_CHANGED)/);
+   assert.equal(hits>=2,true);
+  }finally{fs.lstatSync=nativeLstat;}
+ }finally{store.close();f.dispose();}
+});
+// Preserve the full BigInt device/inode and nanosecond identity across both
+// pathname and descriptor reads; a same-content copy is NOT the same file.
+test('plain delivery rejects same-content regular-file swap after lstat',()=>{
+ const f=fixture(),store=f.open();
+ const nativeLstat=fs.lstatSync;
+ try {
+  const result={type:'completed',privateData:'artifact-in-private-storage'};
+  const ref=store.writeArtifact(result);
+  const item=store.publish({eventKey:'tool:swap-test:final',correlationId:'chat-swap',
+    source:'tool',sourceId:'swap-test',kind:'COMPLETED',artifact:ref});
+  const plain=store.artifactPaths(ref.id).plain;
+  let hits=0;
+  try {
+   fs.lstatSync=function(target,...options){
+    const st=nativeLstat.call(fs,target,...options);
+    if(target===plain&&++hits===2){
+     fs.renameSync(plain,plain+'.original');
+     fs.copyFileSync(plain+'.original',plain);
+    }
+    return st;
+   };
+   assert.throws(()=>store.readArtifact({deliveryId:item.deliveryId,correlationId:'chat-swap'}),
+     /DELIVERY_(?:STATE_ALIAS|ARTIFACT_CHANGED)/);
+   assert.ok(hits>=2);
+  }finally{fs.lstatSync=nativeLstat;}
+ }finally{store.close();f.dispose();}
+});
+test('delivery descriptor/path identity uses full 64-bit inode and nanosecond timestamps',()=>{
+ const source=fs.readFileSync(new URL('../src/delivery-store.mjs',import.meta.url),'utf8');
+ assert.match(source,/fs\.lstatSync\(target, \{bigint:true\}\)/);
+ assert.equal((source.match(/fs\.fstatSync\(fd,\{bigint:true\}\)/g)||[]).length,4);
+ assert.match(source,/a\.ino === b\.ino/);
+ assert.match(source,/a\.mtimeNs === b\.mtimeNs && a\.ctimeNs === b\.ctimeNs/);
+ assert.doesNotMatch(source,/a\.mtimeMs===b\.mtimeMs/);
+});
 test('request reservation deduplicates exact lost acknowledgement and conflicts changed input',()=>{
   const f=fixture(); const store=f.open();
   try{
@@ -502,4 +561,28 @@ test('workflow root-lease scope requires signed origin and is idempotently persi
       /DELIVERY_EVENT_CONFLICT/);
     assert.equal(store.get(first.deliveryId,'chat-a').state,'COMPLETED_UNDELIVERED');
   }finally{store.close();f.dispose();}
+});
+
+test('plain delivery rejects same-inode mutation during chunk read',()=>{
+ const f=fixture(),store=f.open(),nativeRead=fs.readSync;
+ try{
+  const artifact=store.writeArtifact({text:'a'.repeat(500)});
+  const item=store.publish({eventKey:'tool:mutation:final',correlationId:'chat-a',source:'tool',sourceId:'mutation',kind:'COMPLETED',artifact});
+  const file=store.artifactPaths(artifact.id).plain;
+  const inode=fs.statSync(file).ino;
+  let changed=false;
+  fs.readSync=function(fd,...args){
+   const n=nativeRead.call(fs,fd,...args);
+   if(!changed&&fs.fstatSync(fd).ino===inode){
+    changed=true;
+    const out=fs.openSync(file,'r+');
+    try{fs.writeSync(out,Buffer.from('b'),0,1,10);}finally{fs.closeSync(out);}
+    const old=new Date(Date.now()-60000);
+    fs.utimesSync(file,old,old);
+   }
+   return n;
+  };
+  assert.throws(()=>store.readArtifact({deliveryId:item.deliveryId,correlationId:'chat-a'}),/DELIVERY_ARTIFACT_CHANGED/);
+  assert.equal(changed,true);
+ }finally{fs.readSync=nativeRead;store.close();f.dispose();}
 });

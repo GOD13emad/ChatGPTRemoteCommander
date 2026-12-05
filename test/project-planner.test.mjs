@@ -118,6 +118,12 @@ test('abort stops an active provider and pre-aborted requests never start', asyn
   await assert.rejects(planner.plan({}, { signal: controller.signal }), { code: 'PLANNER_ABORTED' });
 });
 
+test('planner rejects PATH-resolved or relative command executables before launching',async()=>{
+ for(const executable of [path.basename(process.execPath),'./' + path.basename(process.execPath),'../other-binary']){
+  const planner=createCommandPlanner({kind:'command',executable});
+  await assert.rejects(planner.plan({marker:'do-not-run'}),{code:'PLANNER_START_FAILED'});
+ }
+});
 test('missing executable fails without returning operating system details', async () => {
   const planner = createCommandPlanner({ kind: 'command', executable: path.join(os.tmpdir(), 'missing-planner-executable-93ba.exe') });
   await assert.rejects(planner.plan({}), { code: 'PLANNER_START_FAILED', message: 'PLANNER_START_FAILED' });
@@ -188,4 +194,27 @@ test('runtime floor matches unflagged node:sqlite availability',()=>{
   const [major,minor]=process.versions.node.split('.').map(Number);
   assert.ok(major>22||(major===22&&minor>=13),
     'Node 22.13+ is required for the unflagged built-in node:sqlite module');
+});
+
+test('Windows termination helpers pin taskkill to trusted machine path even if SystemRoot is forged',async()=>{
+  const platform=await import('../src/platform.mjs');
+  const expected=path.win32.join('C:\\Windows','System32','taskkill.exe');
+  assert.equal(platform.WINDOWS_SYSTEM_TASKKILL_EXE,expected);
+  const previous=process.env.SystemRoot;
+  try{
+    for(const forged of ['Z:\\untrusted\\windows',
+      'C:\\Users\\attacker\\windows','..\\outside','']){
+      process.env.SystemRoot=forged;
+      assert.equal(platform.WINDOWS_SYSTEM_TASKKILL_EXE,expected);
+    }
+  }finally{
+    if(previous===undefined)delete process.env.SystemRoot;
+    else process.env.SystemRoot=previous;
+  }
+  const sourcePlatform=fs.readFileSync(new URL('../src/platform.mjs',import.meta.url),'utf8');
+  const sourcePlanner=fs.readFileSync(new URL('../src/project-planner.mjs',import.meta.url),'utf8');
+  assert.match(sourcePlatform,/spawnSync\(WINDOWS_SYSTEM_TASKKILL_EXE,/);
+  assert.match(sourcePlanner,/spawn\(WINDOWS_SYSTEM_TASKKILL_EXE,/);
+  assert.doesNotMatch(sourcePlatform,/path\.join\(process\.env\.SystemRoot/);
+  assert.doesNotMatch(sourcePlanner,/path\.join\(process\.env\.SystemRoot/);
 });

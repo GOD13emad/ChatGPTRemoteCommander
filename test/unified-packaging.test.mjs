@@ -4,25 +4,95 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
-import {spawn} from 'node:child_process';
+import {spawn,spawnSync} from 'node:child_process';
 import {Readable} from 'node:stream';
 import {createV2PrivatePairMcpIngress} from '../src/v2-private-pair-mcp-http-ingress.mjs';
 import {createHash} from 'node:crypto';
 import {createRequire} from 'node:module';
-import {fileURLToPath} from 'node:url';
+import {fileURLToPath,pathToFileURL} from 'node:url';
+import {makeOwnerPrivateTestTemp} from './helpers/owner-private-temp.mjs';
+import {readBoundHostConfiguration} from '../src/file-write-guard.mjs';
 const require=createRequire(import.meta.url);
 const {validateCore,preparePreviewCore,previewConfig}=require('../packaging/unified/pilot-runtime.cjs');
 const repo=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const resource=path.join(repo,'packaging/unified/.stage/core');
 const sha=p=>createHash('sha256').update(fs.readFileSync(p)).digest('hex');
 
-test('the patched packager matcher preserves the callable legacy dir-compare dependency',()=>{
-  const gui=JSON.parse(fs.readFileSync(path.join(repo,'packaging/unified/package.json'),'utf8'));
-  const lock=JSON.parse(fs.readFileSync(path.join(repo,'packaging/unified/package-lock.json'),'utf8'));
-  assert.deepEqual(gui.overrides,{'minimatch@>=7.0.0 <11.0.1':'11.0.9'});
-  assert.equal(lock.packages['node_modules/minimatch'].version,'11.0.9');
-  assert.match(lock.packages['node_modules/dir-compare/node_modules/minimatch'].version,/^3\./);
-  assert.match(lock.packages['node_modules/glob/node_modules/minimatch'].version,/^3\./);
+test('exact stable-version build intent is separate from all promotion authority',async()=>{
+ const {verifyBuildIdentity,inspectNativeBuildIdentity}=require('../packaging/unified/native-build-identity.cjs');
+ const {verifyV012Publication}=await import('../tools/universal-install/release-admission-0.12.mjs');
+ const train=JSON.parse(fs.readFileSync(path.join(repo,'docs/release-train-0.12.json'),'utf8'));
+ const input=(version,extra={})=>({coreVersion:version,guiVersion:version,lockVersion:version,
+   lockRootVersion:version,runtimeVersion:version,train:{...train,sourceVersion:version,...extra}});
+ assert.equal(inspectNativeBuildIdentity(repo).version,train.sourceVersion);
+ const dev=input('0.12.0-dev.98');
+ assert.deepEqual(verifyBuildIdentity(dev),{version:'0.12.0-dev.98',buildIntent:'development-no-promote',
+   publicationApproved:false,installationApproved:false});
+ const stable=input('0.12.1',{nativeBuildIntent:'stable-version-no-promote'});
+ assert.deepEqual(verifyBuildIdentity(stable),{version:'0.12.1',buildIntent:'stable-version-no-promote',
+   publicationApproved:false,installationApproved:false});
+ assert.throws(()=>verifyV012Publication('0.12.1','v0.12.1',stable.train),/APPROVAL_DENIED/);
+ for(const version of ['0.12.0-dev.01','0.12.0-rc.1','0.12.0','0.13.0','v0.12.0','0.12.1\n'])
+   assert.throws(()=>verifyBuildIdentity(input(version,{nativeBuildIntent:'stable-version-no-promote'})),/IDENTITY_DENIED/);
+ assert.throws(()=>verifyBuildIdentity(input('0.12.1')),/IDENTITY_DENIED/);
+ assert.throws(()=>verifyBuildIdentity(input('0.12.0-dev.98',{nativeBuildIntent:'stable-version-no-promote'})),/IDENTITY_DENIED/);
+ for(const field of ['guiVersion','lockVersion','lockRootVersion','runtimeVersion'])
+   assert.throws(()=>verifyBuildIdentity({...stable,[field]:'0.12.0-dev.98'}),/IDENTITY_DENIED/);
+ for(const patch of [{isStable:true},{publishApproved:true},{autoupdateApproved:true},
+   {installedPromotionApproved:true},{releaseTag:'v0.12.1'},{channel:'stable'},
+   {status:'RELEASE_APPROVED'},{firstStable:'0.12.0'},{schema:null}])
+   assert.throws(()=>verifyBuildIdentity({...stable,train:{...stable.train,...patch}}),/IDENTITY_DENIED/);
+});
+
+test('stable-version staged Core is build-only and cannot enter default preview validation',()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rc-unified-stable-build-'));
+ try{
+   const target=path.join(dir,'source');
+   fs.cpSync(resource,target,{recursive:true,force:false,errorOnExist:true});
+   const marker=path.join(target,'source-manifest.json');
+   const m=JSON.parse(fs.readFileSync(marker,'utf8'));
+   for(const rel of ['package.json','packaging/unified/package.json']){
+     const p=path.join(target,rel),j=JSON.parse(fs.readFileSync(p,'utf8'));
+     j.version='0.12.1';fs.writeFileSync(p,JSON.stringify(j)+'\n');m.files[rel]=sha(p);
+   }
+   const runtime='src/runtime-version.mjs',rp=path.join(target,runtime);
+   fs.writeFileSync(rp,fs.readFileSync(rp,'utf8').replace(/CORE_VERSION='[^']+'/,"CORE_VERSION='0.12.1'"));
+   m.files[runtime]=sha(rp);
+   fs.writeFileSync(marker,JSON.stringify(m));
+   assert.throws(()=>validateCore(target,{buildOnly:true}),/UNIFIED_SOURCE_VERSION_MISMATCH/);
+   m.buildIntent='stable-version-no-promote';
+   fs.writeFileSync(marker,JSON.stringify(m));
+   assert.equal(validateCore(target,{buildOnly:true}).count,m.count);
+   assert.throws(()=>validateCore(target),/UNIFIED_SOURCE_VERSION_MISMATCH/);
+   assert.throws(()=>preparePreviewCore(target,path.join(dir,'preview')),/UNIFIED_SOURCE_VERSION_MISMATCH/);
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
+
+test('pinned minimatch, cross-spawn and tar remediations preserve the builder graph',()=>{
+ const gui=JSON.parse(fs.readFileSync(path.join(repo,'packaging/unified/package.json'),'utf8'));
+ const lock=JSON.parse(fs.readFileSync(path.join(repo,'packaging/unified/package-lock.json'),'utf8'));
+ assert.deepEqual(gui.overrides,{'minimatch@>=7.0.0 <11.0.1':'11.0.9','cross-spawn':'7.1.2','tar@>=7.0.0 <8.1.2':'8.1.2'});
+ const tarPackages=Object.entries(lock.packages).filter(([name])=>name.endsWith('/tar'));
+ assert.ok(tarPackages.length>0,'the installer graph must resolve tar');
+ for(const [name,pkg] of tarPackages) assert.equal(pkg.version,'8.1.2',name+' must resolve the security pin');
+ assert.match(gui.version,/^0\.12\.0-dev\.[1-9][0-9]*$/);
+ assert.equal(lock.version,gui.version);
+ assert.equal(lock.packages[''].version,gui.version);
+ assert.equal(lock.packages['node_modules/minimatch'].version,'11.0.9');
+ assert.equal(lock.packages['node_modules/cross-spawn'].version,'7.1.2');
+ assert.match(lock.packages['node_modules/cross-spawn'].integrity,/^sha512-/);
+ for(const name of [
+   'node_modules/glob/node_modules/minimatch',
+   'node_modules/dir-compare/node_modules/minimatch'
+ ])assert.match(lock.packages[name]?.version??'',/^3\./);
+ const nested=Object.entries(lock.packages)
+   .filter(([name])=>/(?:^|\/)node_modules\/minimatch$/.test(name));
+ for(const [name,meta] of nested){
+   const [major,minor,patch]=meta.version.split('.').map(Number);
+   assert.ok([major,minor,patch].every(Number.isSafeInteger)
+     &&(major<7||major>11||(major===11&&(minor>0||patch>0))),
+     'minimatch must be outside the overridden range: '+name);
+ }
 });
 
 test('native Linux and Electron builder derive one exact prerelease version from Core, GUI, and release train',()=>{
@@ -39,10 +109,10 @@ test('native Linux and Electron builder derive one exact prerelease version from
  const prepare=fs.readFileSync(path.join(repo,'packaging/unified/prepare.mjs'),'utf8');
  const merged=fs.readFileSync(path.join(repo,'packaging/unified/merge-native-deb.sh'),'utf8');
  const upgrade=fs.readFileSync(path.join(repo,'test/unified-native-upgrade-smoke.sh'),'utf8');
- assert.match(native,/data\.sourceVersion!==process\.argv\[3\]/);
- assert.match(native,/VERSION.*=~.*0\\\.12\\\.0-dev/);
- assert.match(prepare,/pkg\.version!==guiPkg\.version/);
- assert.match(prepare,/train\.sourceVersion!==pkg\.version/);
+ assert.match(native,/inspectNativeBuildIdentity\(root\)/);
+ assert.match(prepare,/buildIdentity\.inspectNativeBuildIdentity\(repo\)/);
+ assert.match(prepare,/pkg\.version!==build\.version/);
+ assert.match(merged,/inspectNativeBuildIdentity\(root\)/);
  assert.match(prepare,/UNIFIED_VERSION_IDENTITY_UNCOMMITTED/);
  for(const script of [merged,upgrade]){
    assert.match(script,/Remote-Commander-Unified-\$\{VERSION\}-Linux-amd64\.deb/);
@@ -52,6 +122,11 @@ test('native Linux and Electron builder derive one exact prerelease version from
  assert.match(merged,/RC012_GUI_MAINTAINER_SCRIPT_OMITTED/);
  assert.match(merged,/RC012_MERGE_UNEXPECTED_GUI_CONTROL/);
  assert.match(merged,/RC012_MERGE_NATIVE_CONTROL_UNEXPECTED/);
+ assert.match(merged,/RC012_MERGE_SOURCE_HEAD_MISMATCH/);
+ assert.match(merged,/RC012_MERGE_SOURCE_PIN_VERIFIED/);
+ assert.match(merged,/--source-preflight/);
+ assert.match(merged,/dpkg-deb --fsys-tarfile "\$GUI"/);
+ assert.match(merged,/git -C "\$BASE" rev-parse HEAD\^\{tree\}/);
  assert.match(merged,/RC012_MERGED_PACKAGE_UNEXPECTED_MAINTAINER/);
  assert.doesNotMatch(merged,/shutil\.copy2\(p,native\/'DEBIAN'\/p\.name\)/);
  assert.match(upgrade,/VERSION.*==.*GUI_VERSION/);
@@ -60,10 +135,23 @@ test('native Linux and Electron builder derive one exact prerelease version from
      'native build and delivery must not pin one stale candidate revision');
 });
 
-test('Linux native package uses the shared positive runtime Core allowlist, never the entire repo',()=>{
+test('Linux final DEB must match exact public Core manifest in BOTH native and GUI roots',()=>{
+ const builder=fs.readFileSync(path.join(repo,'tools/build-native-linux-package.sh'),'utf8');
+ const merge=fs.readFileSync(path.join(repo,'packaging/unified/merge-native-deb.sh'),'utf8');
+ assert.equal(builder.includes('git -C "$ROOT" archive --format=tar "$HEAD"'),false,
+   'whole-repository native source archive reintroduces optional extensions');
+ assert.ok(builder.includes('node "$ROOT/packaging/unified/prepare.mjs"'));
+ assert.ok(builder.includes('validateCore(installed,{buildOnly:true})'));
+ assert.ok(merge.includes('RC012_MERGE_UNMANIFESTED_PUBLIC_CORE_'));
+ assert.ok(merge.includes("for label,root in [('native',core),('gui',gui_core)]"));
+ assert.ok(merge.includes('observed!=allowed'));
+ assert.ok(merge.includes('RC012_MERGE_PUBLIC_CORE_EXTENSION_LEAK_'));
+});
+test('Linux native package reuses the verified public Core and hosted path allowlist',()=>{
  const native=fs.readFileSync(path.join(repo,'tools/build-native-linux-package.sh'),'utf8');
- const shared='src tools vendor assets config.json package.json';
- assert.ok(native.includes('git -C "$ROOT" archive --format=tar "$HEAD" -- '+shared+' | tar -xf - -C "$APP"'));
+  assert.ok(native.includes('node "$ROOT/packaging/unified/prepare.mjs"'));
+ assert.ok(native.includes('validateCore(installed,{buildOnly:true})'));
+ assert.ok(native.includes('cp -a -- "$PUBLIC_CORE/." "$APP/"'));
  assert.doesNotMatch(native,/git -C "\$ROOT" archive --format=tar "\$HEAD" \|/);
  const prepare=fs.readFileSync(path.join(repo,'packaging/unified/prepare.mjs'),'utf8');
  assert.ok(prepare.includes("'src','tools','vendor','assets','config.json','package.json'"));
@@ -71,6 +159,17 @@ test('Linux native package uses the shared positive runtime Core allowlist, neve
  assert.match(hosted,/RC012_PUBLIC_NATIVE_APP_PATH_DISALLOWED/);
  assert.match(hosted,/RC012_PUBLIC_NATIVE_APP_ALLOWLIST_PASS/);
  assert.ok(hosted.includes('python3 - "$OLD" "$NEW"'));
+});
+
+test('Windows native build splits unpacked x64 and NSIS, fails closed, and never publishes',()=>{
+ const gui=JSON.parse(fs.readFileSync(path.join(repo,'packaging/unified/package.json'),'utf8'));
+ const workflow=fs.readFileSync(path.join(repo,'.github/workflows/unified-installer-pilot.yml'),'utf8');
+ const phases=gui.scripts['build:win'].split(' && ');
+ assert.deepEqual(phases,[
+   'electron-builder --win --x64 --dir --publish never',
+   'electron-builder --win nsis --x64 --prepackaged ../../dist/unified/win-unpacked --publish never'
+ ]);
+ assert.match(workflow,/run: npm run build:win/);
 });
 
 test('one installer definition uses Windows NSIS per user and Linux DEB, not old host repairs',()=>{
@@ -102,6 +201,8 @@ test('hosted Ubuntu prefetches signed dependencies before expensive packaging; n
  const y=fs.readFileSync(path.join(repo,'.github/workflows/unified-installer-pilot.yml'),'utf8');
  const script=fs.readFileSync(path.join(repo,'test/unified-native-upgrade-smoke.sh'),'utf8');
  assert.match(y,/Prefetch signed Ubuntu GUI dependencies/);
+ assert.match(y,/test "\$\{VERSION_ID:-\}" = 24\.04/);
+ assert.match(y,/test "\$\{VERSION_CODENAME:-\}" = noble/);
  assert.match(y,/Signed-By: \/usr\/share\/keyrings\/ubuntu-archive-keyring[.]gpg/);
  assert.match(y,/Acquire::Retries=3/);
  assert.match(y,/libnotify4 libsecret-1-0/);
@@ -115,31 +216,120 @@ test('hosted Ubuntu prefetches signed dependencies before expensive packaging; n
  assert.doesNotMatch(script,/apt-get update/);
 });
 
-test('PRIVATE ingress source changes trigger both native package jobs at the exact PR head',()=>{
+test('all staged Core, Companion, packaging and qualification inputs trigger both native package jobs at the exact PR head',()=>{
  const y=fs.readFileSync(path.join(repo,'.github/workflows/unified-installer-pilot.yml'),'utf8');
+ const pr=y.match(/^  pull_request:\s*\n([\s\S]*?)(?=^  workflow_dispatch:)/m)?.[1];
+ const prPaths=pr?.match(/^    paths:\s*\n([\s\S]*)/m)?.[1];
+ assert.ok(prPaths,'missing actual pull_request paths filter');
+ const patterns=[...prPaths.matchAll(/^      - "([^"\n]+)"\s*$/gm)].map(m=>m[1]);
  for(const target of [
-   'src/server-v0.3.mjs','src/v2-private-*.mjs',
-   'src/v101-private-*.mjs','src/v101-g1-loopback-runtime.mjs',
-   'src/v012-private-core-runtime.mjs',
-   'src/v012-private-*.mjs','test/v012-private-*.test.mjs',
-   'tools/provision-owner-worker-key-linux.mjs',
-   'src/v2-native-owner-session-bindings.mjs',
-   'src/worker-identity-authority.mjs',
-   'test/v2-private-*.test.mjs'
- ])assert.ok(y.includes('"'+target+'"'),'missing source-triggered installer QA: '+target);
+   'src/**','tools/**','vendor/**','assets/**','config.json','package.json','package-lock.json',
+   'extensions/chatgpt-companion/**','packaging/unified/**','installer/universal-install-contract.json','installer/products.json',
+   'docs/release-train-0.12.json','test/**','.github/workflows/unified-installer-pilot.yml'
+ ])assert.ok(patterns.includes(target),'missing source-triggered installer QA: '+target);
+ assert.ok(patterns.every(pattern=>!pattern.startsWith('!')),'no negation may exclude a shipped input');
+ // These four paths changed in the native cessation fix without matching the old filter.
+ for(const file of ['src/async-operations.mjs','tools/native-root-operation-supervisor.mjs',
+   'test/v012-native-async-root-lifetime.test.mjs','test/v012-native-deferred-proof-authenticity.test.mjs']){
+   assert.ok(patterns.some(pattern=>pattern===file||(pattern.endsWith('/**')&&file.startsWith(pattern.slice(0,-2)))),'native fix missed: '+file);
+ }
  assert.ok(y.includes('ref: ${{ github.event.pull_request.head.sha || github.sha }}'),
    'packaging must build the exact proposed source SHA, not the synthetic PR merge');
  assert.ok(y.includes('test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha || github.sha }}"'));
- assert.ok(y.includes('os: [ubuntu-latest, windows-latest]'));
+ assert.ok(y.includes('os: [ubuntu-24.04, windows-latest]'));
  assert.match(y,/Build package \(Linux\)/);
  assert.match(y,/Build package \(Windows\)/);
- assert.match(y,/upload-artifact@v4/);
+ // The upload action must be immutable, not a mutable @v4 tag.
+ const packageJob=y.match(/^  package:\s*\n([\s\S]*?)(?=^  exact-source-parity:)/m)?.[1];
+ assert.ok(packageJob,'missing native package matrix');
+ const uploads=packageJob.split(/^      - /m).filter(step=>
+   /^(?: {8})?uses: actions\/upload-artifact@/m.test(step));
+ assert.equal(uploads.length,3,'exact Core inventory and two native package uploads');
+ for(const step of uploads){
+   assert.match(step,/^(?: {8})?uses: actions\/upload-artifact@[0-9a-f]{40}(?: #[^\r\n]*)?\s*$/m);
+   assert.ok(step.includes('if-no-files-found: error'),'missing artifact must fail closed');
+ }
+ for(const [name,artifact,os] of [
+   ['rc012-native-core-${{ runner.os }}','packaging/unified/.stage/core/source-manifest.json',null],
+   ['rc-unified-linux-deb-qa','dist/unified/*.deb','Linux'],
+   ['rc-unified-windows-nsis-qa','dist/unified/*.exe','Windows']
+ ]){
+   const matches=uploads.filter(step=>step.split(/\r?\n/).some(line=>line.trim()===('name: '+name)));
+   assert.equal(matches.length,1,'missing or duplicate upload: '+name);
+   const step=matches[0];
+   assert.ok(step.split(/\r?\n/).some(line=>line.trim()===('path: '+artifact)),'wrong artifact path: '+name);
+   if(os)assert.ok(step.includes("if: runner.os == '"+os+"'"),'wrong artifact OS: '+name);
+   else assert.ok(step.includes('include-hidden-files: true'),'hidden staged manifest must be included');
+ }
+});
+
+test('staged exact-head public Core manifest excludes ALL optional extension files',()=>{
+ const manifest=JSON.parse(fs.readFileSync(path.join(resource,'source-manifest.json'),'utf8'));
+ assert.equal(manifest.schema,2);
+ assert.equal(manifest.count,Object.keys(manifest.files).length);
+ assert.ok(manifest.files['src/server-v0.3.mjs']);
+ const optional=Object.keys(manifest.files).filter(p=>p==='extensions'||p.startsWith('extensions/'));
+ assert.deepEqual(optional,[],'no optional extensions may ship in public Core');
+ assert.equal(fs.existsSync(path.join(resource,'extensions')),false,
+   'distributable public Core must physically exclude optional extensions');
+});
+test('public Core embeds owner cutover and recovery dependencies only under audited packaging paths',async()=>{
+ const manifest=JSON.parse(fs.readFileSync(path.join(resource,'source-manifest.json'),'utf8'));
+ const required=['packaging/unified/owner-pinned-provenance.mjs',
+   'packaging/unified/migration-preflight.mjs',
+   'packaging/unified/package.json',
+   'packaging/unified/owner-dpapi-profile-recovery.ps1',
+   'packaging/unified/owner-systemd-creds-profile-recovery.sh',
+   'tools/plan-owner-private-tunnel-cutover.mjs',
+   'tools/inspect-owner-private-tunnel-cutover.mjs'];
+ for(const rel of required){
+   assert.equal(manifest.files[rel],sha(path.join(resource,rel)),
+     'embedded Core missing exact imported file: '+rel);
+ }
+ const packagedPaths=Object.keys(manifest.files).filter(x=>x.startsWith('packaging/')).sort();
+ const embeddedGui=JSON.parse(fs.readFileSync(path.join(resource,'packaging/unified/package.json'),'utf8'));
+ const embeddedCore=JSON.parse(fs.readFileSync(path.join(resource,'package.json'),'utf8'));
+ assert.equal(embeddedGui.version,embeddedCore.version,'native candidate version must be derivable from embedded files');
+ const embeddedRecovery=path.join(resource,'packaging/unified/owner-systemd-creds-profile-recovery.sh');
+ if(process.platform==='linux'){
+   const syntax=spawnSync('/bin/bash',['-n',embeddedRecovery],{encoding:'utf8',timeout:3000});
+   assert.equal(syntax.status,0,syntax.stderr);
+ }
+ assert.deepEqual(packagedPaths,[
+   'packaging/unified/owner-pinned-provenance.mjs',
+   'packaging/unified/migration-preflight.mjs',
+   'packaging/unified/package.json',
+   'packaging/unified/owner-dpapi-profile-recovery.ps1',
+   'packaging/unified/owner-systemd-creds-profile-recovery.sh'
+ ].sort(),'packaging must not widen beyond the audited public recovery dependencies');
+ const planner=await import(pathToFileURL(path.join(resource,
+   'tools/plan-owner-private-tunnel-cutover.mjs')).href);
+ assert.equal(typeof planner.planOwnerPrivateTunnelCutover,'function',
+   'owner cutover planner must load from shipped Core in isolation');
+});
+
+test('unified preview fixture creates a private owner-admitted root before writing',async()=>{
+ await assert.rejects(makeOwnerPrivateTestTemp('untrusted-prefix-'),{code:'OWNER_PRIVATE_TEST_TEMP_CLASS_INVALID'});
+ const root=await makeOwnerPrivateTestTemp('rc-unified-');
+ try{
+   if(process.platform==='win32')
+     assert.equal(path.dirname(root),fs.realpathSync.native(os.userInfo().homedir));
+   const preview=path.join(root,'preview');
+   fs.mkdirSync(preview,{recursive:true,mode:0o700});
+   const file=path.join(preview,'preview-config.json');
+   fs.writeFileSync(file,'{"fixture":"private"}',{mode:0o600});
+   const admitted=await readBoundHostConfiguration({
+     explicitConfigPath:file,defaultConfigPath:path.join(repo,'config.json')
+   });
+   assert.equal(admitted.configPath.toLowerCase(),file.toLowerCase());
+   assert.equal(admitted.configRaw,'{"fixture":"private"}');
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
 
 test('immutable packaged source and restricted preview boot',async()=>{
  const manifest=validateCore(resource);
  assert.match(manifest.head,/^[0-9a-f]{40}$/);
- const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rc-unified-'));
+ const dir=await makeOwnerPrivateTestTemp('rc-unified-');
  try{
    const one=preparePreviewCore(resource,dir);
    assert.equal(one.existing,false);
@@ -155,6 +345,7 @@ test('immutable packaged source and restricted preview boot',async()=>{
    assert.equal(obj.powerMode.fullFilesystem,false);
    assert.equal(obj.powerMode.allowShell,false);
    assert.equal(obj.autoUpdate.enabled,false);
+   assert.deepEqual(obj.browserCompanionMonitor,{enabled:false});
    assert.deepEqual(obj.allowedPrograms,[]);
    assert.deepEqual(obj.allowedRoots,[cfg.root]);
    const entry=path.join(one.target,'src/server-v0.3.mjs');
@@ -167,7 +358,7 @@ test('immutable packaged source and restricted preview boot',async()=>{
    for(const s of [child.stdout,child.stderr])s.on('data',x=>{log=(log+x.toString()).slice(-2400);});
    try{
      const started=Date.now();let ok=false;
-     while(Date.now()-started<9000){
+     while(Date.now()-started<(process.platform==='win32'?30000:9000)){
        if(child.exitCode!==null)break;
        ok=await new Promise(resolve=>{
          const req=http.get('http://127.0.0.1:59315/health',res=>{res.resume();resolve(res.statusCode===200);});
@@ -359,4 +550,189 @@ test('preview upgrade refuses oversized runtime data without replacing current C
     assert.equal(validateCore(first.target).head,old.head);
     assert.ok(!fs.existsSync(path.join(data,'runtime','core.rollback')));
   }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
+
+test('hosted public native DEB path policy admits audited packaging files and rejects private paths', {
+  skip: spawnSync(process.platform==='win32'?'python':'python3',['--version'],{windowsHide:true}).status!==0
+},()=>{
+  const source=fs.readFileSync(path.join(repo,'test/unified-native-upgrade-smoke.sh'),'utf8');
+  const section=source.match(/python3 - "\$OLD" "\$NEW" <<'PUBLIC_APP_BOUNDARY'\r?\n([\s\S]+?)\r?\nPUBLIC_APP_BOUNDARY/u);
+  assert.ok(section,'execute the same Python policy embedded in the actual hosted native upgrade test');
+  const base=['src/server-v0.3.mjs','config.json','package.json','source-manifest.json','packaging',
+    'packaging/unified','packaging/unified/owner-pinned-provenance.mjs',
+    'packaging/unified/migration-preflight.mjs',
+    'packaging/unified/package.json',
+    'packaging/unified/owner-dpapi-profile-recovery.ps1',
+    'packaging/unified/owner-systemd-creds-profile-recovery.sh'];
+  const installerPaths=['installer','installer/products.json','installer/universal-install-contract.json'];
+  const historical=base.slice();
+  base.push(...installerPaths);
+  const execute=(paths,types={})=>{
+    const listingFor=entries=>entries.map(rel=>{
+      const kind=types[rel]??(['packaging','packaging/unified','installer'].includes(rel)?'drwxr-xr-x':'-rw-r--r--');
+      return kind+' root/root 10 2026-11-23 ./usr/lib/chatgpt-remote-commander/app/'+rel;
+    }).join('\n');
+    const code=[
+      'import sys, subprocess',
+      'old_listing,new_listing=sys.argv[1:3]',
+      'subprocess.check_output=lambda args, **kwargs: old_listing if args[-1]=="old.deb" else new_listing',
+      'sys.argv=["policy-test","old.deb","merged.deb"]',
+      section[1]
+    ].join('\n');
+    const result=spawnSync(process.platform==='win32'?'python':'python3',['-c',code,listingFor(historical),listingFor(paths)],{
+      cwd:repo,encoding:'utf8',timeout:process.platform==='win32'?30000:12000,windowsHide:true});
+    assert.ifError(result.error); // A harness timeout must not pass as a policy rejection.
+    return result;
+  };
+  const allowed=execute(base);
+  assert.equal(allowed.status,0,allowed.stderr);
+  assert.match(allowed.stdout,/RC012_PUBLIC_NATIVE_APP_ALLOWLIST_PASS/u);
+  for(const forbidden of ['packaging/unified/private.mjs','packaging/secret.json',
+    'extensions/specialist.mjs','docs/PROJECT_BRAIN.md','installer/private.json','installer/products.json.bak','installer/universal-install-contract.json/private']){
+    const rejected=execute([...base,forbidden]);
+    assert.notEqual(rejected.status,0,'must reject '+forbidden);
+    assert.match(rejected.stderr,/RC012_PUBLIC_NATIVE_APP_PATH_DISALLOWED/u);
+  }
+  const missingSourceManifest=execute(base.filter(p=>p!=='source-manifest.json'));
+  assert.notEqual(missingSourceManifest.status,0);
+  assert.match(missingSourceManifest.stderr,/RC012_PUBLIC_NATIVE_APP_REQUIRED_FILE_MISSING/u);
+  for(const unexpected of ['source-manifest.json.bak','source-manifest.json/secret']) {
+    const invalid=execute([...base,unexpected]);
+    assert.notEqual(invalid.status,0);
+    assert.match(invalid.stderr,/RC012_PUBLIC_NATIVE_APP_PATH_DISALLOWED/u);
+  }
+  for(const required of ['packaging/unified/migration-preflight.mjs',
+    'packaging/unified/package.json','packaging/unified/owner-dpapi-profile-recovery.ps1',
+    'packaging/unified/owner-systemd-creds-profile-recovery.sh',...installerPaths]){
+    const missing=execute(base.filter(p=>p!==required));
+    assert.notEqual(missing.status,0,'must reject missing required '+required);
+    assert.match(missing.stderr,/RC012_PUBLIC_NATIVE_APP_REQUIRED_FILE_MISSING/u);
+  }
+  for(const [rel,kind] of [
+    ['packaging/unified/owner-pinned-provenance.mjs','lrwxrwxrwx'],
+    ['packaging/unified','-rw-r--r--'],
+    ['packaging/unified/owner-systemd-creds-profile-recovery.sh','lrwxrwxrwx'],
+    ['source-manifest.json','drwxr-xr-x'],
+    ['packaging/unified/migration-preflight.mjs','crw-rw-rw-'],
+    ['src/server-v0.3.mjs','lrwxrwxrwx'],
+    ['src/server-v0.3.mjs','drwxr-xr-x'],
+    ['packaging','lrwxrwxrwx'],
+    ['installer','lrwxrwxrwx'],
+    ['installer/products.json','drwxr-xr-x'],
+    ['installer/universal-install-contract.json','lrwxrwxrwx']
+  ]){
+    const invalid=execute(base,{[rel]:kind});
+    assert.notEqual(invalid.status,0,'must reject wrong entry type: '+rel);
+    assert.match(invalid.stderr,/RC012_PUBLIC_NATIVE_APP_PATH_DISALLOWED/u);
+  }
+  const duplicate=execute([...base,'package.json']);
+  assert.notEqual(duplicate.status,0,'duplicate payload entries are denied');
+  assert.match(duplicate.stderr,/RC012_PUBLIC_NATIVE_APP_PATH_DISALLOWED/u);
+  const missingProvenance=execute(base.filter(p=>p!=='packaging/unified/owner-pinned-provenance.mjs'));
+  assert.notEqual(missingProvenance.status,0);
+  assert.match(missingProvenance.stderr,/RC012_PUBLIC_NATIVE_APP_REQUIRED_FILE_MISSING/u);
+});
+
+test('hosted public native DEB path policy checks actual archive entry types before installation', {
+  skip: process.platform!=='linux'
+},()=>{
+  const source=fs.readFileSync(path.join(repo,'test/unified-native-upgrade-smoke.sh'),'utf8');
+  const start="<<'PUBLIC_APP_BOUNDARY'\n", end='\nPUBLIC_APP_BOUNDARY';
+  const pos=source.indexOf(start);
+  assert.ok(pos>=0);
+  const stop=source.indexOf(end,pos+start.length);
+  assert.ok(stop>pos);
+  const policy=source.slice(pos+start.length,stop);
+  const temp=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-deb-types-'));
+  const files=['src/server-v0.3.mjs','config.json','package.json','source-manifest.json',
+    'packaging/unified/owner-pinned-provenance.mjs','packaging/unified/migration-preflight.mjs',
+    'packaging/unified/package.json','packaging/unified/owner-dpapi-profile-recovery.ps1',
+    'packaging/unified/owner-systemd-creds-profile-recovery.sh'];
+  const build=(name,change,includeInstaller=true)=>{
+    const dir=path.join(temp,name);
+    const app=path.join(dir,'usr/lib/chatgpt-remote-commander/app');
+    fs.mkdirSync(path.join(dir,'DEBIAN'),{recursive:true});
+    fs.chmodSync(path.join(dir,'DEBIAN'),0o755);
+    fs.writeFileSync(path.join(dir,'DEBIAN/control'),
+      'Package: rc012-deb-type-fixture\nVersion: 1\nArchitecture: all\nMaintainer: QA <qa@example.invalid>\nDescription: disposable type fixture\n');
+    for(const rel of [...files,...(includeInstaller?['installer/products.json','installer/universal-install-contract.json']:[])]){
+      const dest=path.join(app,rel);
+      fs.mkdirSync(path.dirname(dest),{recursive:true});
+      fs.writeFileSync(dest,'fixture\n');
+    }
+    change?.(app);
+    const deb=path.join(temp,name+'.deb');
+    const result=spawnSync('dpkg-deb',['--build','--root-owner-group',dir,deb],{
+      encoding:'utf8',timeout:12000});
+    assert.equal(result.status,0,result.stderr||String(result.error??''));
+    return deb;
+  };
+  const run=(oldDeb,newDeb)=>spawnSync('python3',['-c',policy,oldDeb,newDeb],{
+    encoding:'utf8',timeout:12000});
+  const replaceWithLink=(app,rel)=>{
+    const dest=path.join(app,rel);
+    fs.unlinkSync(dest);
+    fs.symlinkSync('package.json',dest);
+  };
+  try{
+    const historical=build('historical',null,false);
+    const valid=build('valid');
+    const positive=run(historical,valid);
+    assert.equal(positive.status,0,positive.stderr);
+    const missing=run(historical,build('missing-installer',null,false));
+    assert.notEqual(missing.status,0);
+    assert.match(missing.stderr,/RC012_PUBLIC_NATIVE_APP_REQUIRED_FILE_MISSING/u);
+    for(const [name,change] of [
+      ['provenance-link',app=>replaceWithLink(app,'packaging/unified/owner-pinned-provenance.mjs')],
+      ['recovery-link',app=>replaceWithLink(app,'packaging/unified/owner-systemd-creds-profile-recovery.sh')],
+      ['manifest-dir',app=>{const dest=path.join(app,'source-manifest.json');fs.unlinkSync(dest);fs.mkdirSync(dest);}],
+      ['core-entry-link',app=>replaceWithLink(app,'src/server-v0.3.mjs')],
+      ['core-entry-dir',app=>{const dest=path.join(app,'src/server-v0.3.mjs');fs.unlinkSync(dest);fs.mkdirSync(dest);}],
+      ['parent-file',app=>{const dest=path.join(app,'packaging/unified');fs.rmSync(dest,{recursive:true});fs.writeFileSync(dest,'fixture\n');}],
+      ['installer-link',app=>replaceWithLink(app,'installer/products.json')],
+      ['installer-extra',app=>fs.writeFileSync(path.join(app,'installer/private.json'),'fixture\n')]
+    ]){
+      const bad=run(historical,build(name,change));
+      assert.notEqual(bad.status,0,'must reject actual archive: '+name);
+      assert.match(bad.stderr,/RC012_PUBLIC_NATIVE_APP_PATH_DISALLOWED/u);
+    }
+  }finally{
+    fs.rmSync(temp,{recursive:true,force:true});
+  }
+});
+
+test('native DEB merger pins identical canonical Core and GUI candidate versions',()=>{
+ const source=fs.readFileSync(path.join(repo,'packaging/unified/merge-native-deb.sh'),'utf8');
+ const version=JSON.parse(fs.readFileSync(path.join(repo,'package.json'),'utf8')).version;
+ const expected=version.replace('-dev.','~dev.');
+ assert.match(version,/^0\.12\.0-dev\.[1-9][0-9]*$/);
+ assert.match(source,/EXPECTED_DEB_VERSION="\$\{VERSION\/-dev\.\/~dev\.\}"/);
+ assert.match(source,/NATIVE_DEB_VERSION="\$\(pkg "\$NATIVE" Version\)"/);
+ assert.match(source,/GUI_DEB_VERSION="\$\(pkg "\$GUI" Version\)"/);
+ assert.match(source,/\$NATIVE_DEB_VERSION" == "\$EXPECTED_DEB_VERSION"/);
+ assert.match(source,/\$GUI_DEB_VERSION" == "\$EXPECTED_DEB_VERSION"/);
+ assert.match(source,/RC012_MERGE_VERSION_IDENTITY_MISMATCH/);
+ assert.doesNotMatch(source,/RC012_MERGE_VERSION_NOT_UPGRADE/);
+ if(process.platform==='linux'){
+  const same=spawnSync('dpkg',['--compare-versions',expected,'eq',expected],{encoding:'utf8'});
+  assert.equal(same.status,0,same.stderr);
+  const newer=spawnSync('dpkg',['--compare-versions',expected,'gt','0.12.0~dev.12'],{encoding:'utf8'});
+  assert.equal(newer.status,0,newer.stderr);
+ }
+});
+
+
+test('packaged Electron add-on catalog uses physical resources and preserves exact receipt checks',()=>{
+ const yaml=fs.readFileSync(path.join(repo,'packaging/unified/electron-builder.yml'),'utf8');
+ const parts=yaml.split(/^extraResources:\s*$/m);
+ assert.equal(parts.length,2,'one actual native resource inventory');
+ assert.doesNotMatch(parts[0],/^\s+- from: \.stage\/catalog\s*$/m,'catalog must not use virtual ASAR file descriptors');
+ assert.match(parts[1],/^\s+- from: \.stage\/catalog\s*$/m);
+ assert.match(parts[1],/^\s+to: catalog\s*$/m);
+ const main=fs.readFileSync(path.join(repo,'packaging/unified/main.cjs'),'utf8');
+ assert.match(main,/app\.isPackaged\?path\.join\(process\.resourcesPath,'catalog'\)/);
+ assert.match(main,/path\.join\(__dirname,'\.stage\/catalog'\)/);
+ const reader=fs.readFileSync(path.join(repo,'packaging/unified/workspace-catalog.cjs'),'utf8');
+ assert.match(reader,/fs\.fstatSync\(fd\)/);
+ assert.match(reader,/receipt\.sha256!==createHash\('sha256'\)\.update\(raw\)\.digest\('hex'\)/);
 });

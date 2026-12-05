@@ -10,6 +10,15 @@ import { normalizeV2Route } from './v2-routing-contract.mjs';
 const ID=/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const HASH=/^[a-f0-9]{64}$/;
 const fail=code=>{throw Object.assign(new Error(code),{code});};
+// Only fixed categorical reasons may reach the owner-local service Journal.
+export function safeNativeOwnerBindingLossCode(error){
+ try{
+  const x=error?.code??error?.message;
+  return typeof x==='string'
+    &&/^(?:V2_|NATIVE_OWNER_|RC012_)[A-Z0-9_]{1,80}$/.test(x)
+    ?x:'UNKNOWN_CAUSE';
+ }catch{return 'UNKNOWN_CAUSE';}
+}
 const valid=v=>typeof v==='string'&&ID.test(v)&&v!=='.'&&v!=='..';
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 function exactPlatformSession(value){
@@ -43,6 +52,14 @@ export function createV2NativeOwnerSessionBindings({
     ||!Number.isSafeInteger(maxBindings)||maxBindings<1||maxBindings>10000)
     fail('V2_SESSION_OWNER_BOOTSTRAP_REQUIRED');
   const active=new Map();
+  let lossDiagnosticsRemaining=12;
+  function reportOwnerLoss(reason){
+    if(process.env.RC012_OWNER_BOOTSTRAP_SCOPE!=='OWNER_PINNED_OPERATIONS_V1'
+      ||lossDiagnosticsRemaining<=0)return;
+    lossDiagnosticsRemaining--;
+    // Machine-readable category only; never log a peer ID, SID or token.
+    try{process.stderr.write('RC012_NATIVE_OWNER_BINDING_LOST '+reason+'\n');}catch{}
+  }
   function timestamp(){
     const t=now();
     if(!Number.isSafeInteger(t)||t<0)fail('V2_SESSION_CLOCK_INVALID');
@@ -74,15 +91,28 @@ export function createV2NativeOwnerSessionBindings({
     expire(handle,record,timestamp());
     let observed;
     try{observed=await trustedState(handle);}
-    catch{
-      if(active.get(handle)===record)active.delete(handle);
+    catch(error){
+      // A transient native logind observation failure is not evidence of
+      // an owner/seat switch. Deny THIS request, retain the old epoch only
+      // for a fresh full recheck; no effect or automatic regrant occurs.
+      if(['NATIVE_OWNER_LOGIND_UNAVAILABLE',
+          'NATIVE_OWNER_LOGIND_RESPONSE_INCOMPLETE',
+          'NATIVE_OWNER_LOGIND_RESPONSE_INVALID'].includes(error?.code))
+        fail('V2_SESSION_TRUST_OBSERVATION_UNAVAILABLE');
+      if(active.get(handle)===record){
+        active.delete(handle);
+        reportOwnerLoss(safeNativeOwnerBindingLossCode(error));
+      }
       fail('V2_SESSION_TRUST_LOST');
     }
     if(active.get(handle)!==record)fail('V2_SESSION_BINDING_REVOKED');
     expire(handle,record,timestamp());
     if(!same(observed.route,record.route)||observed.seat!==record.seat
       ||observed.ownerSidHash!==record.ownerSidHash){
+      const reason=observed.ownerSidHash!==record.ownerSidHash?'OWNER_CHANGED'
+        :observed.seat!==record.seat?'NATIVE_SEAT_CHANGED':'NATIVE_ROUTE_CHANGED';
       active.delete(handle);
+      reportOwnerLoss(reason);
       fail('V2_SESSION_TRUST_LOST');
     }
     return Object.freeze({record,observed});

@@ -312,6 +312,44 @@ test('journal events are append-only and projection tampering fails closed',()=>
   } finally { f.dispose(); }
 });
 
+test('constructor verifies identity journal inside one SQLite snapshot despite another registry writer',t=>{
+  const f=fixture();
+  const item=signedEnvelope();
+  let second, observed=0, writerCommittedBetweenReads=false;
+  const original=DatabaseSync.prototype.prepare;
+  const metaSql='SELECT schema_version AS schemaVersion,event_count AS eventCount,head_digest AS headDigest FROM worker_identity_meta WHERE singleton=1';
+  // Instrument only the constructor's first journal-meta read. If there is
+  // no transaction, commit a legitimate registration on the other connection
+  // at the exact gap that the hosted CAS failure exposed.
+  const hook=t.mock.method(DatabaseSync.prototype,'prepare',function(sql){
+    const statement=original.call(this,sql);
+    if(sql!==metaSql||observed!==0)return statement;
+    const db=this;
+    return {get(...args){
+      const meta=statement.get(...args);
+      observed++;
+      if(!db.isTransaction){
+        assert.equal(f.registry.register(item.envelope,{expectedPreviousBindingId:null,expectedPreviousState:'EMPTY'}),true);
+        writerCommittedBetweenReads=true;
+      }
+      return meta;
+    }};
+  });
+  try{
+    second=new WorkflowStore({...f.options,directory:path.join(f.root,'profile-saeed'),authority:{profileId:'saeed'}});
+    assert.equal(observed,1);
+    assert.equal(writerCommittedBetweenReads,false);
+    assert.equal(second.workerIdentityJournalStatus().eventCount,0);
+    assert.equal(f.registry.register(item.envelope,{expectedPreviousBindingId:null,expectedPreviousState:'EMPTY'}),true);
+    assert.equal(second.workerIdentityJournalStatus().eventCount,1);
+    assert.deepEqual(createWorkflowStoreWorkerIdentityRegistry(second).get(item.workerId),item.envelope);
+  }finally{
+    hook.mock.restore();
+    try{second?.close();}catch{}
+    f.dispose();
+  }
+});
+
 test('separate Node processes cannot both win the machine-global initial registration CAS',async()=>{
   const f=fixture();
   try{
@@ -325,6 +363,49 @@ test('separate Node processes cannot both win the machine-global initial registr
     assert.equal(f.store.workerIdentityJournalStatus().eventCount,1);
     assert.deepEqual(f.registry.get(item.workerId),item.envelope);
   }finally{f.dispose();}
+});
+
+test('machine-global Worker startup tolerates an actual competing SQLite writer beyond 3s', {timeout:20000}, async()=>{
+  const f=fixture();
+  const script=[
+    'const {DatabaseSync}=require("node:sqlite");',
+    'const db=new DatabaseSync(process.argv[1],{timeout:1000,allowExtension:false});',
+    'db.exec("BEGIN IMMEDIATE");',
+    'process.stdout.write("WRITER_LOCK_ACQUIRED\\n");',
+    'Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,4300);',
+    'db.exec("COMMIT");',
+    'db.close();'
+  ].join('\n');
+  const dbPath=path.join(f.root,'shared','root-leases','root-leases.sqlite');
+  const lock=spawn(process.execPath,['--no-warnings','-e',script,dbPath],{
+    windowsHide:true,stdio:['ignore','pipe','pipe']
+  });
+  let second;
+  let errorText='';
+  lock.stderr.setEncoding('utf8');
+  lock.stderr.on('data',chunk=>{errorText+=chunk.slice(0,1024);});
+  try {
+    await new Promise((resolve,reject)=>{
+      lock.stdout.once('data',chunk=>{
+        if(chunk.toString('utf8').includes('WRITER_LOCK_ACQUIRED'))resolve();
+        else reject(new Error('WORKER_LOCK_FIXTURE_UNEXPECTED_READY'));
+      });
+      lock.once('error',reject);
+      lock.once('exit',code=>reject(new Error('WORKER_LOCK_FIXTURE_PREMATURE_EXIT_'+code+':'+errorText)));
+    });
+    second=new WorkflowStore({...f.options,directory:path.join(f.root,'profile-saeed'),
+      authority:{profileId:'saeed'}});
+    assert.equal(second.workerIdentityJournalStatus().eventCount,0);
+    const code=await new Promise((resolve,reject)=>{
+      lock.once('close',code=>resolve(code));
+      lock.once('error',reject);
+    });
+    assert.equal(code,0,errorText);
+  }finally{
+    try{second?.close();}catch{}
+    if(lock.exitCode===null)lock.kill();
+    f.dispose();
+  }
 });
 
 test('durable registry works through the real authority contract across restart, authorization and revocation',async()=>{
@@ -361,4 +442,187 @@ test('durable registry works through the real authority contract across restart,
     try{activeStore.close();}catch{}
     f.dispose();
   }
+});
+
+test('signed same-binding Worker renewal preserves one Ed25519 identity and append-only journal',async()=>{
+ const f=fixture();
+ try{
+  const first=signedEnvelope(pair(),bindingA,35);
+  assert.equal(f.registry.register(first.envelope,{
+   expectedPreviousBindingId:null,expectedPreviousState:'EMPTY'
+  }),true);
+  await new Promise(resolve=>setTimeout(resolve,55));
+  const second=signedEnvelope(first.keys,bindingA,120_000);
+  assert.equal(f.registry.register(second.envelope,{
+   expectedPreviousBindingId:bindingA,expectedPreviousState:'EXPIRED_SAME_BINDING'
+  }),true);
+  assert.equal(f.registry.get(first.workerId).claims.bindingId,bindingA);
+  assert.equal(f.registry.get(first.workerId).signature,second.envelope.signature);
+  assert.equal(f.store.workerIdentityJournalStatus().eventCount,2);
+  const reopened=f.reopen();
+  try{
+   assert.equal(reopened.store.workerIdentityJournalStatus().eventCount,2);
+   assert.equal(reopened.registry.get(first.workerId).signature,second.envelope.signature);
+  }finally{reopened.store.close();}
+ }finally{f.dispose();}
+});
+test('durable worker registry permits signed renewal 60s before expiry under unchanged identity',async()=>{
+ const f=fixture();
+ try{
+  const first=signedEnvelope(pair(),bindingA,61_000);
+  assert.equal(f.registry.register(first.envelope,{
+   expectedPreviousBindingId:null,expectedPreviousState:'EMPTY'
+  }),true);
+  await new Promise(resolve=>setTimeout(resolve,12));
+  const second=signedEnvelope(first.keys,bindingA,120_000);
+  assert.equal(f.registry.register(second.envelope,{
+   expectedPreviousBindingId:bindingA,expectedPreviousState:'RENEWABLE'
+  }),true);
+  assert.equal(f.registry.get(first.workerId).signature,second.envelope.signature);
+  assert.equal(f.store.workerIdentityJournalStatus().eventCount,2);
+ }finally{f.dispose();}
+});
+
+test('signed same-binding renewal CAS accepts expiry crossing without accepting another epoch',async()=>{
+ // The public journal uses the actual wall clock: do not fake Date.now here.
+ // Sign before expiry, then exercise both old ACTIVE and old EXPIRED at write.
+ for(const afterExpiry of [false,true]){
+  const f=fixture();
+  try{
+   const first=signedEnvelope(pair(),bindingA,afterExpiry?900:60_000);
+   assert.equal(f.registry.register(first.envelope,{
+    expectedPreviousBindingId:null,expectedPreviousState:'EMPTY'
+   }),true);
+   await new Promise(resolve=>setTimeout(resolve,15));
+   const next=signedEnvelope(first.keys,bindingA,120_000);
+   const unrelatedBinding=signedEnvelope(first.keys,bindingB,120_000);
+   assert.equal(f.registry.register(unrelatedBinding.envelope,{
+    expectedPreviousBindingId:bindingA,expectedPreviousState:'RENEWABLE_SAME_BINDING'
+   }),false,'a different owner binding cannot borrow the expiry-race rule');
+   if(afterExpiry)await new Promise(resolve=>setTimeout(resolve,
+     Math.max(1,first.envelope.claims.expiresAtMs-Date.now()+20)));
+   assert.equal(first.envelope.claims.expiresAtMs<=Date.now(),afterExpiry);
+   assert.equal(f.registry.register(next.envelope,{
+    expectedPreviousBindingId:bindingA,expectedPreviousState:'RENEWABLE_SAME_BINDING'
+   }),true,'same signed owner epoch survives the ACTIVE/EXPIRED clock boundary');
+   assert.equal(f.registry.get(first.workerId).signature,next.envelope.signature);
+   assert.equal(f.store.workerIdentityJournalStatus().eventCount,2);
+   const replay=()=>f.registry.register(first.envelope,{
+    expectedPreviousBindingId:bindingA,expectedPreviousState:'RENEWABLE_SAME_BINDING'
+   });
+   if(afterExpiry)assert.throws(replay,/WORKER_IDENTITY_ENVELOPE_EXPIRED/);
+   else assert.equal(replay(),false,'old proof cannot replace newer registered signature');
+  }finally{f.dispose();}
+ }
+});
+
+test('early same-binding Worker renewal rejects reused proof and protects current signature',t=>{
+ const f=fixture();
+ try{
+  // The 2s lease is intentionally short; Windows SQLite/journal I/O can
+  // consume it before the next assertion. Freeze ONLY this test's clock.
+  t.mock.timers.enable({apis:['Date'],now:Date.now()});
+  const first=signedEnvelope(pair(),bindingA,2000);
+  assert.equal(f.registry.register(first.envelope,{
+   expectedPreviousBindingId:null,expectedPreviousState:'EMPTY'
+  }),true);
+  t.mock.timers.tick(20);
+  assert.ok(first.envelope.claims.expiresAtMs>Date.now(),'test must exercise ACTIVE, not EXPIRED');
+  const second=signedEnvelope(first.keys,bindingA,120_000);
+  assert.equal(f.registry.register(second.envelope,{
+   expectedPreviousBindingId:bindingA,expectedPreviousState:'RENEWABLE'
+  }),true);
+  t.mock.timers.tick(1);
+  const third=signedEnvelope(first.keys,bindingA,120_000);
+  assert.ok(third.envelope.claims.issuedAtMs>second.envelope.claims.issuedAtMs);
+  assert.equal(f.registry.register(third.envelope,{
+   expectedPreviousBindingId:bindingA,expectedPreviousState:'RENEWABLE'
+  }),false,'a newer signed proof must still respect the renewal window');
+  assert.equal(f.registry.register(first.envelope,{
+   expectedPreviousBindingId:bindingA,expectedPreviousState:'RENEWABLE'
+  }),false);
+  assert.equal(f.registry.get(first.workerId).signature,second.envelope.signature);
+  assert.equal(f.store.workerIdentityJournalStatus().eventCount,2);
+ }finally{t.mock.timers.reset();f.dispose();}
+});
+
+test('same short Worker lease cannot use ACTIVE-only renewal after expiry, but same-binding CAS handles the boundary',t=>{
+ const f=fixture();
+ try{
+  t.mock.timers.enable({apis:['Date'],now:Date.now()});
+  const first=signedEnvelope(pair(),bindingA,2000);
+  assert.equal(f.registry.register(first.envelope,{
+   expectedPreviousBindingId:null,expectedPreviousState:'EMPTY'
+  }),true);
+  t.mock.timers.tick(2001);
+  assert.ok(first.envelope.claims.expiresAtMs<=Date.now());
+  const next=signedEnvelope(first.keys,bindingA,120_000);
+  assert.equal(f.registry.register(next.envelope,{
+   expectedPreviousBindingId:bindingA,expectedPreviousState:'RENEWABLE'
+  }),false,'reproduce ACTIVE-only rejection if I/O crosses the initial lease expiry');
+  assert.equal(f.registry.get(first.workerId).signature,first.envelope.signature);
+  assert.equal(f.store.workerIdentityJournalStatus().eventCount,1);
+  assert.equal(f.registry.register(next.envelope,{
+   expectedPreviousBindingId:bindingA,expectedPreviousState:'RENEWABLE_SAME_BINDING'
+  }),true,'same approved identity admits the documented expiry transition only');
+  assert.equal(f.registry.get(first.workerId).signature,next.envelope.signature);
+  assert.equal(f.store.workerIdentityJournalStatus().eventCount,2);
+ }finally{t.mock.timers.reset();f.dispose();}
+});
+
+test('real WorkerIdentityAuthority renews the same approved signed epoch after expiry',async()=>{
+ const f=fixture();
+ try{
+  const state={now:Date.now(),bindingId:bindingA,policyDigest:D,
+   allowedTools:new Set(['worker.register','worker.revoke','read_text'])};
+  const authority=authorityFor(f.store,state);
+  const first=signedEnvelope(pair(),bindingA,500);
+  // Synchronize the injected authority clock *after* signing. On slower
+  // Windows runners the signature can be issued after the previous state.now,
+  // falsely rejecting an otherwise valid worker as future-dated/expired.
+  state.now=first.envelope.claims.issuedAtMs+1;
+  const initial=await authority.registerSignedWorker({envelope:first.envelope});
+  assert.equal(initial.signature,first.envelope.signature);
+  await new Promise(resolve=>setTimeout(resolve,530));
+  const next=signedEnvelope(first.keys,bindingA,119_000);
+  state.now=next.envelope.claims.issuedAtMs+1;
+  const renewed=await authority.registerSignedWorker({envelope:next.envelope});
+  assert.equal(renewed.signature,next.envelope.signature);
+  assert.equal(renewed.claims.bindingId,bindingA);
+  assert.notEqual(renewed.signature,initial.signature);
+  assert.equal(f.store.workerIdentityJournalStatus().eventCount,2);
+  const permission=await authority.authorizeWorker({
+    workerId:first.workerId,
+    invocation:{tool:'read_text',arguments:{path:'README.md'}}
+  });
+  assert.equal(permission.authorized,true);
+  const again=await authority.registerSignedWorker({envelope:next.envelope});
+  assert.equal(again.signature,renewed.signature);
+  assert.equal(f.store.workerIdentityJournalStatus().eventCount,2);
+ }finally{f.dispose();}
+});
+test('early signed Worker refresh remains within owner-approved epoch and refuses immediately repeated rotations',async()=>{
+ const f=fixture();
+ try{
+  const state={now:Date.now(),bindingId:bindingA,policyDigest:D,
+   allowedTools:new Set(['worker.register','worker.revoke','read_text'])};
+  const authority=authorityFor(f.store,state);
+  const first=signedEnvelope(pair(),bindingA,2000);
+  // Sample the injected verifier clock after issuance, as in the expiry test.
+  state.now=first.envelope.claims.issuedAtMs+1;
+  await authority.registerSignedWorker({envelope:first.envelope});
+  await new Promise(resolve=>setTimeout(resolve,22));
+  // Leave room for fixture owner-context issuance jitter; production
+  // still enforces the original strict maximum from trusted owner state.
+  const fresh=signedEnvelope(first.keys,bindingA,119000);
+  state.now=fresh.envelope.claims.issuedAtMs+1;
+  await authority.registerSignedWorker({envelope:fresh.envelope});
+  assert.equal(f.store.workerIdentityJournalStatus().eventCount,2);
+  await new Promise(resolve=>setTimeout(resolve,5));
+  const replay=signedEnvelope(first.keys,bindingA,119000);
+  state.now=replay.envelope.claims.issuedAtMs+1;
+  await assert.rejects(authority.registerSignedWorker({envelope:replay.envelope}),
+   {code:'WORKER_IDENTITY_ACTIVE_BINDING_CONFLICT'});
+  assert.equal(f.store.workerIdentityJournalStatus().eventCount,2);
+ }finally{f.dispose();}
 });

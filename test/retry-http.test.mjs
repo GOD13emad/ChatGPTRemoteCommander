@@ -29,7 +29,7 @@ async function rawPost(port, id, name, args) {
 }
 
 test('HTTP retry hardening rejects long sync work before effect and bounds oversized responses', async t => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'rc-retry-http-'));
+  const root = await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), 'rc-retry-http-'));
   const serverRoot = path.join(root, 'server');
   const dataRoot = path.join(root, 'data');
   const port = await freePort();

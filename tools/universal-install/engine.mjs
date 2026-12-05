@@ -32,13 +32,18 @@ function options(argv){
   const val=['--bundle','--target','--source','--output','--expected-commit'];
   for(let i=0;i<argv.length;i++){
     const x=argv[i];
+    const consume=()=>{
+      check(i+1<argv.length && typeof argv[i+1]==='string'
+        && !argv[i+1].startsWith('--'),'ARGUMENT_INVALID');
+      return argv[++i];
+    };
     if(x==='--help')return {action:'help'};
     if(['--package','--verify-package','--qa-install','--qa-upgrade','--qa-rollback','--qa-verify','--qa-status','--contract','--verify-suite'].includes(x)){
       check(!v.has('action'),'ACTION_DUPLICATE');v.set('action',x.slice(2));continue;
     }
     check(val.includes(x)&&i+1<argv.length,'ARGUMENT_INVALID');
     check(!v.has(x),'ARGUMENT_DUPLICATE');
-    v.set(x,argv[++i]);
+    v.set(x,consume());
   }
   check(v.has('action'),'ACTION_REQUIRED');
   return Object.fromEntries(v);
@@ -65,6 +70,28 @@ function noAliasParents(p,allowMissing=false){
     check(!fs.lstatSync(t).isSymbolicLink(),'PATH_ALIAS_REJECTED');
   }
 }
+// A path under HOME is not necessarily private: an existing descendant may
+// be shared-writable, allowing another user to substitute a QA release.
+// Linux QA effects require owner-controlled ancestry and a private leaf.
+// Check before creating anything and again after recursive creation.
+function assertOwnerPrivateQaAncestry(target,allowMissing=false){
+  if(platform!=='linux')return;
+  const uid=process.getuid?.();
+  check(Number.isSafeInteger(uid)&&uid>=0,'QA_OWNER_UID_UNAVAILABLE');
+  let cursor=ownHome;
+  const parts=path.relative(ownHome,target).split(path.sep).filter(Boolean);
+  for(const part of [null,...parts]){
+    if(part!==null)cursor=path.join(cursor,part);
+    if(!fs.existsSync(cursor)){
+      check(allowMissing,'QA_ROOT_PATH_MISSING');
+      continue;
+    }
+    const st=fs.lstatSync(cursor);
+    check(st.isDirectory()&&!st.isSymbolicLink()&&st.uid===uid&&
+      (st.mode&(cursor===target?0o077:0o022))===0,
+      'QA_OWNER_PRIVATE_ROOT_REQUIRED');
+  }
+}
 function ensureOwnerQaTarget(raw,create=false){
   check(platform!=='unsupported','PLATFORM_UNSUPPORTED');
   check(typeof raw==='string'&&path.isAbsolute(raw),'QA_ABSOLUTE_TARGET_REQUIRED');
@@ -72,10 +99,12 @@ function ensureOwnerQaTarget(raw,create=false){
   check(target.startsWith(ownHome+path.sep),'QA_TARGET_OUTSIDE_HOME');
   check(/^rc-universal-qa-[a-z0-9-]{4,60}$/i.test(path.basename(target)),'QA_ROOT_NAME_REQUIRED');
   noAliasParents(target,create);
+  assertOwnerPrivateQaAncestry(target,create);
   if(create&&!fs.existsSync(target))fs.mkdirSync(target,{recursive:true,mode:0o700});
   if(fs.existsSync(target)){
     check(fs.lstatSync(target).isDirectory(),'QA_ROOT_NOT_DIRECTORY');
   }
+  assertOwnerPrivateQaAncestry(target);
   return target;
 }
 function validateManifest(m){
@@ -203,8 +232,27 @@ function releasePath(target,id){
 }
 function verifyState(target,state){
   if(!state)return {status:'QA_NO_ACTIVE_RELEASE',platform};
-  const current=verifyBundle(releasePath(target,state.current));
-  if(state.previous)verifyBundle(releasePath(target,state.previous));
+  // The parsed active.json is not authority to skip verification of an older
+  // release. Inventory actual QA releases and independently verify every
+  // non-staged bundle before any update or rollback decision.
+  const releases=path.join(target,'releases');
+  noAliasParents(releases);
+  const items=fs.readdirSync(releases,{withFileTypes:true});
+  check(items.length<=64,'QA_RELEASE_INVENTORY_TOO_LARGE');
+  const verified=new Map();
+  for(const entry of items){
+    check(entry.isDirectory()&&!entry.isSymbolicLink(),'QA_RELEASE_ENTRY_UNTRUSTED');
+    if(entry.name.startsWith('.stage-'))continue;
+    check(/^[A-Za-z0-9._-]{5,96}$/.test(entry.name),'QA_RELEASE_ENTRY_UNTRUSTED');
+    const exact=verifyBundle(releasePath(target,entry.name));
+    const expected=exact.manifest.version+'-'+exact.manifest.digest.slice(0,16);
+    check(entry.name===expected,'QA_RELEASE_NAME_MISMATCH');
+    verified.set(entry.name,exact);
+  }
+  check(verified.has(state.current),'QA_ACTIVE_RELEASE_MISSING');
+  if(state.previous!==null)
+    check(verified.has(state.previous),'QA_PREVIOUS_RELEASE_MISSING');
+  const current=verified.get(state.current);
   return {status:'QA_ACTIVE_VERIFIED',platform,revision:state.revision,
     current:state.current,previous:state.previous,
     version:current.manifest.version,sourceCommit:current.manifest.sourceCommit,
@@ -246,14 +294,19 @@ function qaDeploy(opts){
     }
   }
   const current=qaState(target);
+  // Refuse to replace an already corrupted or unverified installed release.
+  const verifiedCurrent=verifyState(target,current);
   if(mode==='qa-upgrade')check(current,'QA_UPGRADE_REQUIRES_BASELINE');
   if(mode==='qa-install')check(!current,'QA_FRESH_INSTALL_REQUIRES_EMPTY');
   const expected=opts['--expected-commit'];
   check(expected&&SHA.test(expected),'EXPECTED_COMMIT_REQUIRED');
   const {bundle,manifest}=verifyBundle(opts['--bundle'],expected);
   const release=manifest.version+'-'+manifest.digest.slice(0,16);
-  if(current&&release===current.current){
-    return {...verifyState(target,current),status:'QA_SAME_PACKAGE_ALREADY_INSTALLED'};
+  // Shortcut identity is taken from validated installed manifest bytes, not
+  // the mutable active-state pointer alone.
+  if(verifiedCurrent.status==='QA_ACTIVE_VERIFIED'&&
+      release===verifiedCurrent.version+'-'+verifiedCurrent.digest.slice(0,16)){
+    return {...verifiedCurrent,status:'QA_SAME_PACKAGE_ALREADY_INSTALLED'};
   }
   if(current&&current.previous)error('QA_PREVIOUS_RELEASE_REQUIRES_RETIREMENT');
   const releases=path.join(target,'releases');

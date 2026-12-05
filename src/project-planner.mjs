@@ -1,8 +1,10 @@
 import { spawn } from 'node:child_process';
+import { constants } from 'node:fs';
 import { mkdtemp, writeFile, open, lstat, rm, realpath } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { assertNoCodexDelegatingScript, assertNoCodexExecutable, commanderChildEnv } from './no-codex-policy.mjs';
+import { WINDOWS_SYSTEM_TASKKILL_EXE } from './platform.mjs';
 
 const MAX_INPUT_BYTES = 512 * 1024;
 const FIELDS = ['action', 'tool', 'argumentsJson', 'summary'];
@@ -123,26 +125,31 @@ function inspectCodexEvents(text) {
 }
 
 async function readFinalFile(finalPath, remainingBytes) {
-  let stat;
-  try { stat = await lstat(finalPath); } catch { throw fail('PLANNER_INCOMPLETE_RESULT'); }
-  if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1) throw fail('PLANNER_INVALID_RESULT_FILE');
-  if (stat.size > remainingBytes) throw fail('PLANNER_OUTPUT_LIMIT');
-  const file = await open(finalPath, 'r');
+  let file;
   try {
-    const actual = await file.stat();
-    if (!actual.isFile() || actual.nlink !== 1 || actual.dev !== stat.dev || actual.ino !== stat.ino) {
+    file=await open(finalPath,constants.O_RDONLY|(constants.O_NOFOLLOW??0)|(constants.O_NONBLOCK??0));
+  } catch(e) {
+    throw fail(e.code==='ENOENT'?'PLANNER_INCOMPLETE_RESULT':'PLANNER_INVALID_RESULT_FILE');
+  }
+  try {
+    const actual=await file.stat({bigint:true}),before=await lstat(finalPath,{bigint:true});
+    const regular=s=>s.isFile()&&!s.isSymbolicLink()&&s.nlink===1n;
+    const same=(a,b)=>a.dev===b.dev&&a.ino===b.ino&&a.size===b.size
+      &&a.mode===b.mode&&a.nlink===b.nlink&&a.mtimeNs===b.mtimeNs&&a.ctimeNs===b.ctimeNs;
+    if(!regular(actual)||!regular(before)||!same(actual,before))throw fail('PLANNER_INVALID_RESULT_FILE');
+    if(actual.size>BigInt(remainingBytes))throw fail('PLANNER_OUTPUT_LIMIT');
+    const buffer=Buffer.alloc(Number(actual.size));
+    let offset=0;
+    while(offset<buffer.length){
+      const {bytesRead}=await file.read(buffer,offset,buffer.length-offset,offset);
+      if(bytesRead<=0)throw fail('PLANNER_INVALID_RESULT_FILE');
+      offset+=bytesRead;
+    }
+    const after=await file.stat({bigint:true}),current=await lstat(finalPath,{bigint:true});
+    if(after.size>BigInt(remainingBytes))throw fail('PLANNER_OUTPUT_LIMIT');
+    if(!regular(after)||!regular(current)||!same(actual,after)||!same(after,current))
       throw fail('PLANNER_INVALID_RESULT_FILE');
-    }
-    // Cap the read itself, including a concurrently growing result file.
-    const buffer = Buffer.alloc(remainingBytes + 1);
-    let offset = 0;
-    while (offset < buffer.length) {
-      const { bytesRead } = await file.read(buffer, offset, buffer.length - offset, offset);
-      if (bytesRead === 0) break;
-      offset += bytesRead;
-    }
-    if (offset > remainingBytes) throw fail('PLANNER_OUTPUT_LIMIT');
-    return buffer.subarray(0, offset).toString('utf8');
+    return buffer.toString('utf8');
   } finally { await file.close(); }
 }
 
@@ -164,7 +171,7 @@ function runProcess(executable, args, input, { cwd, timeoutMs, maxOutputBytes, s
       if (!child?.pid) { settle(error); return; }
       // Kill the process tree, not just the CLI. Never invoke a shell.
       if (process.platform === 'win32') {
-        const killer = spawn(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'taskkill.exe'),
+        const killer = spawn(WINDOWS_SYSTEM_TASKKILL_EXE,
           ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true, shell: false, stdio: 'ignore' });
         killer.once('error', () => { try { child.kill('SIGKILL'); } catch {} });
         killer.once('close', () => { try { child.kill('SIGKILL'); } catch {} });
@@ -275,7 +282,19 @@ export function createCommandPlanner(config, { allowCodex = false } = {}) {
       if (Buffer.byteLength(serialized, 'utf8') > MAX_INPUT_BYTES) throw fail('PLANNER_INPUT_LIMIT');
       let scratch, scratchRoot, cleanupSafe = true;
       try {
-        await assertNoCodexDelegatingScript(executable, launchArgs, process.cwd(), { allowCodex });
+        // Do not resolve an operator-configured process through PATH or a
+        // transient working directory. Bind the launch to an existing,
+        // canonical executable rather than a relative/bare program name.
+        if (!path.isAbsolute(executable)) throw fail('PLANNER_START_FAILED');
+        let pinnedExecutable;
+        try {
+          pinnedExecutable = await realpath(executable);
+          const info = await lstat(pinnedExecutable);
+          if (!info.isFile() || info.isSymbolicLink()
+              || (process.platform !== 'win32' && (info.mode & 0o111) === 0))
+            throw fail('PLANNER_START_FAILED');
+        } catch { throw fail('PLANNER_START_FAILED'); }
+        await assertNoCodexDelegatingScript(pinnedExecutable, launchArgs, process.cwd(), { allowCodex });
         scratchRoot = await realpath(os.tmpdir());
         scratch = await realpath(await mkdtemp(path.join(scratchRoot, 'rc-project-planner-')));
         let commandArgs = [...launchArgs];
@@ -294,7 +313,7 @@ export function createCommandPlanner(config, { allowCodex = false } = {}) {
           commandArgs.push('-');
           input = INSTRUCTIONS + serialized;
         }
-        const result = await runProcess(executable, commandArgs, input, { cwd: scratch, timeoutMs, maxOutputBytes, signal, allowCodex });
+        const result = await runProcess(pinnedExecutable, commandArgs, input, { cwd: scratch, timeoutMs, maxOutputBytes, signal, allowCodex });
         if (signal?.aborted) throw fail('PLANNER_ABORTED');
         if (kind === 'command') return parseProposal(result.stdout);
         inspectCodexEvents(result.stdout);

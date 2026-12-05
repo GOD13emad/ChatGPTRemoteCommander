@@ -163,7 +163,10 @@ exit 0
     assert.match(run.stdout,/GNOME_GUI_EXTENSION_UNCHANGED/);
     assert.match(run.stdout,/GNOME_GUI_EXTENSION_ACTIVE changed=false fresh=false/);
     assert.equal(fs.statSync(fakeDst).ino,inodeBefore,'byte-identical extension tree must not be replaced');
-    assert.ok(!fs.existsSync(calls) || !fs.readFileSync(calls,'utf8').includes('disable'),'unchanged active extension must not be disabled');
+    let unchangedCalls='';
+    try{unchangedCalls=fs.readFileSync(calls,'utf8');}
+    catch(error){if(error?.code!=='ENOENT')throw error;}
+    assert.ok(!unchangedCalls.includes('disable'),'unchanged active extension must not be disabled');
 
     fs.writeFileSync(path.join(fakeSrc,'extension.js'),'changed-v2\n');
     fs.writeFileSync(calls,'');

@@ -1,5 +1,6 @@
 // Private per-(account,host) MCP source candidate. Does NOT bind a port.
 import {isProxy} from 'node:util/types';
+import {CORE_VERSION} from './runtime-version.mjs';
 import {normalizeV2Route} from './v2-routing-contract.mjs';
 import {validateJsonSchema} from './schema-validator.mjs';
 import {snapshotV2PrivateOperationArguments}
@@ -13,7 +14,7 @@ const TOOL=/^[a-z][a-z0-9_]{0,79}$/;
 const RESERVED=new Set(['v2_private_owner_bind','v2_workflow_step']);
 const MODERN_VERSION='2026-07-28';
 const LEGACY_VERSIONS=Object.freeze(['2025-11-25']);
-const SERVER_INFO=Object.freeze({name:'commander-v012-private-candidate',version:'0.12.0-dev.9'});
+const SERVER_INFO=Object.freeze({name:'commander-v012-private-candidate',version:CORE_VERSION});
 const SERVER_META=Object.freeze({'io.modelcontextprotocol/serverInfo':SERVER_INFO});
 function snapshotTrustedCatalog(value){
   if(!Array.isArray(value)||isProxy(value)||value.length>512)
@@ -54,6 +55,17 @@ function snapshotTrustedCatalog(value){
 }
 
 const fail=code=>{throw Object.assign(new Error(code),{code});};
+// Bounded, local Journal-only failure categories. Never log MCP payloads,
+ // OS identities, token material, route IDs, exception messages or stack.
+export function safePrivateIngressErrorCode(error){
+ try{
+  const c=error?.code;
+  return typeof c==='string'
+    &&/^(?:V2_|V012_|V101_|RC012_|PRIVATE_MCP_|WORKER_IDENTITY_|ERR_SQLITE_)[A-Z0-9_]{0,80}$/.test(c)
+    ?c:'UNCLASSIFIED';
+ }catch{return 'UNCLASSIFIED';}
+}
+
 function json(res,status,data,maxBytes=65536){
   let bytes;
   try{bytes=Buffer.from(JSON.stringify(data));}
@@ -202,11 +214,11 @@ const TOOLS=Object.freeze([
 ]);
 
 export function createV2PrivatePairMcpIngress({
-  attestTransport,resolveTrustedConversation,ownerStack,operationGate,
+  attestTransport,isPinnedBootstrapPeer=()=>false,resolveTrustedConversation,ownerStack,operationGate,
   trustedToolCatalog=[],validateToolInput,resolveTrustedToolRoute,
   maxBodyBytes=65536
 }={}){
-  if(typeof attestTransport!=='function'
+  if(typeof attestTransport!=='function'||typeof isPinnedBootstrapPeer!=='function'
     ||typeof ownerStack?.requestOwnerBinding!=='function'
     ||typeof operationGate?.execute!=='function'
     ||!Number.isSafeInteger(maxBodyBytes)||maxBodyBytes<1024
@@ -224,6 +236,20 @@ export function createV2PrivatePairMcpIngress({
   const schemas=new Map(catalog.map(item=>[item.name,item.inputSchema]));
   const names=new Set([...RESERVED,...catalog.map(x=>x.name)]);
   const availableTools=Object.freeze([...TOOLS,...catalog]);
+  let diagnosticCount=0;
+  let ownerBindDiagnosticCount=0;
+  const OWNER_BIND_STAGES=new Set(['RECEIVED','APPROVED','DENIED']);
+  function noteOwnerBind(stage){
+    if(!OWNER_BIND_STAGES.has(stage)||ownerBindDiagnosticCount++>=18)return;
+    // Only fixed labels after independent mTLS + conversation proof.
+    // Never log actor, request, OS owner, sessionHandle or private witnesses.
+    try{process.stderr.write('RC012_OWNER_BIND_STAGE '+stage+'\n');}catch{}
+  }
+  function noteDenial(label){
+    if(diagnosticCount++>=32)return;
+    // Constant labels / strict class names ONLY, in same-owner Core Journal.
+    try{process.stderr.write('RC012_PRIVATE_INGRESS_DENIED '+label+'\n');}catch{}
+  }
   async function handle(req,res){
     let rpcId=null;
     try{
@@ -231,7 +257,7 @@ export function createV2PrivatePairMcpIngress({
       // proxy scheme or OAuth route in this source candidate.
       if(!req?.socket||req.socket.encrypted!==true
         ||req.socket.authorized!==true){
-        json(res,403,{error:'trusted_transport_required'});return;
+        noteDenial('TLS_CLIENT_CERT_REJECTED');json(res,403,{error:'trusted_transport_required'});return;
       }
       if(req.url!=='/mcp'){
         json(res,404,{error:'not_found'});return;
@@ -243,7 +269,22 @@ export function createV2PrivatePairMcpIngress({
       if(attested?.authenticated!==true
         ||attested.peerType!=='owner-pinned-private-tunnel-mtls'
         ||attested.sessionSource!=='native-owner-private-pair'){
-        json(res,403,{error:'trusted_transport_required'});return;
+        // A TLS-authenticated exact leaf can receive an authentication DENIAL
+        // for startup initialize while the native witness is not ready.
+        // Tunnel-client v0.0.15 treats 401 as reachable/authentication required,
+        // but 403 as a permanent MCP startup failure. No catalog, identity,
+        // J01 or effect is returned here; all full attestation checks remain.
+        if(isPinnedBootstrapPeer(req)===true){
+          let startup=false;
+          try{
+            const probe=await payload(req,maxBodyBytes);
+            startup=probe.method==='initialize'&&!classifyProtocol(req,probe)
+              &&(Number.isSafeInteger(probe.id)
+                ||(typeof probe.id==='string'&&probe.id.length<=256));
+          }catch{}
+          if(startup){json(res,401,{error:'trusted_transport_required'});return;}
+        }
+        noteDenial('TUNNEL_ATTESTATION_REJECTED');json(res,403,{error:'trusted_transport_required'});return;
       }
       const message=await payload(req,maxBodyBytes);
       const id=(typeof message.id==='string'&&message.id.length<=256)
@@ -291,7 +332,7 @@ export function createV2PrivatePairMcpIngress({
         await resolveTrustedConversation(attested));}
       catch{trustedSession=null;}
       if(!trustedSession){
-        json(res,403,{error:'private_session_required'});return;
+        noteDenial('SESSION_IDENTITY_REQUIRED');json(res,403,{error:'private_session_required'});return;
       }
       // The caller hint only selects a correlation label. Under the owner
       // PAIR scope, no ChatGPT chat becomes an authorization principal; all
@@ -300,7 +341,7 @@ export function createV2PrivatePairMcpIngress({
       const hinted=message.params._meta?.['openai/session'];
       if(trustedSession.scope==='conversation'
         &&hinted!==undefined&&hinted!==session){
-        json(res,403,{error:'private_session_mismatch'});return;
+        noteDenial('SESSION_HINT_MISMATCH');json(res,403,{error:'private_session_mismatch'});return;
       }
       if(name==='v2_private_owner_bind'){
         // Explicit native owner action, never automatic on tools/list.
@@ -311,7 +352,14 @@ export function createV2PrivatePairMcpIngress({
           ||Object.keys(message.params.arguments).length!==0){
           json(res,200,error(id,modern));return;
         }
-        await ownerStack.requestOwnerBinding({request:req,sessionHandle:session});
+        noteOwnerBind('RECEIVED');
+        try{
+          await ownerStack.requestOwnerBinding({request:req,sessionHandle:session});
+          noteOwnerBind('APPROVED');
+        }catch(error){
+          noteOwnerBind('DENIED');
+          throw error;
+        }
         json(res,200,rpc(id,{isError:false,content:[
           {type:'text',text:'Native owner session approved. Exact tool grants are still required.'}
         ]},modern));return;
@@ -343,7 +391,7 @@ export function createV2PrivatePairMcpIngress({
         // Native J01 establishes only the owner pair and conversation.
         // It is NOT a reusable operationId for multiple distinct tools.
         if(nativeRoute.conversationId!==session){
-          json(res,403,{error:'private_session_route_mismatch'});return;
+          noteDenial('NATIVE_SESSION_ROUTE_MISMATCH');json(res,403,{error:'private_session_route_mismatch'});return;
         }
         // Owner-controlled worker creates the exact operation route for THIS
         // invocation. Never infer a durable operation ID from JSON-RPC id:
@@ -356,7 +404,7 @@ export function createV2PrivatePairMcpIngress({
           ||route.profileId!==nativeRoute.profileId
           ||route.principalId!==nativeRoute.principalId
           ||route.conversationId!==nativeRoute.conversationId){
-          json(res,403,{error:'private_operation_route_mismatch'});return;
+          noteDenial('NATIVE_OPERATION_ROUTE_MISMATCH');json(res,403,{error:'private_operation_route_mismatch'});return;
         }
         const result=await operationGate.execute({
           request:req,route,tool:name,arguments:args
@@ -389,6 +437,7 @@ export function createV2PrivatePairMcpIngress({
       }
       // No stack traces, access keys, raw arguments, native dialogs or
       // Windows owner paths are reflected to remote callers.
+      noteDenial(safePrivateIngressErrorCode(e));
       json(res,503,{error:'private_owner_admission_unavailable'});
     }
   }

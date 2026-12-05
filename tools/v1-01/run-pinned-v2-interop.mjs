@@ -2,11 +2,12 @@
 // V1-01: reproducible, isolated V1/V2 source-interop gate.
 // No remote download, persistent install, live router switch or credentials.
 import {spawnSync} from 'node:child_process';
+import {readPinnedFileSync} from '../../src/pinned-file-read-sync.mjs';
 import {createHash} from 'node:crypto';
 import {mkdtempSync,rmSync,lstatSync,realpathSync,readFileSync,mkdirSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
-import {fileURLToPath} from 'node:url';
+import {fileURLToPath,pathToFileURL} from 'node:url';
 
 const SHA=/^[a-f0-9]{40}$/;
 const FILES=Object.freeze([
@@ -51,6 +52,45 @@ function safeEnv(extra={}){
       out[key]=process.env[key];
   return {...out,...extra};
 }
+function runVerifiedInteropStage(stage){
+  // The trusted wrapper verifies an exact Git commit or an explicit
+  // content SHA-256 BEFORE this entrypoint is assembled. This runner never
+  // accepts an environment-selected source root.
+  const runner=path.join(stage,'pinned-source-interop.test.mjs');
+  const source=[
+    "import {createV2CandidateHttpIngress} from './src/v2-mcp-http-ingress.mjs';",
+    'import {registerPinnedV101V2InteropTests} from '+JSON.stringify(pathToFileURL(TEST).href)+';',
+    'registerPinnedV101V2InteropTests({createV2CandidateHttpIngress});',
+    ''
+  ].join('\n');
+  writeFileSync(runner,source,{flag:'wx',mode:0o600});
+  return spawnSync(process.execPath,['--test',runner],{
+    cwd:path.dirname(TEST),encoding:'utf8',windowsHide:true,
+    timeout:30000,maxBuffer:1024*1024,stdio:['ignore','pipe','pipe'],
+    env:safeEnv()
+  });
+}
+// Anchor freshly extracted bytes to the OS-canonical identity of the
+// exclusive staging directory. Windows pathname casing and runner TEMP
+// spelling are not a file alias, but a symlink/hardlink of extracted contents
+// still must fail. Never trust a parent or file created by the archive.
+export function verifyPinnedInteropExtractedStage(stage){
+  const root=lstatSync(stage);
+  if(!root.isDirectory()||root.isSymbolicLink())
+    fail('V101_INTEROP_EXTRACTED_SOURCE_INVALID');
+  const canonical=realpathSync.native(stage);
+  const same=(a,b)=>process.platform==='win32'
+    ?a.toLowerCase()===b.toLowerCase():a===b;
+  for(const relative of FILES){
+    const source=path.join(stage,relative),parent=path.dirname(source);
+    const entry=lstatSync(source),dir=lstatSync(parent);
+    if(!entry.isFile()||entry.isSymbolicLink()||entry.nlink!==1
+      ||!dir.isDirectory()||dir.isSymbolicLink()
+      ||!same(realpathSync.native(source),path.join(canonical,relative)))
+      fail('V101_INTEROP_EXTRACTED_SOURCE_INVALID');
+  }
+  return true;
+}
 export function runPinnedInterop({repository,commit}){
   const st=lstatSync(repository);
   if(!st.isDirectory()||st.isSymbolicLink())fail('V101_INTEROP_REPOSITORY_INVALID');
@@ -67,18 +107,9 @@ export function runPinnedInterop({repository,commit}){
     run('git',[...git,'archive','--format=tar','--output='+archive,
       commit,'--',...FILES],{env});
     run('tar',['-xf',archive,'-C',scratch],{env});
-    for(const relative of FILES){
-      const source=path.join(scratch,relative);
-      const entry=lstatSync(source);
-      if(!entry.isFile()||entry.isSymbolicLink()
-         ||realpathSync.native(source)!==path.resolve(source))
-        fail('V101_INTEROP_EXTRACTED_SOURCE_INVALID');
-    }
-    const test=spawnSync(process.execPath,['--test',TEST],{
-      cwd:path.dirname(TEST),encoding:'utf8',windowsHide:true,
-      timeout:30000,maxBuffer:1024*1024,stdio:['ignore','pipe','pipe'],
-      env:safeEnv({RC_V2_CANDIDATE_ROOT:scratch})
-    });
+    verifyPinnedInteropExtractedStage(scratch);
+
+    const test=runVerifiedInteropStage(scratch);
     if(test.stdout)process.stdout.write(test.stdout);
     if(test.stderr)process.stderr.write(test.stderr);
     if(test.error||test.signal||test.status!==0)
@@ -141,15 +172,12 @@ function candidateSource(root){
   for(const relative of FILES){
     const target=path.join(root,relative);
     const parent=path.dirname(target);
-    const pst=lstatSync(parent),st=lstatSync(target);
+    const pst=lstatSync(parent),st=lstatSync(target,{bigint:true});
     if(!pst.isDirectory()||pst.isSymbolicLink()||!st.isFile()||st.isSymbolicLink()||
-      st.size<1||st.size>1024*1024||
+      st.size<1n||st.size>1048576n||
       realpathSync.native(target).toLowerCase()!==path.resolve(target).toLowerCase())
       fail('V101_CANDIDATE_FILE_INVALID');
-    const bytes=readFileSync(target);
-    const after=lstatSync(target);
-    if(st.size!==bytes.length||st.size!==after.size||st.mtimeMs!==after.mtimeMs||
-      st.ino!==after.ino||st.dev!==after.dev)fail('V101_CANDIDATE_FILE_CHANGED');
+    const bytes=readPinnedFileSync(target,1048576,st,'V101_CANDIDATE_FILE_CHANGED');
     const digest=createHash('sha256').update(bytes).digest('hex');
     h.update(relative).update('\0').update(digest).update('\n');
     data.set(relative,bytes);
@@ -179,11 +207,7 @@ export function runVersionedCandidateInterop({root,minimumVersion,digest,inspect
     }
     if(candidateSource(scratch).digest!==digest||
       candidateSource(root).digest!==digest)fail('V101_CANDIDATE_CHANGED_DURING_STAGE');
-    const result=spawnSync(process.execPath,['--test',TEST],{
-      cwd:path.dirname(TEST),encoding:'utf8',windowsHide:true,
-      timeout:30000,maxBuffer:1024*1024,stdio:['ignore','pipe','pipe'],
-      env:safeEnv({RC_V2_CANDIDATE_ROOT:scratch})
-    });
+    const result=runVerifiedInteropStage(scratch);
     if(result.stdout)process.stdout.write(result.stdout);
     if(result.stderr)process.stderr.write(result.stderr);
     if(result.error||result.signal||result.status!==0)fail('V101_CANDIDATE_INTEROP_TEST_FAILED');
