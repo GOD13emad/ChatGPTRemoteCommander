@@ -23,7 +23,7 @@ contacts real users, asks for a phone PIN or alters Commander.
     npm ci --ignore-scripts --no-audit --no-fund
     npm test
 
-The 15 fixture tests cover positive none-attestation registration and exact J01
+The 19 fixture tests cover positive none-attestation registration and exact J01
 signature interoperability; forged challenge, wrong origin, wrong RP hash,
 missing UP/UV, unsupported key algorithm, malformed CBOR, mismatched credential
 IDs, schema and expiry, plus one-time nonce replay. Tests use *synthetic P-256
@@ -52,6 +52,29 @@ platform/internal, absent-transport, and hybrid metadata are NOT authority.
 No existing Linux X11, Wayland, Windows OS account, polkit prompt or platform
 WebAuthn UV response by itself proves that a trusted UI showed the exact J01
 privileged action. Do not silently downgrade that security gate.
+
+## Native Windows Hello availability preflight (QA only)
+
+`platform-readiness-windows.ps1` uses Microsoft's supported
+`WebAuthNIsUserVerifyingPlatformAuthenticatorAvailable` API to check whether
+a user-verifying **platform authenticator is available in this Windows
+execution context**. It does not show a dialog, create a credential, require
+Bluetooth/Tailscale, retrieve owner secrets, or grant anything. Run with
+`pwsh -NoProfile -NonInteractive -File platform-readiness-windows.ps1`.
+The four-field response is validated by
+`classifyPlatformAuthenticatorReadiness()`: all cases hard-deny owner
+enrollment, protected operation display, J01 grants, and privileged GUI.
+
+A positive response is only a capability hint; enrollment, OS owner/seat
+binding, protected exact-operation review, revocation and native consent
+remain separate. A negative response in a background/server session cannot
+prove that Windows Hello is unavailable for every interactive user. Linux
+does not require the script; the portable classifier maps unsupported and
+missing-API cases to safe non-authorizing states. Without an owner-protected
+channel, ordinary authorized user-level work remains available; J01
+remains fail-closed.
+
+Reference: https://learn.microsoft.com/en-us/windows/win32/api/webauthn/nf-webauthn-webauthnisuserverifyingplatformauthenticatoravailable
 
 ## Mandatory independent blockers (NOT implemented here)
 
