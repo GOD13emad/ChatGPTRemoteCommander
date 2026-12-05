@@ -68,10 +68,10 @@ test('stable-version staged Core is build-only and cannot enter default preview 
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
 
-test('pinned minimatch, cross-spawn and tar remediations preserve the builder graph',()=>{
+test('pinned minimatch, glob, ASAR, cross-spawn and tar remediations preserve the builder graph',()=>{
  const gui=JSON.parse(fs.readFileSync(path.join(repo,'packaging/unified/package.json'),'utf8'));
  const lock=JSON.parse(fs.readFileSync(path.join(repo,'packaging/unified/package-lock.json'),'utf8'));
- assert.deepEqual(gui.overrides,{'minimatch@>=7.0.0 <11.0.1':'11.0.10','cross-spawn':'7.1.2','tar@>=7.0.0 <8.1.2':'8.1.2'});
+ assert.deepEqual(gui.overrides,{'minimatch@>=7.0.0 <11.0.1':'11.0.10','glob':'14.0.7','@electron/asar':'4.3.4','cross-spawn':'7.1.2','tar@>=7.0.0 <8.1.2':'8.1.2'});
  const tarPackages=Object.entries(lock.packages).filter(([name])=>name.endsWith('/tar'));
  assert.ok(tarPackages.length>0,'the installer graph must resolve tar');
  for(const [name,pkg] of tarPackages) assert.equal(pkg.version,'8.1.2',name+' must resolve the security pin');
@@ -81,10 +81,19 @@ test('pinned minimatch, cross-spawn and tar remediations preserve the builder gr
  assert.equal(lock.packages['node_modules/minimatch'].version,'11.0.10');
  assert.equal(lock.packages['node_modules/cross-spawn'].version,'7.1.2');
  assert.match(lock.packages['node_modules/cross-spawn'].integrity,/^sha512-/);
- for(const name of [
-   'node_modules/glob/node_modules/minimatch',
-   'node_modules/dir-compare/node_modules/minimatch'
- ])assert.match(lock.packages[name]?.version??'',/^3\./);
+ const asar=lock.packages['node_modules/@electron/asar'];
+ assert.equal(asar?.version,'4.3.4');
+ assert.match(asar?.integrity??'',/^sha512-/);
+ assert.equal(asar?.engines?.node,'>=22.12.0');
+ const globs=Object.entries(lock.packages).filter(([name])=>name.endsWith('/glob'));
+ assert.ok(globs.length>0,'the installer graph must resolve glob');
+ for(const [name,meta] of globs){
+   assert.equal(meta.version,'14.0.7',name+' must resolve the security pin');
+   assert.match(meta.integrity??'',/^sha512-/);
+ }
+ assert.equal(lock.packages['node_modules/glob/node_modules/minimatch'],undefined,
+   'the vulnerable legacy glob dependency subtree must be gone');
+ assert.match(lock.packages['node_modules/dir-compare/node_modules/minimatch']?.version??'',/^3\./);
  const nested=Object.entries(lock.packages)
    .filter(([name])=>/(?:^|\/)node_modules\/minimatch$/.test(name));
  for(const [name,meta] of nested){
