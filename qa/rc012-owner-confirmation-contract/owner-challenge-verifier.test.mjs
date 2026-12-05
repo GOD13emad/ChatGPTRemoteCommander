@@ -34,10 +34,14 @@ function signed(overrides={}, signer=keys.privateKey) {
 function ledger() { const used = new Set();return async ({nonce})=>{
   if(used.has(nonce))return false;used.add(nonce);return true;
 }; }
-function setup(overrides={}, signer=keys.privateKey) {return {
-  ...signed(overrides,signer),enrollment:enrollment(),expected:expected(),nowMs,
-  consumeNonce:ledger()
-};}
+function setup(overrides={}, signer=keys.privateKey) {
+  const input={...signed(overrides,signer),enrollment:enrollment(),expected:expected(),
+    nowMs,consumeNonce:ledger()};
+  input.readCurrentTrust=async()=>({
+    expected:{...input.expected},enrollment:{...input.enrollment},nowMs:input.nowMs
+  });
+  return input;
+}
 const rejects = async (input, code) => assert.rejects(verifyOwnerConfirmation(input),{code});
 
 test('synthetic pinned owner signature authenticates exact one-time challenge only',async()=>{
@@ -110,4 +114,34 @@ test('invalid nonce, unsafe times and extra fields rejected',async()=>{
 test('no caller-controlled trust root supplied: reject', async()=>{
   let x=setup();delete x.enrollment;await rejects(x,'OWNER_QA_TRUST_ANCHOR_MISSING');
   x=setup();delete x.expected;await rejects(x,'OWNER_QA_TRUST_ANCHOR_MISSING');
+});
+
+test('revocation during asynchronous nonce consumption rejects before QA success',async()=>{
+  const input=setup();input.consumeNonce=async()=>{
+    input.enrollment.revocationEpoch++;return true;
+  };
+  await rejects(input,'OWNER_QA_POSTCONSUME_CHANGED');
+});
+test('owner policy drift while nonce is consumed rejects before QA success',async()=>{
+  const input=setup();input.consumeNonce=async()=>{
+    input.expected.policyDigest=digest('f');return true;
+  };
+  await rejects(input,'OWNER_QA_POSTCONSUME_CHANGED');
+});
+test('trusted key rotation during nonce consumption rejects',async()=>{
+  const input=setup();input.consumeNonce=async()=>{
+    input.enrollment.publicKey=otherKeys.publicKey.export({format:'pem',type:'spki'});
+    return true;
+  };
+  await rejects(input,'OWNER_QA_POSTCONSUME_CHANGED');
+});
+test('no fresh post-consumption authority read or uncertain read fails closed',async()=>{
+  let input=setup();delete input.readCurrentTrust;
+  await rejects(input,'OWNER_QA_LIVE_RECHECK_REQUIRED');
+  input=setup();input.readCurrentTrust=async()=>{throw new Error('IO_UNAVAILABLE');};
+  await rejects(input,'OWNER_QA_LIVE_RECHECK_UNAVAILABLE');
+});
+test('challenge expiry while nonce is being consumed rejects',async()=>{
+  const input=setup();input.consumeNonce=async()=>{input.nowMs+=61_000;return true;};
+  await rejects(input,'OWNER_QA_POSTCONSUME_CHANGED');
 });
