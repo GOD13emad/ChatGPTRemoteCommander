@@ -85,11 +85,11 @@ test('expired, early and unreasonably long challenge fail closed',async()=>{
 });
 test('malformed/noncanonical bytes and duplicate JSON properties cannot be signed as ambiguous scope',async()=>{
   let x=setup();x.challengeJson=' '+x.challengeJson;await rejects(x,'OWNER_QA_NONCANONICAL_CHALLENGE');
-  x=setup();x.challengeJson=x.challengeJson.replace('{','{"nonce":"d".repeat(32),');
+  x=setup();x.challengeJson='{"nonce":"d".repeat(32),'+x.challengeJson.slice(1);
   await rejects(x,'OWNER_QA_CHALLENGE_ENCODING');
-  x=setup();x.challengeJson=x.challengeJson.replace('{', '{"nonce":"'+('f'.repeat(32))+'",');
+  x=setup();x.challengeJson='{"nonce":"'+('f'.repeat(32))+'",'+x.challengeJson.slice(1);
   await rejects(x,'OWNER_QA_NONCANONICAL_CHALLENGE');
-  x=setup();x.challengeJson=x.challengeJson.replace('"profileId":', '"extra":"UNREVIEWED","profileId":');
+  x=setup();x.challengeJson='{"extra":"UNREVIEWED",'+x.challengeJson.slice(1);
   await rejects(x,'OWNER_QA_SCHEMA_INVALID');
 });
 test('signature swapped after payload alteration is denied',async()=>{
@@ -104,7 +104,7 @@ test('missing or uncertain durable consumption does not approve',async()=>{
 test('invalid nonce, unsafe times and extra fields rejected',async()=>{
   assert.throws(()=>setup({nonce:'short'}),{code:'OWNER_QA_CHALLENGE_INVALID'});
   assert.throws(()=>setup({issuedAtMs:Number.MAX_SAFE_INTEGER+1}),{code:'OWNER_QA_CHALLENGE_INVALID'});
-  let x=setup();x.challengeJson=x.challengeJson.replace('"schema":', '"extra":1,"schema":');
+  let x=setup();x.challengeJson='{"extra":1,'+x.challengeJson.slice(1);
   await rejects(x,'OWNER_QA_SCHEMA_INVALID');
 });
 test('no caller-controlled trust root supplied: reject', async()=>{
