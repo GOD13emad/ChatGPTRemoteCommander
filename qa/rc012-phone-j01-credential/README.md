@@ -23,7 +23,7 @@ contacts real users, asks for a phone PIN or alters Commander.
     npm ci --ignore-scripts --no-audit --no-fund
     npm test
 
-The 19 fixture tests cover positive none-attestation registration and exact J01
+The 25 phone/credential QA fixture tests cover positive none-attestation registration and exact J01
 signature interoperability; forged challenge, wrong origin, wrong RP hash,
 missing UP/UV, unsupported key algorithm, malformed CBOR, mismatched credential
 IDs, schema and expiry, plus one-time nonce replay. Tests use *synthetic P-256
@@ -76,6 +76,28 @@ remains fail-closed.
 
 Reference: https://learn.microsoft.com/en-us/windows/win32/api/webauthn/nf-webauthn-webauthnisuserverifyingplatformauthenticatoravailable
 
+## Synthetic J01 + atomic nonce/epoch integration (QA-only)
+
+`atomic-j01-interop.test.mjs` composes the existing production **verifier**
+(`src/gui-j01-webauthn-verifier.mjs`) with the separately developed PR #850
+**QA-only** SQLite journal (`qa/rc012-owner-confirmation-contract/atomic-epoch-nonce-store.mjs`).
+Six extra tests exercise P-256 ES256 signed exact requests, atomic one-use
+nonce consumption, replay denial, pre-commit revocation and policy change,
+eight simultaneous same-nonce submissions, missing journal, and mismatched
+operation context. The combined 60-case QA suite spans both detached
+directories and runs on Windows/Linux with artificial keys and owner IDs.
+
+The SQLite record's `EXTERNAL_PROTECTED_DISPLAY_ATTESTED` string is synthetic
+fixture data, **NOT** real display attestation. The fixture accepts the
+explicitly hard-coded authenticator count 1 only as a test precondition; it
+does **not** implement production atomic WebAuthn credential-counter
+management. A fixture result called `J01_WEBAUTHN_OWNER_GRANT_VERIFIED`
+does **not** issue an actual owner grant, authorize input, or enroll an owner.
+No genuine OS-account/ChatGPT enrollment, protected transaction display,
+signed Worker, multi-host ledger or post-revocation effect admission is tested.
+Never import this SQLite fixture into production or enable J01 from these
+tests. Release remains NoPromote.
+
 ## Mandatory independent blockers (NOT implemented here)
 
 1. Human-reviewed initial enrollment with **OS-protected independent authority**
@@ -84,7 +106,7 @@ Reference: https://learn.microsoft.com/en-us/windows/win32/api/webauthn/nf-webau
    prove a specific physical phone/hardware or physical user attendance.
 2. Run an HTTPS RP on an independently trusted host origin. A WebAuthn passkey
    bound to the short-lived http://localhost test cannot be silently reused.
-3. For each J01 operation, show the **exact operation/scope/host/chat** on a
+3. For each J01 operation, show the **exact operation/scope/host/chat** on an
    independently protected owner UI (such as a separately trusted phone HTTPS
    page or a qualified OS-protected exact-operation interface; not ordinary
    Linux X11 or Wayland GUI prompts).
