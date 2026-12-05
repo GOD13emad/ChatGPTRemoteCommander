@@ -574,8 +574,8 @@ test('hosted public native DEB path policy admits audited packaging files and re
     'packaging/unified/owner-dpapi-profile-recovery.ps1',
     'packaging/unified/owner-systemd-creds-profile-recovery.sh'];
   const installerPaths=['installer','installer/products.json','installer/universal-install-contract.json'];
-  const historical=base.slice();
   base.push(...installerPaths);
+  const historical=base.slice();
   const execute=(paths,types={})=>{
     const listingFor=entries=>entries.map(rel=>{
       const kind=types[rel]??(['packaging','packaging/unified','installer'].includes(rel)?'drwxr-xr-x':'-rw-r--r--');
@@ -684,10 +684,13 @@ test('hosted public native DEB path policy checks actual archive entry types bef
     fs.symlinkSync('package.json',dest);
   };
   try{
-    const historical=build('historical',null,false);
+    const historical=build('historical');
     const valid=build('valid');
     const positive=run(historical,valid);
     assert.equal(positive.status,0,positive.stderr);
+    const oldMissing=run(build('historical-missing-installer',null,false),valid);
+    assert.notEqual(oldMissing.status,0);
+    assert.match(oldMissing.stderr,/RC012_PUBLIC_NATIVE_APP_REQUIRED_FILE_MISSING/u);
     const missing=run(historical,build('missing-installer',null,false));
     assert.notEqual(missing.status,0);
     assert.match(missing.stderr,/RC012_PUBLIC_NATIVE_APP_REQUIRED_FILE_MISSING/u);
