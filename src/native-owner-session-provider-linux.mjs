@@ -234,6 +234,14 @@ export function createLinuxNativeOwnerSessionProvider({
       fail('NATIVE_OWNER_SESSION_NOT_ACTIVE');
     if(env.XDG_SESSION_TYPE!==undefined&&env.XDG_SESSION_TYPE!==p.Type)
       fail('NATIVE_OWNER_SESSION_TYPE_MISMATCH');
+    // Native desktop GUI (including genuine GNOME Shell) is an untrusted
+    // approval channel for a same-UID attacker: user-writable extensions and
+    // injected process code can alter consent without changing logind, PID,
+    // executable path or Wayland SO_PEERCRED. Until a protected independent
+    // owner-confirmation channel is installed, never issue a Wayland owner
+    // snapshot for binding/enrollment or launch a GUI consent prompt.
+    if(p.Type==='wayland')
+      fail('NATIVE_OWNER_WAYLAND_APPROVAL_CHANNEL_UNTRUSTED');
     // An untyped systemd user manager may display the logind-pinned X11 seat,
     // but must never guess a Wayland socket or trust a different user/session.
     if(serviceSessionFallback&&env.XDG_SESSION_TYPE===undefined&&p.Type!=='x11')
