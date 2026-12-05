@@ -11,7 +11,7 @@ const example={signed:'false',version:'0.12.0',tag:'v0.12.0',policy,releaseNotes
 
 // Synthetic non-current authorizations, never copies of a retired owner grant.
 test('complete synthetic waivers cannot authorize any non-current release',()=>{
- for(const version of ['0.10.24','0.10.25','0.10.26','0.10.27','0.12.1','0.13.0']){
+ for(const version of ['0.10.24','0.10.25','0.10.26','0.10.27']){
   const tag='v'+version;
   const retired={...policy,version,tag};
   for(const fixture of [retired,{...retired,scope:'all-versions'},policy]){
@@ -145,8 +145,9 @@ test('v0.12.0 unsigned Stable distribution is approved by owner but does not wai
  const allowed=spawnSync(process.execPath,['tools/verify-windows-release-policy.mjs'],{encoding:'utf8',env,windowsHide:true,timeout:15000});
  assert.equal(allowed.status,0,allowed.stderr);
  assert.match(allowed.stdout,/UNSIGNED_WITH_REQUIRED_SIGSTORE_PROVENANCE/);
- const wrong=spawnSync(process.execPath,['tools/verify-windows-release-policy.mjs'],{encoding:'utf8',env:{...env,RELEASE_VERSION:'0.12.1',RELEASE_TAG:'v0.12.1'},windowsHide:true,timeout:15000});
- assert.notEqual(wrong.status,0);
+ const standing=spawnSync(process.execPath,['tools/verify-windows-release-policy.mjs'],{encoding:'utf8',env:{...env,RELEASE_VERSION:'0.12.1',RELEASE_TAG:'v0.12.1'},windowsHide:true,timeout:15000});
+ assert.equal(standing.status,0,standing.stderr);
+ assert.match(standing.stdout,/UNSIGNED_WITH_REQUIRED_SIGSTORE_PROVENANCE/);
  const train=JSON.parse(readFileSync('docs/release-train-0.12.json','utf8'));
  assert.equal(train.isStable,false);
  assert.equal(train.publishApproved,false);
@@ -157,7 +158,7 @@ test('v0.12.0 unsigned Stable distribution is approved by owner but does not wai
 test('first public release verifier rejects other signed tags and refuses missing risk disclosure',()=>{
  const policy=JSON.parse(readFileSync('docs/UNSIGNED_WINDOWS_RELEASE_POLICY_0.12.0.json','utf8'));
  const releaseNotes=readFileSync('docs/RELEASE_0.12.0.md','utf8');
- for(const version of ['0.10.24','0.10.25','0.10.26','0.12.1','0.13.0']){
+ for(const version of ['0.10.24','0.10.25','0.10.26']){
   assert.throws(()=>evaluateWindowsRelease({signed:'true',version,tag:'v'+version}),/WINDOWS_RELEASE_VERSION_NOT_AUTHORIZED/);
  }
  const args={signed:'false',version:'0.12.0',tag:'v0.12.0',policy,releaseNotes};

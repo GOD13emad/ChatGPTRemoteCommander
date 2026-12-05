@@ -16,12 +16,14 @@ presence in the source tree is not evidence that it passed installed acceptance.
 
 ## Security and distribution requirements
 
-**No unsigned waiver for v0.12.1.** The historical, version-scoped unsigned
-Windows exception for `v0.12.0` does not transfer to this release. Windows
-Authenticode signing or a separate exact-version, recorded owner authorization
-is required under the applicable release policy. GitHub attestations and
-SHA-256 checksums establish artifact provenance/integrity, not an Authenticode
-publisher identity; no user or operator should bypass operating-system security.
+**Windows installer: UNSIGNED.** Under the standing owner-wide policy dated
+2026-12-05, `v0.12.1` may be distributed without publisher Authenticode signing
+only after independent native release and fleet gates pass. No separate
+version-specific signature waiver is required. Windows may show `Unknown publisher`,
+SmartScreen may warn, and Smart App Control or organization policy may block it.
+Never disable or bypass Windows protections. GitHub attestation, GitHub Sigstore
+provenance and SHA-256 checksums establish artifact integrity and provenance
+but do not replace Authenticode or claim a trusted Windows publisher.
 
 Before any tag, release, installer deployment or automatic update, independently
 verify the exact source and its Windows/Linux CI, valid CodeQL findings,
@@ -46,7 +48,7 @@ from the approved immutable release source, not from development test fixtures.
 autoupdate approval set to `false`. The legacy `Release Sync` job retains the
 `RC012_NATIVE_RELEASE_PIPELINE_REQUIRED` hard denial; it is **not** the approved
 native publisher for v0.12.1. Any future publication requires a separately
-qualified native release workflow with explicit acceptance and signed evidence.
+qualified native release workflow with explicit acceptance and attested artifact evidence.
 
 **Do not publish, tag, change Latest, enable unattended fleet updates, or claim
 Stable acceptance based on this document.** Update this note with exact accepted
