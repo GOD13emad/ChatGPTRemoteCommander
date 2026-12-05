@@ -11,9 +11,15 @@ The organizational [`TandemVector-Labs/ChatGPTRemoteCommander`](https://github.c
 ## Version and release contract
 
 - **Current sole development candidate:** owner-facing `0.12.0.98`, with valid npm/Electron/Core/Plugin SemVer `0.12.0-dev.98`. Increment future development numbers consistently (`0.12.0.99` and `0.12.0-dev.99`). Both labels identify **one product build**.
-- **First planned Stable:** `v0.12.1`, first published and independently accepted in personal GitHub. Historical v0.12.0 Stable plans and any version-specific unsigned waiver are **not approval** for v0.12.1.
+- **First planned Stable:** `v0.12.1`, first published and independently accepted in personal GitHub. Historical v0.12.0 Stable approval is not v0.12.1 release acceptance; the owner-wide standing unsigned distribution policy below applies to this version.
 - **Future product roadmap:** qualified `0.12.x` maintenance → `0.13.x` → successive validated updates → final `1.0.0`.
 - **Current state:** `INTEGRATION_CANDIDATE_NOT_FINAL` / NoPromote. No automatic update, installed promotion, release tag or public stable authorization.
+
+## Publisher-signature policy — standing owner authorization (2026-12-05)
+
+All owner-controlled products, including Remote Commander `v0.12.1` and subsequent versions, may be **distributed UNSIGNED** until a genuinely free, publicly trusted signing option has been independently qualified. This standing owner decision supersedes the earlier *version-only signature-waiver requirement*; no new per-version unsigned consent is required. An unsigned build is never claimed to have a trusted Windows publisher. Release notes must disclose `Unknown publisher`, SmartScreen, Smart App Control and enterprise-policy restrictions. No bypass or disablement of OS protections is permitted.
+
+**Distribution-mode consent is not release acceptance.** Exact-source Windows/Linux CI, CodeQL, independent security/Code Owner review, GitHub Sigstore provenance and SHA-256 integrity, native owner G01/J01, HTTPS/mTLS, Signed Worker, installer/updater/R157, rollback/rescue, boot/login and complete fleet acceptance remain required. Do not tag, publish, retarget Latest or install/promote while `NoPromote` is in force. Revalidate actual code-signing trust before moving to free signed releases. The active machine-checkable Commander policy is [UNSIGNED_WINDOWS_RELEASE_POLICY.json](UNSIGNED_WINDOWS_RELEASE_POLICY.json); the version-specific v0.12.0 waiver remains historical.
 
 ## Required acceptance
 

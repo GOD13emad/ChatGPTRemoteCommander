@@ -21,6 +21,6 @@ Both development labels represent one product, not two versions or two source br
 4. **Personal Stable:** freeze a single source commit, build and verify artifacts, publish and read back authorized first Stable `v0.12.1` in personal GitHub after independent gate acceptance.
 5. **Downstream organization:** verify README-only organization active tree; after personal Stable admission transfer precisely the accepted source/build and traceable provenance by protected review. Historical branches/repositories are not current update feeds.
 
-**Current objective is one 0.12.0.98 candidate, not claimed final integration.** Only a status supported by exact tests may be marked PASS. Historical tests never transfer to a new SHA. Earlier v0.12.0 release/unsigned-waiver material is historical and does not authorize v0.12.1.
+**Current objective is one 0.12.0.98 candidate, not claimed final integration.** Only a status supported by exact tests may be marked PASS. Historical tests never transfer to a new SHA. Earlier v0.12.0 release approval remains historical. The standing 2026-12-05 unsigned **distribution-mode** authorization applies to v0.12.1 and subsequent versions, but does not permit release before all remaining NoPromote acceptance gates pass.
 
 See the [single owner release authority](RELEASE_AUTHORITY.md).
