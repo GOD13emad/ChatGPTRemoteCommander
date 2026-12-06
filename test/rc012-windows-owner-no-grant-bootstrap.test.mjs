@@ -131,7 +131,11 @@ test('no-grant staging requires native Windows private-DACL attestation',async()
  const fs=await import('node:fs');
  const source=fs.readFileSync(new URL('../src/rc012-owner-enrolled-no-grant-bootstrap-windows.mjs',import.meta.url),'utf8');
  assert.match(source,/await ensureWindowsMonitorDirectories\(\[stateDir\],\{create:true\}\)/);
- assert.match(source,/create:false,ownerFiles:/);
+ assert.match(source,/ensureWindowsMonitorDirectories\(\[ownerRoot,pairRoot,pairDir\],\{/);
+ assert.match(source,/ownerFiles:\[pinPath,serverKeyPath,clientCertPath\]/);
+ assert.match(source,/ownerFiles:\[serverCertPath,clientCaPath\]/);
+ assert.ok(source.indexOf('await ensureWindowsMonitorDirectories([ownerRoot,pairRoot,pairDir]')
+   <source.indexOf('parsePinnedJson(pinnedFile(pinPath'));
  assert.doesNotMatch(source,/Set-Acl|icacls\.exe|RC012_OWNER_GRANT_AUTO_ALLOW/);
 });
 
@@ -148,3 +152,57 @@ test('bootstrap reads core-attested host identity rather than untrusted config p
  assert.match(moduleSource,/case 'saeed-emad'/);
 });
 function requireFsForSourceOnly(){return fsForSourceOnly;}
+
+// Regression for an independently mutable trust pin. No real owner keys,
+// credential store or installed Tunnel is touched; all files are disposable.
+test('native Windows rejects foreign trust-pin ACL even when private pair directory and server key pass',{
+  skip:process.platform!=='win32',timeout:120000
+},async()=>{
+  const [{mkdtemp,writeFile,readFile,rm},os,path,child,helper]=await Promise.all([
+    import('node:fs/promises'),import('node:os'),import('node:path'),
+    import('node:child_process'),import('../src/browser-companion-windows-private.mjs')
+  ]);
+  const temp=await mkdtemp(path.join(os.tmpdir(),'rc012-owner-pin-dacl-'));
+  const pair=path.join(temp,'private-pair');
+  const pinPath=path.join(pair,'owner-tunnel-trust.json');
+  const serverKeyPath=path.join(pair,'server.key');
+  const clientCertPath=path.join(pair,'client.crt');
+  const serverCertPath=path.join(pair,'server.crt');
+  const clientCaPath=path.join(pair,'ca.crt');
+  function extraAce(p){
+    const result=child.spawnSync('icacls.exe',[
+      p,'/grant','*S-1-1-0:R'
+    ],{encoding:'utf8',windowsHide:true,timeout:10000,maxBuffer:2048});
+    assert.equal(result.status,0,result.stderr?.slice(-500));
+  }
+  try{
+    await helper.ensureWindowsMonitorDirectories([pair],{create:true});
+    for(const f of [pinPath,serverKeyPath,clientCertPath,serverCertPath,clientCaPath])
+      await writeFile(f,'INERT-NO-CREDENTIALS');
+    // Positive: the same native verifier accepts all owner-private files.
+    await helper.ensureWindowsMonitorDirectories([pair],{
+      create:false,ownerFiles:[pinPath,serverKeyPath,clientCertPath]
+    });
+    await helper.ensureWindowsMonitorDirectories([pair],{
+      create:false,ownerFiles:[serverCertPath,clientCaPath]
+    });
+    // A private child is not sufficient when its parent is foreign-readable.
+    extraAce(temp);
+    await assert.rejects(helper.ensureWindowsMonitorDirectories([temp,pair],{
+      create:false,ownerFiles:[pinPath,serverKeyPath,clientCertPath]
+    }),/BROWSER_COMPANION_WINDOWS_PRIVATE_ROOT_UNPROVEN/);
+    // The pair is still privately secured, unlike its ancestor.
+    await helper.ensureWindowsMonitorDirectories([pair],{
+      create:false,ownerFiles:[pinPath,serverKeyPath,clientCertPath]
+    });
+    // Now make only the trust pin accessible to an unapproved SID.
+    extraAce(pinPath);
+    await assert.rejects(helper.ensureWindowsMonitorDirectories([pair],{
+      create:false,ownerFiles:[pinPath,serverKeyPath,clientCertPath]
+    }),/BROWSER_COMPANION_WINDOWS_PRIVATE_ROOT_UNPROVEN/);
+    assert.equal(await readFile(serverKeyPath,'utf8'),'INERT-NO-CREDENTIALS');
+    assert.equal(await readFile(pinPath,'utf8'),'INERT-NO-CREDENTIALS');
+  }finally{
+    await rm(temp,{recursive:true,force:true});
+  }
+});

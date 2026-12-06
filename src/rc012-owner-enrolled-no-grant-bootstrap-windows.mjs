@@ -162,16 +162,25 @@ export async function createOwnerPrivatePairBootstrap({
     default:fail('RC012_WINDOWS_NO_GRANT_PROFILE_NOT_ENROLLED');
   }
   for(const d of [ownerRoot,pairRoot,pairDir])canonicalDirectory(d);
-  // An owner-approved pin does not imply the server private key has a
-  // private Windows DACL. Check both the owner root and this key in native
-  // PowerShell, without changing any existing ACL or creating directories.
-  await ensureWindowsMonitorDirectories([pairDir],{
-    create:false,ownerFiles:[path.join(pairDir,'server.key')]
+  // All ancestor roots and every trust input must have a private native
+  // Windows DACL. A private leaf is insufficient when its parent is writable
+  // by a different principal: a parent owner could replace the private leaf.
+  // The verifier never repairs existing ACLs or creates a new trust file.
+  const pinPath=path.join(pairDir,'owner-tunnel-trust.json');
+  const serverKeyPath=path.join(pairDir,'server.key');
+  const clientCertPath=path.join(pairDir,'client.crt');
+  const serverCertPath=path.join(pairDir,'server.crt');
+  const clientCaPath=path.join(pairDir,'ca.crt');
+  await ensureWindowsMonitorDirectories([ownerRoot,pairRoot,pairDir],{
+    create:false,ownerFiles:[pinPath,serverKeyPath,clientCertPath]
   });
-  const pin=parsePinnedJson(pinnedFile(path.join(pairDir,'owner-tunnel-trust.json'),4096));
+  await ensureWindowsMonitorDirectories([pairDir],{
+    create:false,ownerFiles:[serverCertPath,clientCaPath]
+  });
+  const pin=parsePinnedJson(pinnedFile(pinPath,4096));
   const owner=createWindowsNativeOwnerSessionProvider();
   const seat=await owner.getOwnerSessionSnapshot();
-  const cert=new X509Certificate(pinnedFile(path.join(pairDir,'client.crt'),65536));
+  const cert=new X509Certificate(pinnedFile(clientCertPath,65536));
   const clientLeafSha256=sha256(cert.raw);
   if(Date.parse(cert.validFrom)>Date.now()||Date.parse(cert.validTo)<=Date.now())
     fail('RC012_WINDOWS_NO_GRANT_CLIENT_CERT_EXPIRED');
@@ -190,14 +199,14 @@ export async function createOwnerPrivatePairBootstrap({
     ||attested.profileId!==scope.tunnelProfileId
     ||!hash(attested.tunnelIdHash))
     fail('RC012_WINDOWS_NO_GRANT_TUNNEL_NOT_ATTESTED');
-  const serverCert=pinnedFile(path.join(pairDir,'server.crt'),65536);
+  const serverCert=pinnedFile(serverCertPath,65536);
   const parsedServerCert=new X509Certificate(serverCert);
   if(Date.parse(parsedServerCert.validFrom)>Date.now()
     ||Date.parse(parsedServerCert.validTo)<=Date.now()
     ||!parsedServerCert.subjectAltName?.includes('IP Address:127.0.0.1'))
     fail('RC012_WINDOWS_NO_GRANT_SERVER_CERT_INVALID');
-  const serverKey=pinnedFile(path.join(pairDir,'server.key'),65536);
-  const clientCa=pinnedFile(path.join(pairDir,'ca.crt'),65536);
+  const serverKey=pinnedFile(serverKeyPath,65536);
+  const clientCa=pinnedFile(clientCaPath,65536);
   const sessionHandle=deriveV101PrivatePairSessionHandle({
     profileId:scope.tunnelProfileId,
     expectedTunnelIdHash:attested.tunnelIdHash,
@@ -208,6 +217,16 @@ export async function createOwnerPrivatePairBootstrap({
     principalId:'owner-not-enrolled',conversationId:sessionHandle,
     operationId:'owner-bind',
     target:Object.freeze({kind:'desktop-seat',id:'current-owner'})
+  });
+  // Recheck the existing private trust roots and all five individual file
+  // DACLs after asynchronous native/process proof, before exposing TLS data.
+  // This is a bounded fail-closed drift check, not a claim that a privileged
+  // owner cannot deliberately change security descriptors between checks.
+  await ensureWindowsMonitorDirectories([ownerRoot,pairRoot,pairDir],{
+    create:false,ownerFiles:[pinPath,serverKeyPath,clientCertPath]
+  });
+  await ensureWindowsMonitorDirectories([pairDir],{
+    create:false,ownerFiles:[serverCertPath,clientCaPath]
   });
   // Only after verified native owner, live process, certificates and config:
   const stateDir=path.join(pairDir,'no-grant-security');
