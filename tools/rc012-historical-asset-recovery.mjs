@@ -2,9 +2,8 @@
 // Hosted QA only. Recover the exact old dev.88 installer after its original
 // GitHub artifact expires, without relaxing source, job, archive, byte or
 // Sigstore admission. No local-owner install, permission or Tunnel mutation.
-import fs from 'node:fs';
 import path from 'node:path';
-import {execFileSync,spawnSync} from 'node:child_process';
+import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 
 const REPO='GOD13emad/ChatGPTRemoteCommander';
@@ -89,53 +88,27 @@ const ghApi=endpoint=>{
     return JSON.parse(output);
   }catch{fail('RC012_HISTORY_GITHUB_API_UNAVAILABLE');}
 };
-function assertDestination(dir){
-  if(typeof dir!=='string'||!path.isAbsolute(dir)||path.resolve(dir)!==dir)
-    fail('RC012_HISTORY_DESTINATION_INVALID');
-  const st=fs.lstatSync(dir);
-  const canonical=fs.realpathSync.native(dir);
-  const pathMatches=process.platform==='win32'
-    ?canonical.toLowerCase()===dir.toLowerCase():canonical===dir;
-  if(!st.isDirectory()||st.isSymbolicLink()||!pathMatches
-    ||fs.readdirSync(dir).length!==0)
-    fail('RC012_HISTORY_DESTINATION_INVALID');
-}
-function download(archive,dest){
-  // gh selects one unique artifact NAME in a pinned run; its exact ID,
-  // archive SHA and absence of duplicate names were checked before download.
-  const result=spawnSync('gh',['run','download',String(archive.run),
-    '--repo',REPO,'--name',archive.name,'--dir',dest],{
-      encoding:'utf8',timeout:120000,maxBuffer:32*1024,
-      windowsHide:true,stdio:['ignore','pipe','pipe']
-    });
-  if(result.error||result.status!==0)fail('RC012_HISTORY_VERIFIED_DOWNLOAD_FAILED');
-}
-export function recover(argv,{api=ghApi,fetchAsset=download,checkDestination=assertDestination,
-  platform:hostPlatform=process.platform,token=process.env.GH_TOKEN,announce=console.log}={}){
-  if(argv.length!==2)fail('RC012_HISTORY_ARGUMENTS_INVALID');
-  const [platform,dest]=argv;
+// Only select verified immutable archive identity. The hosted shell owns its
+// fixed scratch destination and performs the exact download and post-download
+// SHA256/Sigstore verification. This process performs no filesystem IO.
+export function recover(argv,{api=ghApi,platform:hostPlatform=process.platform,
+  token=process.env.GH_TOKEN}={}){
+  if(argv.length!==1)fail('RC012_HISTORY_ARGUMENTS_INVALID');
+  const [platform]=argv;
   if(!Object.hasOwn(TARGETS,platform))fail('RC012_HISTORY_OS_UNSUPPORTED');
   if((hostPlatform==='win32'?'windows':'linux')!==platform)
     fail('RC012_HISTORY_HOST_MISMATCH');
   if(!token)fail('RC012_HISTORY_GITHUB_TOKEN_REQUIRED');
-  checkDestination(dest);
   const original=api('repos/'+REPO+'/actions/runs/'+SOURCE_RUN+'/artifacts?per_page=100');
   const choice=chooseOriginalArtifact(original,platform);
   const t=TARGETS[platform];
-  let archive={run:SOURCE_RUN,name:t.originalName,source:'pinned-original'};
-  if(choice==='copy'){
-    const run=api('repos/'+REPO+'/actions/runs/'+COPY_RUN+'/attempts/1');
-    const jobs=api('repos/'+REPO+'/actions/runs/'+COPY_RUN+'/attempts/1/jobs?per_page=100');
-    const artifacts=api('repos/'+REPO+'/actions/runs/'+COPY_RUN+'/artifacts?per_page=100');
-    archive=verifyCustodian(run,jobs,artifacts,platform);
-  }
-  fetchAsset(archive,dest);
-  // The host-specific caller MUST independently verify the old payload
-  // SHA256 and original-source Sigstore attestation before using it.
-  announce('RC012_HISTORICAL_ARCHIVE_SELECTED_'+
-    archive.source.replace('-','_').toUpperCase());
+  if(choice==='original')return Object.freeze({run:SOURCE_RUN,name:t.originalName,source:'pinned-original'});
+  const run=api('repos/'+REPO+'/actions/runs/'+COPY_RUN+'/attempts/1');
+  const jobs=api('repos/'+REPO+'/actions/runs/'+COPY_RUN+'/attempts/1/jobs?per_page=100');
+  const artifacts=api('repos/'+REPO+'/actions/runs/'+COPY_RUN+'/artifacts?per_page=100');
+  return verifyCustodian(run,jobs,artifacts,platform);
 }
 if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url)){
-  try{recover(process.argv.slice(2));}
+  try{process.stdout.write(JSON.stringify(recover(process.argv.slice(2)))+'\n');}
   catch(error){console.error(error?.code||'RC012_HISTORY_RECOVERY_DENIED');process.exitCode=2;}
 }

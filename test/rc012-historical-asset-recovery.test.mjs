@@ -113,28 +113,26 @@ function simulateRecovery(platform,originalRecord,overrides={}){
     if(endpoint.includes('/runs/47609371127/artifacts?'))return data.copyArtifacts;
     throw Error('UNEXPECTED_GH_ENDPOINT');
   };
-  const downloaded=[];
-  const opts={api,fetchAsset:(archive,dest)=>downloaded.push({...archive,dest}),
-    checkDestination:()=>{},platform:platform==='linux'?'linux':'win32',
-    token:'test-token',announce:()=>{}};
-  return {run:()=>recover([platform,'/ephemeral-qa'],opts),calls,downloaded};
+  const selected=[];
+  const opts={api,platform:platform==='linux'?'linux':'win32',token:'test-token'};
+  return {run:()=>{const x=recover([platform],opts);selected.push(x);return x;},calls,selected};
 }
 for(const platform of ['linux','windows']){
   test(platform+': full original-gone workflow uses verified copy',()=>{
     for(const source of [{artifacts:[]},original(platform,true)]){
       const o=simulateRecovery(platform,source);
       o.run();
-      assert.equal(o.downloaded.length,1);
-      assert.equal(o.downloaded[0].run,47609371127);
-      assert.equal(o.downloaded[0].name,TARGETS[platform].copyName);
+      assert.equal(o.selected.length,1);
+      assert.equal(o.selected[0].run,47609371127);
+      assert.equal(o.selected[0].name,TARGETS[platform].copyName);
       assert.equal(o.calls.length,4);
     }
   });
   test(platform+': original exact source does not fetch mirror',()=>{
     const o=simulateRecovery(platform,original(platform));
     o.run();
-    assert.equal(o.downloaded.length,1);
-    assert.equal(o.downloaded[0].run,46696156234);
+    assert.equal(o.selected.length,1);
+    assert.equal(o.selected[0].run,46696156234);
     assert.equal(o.calls.length,1);
   });
   test(platform+': malicious original or copy metadata fails before download',()=>{
@@ -142,21 +140,20 @@ for(const platform of ['linux','windows']){
       ...original(platform).artifacts[0],digest:'sha256:'+ 'a'.repeat(64)
     }]});
     assert.throws(badOriginal.run,/RC012_HISTORY_ORIGINAL_RECORD_MISMATCH/);
-    assert.equal(badOriginal.downloaded.length,0);
+    assert.equal(badOriginal.selected.length,0);
     const badCopy=simulateRecovery(platform,{artifacts:[]},{
       copyArtifacts:{artifacts:[{
         ...copyArtifacts(platform).artifacts[0],expired:true
       }]}
     });
     assert.throws(badCopy.run,/RC012_HISTORY_CUSTODIAN_ARCHIVE_UNVERIFIED/);
-    assert.equal(badCopy.downloaded.length,0);
+    assert.equal(badCopy.selected.length,0);
   });
   test(platform+': no token or host mismatch cannot reach GitHub',()=>{
     const a=simulateRecovery(platform,{artifacts:[]});
-    assert.throws(()=>recover([platform,'/ephemeral-qa'],{
+    assert.throws(()=>recover([platform],{
       api:()=>{throw Error('MUST_NOT_CALL');},
-      checkDestination:()=>{},platform:platform==='linux'?'linux':'win32',
-      token:'',announce:()=>{}
+      platform:platform==='linux'?'linux':'win32',token:''
     }),/RC012_HISTORY_GITHUB_TOKEN_REQUIRED/);
     assert.equal(a.calls.length,0);
   });
@@ -170,8 +167,10 @@ test('Linux and Windows hosted upgrade workflows invoke the same pinned copy gat
   const windows=yaml.split('      - name: Fetch old exact-source built NSIS from previous qualified run')[1]
     ?.split('      - name: Retain verified historical Windows NSIS')[0];
   assert.ok(linux&&windows);
-  assert.match(linux,/node tools\/rc012-historical-asset-recovery\.mjs linux "\$dest"/);
-  assert.match(windows,/node tools\/rc012-historical-asset-recovery\.mjs windows \$dest/);
+  assert.ok(linux.includes('node tools/rc012-historical-asset-recovery.mjs linux'));
+  assert.ok(windows.includes('node tools/rc012-historical-asset-recovery.mjs windows'));
+  assert.ok(linux.includes('gh run download "$selected_run"'));
+  assert.ok(windows.includes('gh run download $selection.run'));
   for(const scope of [linux,windows]){
     assert.match(scope,/46696156234/);
     assert.match(scope,/17b586c0930b0051de14444696fd4de29e87ef7c/);
@@ -181,4 +180,18 @@ test('Linux and Windows hosted upgrade workflows invoke the same pinned copy gat
     assert.match(scope,/--deny-self-hosted-runners/);
   }
   assert.ok(yaml.includes('test/rc012-historical-asset-recovery.test.mjs'));
+});
+
+test('restoration selector performs no caller-directed disk access',()=>{
+  const helper=readFileSync(new URL('../tools/rc012-historical-asset-recovery.mjs',import.meta.url),'utf8');
+  assert.doesNotMatch(helper,/\b(?:lstatSync|readFileSync|writeFileSync|realpathSync|readdirSync|spawnSync)\b/);
+  const workflow=readFileSync(new URL('../.github/workflows/unified-installer-pilot.yml',import.meta.url),'utf8');
+  const linux=workflow.split('      - name: Fetch exact attested historical Linux DEB')[1]
+    ?.split('      - name: Retain verified historical Linux DEB')[0];
+  const windows=workflow.split('      - name: Fetch old exact-source built NSIS')[1]
+    ?.split('      - name: Retain verified historical Windows NSIS')[0];
+  assert.ok(linux?.includes('sha256sum -c -'));
+  assert.ok(linux?.includes('gh attestation verify'));
+  assert.ok(windows?.includes('Get-FileHash'));
+  assert.ok(windows?.includes('gh attestation verify'));
 });

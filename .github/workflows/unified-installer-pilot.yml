@@ -175,7 +175,14 @@ jobs:
           dest="$GITHUB_WORKSPACE/dist/qa-historical"
           test ! -e "$dest" && test ! -L "$dest"
           mkdir -m 700 "$dest"
-          node tools/rc012-historical-asset-recovery.mjs linux "$dest"
+          selected="$(node tools/rc012-historical-asset-recovery.mjs linux)"
+          selected_run="$(jq -er '.run|tostring' <<< "$selected")"
+          selected_name="$(jq -er '.name' <<< "$selected")"
+          case "$selected_run:$selected_name" in
+            "46696156234:rc-unified-linux-deb-qa" | "47609371127:rc012-historical-dev88-linux-verified-nopromote") ;;
+            *) echo RC012_HISTORICAL_DEB_SOURCE_UNVERIFIED >&2; exit 2 ;;
+          esac
+          gh run download "$selected_run" --repo "$repo" --name "$selected_name" --dir "$dest"
           old="$dest/Remote-Commander-Unified-0.12.0-dev.88-Linux-amd64.deb"
           test -f "$old" && test ! -L "$old"
           printf '%s  %s\n' "$old_hash" "$old" | sha256sum -c -
@@ -500,8 +507,14 @@ jobs:
           $dest=Join-Path $env:RUNNER_TEMP 'rc012-old-nsis'
           if(Test-Path -LiteralPath $dest){throw 'RC012_NSIS_HISTORY_DESTINATION_EXISTS'}
           New-Item -ItemType Directory -Path $dest -ErrorAction Stop | Out-Null
-          node tools/rc012-historical-asset-recovery.mjs windows $dest
+          $selectionText=node tools/rc012-historical-asset-recovery.mjs windows
           if($LASTEXITCODE -ne 0){throw 'RC012_NSIS_OLD_ARCHIVE_RECOVERY_DENIED'}
+          $selection=$selectionText | ConvertFrom-Json
+          $allowed=(($selection.run -eq 46696156234 -and $selection.name -ceq 'rc-unified-windows-nsis-qa') -or
+                    ($selection.run -eq 47609371127 -and $selection.name -ceq 'rc012-historical-dev88-windows-verified-nopromote'))
+          if(-not $allowed){throw 'RC012_NSIS_OLD_ARCHIVE_SOURCE_UNVERIFIED'}
+          gh run download $selection.run --repo $oldRepo --name $selection.name --dir $dest
+          if($LASTEXITCODE -ne 0){throw 'RC012_NSIS_OLD_ASSET_UNAVAILABLE'}
           $old=Join-Path $env:RUNNER_TEMP 'rc012-old-nsis/Remote-Commander-Unified-0.12.0-dev.88-Windows-x64.exe'
           if(-not (Test-Path -LiteralPath $old -PathType Leaf)){throw 'RC012_NSIS_OLD_ASSET_NOT_FOUND'}
           $actual=(Get-FileHash -LiteralPath $old -Algorithm SHA256).Hash.ToLowerInvariant()

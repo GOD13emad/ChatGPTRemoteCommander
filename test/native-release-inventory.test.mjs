@@ -250,7 +250,8 @@ test('historical Windows rollback fetch and attestation share the actual public 
   "('refs/heads/'+$record.head_branch) -cne $oldRef",
   "$record.event -cne 'workflow_dispatch'",
   "$record.conclusion -cne 'success'",
-  'node tools/rc012-historical-asset-recovery.mjs windows $dest',
+  '$selectionText=node tools/rc012-historical-asset-recovery.mjs windows',
+  'gh run download $selection.run --repo $oldRepo --name $selection.name --dir $dest',
   'a3440414849c474b981d45cc4aa1fb33cf984ebc0a3cfb5ce4ec53e2f550ffaa',
   'gh attestation verify $old --repo $oldRepo --source-ref $oldRef --source-digest $oldCommit --signer-workflow "$oldRepo/.github/workflows/unified-installer-pilot.yml" --deny-self-hosted-runners'
  ])assert.ok(job.includes(literal),literal);
