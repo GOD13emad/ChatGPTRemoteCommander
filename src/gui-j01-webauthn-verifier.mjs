@@ -116,8 +116,11 @@ export function createJ01WebAuthnVerifier({
     let client;
     try {client=JSON.parse(clientBytes.toString('utf8'))}
     catch {return fail('J01_WEBAUTHN_CLIENT_DATA_INVALID')}
+    // CollectedClientData.crossOrigin is optional but must be Boolean if present.
+    // A signed assertion with a non-Boolean value is not spec-conforming.
     if(!RECORD(client)||client.type!=='webauthn.get'||
-       client.origin!==origin||client.crossOrigin===true||
+       client.origin!==origin||
+       (client.crossOrigin!==undefined&&client.crossOrigin!==false)||
        Object.hasOwn(client,'topOrigin')||
        client.challenge!==expectedChallenge)
       return fail('J01_WEBAUTHN_CHALLENGE_OR_ORIGIN_MISMATCH');

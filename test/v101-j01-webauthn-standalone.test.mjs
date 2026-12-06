@@ -36,6 +36,7 @@ function assertion(p, opts={}){
  if(opts.origin!==undefined)c.origin=opts.origin;
  if(opts.challenge!==undefined)c.challenge=opts.challenge;
  if(opts.crossOrigin!==undefined)c.crossOrigin=opts.crossOrigin;
+ if(opts.omitCrossOrigin===true)delete c.crossOrigin;
  if(opts.topOrigin!==undefined)c.topOrigin=opts.topOrigin;
  const client=Buffer.from(JSON.stringify(c),'utf8');
  const signature=sign('sha256',Buffer.concat([auth,createHash('sha256').update(client).digest()]),
@@ -230,4 +231,24 @@ test('WebAuthn assertion Proxy and accessor must be rejected before semantic rea
  const b=await verifier()({signedOwnerGrant:second,expected:expectedOwner});
  assert.equal(b.verified,false);
  assert.equal(calls,0);
+});
+
+// WebAuthn Level 3: crossOrigin is optional but, when present, MUST be a boolean.
+// A signed synthetic assertion with nonboolean crossOrigin is not valid.
+for(const [kind,value] of [
+ ['string-false','false'],['zero',0],['null',null],
+ ['empty-array',[]],['empty-object',{}]
+])test('rejects signed WebAuthn clientDataJSON invalid crossOrigin '+kind,async()=>{
+ const db=store(),v=verifier(db),p=payload();
+ const r=await v({signedOwnerGrant:signedGrant(p,{crossOrigin:value}),expected:expected()});
+ assert.equal(r.code,'J01_WEBAUTHN_CHALLENGE_OR_ORIGIN_MISMATCH');
+ assert.equal(r.verified,false);
+ assert.equal(db.nonces.size,0);
+ assert.equal(db.archived.length,0);
+});
+test('optional absent crossOrigin remains accepted for compatible top-level client',async()=>{
+ const db=store(),v=verifier(db),p=payload();
+ const r=await v({signedOwnerGrant:signedGrant(p,{omitCrossOrigin:true}),expected:expected()});
+ assert.equal(r.verified,true);
+ assert.equal(db.nonces.size,1);
 });
