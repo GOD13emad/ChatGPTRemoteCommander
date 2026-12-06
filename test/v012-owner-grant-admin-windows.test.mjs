@@ -12,11 +12,14 @@ import {createV012OwnerGrantAdminWindows,WINDOWS_OWNER_ADMIN_DESCRIPTOR}
 
 const winTest=process.platform==='win32'?test:test.skip;
 const owner='a'.repeat(64);
-async function fixture(t){
-  const root=fs.mkdtempSync(path.join(
-    process.env.APPDATA||path.join(os.homedir(),'AppData','Roaming'),
-    'rc012-owner-admin-fixture-'));
+function privateFixtureRoot(t,prefix){
+  const root=path.join(process.env.APPDATA||path.join(os.homedir(),'AppData','Roaming'),
+    prefix+randomBytes(12).toString('hex'));
   t.after(()=>{try{fs.rmSync(root,{recursive:true,force:true});}catch{}});
+  return root;
+}
+async function fixture(t){
+  const root=privateFixtureRoot(t,'rc012-owner-admin-fixture-');
   await ensureWindowsMonitorDirectories([root],{create:true});
   const observations={inspect:0,approve:0,revoke:0};
   const server=createV012OwnerGrantAdminWindows({
@@ -105,10 +108,7 @@ winTest('malformed token, wrong action or extra caller scope never reaches owner
   assert.equal(fx.observations.approve,0);
 });
 winTest('owner switch prevents Windows local admin channel startup',async t=>{
-  const root=fs.mkdtempSync(path.join(
-    process.env.APPDATA||path.join(os.homedir(),'AppData','Roaming'),
-    'rc012-owner-admin-deny-'));
-  t.after(()=>{try{fs.rmSync(root,{recursive:true,force:true});}catch{}});
+  const root=privateFixtureRoot(t,'rc012-owner-admin-deny-');
   await ensureWindowsMonitorDirectories([root],{create:true});
   const server=createV012OwnerGrantAdminWindows({
     directory:root,profileId:'MMZ',expectedOwnerSidHash:owner,
@@ -124,10 +124,7 @@ winTest('owner switch prevents Windows local admin channel startup',async t=>{
     root,WINDOWS_OWNER_ADMIN_DESCRIPTOR)),false);
 });
 winTest('preexisting channel descriptor is never checked then truncated',async t=>{
-  const root=fs.mkdtempSync(path.join(
-    process.env.APPDATA||path.join(os.homedir(),'AppData','Roaming'),
-    'rc012-owner-admin-exclusive-'));
-  t.after(()=>{try{fs.rmSync(root,{recursive:true,force:true});}catch{}});
+  const root=privateFixtureRoot(t,'rc012-owner-admin-exclusive-');
   await ensureWindowsMonitorDirectories([root],{create:true});
   const file=path.join(root,WINDOWS_OWNER_ADMIN_DESCRIPTOR);
   const previous='{"schema":1,"previous":"never-overwrite"}';
@@ -179,10 +176,7 @@ winTest('inspect with reused nonce refreshes after a grant policy transition',as
 
 
 winTest('unknown post-effect revoke invalidates prior approval cache',async t=>{
-  const root=fs.mkdtempSync(path.join(
-    process.env.APPDATA||path.join(os.homedir(),'AppData','Roaming'),
-    'rc012-owner-admin-unknown-revoke-'));
-  t.after(()=>{try{fs.rmSync(root,{recursive:true,force:true});}catch{}});
+  const root=privateFixtureRoot(t,'rc012-owner-admin-unknown-revoke-');
   await ensureWindowsMonitorDirectories([root],{create:true});
   let granted=false,approvals=0,revocations=0;
   const server=createV012OwnerGrantAdminWindows({

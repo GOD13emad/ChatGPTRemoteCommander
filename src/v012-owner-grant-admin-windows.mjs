@@ -7,6 +7,7 @@
 // No TCP, HTTP, MCP grant, silent approval, alternate owner, or admin elevation.
 import fs from 'node:fs';
 import net from 'node:net';
+import {execFile} from 'node:child_process';
 import path from 'node:path';
 import {randomBytes,timingSafeEqual} from 'node:crypto';
 import {ensureWindowsMonitorDirectories}
@@ -16,6 +17,49 @@ const ID=/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const HEX64=/^[a-f0-9]{64}$/;
 const HEX32=/^[a-f0-9]{32}$/;
 const fail=code=>{throw Object.assign(new Error(code),{code});};
+
+// The descriptor is created exclusively by this process and remains empty
+// while Windows pins its owner SID. An elevated token can otherwise assign
+// BUILTIN\Administrators as default owner, failing strict native verification.
+// No existing file is rewritten, and no ACL is relaxed.
+const FIX_NEW_OWNER_SCRIPT=[
+  "$ErrorActionPreference='Stop'",
+  "$p=$env:RC012_CREATED_OWNER_DESCRIPTOR",
+  "$item=Get-Item -LiteralPath $p -Force -ErrorAction Stop",
+  "if($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.Length -ne 0){throw 'NEW_DESCRIPTOR_NOT_EMPTY_OR_UNSAFE'}",
+  "$user=[Security.Principal.WindowsIdentity]::GetCurrent().User",
+  "$info=[IO.FileInfo]::new($p)",
+  "$acl=$info.GetAccessControl([Security.AccessControl.AccessControlSections]'Owner,Access')",
+  "$owner=$acl.GetOwner([Security.Principal.SecurityIdentifier]).Value",
+  "if($owner -notin @($user.Value,'S-1-5-18','S-1-5-32-544')){throw 'NEW_DESCRIPTOR_WRONG_OWNER'}",
+  "$acl.SetOwner($user)",
+  "$info.SetAccessControl($acl)",
+  "$check=([IO.FileInfo]::new($p)).GetAccessControl([Security.AccessControl.AccessControlSections]::Owner).GetOwner([Security.Principal.SecurityIdentifier]).Value",
+  "if($check -ne $user.Value){throw 'NEW_DESCRIPTOR_OWNER_NOT_PINNED'}",
+  "[Console]::Out.Write('NEW_DESCRIPTOR_OWNER_PINNED')"
+].join('\n');
+async function pinNewDescriptorOwner(file,fd){
+  const before=fs.fstatSync(fd,{bigint:true});
+  if(!before.isFile()||before.nlink!==1n||before.size!==0n)
+    fail('RC012_WINDOWS_ADMIN_NEW_DESCRIPTOR_UNSAFE');
+  await new Promise((resolve,reject)=>execFile(
+    'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
+    ['-NoLogo','-NoProfile','-NonInteractive','-Command',FIX_NEW_OWNER_SCRIPT],
+    {windowsHide:true,timeout:15000,maxBuffer:2048,
+      env:{...process.env,RC012_CREATED_OWNER_DESCRIPTOR:file}},
+    (error,stdout,stderr)=>{
+      if(error||stderr.trim()||stdout!=='NEW_DESCRIPTOR_OWNER_PINNED')
+        reject(Object.assign(Error('RC012_WINDOWS_ADMIN_NEW_DESCRIPTOR_OWNER_UNPROVEN'),
+          {code:'RC012_WINDOWS_ADMIN_NEW_DESCRIPTOR_OWNER_UNPROVEN'}));
+      else resolve();
+    }
+  ));
+  const after=fs.lstatSync(file,{bigint:true});
+  if(!after.isFile()||after.isSymbolicLink()||after.nlink!==1n||after.size!==0n
+    ||after.dev!==before.dev||after.ino!==before.ino)
+    fail('RC012_WINDOWS_ADMIN_NEW_DESCRIPTOR_CHANGED');
+}
+
 const ACTIONS=new Set(['inspect','approve_persistent_owner_pair',
   'revoke_operation_policy']);
 export const WINDOWS_OWNER_ADMIN_DESCRIPTOR='owner-admin-channel.json';
@@ -210,6 +254,7 @@ export function createV012OwnerGrantAdminWindows({
           fs.constants.O_WRONLY|fs.constants.O_CREAT|fs.constants.O_EXCL
           |(fs.constants.O_NOFOLLOW??0),0o600);
         try{
+          await pinNewDescriptorOwner(descriptor,descriptorFd);
           fs.writeFileSync(descriptorFd,JSON.stringify({
             schema:1,profileId,pipe,secret:secret.toString('hex')
           }),{encoding:'utf8'});
