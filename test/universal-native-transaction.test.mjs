@@ -474,3 +474,25 @@ test('native journal rejects environment-selected alternate owner roots before c
     assert.deepEqual(fs.readdirSync(scratch),[]);
   }finally{fs.rmSync(scratch,{recursive:true,force:true});}
 });
+
+test('pinned 0.12.0-dev.98 install advances to dev.99 with independent rollback, never same-version replacement',async()=>{
+ for(const platform of ['linux','windows']){
+  const f=fixture(platform);
+  f.input.previous={...f.input.previous,version:'0.12.0-dev.98'};
+  f.input.candidate={...f.input.candidate,version:'0.12.0-dev.99'};
+  f.setVersion('0.12.0-dev.98');
+  assert.equal(verifyNativePlanInput(f.input).candidate.version,'0.12.0-dev.99');
+  const ready=await executeNativeTransaction({action:'plan',input:f.input,adapter:f.adapter});
+  assert.equal(ready.status,'READY_TO_APPLY');
+  assert.equal(ready.productionCutover,false);
+  const completed=await executeNativeTransaction({action:'apply',...f});
+  assert.equal(completed.productionCutover,false);
+  assert.equal(f.getVersion(),'0.12.0-dev.99');
+  const restored=await executeNativeTransaction({action:'rollback',...f});
+  assert.equal(restored.status,'NATIVE_PACKAGE_ROLLED_BACK');
+  assert.equal(f.getVersion(),'0.12.0-dev.98');
+  assert.throws(()=>verifyNativePlanInput({...f.input,
+    candidate:{...f.input.candidate,version:'0.12.0-dev.98'}
+  }),{code:'UNIVERSAL_NATIVE_VERSION_ORDER_INVALID'});
+ }
+});
