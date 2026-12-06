@@ -66,6 +66,14 @@ test('Linux same-family rollback uses fully successful attested dev.88 rather th
   assert.match(workflow,/--signer-workflow/);
   assert.match(workflow,/--deny-self-hosted-runners/);
   assert.ok(shell.includes(oldHash));
+  // Exact dev88 source and package checksum are trusted separately before
+  // the public Core allowlist. Both old and candidate carry only these two
+  // fixed installer documents, not arbitrary scripts or extension payloads.
+  assert.ok(shell.includes('installer_files={"installer/products.json","installer/universal-install-contract.json"}'));
+  assert.ok(shell.includes('or relative in installer_files:'));
+  assert.ok(shell.includes('or relative=="installer":'));
+  assert.ok(shell.includes('required.update(installer_files|{"installer"})'));
+  assert.doesNotMatch(shell,/candidate and relative in candidate_installer_files/);
   assert.match(shell,/OLD="\$ROOT\/dist\/qa-historical\/Remote-Commander-Unified-0\.12\.0-dev\.88-Linux-amd64\.deb"/);
   assert.doesNotMatch(shell,/OLD="\$ROOT\/dist\/installer\//);
   assert.match(shell,/RC012_HISTORICAL_DEB_DIGEST_MISMATCH/);
