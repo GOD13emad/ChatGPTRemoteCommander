@@ -87,6 +87,8 @@ export function createWindowsNativeOwnerTunnelObserver({
       ||record.schema!==1||record.source!=='windows-native-owner-cim-tcp'
       ||record.profileId!==scope.profileId||record.healthPort!==scope.healthPort
       ||record.processOwned!==true||record.socketOwned!==true||record.matchCount!==1
+      ||!Array.isArray(record.listenerAddresses)||record.listenerAddresses.length!==1
+      ||record.listenerAddresses[0]!=='127.0.0.1'
       ||!Number.isSafeInteger(record.pid)||record.pid<1
       ||!Number.isSafeInteger(record.startedAtMs)||record.startedAtMs<1
       ||typeof record.executablePath!=='string'

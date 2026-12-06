@@ -19,9 +19,14 @@ if($matched.Count -ne 1){throw 'RC012_WINDOWS_TUNNEL_PROCESS_AMBIGUOUS'}
 $p=$matched[0]
 $owner=Invoke-CimMethod -InputObject $p -MethodName GetOwnerSid
 if($owner.ReturnValue -ne 0 -or $owner.Sid -cne $me){throw 'RC012_WINDOWS_TUNNEL_OS_OWNER_MISMATCH'}
-$tcp=@(Get-NetTCPConnection -State Listen -LocalPort $HealthPort -ErrorAction Stop |
- Where-Object {$_.LocalAddress -eq '127.0.0.1'})
-if($tcp.Count -ne 1 -or $tcp[0].OwningProcess -ne $p.ProcessId){
+# Enumerate EVERY listener on the port before accepting loopback.
+# A separate wildcard/IPv6 listener would invalidate the local-only claim.
+$tcp=@(Get-NetTCPConnection -State Listen -LocalPort $HealthPort -ErrorAction Stop)
+$listenerAddresses=@($tcp | ForEach-Object {[string]$_.LocalAddress})
+if($tcp.Count -ne 1){
+ throw 'RC012_WINDOWS_TUNNEL_HEALTH_SOCKET_NOT_PINN'
+}
+if($listenerAddresses[0] -cne '127.0.0.1' -or $tcp[0].OwningProcess -ne $p.ProcessId){
  throw 'RC012_WINDOWS_TUNNEL_HEALTH_SOCKET_NOT_PINN'
 }
 $exe=[string]$p.ExecutablePath
@@ -38,5 +43,5 @@ if($started -le 0){throw 'RC012_WINDOWS_TUNNEL_STARTED_AT_INVALID'}
  pid=[int]$p.ProcessId; startedAtMs=[long]$started
  executablePath=$file.FullName; executableSha256=$sha
  healthPort=$HealthPort; socketOwned=$true; processOwned=$true
- matchCount=1
+ matchCount=1; listenerAddresses=@($listenerAddresses)
 } | ConvertTo-Json -Compress -Depth 3
