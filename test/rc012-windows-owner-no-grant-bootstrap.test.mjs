@@ -198,7 +198,33 @@ test('native Windows rejects foreign trust-pin ACL even when private pair direct
   try{
     await checked('CREATE_PRIVATE_ROOT',[temp,pair],{create:true});
     for(const f of [pinPath,serverKeyPath,clientCertPath,serverCertPath,clientCaPath])
-      await writeFile(f,'INERT-NO-CREDENTIALS');
+      await writeFile(f,'INERT-NO-CREDENTIALS',{flag:'wx'});
+    // An elevated hosted token can default new file ownership to its
+    // Administrators group even inside an explicitly user-owned directory.
+    // Normalize ownership of these five newly created inert fixture files
+    // only; never relax the production check or alter a pre-existing file.
+    const normalizeOwner=child.spawnSync(
+      String.raw`C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`,
+      ['-NoLogo','-NoProfile','-NonInteractive','-Command',String.raw`
+$ErrorActionPreference='Stop'
+$user=[Security.Principal.WindowsIdentity]::GetCurrent().User
+foreach($name in @('owner-tunnel-trust.json','server.key','client.crt','server.crt','ca.crt')){
+  $file=[IO.FileInfo]::new([IO.Path]::Combine((Get-Location).Path,$name))
+  if(-not $file.Exists -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)){
+    throw 'FIXTURE_FILE_UNSAFE'
+  }
+  $acl=$file.GetAccessControl([Security.AccessControl.AccessControlSections]::Owner)
+  $acl.SetOwner($user)
+  $file.SetAccessControl($acl)
+  if($file.GetAccessControl([Security.AccessControl.AccessControlSections]::Owner).GetOwner(
+    [Security.Principal.SecurityIdentifier]).Value -ne $user.Value){
+    throw 'FIXTURE_OWNER_UNPROVEN'
+  }
+}
+[Console]::Out.Write('FIXTURE_FILE_OWNERS_OK')
+`],{cwd:pair,encoding:'utf8',windowsHide:true,timeout:15000,maxBuffer:2048});
+    assert.equal(normalizeOwner.status,0,'FIXTURE_OWNER_NORMALIZATION_FAILED');
+    assert.equal(normalizeOwner.stdout,'FIXTURE_FILE_OWNERS_OK');
     // Positive: the same native verifier accepts all owner-private files.
     await checked('VERIFY_PRIVATE_TRUST_FILES',[pair],{
       create:false,ownerFiles:[pinPath,serverKeyPath,clientCertPath]
