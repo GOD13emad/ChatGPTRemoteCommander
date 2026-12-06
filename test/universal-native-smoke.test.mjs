@@ -103,9 +103,9 @@ test('historical DEB digest guard rejects changed bytes before any install and D
     assert.equal(run().status,3);
     const order=(a,b)=>spawnSync('dpkg',['--compare-versions',a,'gt',b],{
       encoding:'utf8',timeout:5000}).status;
-    assert.equal(order('0.12.0~dev.13','0.12.0~dev.88'),0);
-    assert.equal(order('0.12.0~dev.13','0.12.0~dev.13'),1);
-    assert.equal(order('0.12.0~dev.88','0.12.0~dev.13'),1);
+    assert.equal(order('0.12.0~dev.89','0.12.0~dev.88'),0);
+    assert.equal(order('0.12.0~dev.89','0.12.0~dev.89'),1);
+    assert.equal(order('0.12.0~dev.88','0.12.0~dev.89'),1);
   }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
 
