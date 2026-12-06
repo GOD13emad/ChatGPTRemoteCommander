@@ -169,16 +169,13 @@ jobs:
               (.id==142816628454 and .name=="Linux owner-scoped encrypted credentials v256+ (NoPromote)" and .conclusion=="success") or
               (.id==142829547262 and .name=="Windows NSIS old-to-candidate-to-old rollback (NoPromote)" and .conclusion=="success")
             )] | length==6' >/dev/null
-          gh api "repos/$repo/actions/runs/$run/artifacts?per_page=100" | jq -e '
-            [.artifacts[]|select(
-              .id==15514617304 and .name=="rc-unified-linux-deb-qa" and
-              .expired==false and
-              .digest=="sha256:253d9b969c1b762cb1f1703eb22307a595534ed5596847c4dfee3bc1802532b6"
-            )] | length==1' >/dev/null
+          # A fixed SHA+artifact-ID verified copy is allowed ONLY if the original
+          # archive record is expired/missing, after original run/job checks.
+          # Each downloaded payload is SHA256 and Sigstore-verified below.
           dest="$GITHUB_WORKSPACE/dist/qa-historical"
           test ! -e "$dest" && test ! -L "$dest"
           mkdir -m 700 "$dest"
-          gh run download "$run" --repo "$repo" --name rc-unified-linux-deb-qa --dir "$dest"
+          node tools/rc012-historical-asset-recovery.mjs linux "$dest"
           old="$dest/Remote-Commander-Unified-0.12.0-dev.88-Linux-amd64.deb"
           test -f "$old" && test ! -L "$old"
           printf '%s  %s\n' "$old_hash" "$old" | sha256sum -c -
@@ -224,7 +221,7 @@ jobs:
           set -euo pipefail
           timeout 45s xvfb-run -a packaging/unified/node_modules/.bin/electron packaging/unified/companion-electron-smoke.cjs
       - name: Test exact source, privilege boundaries and embedded runtime
-        run: node --test test/unified-packaging.test.mjs test/unified-electron-runtime.test.mjs test/unified-migration-preflight.test.mjs test/unified-profile-recovery.test.mjs
+        run: node --test test/unified-packaging.test.mjs test/unified-electron-runtime.test.mjs test/unified-migration-preflight.test.mjs test/unified-profile-recovery.test.mjs test/rc012-historical-asset-recovery.test.mjs
       - name: Real Windows Electron GUI and restricted Core Start/Stop
         if: runner.os == 'Windows'
         env:
@@ -497,13 +494,14 @@ jobs:
               throw 'RC012_NSIS_OLD_SIGNED_JOBS_UNVERIFIED'
             }
           }
-          $artifacts=(gh api "repos/$oldRepo/actions/runs/$run/artifacts?per_page=100" | ConvertFrom-Json).artifacts
-          if($LASTEXITCODE -ne 0 -or @($artifacts|Where-Object {
-             $_.id -eq 15511919459 -and $_.name -ceq 'rc-unified-windows-nsis-qa' -and
-             $_.expired -eq $false -and $_.digest -ceq 'sha256:43c6a1a85560b871038d5e0c375dd991463ba38733a504f157ac004694d27137'
-          }).Count -ne 1){throw 'RC012_NSIS_OLD_ARCHIVE_UNAVAILABLE'}
-          gh run download $run --repo $oldRepo --name rc-unified-windows-nsis-qa --dir (Join-Path $env:RUNNER_TEMP 'rc012-old-nsis')
-          if($LASTEXITCODE -ne 0){throw 'RC012_NSIS_OLD_ASSET_UNAVAILABLE'}
+          # Preserve the original immutable run+six-job admission above.
+          # Fallback to an exact pinned 90-day custodian copy only if the
+          # original archive expired; verify bytes and Sigstore below.
+          $dest=Join-Path $env:RUNNER_TEMP 'rc012-old-nsis'
+          if(Test-Path -LiteralPath $dest){throw 'RC012_NSIS_HISTORY_DESTINATION_EXISTS'}
+          New-Item -ItemType Directory -Path $dest -ErrorAction Stop | Out-Null
+          node tools/rc012-historical-asset-recovery.mjs windows $dest
+          if($LASTEXITCODE -ne 0){throw 'RC012_NSIS_OLD_ARCHIVE_RECOVERY_DENIED'}
           $old=Join-Path $env:RUNNER_TEMP 'rc012-old-nsis/Remote-Commander-Unified-0.12.0-dev.88-Windows-x64.exe'
           if(-not (Test-Path -LiteralPath $old -PathType Leaf)){throw 'RC012_NSIS_OLD_ASSET_NOT_FOUND'}
           $actual=(Get-FileHash -LiteralPath $old -Algorithm SHA256).Hash.ToLowerInvariant()
