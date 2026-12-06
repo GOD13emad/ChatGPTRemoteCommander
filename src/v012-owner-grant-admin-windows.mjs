@@ -66,8 +66,9 @@ export function createV012OwnerGrantAdminWindows({
     fail('RC012_WINDOWS_ADMIN_BOOTSTRAP_INVALID');
   const descriptor=path.join(directory,WINDOWS_OWNER_ADMIN_DESCRIPTOR);
   let server=null,secret=null,started=false,closed=false;
-  let active=null;
-  const peers=new Set(),recent=new Map();
+  let active=null,policyEpoch=0;
+  // Mutating nonces must never be evicted to make room for read-only traffic.
+  const peers=new Set(),recentMutations=new Map(),recentInspects=new Map();
   async function checkOwner(){
     if(await resolveOwnerSidHash()!==expectedOwnerSidHash)
       fail('RC012_WINDOWS_ADMIN_OWNER_CHANGED');
@@ -84,18 +85,44 @@ export function createV012OwnerGrantAdminWindows({
     try{await checkOwner();}
     catch{socket.end('{"ok":false,"code":"OWNER_DENIED"}\n');return;}
     const cacheKey=request.action+':'+request.nonce;
-    const cached=recent.get(cacheKey);
+    const mutating=request.action!=='inspect';
+    const cache=mutating?recentMutations:recentInspects;
+    const cached=cache.get(cacheKey);
     if(cached){
-      socket.end(cached+'\n');
-      return;
+      if(cached.policyEpoch!==policyEpoch){
+        // A replay from a superseded grant epoch is not live consent.
+        // Old read-only inspections may be recomputed instead.
+        if(request.action!=='inspect'){
+          socket.end('{"ok":false,"code":"STALE_RECEIPT"}\n');
+          return;
+        }
+        cache.delete(cacheKey);
+      }else{
+        socket.end(cached.response+'\n');
+        return;
+      }
     }
     if(active){
       socket.end('{"ok":false,"code":"BUSY"}\n');
       return;
     }
+    // A fixed-size replay ledger cannot silently discard mutating nonces.
+    // Reserve the final entry for one emergency revoke: ordinary approvals
+    // must not exhaust the only remaining owner-local revocation route.
+    // A full ledger still fails closed until a new owner-local session.
+    if(mutating&&(recentMutations.size>=32
+      ||(request.action==='approve_persistent_owner_pair'
+        &&recentMutations.size>=31))){
+      socket.end('{"ok":false,"code":"REPLAY_LEDGER_FULL"}\n');
+      return;
+    }
     active=(async()=>{
       try{
         await checkOwner();
+        // Mutations may commit before they throw or lose their reply.
+        // Invalidate prior cached receipts *before* entering the backend;
+        // fail-closed invalidation is safer than stale approved=true.
+        if(request.action!=='inspect')policyEpoch++;
         const result=request.action==='inspect'
           ?await administration.inspect()
           :request.action==='approve_persistent_owner_pair'
@@ -116,13 +143,13 @@ export function createV012OwnerGrantAdminWindows({
               ?'{"ok":true,"revoked":true}'
               :null;
         if(!response)fail('RC012_WINDOWS_ADMIN_ACTION_DENIED');
-        recent.set(cacheKey,response);
-        while(recent.size>32)recent.delete(recent.keys().next().value);
+        cache.set(cacheKey,Object.freeze({response,policyEpoch}));
+        if(!mutating)while(cache.size>8)cache.delete(cache.keys().next().value);
         socket.end(response+'\n');
       }catch{
         const response='{"ok":false,"code":"OWNER_DENIED"}';
-        recent.set(cacheKey,response);
-        while(recent.size>32)recent.delete(recent.keys().next().value);
+        cache.set(cacheKey,Object.freeze({response,policyEpoch}));
+        if(!mutating)while(cache.size>8)cache.delete(cache.keys().next().value);
         socket.end(response+'\n');
       }
     })();

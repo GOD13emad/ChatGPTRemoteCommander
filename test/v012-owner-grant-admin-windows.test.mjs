@@ -142,3 +142,144 @@ winTest('preexisting channel descriptor is never checked then truncated',async t
   await assert.rejects(server.start(),error=>error?.code==='EEXIST');
   assert.equal(fs.readFileSync(file,'utf8'),previous);
 });
+
+winTest('revocation invalidates stale approval responses without regrant',async t=>{
+  const fx=await fixture(t);
+  const a=randomBytes(16).toString('hex');
+  const b=randomBytes(16).toString('hex');
+  const c=randomBytes(16).toString('hex');
+  const first=await request(fx.channel,'approve_persistent_owner_pair',a);
+  assert.equal(first.approved,true);
+  assert.deepEqual(await request(fx.channel,'approve_persistent_owner_pair',a),first);
+  assert.equal(fx.observations.approve,1);
+  assert.equal((await request(fx.channel,'revoke_operation_policy',b)).revoked,true);
+  assert.equal(fx.observations.revoke,1);
+  const stale=await request(fx.channel,'approve_persistent_owner_pair',a);
+  assert.deepEqual(stale,{ok:false,code:'STALE_RECEIPT'});
+  assert.equal(fx.observations.approve,1);
+  assert.equal((await request(fx.channel,'approve_persistent_owner_pair',c)).approved,true);
+  assert.equal(fx.observations.approve,2);
+  assert.deepEqual(await request(fx.channel,'revoke_operation_policy',b),
+    {ok:false,code:'STALE_RECEIPT'});
+  assert.equal(fx.observations.revoke,1);
+});
+winTest('inspect with reused nonce refreshes after a grant policy transition',async t=>{
+  const fx=await fixture(t);
+  const a=randomBytes(16).toString('hex');
+  const b=randomBytes(16).toString('hex');
+  const initial=await request(fx.channel,'inspect',a);
+  assert.equal(initial.ok,true);
+  assert.equal(fx.observations.inspect,1);
+  assert.deepEqual(await request(fx.channel,'inspect',a),initial);
+  assert.equal(fx.observations.inspect,1);
+  assert.equal((await request(fx.channel,'approve_persistent_owner_pair',b)).approved,true);
+  assert.deepEqual(await request(fx.channel,'inspect',a),initial);
+  assert.equal(fx.observations.inspect,2,'stale read-only nonce is re-evaluated');
+});
+
+
+winTest('unknown post-effect revoke invalidates prior approval cache',async t=>{
+  const root=fs.mkdtempSync(path.join(
+    process.env.APPDATA||path.join(os.homedir(),'AppData','Roaming'),
+    'rc012-owner-admin-unknown-revoke-'));
+  t.after(()=>{try{fs.rmSync(root,{recursive:true,force:true});}catch{}});
+  await ensureWindowsMonitorDirectories([root],{create:true});
+  let granted=false,approvals=0,revocations=0;
+  const server=createV012OwnerGrantAdminWindows({
+    directory:root,profileId:'chatgpt-remote-commander',
+    expectedOwnerSidHash:owner,resolveOwnerSidHash:async()=>owner,
+    administration:{
+      inspect:async()=>({nativeOwnerBound:true,workerActive:granted}),
+      approvePersistentOwnerPair:async()=>{
+        approvals++;granted=true;return {approved:true};
+      },
+      revokeOperationPolicy:async()=>{
+        revocations++;granted=false;
+        throw Error('SYNTHETIC_REPLY_LOST_AFTER_COMMIT');
+      }
+    }
+  });
+  const result=await server.start();
+  assert.equal(result.nativeConsentRequired,true);
+  t.after(()=>server.close());
+  const channel=JSON.parse(fs.readFileSync(
+    path.join(root,WINDOWS_OWNER_ADMIN_DESCRIPTOR),'utf8'));
+  const a=randomBytes(16).toString('hex');
+  const b=randomBytes(16).toString('hex');
+  assert.equal((await request(channel,'approve_persistent_owner_pair',a)).approved,true);
+  assert.equal(granted,true);
+  assert.deepEqual(await request(channel,'revoke_operation_policy',b),
+    {ok:false,code:'OWNER_DENIED'});
+  assert.equal(granted,false,'backend mutation completed before transport denial');
+  assert.deepEqual(await request(channel,'approve_persistent_owner_pair',a),
+    {ok:false,code:'STALE_RECEIPT'});
+  assert.equal(approvals,1,'must not run old approval again');
+  assert.equal(revocations,1);
+});
+
+
+winTest('read-only inspect churn must never evict a mutating nonce receipt',async t=>{
+  const fx=await fixture(t);
+  const nonce=randomBytes(16).toString('hex');
+  const approved=await request(fx.channel,'approve_persistent_owner_pair',nonce);
+  assert.equal(approved.approved,true);
+  assert.equal(fx.observations.approve,1);
+  for(let i=0;i<40;i++){
+    const inspected=await request(fx.channel,'inspect',
+      randomBytes(16).toString('hex'));
+    assert.equal(inspected.ok,true);
+  }
+  assert.deepEqual(await request(fx.channel,'approve_persistent_owner_pair',nonce),
+    approved);
+  assert.equal(fx.observations.approve,1,
+    'read-only traffic cannot replay owner consent as a new mutation');
+});
+winTest('bounded mutation ledger denies new mutations without replaying evicted nonces',async t=>{
+  const fx=await fixture(t);
+  const initial=randomBytes(16).toString('hex');
+  assert.equal((await request(fx.channel,'approve_persistent_owner_pair',initial))
+    .approved,true);
+  // One of the 32 fixed mutation receipts is reserved for owner revoke.
+  for(let i=1;i<31;i++)
+    assert.equal((await request(fx.channel,'approve_persistent_owner_pair',
+      randomBytes(16).toString('hex'))).approved,true);
+  assert.equal(fx.observations.approve,31);
+  assert.deepEqual(await request(fx.channel,'approve_persistent_owner_pair',
+    randomBytes(16).toString('hex')),
+    {ok:false,code:'REPLAY_LEDGER_FULL'});
+  assert.equal(fx.observations.approve,31);
+  assert.deepEqual(await request(fx.channel,'approve_persistent_owner_pair',initial),
+    {ok:false,code:'STALE_RECEIPT'});
+  assert.equal(fx.observations.approve,31);
+});
+
+
+winTest('reserves one final mutation ledger slot for native emergency revoke',async t=>{
+  const fx=await fixture(t);
+  const old=randomBytes(16).toString('hex');
+  assert.equal((await request(fx.channel,'approve_persistent_owner_pair',old))
+    .approved,true);
+  for(let i=1;i<31;i++)
+    assert.equal((await request(fx.channel,'approve_persistent_owner_pair',
+      randomBytes(16).toString('hex'))).approved,true);
+  assert.equal(fx.observations.approve,31);
+  assert.deepEqual(await request(fx.channel,'approve_persistent_owner_pair',
+    randomBytes(16).toString('hex')),
+    {ok:false,code:'REPLAY_LEDGER_FULL'},
+    'new approval must not consume final emergency revoke slot');
+  assert.equal(fx.observations.approve,31);
+  const nonce=randomBytes(16).toString('hex');
+  const revoked=await request(fx.channel,'revoke_operation_policy',nonce);
+  assert.equal(revoked.revoked,true);
+  assert.equal(fx.observations.revoke,1);
+  assert.deepEqual(await request(fx.channel,'revoke_operation_policy',nonce),
+    revoked,'same-nonce revoke retry must be idempotent');
+  assert.equal(fx.observations.revoke,1);
+  assert.deepEqual(await request(fx.channel,'approve_persistent_owner_pair',old),
+    {ok:false,code:'STALE_RECEIPT'});
+  assert.equal(fx.observations.approve,31);
+  assert.deepEqual(await request(fx.channel,'revoke_operation_policy',
+    randomBytes(16).toString('hex')),
+    {ok:false,code:'REPLAY_LEDGER_FULL'});
+  assert.equal(fx.observations.revoke,1);
+});
