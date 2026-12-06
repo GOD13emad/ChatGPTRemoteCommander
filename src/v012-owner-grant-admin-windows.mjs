@@ -1,0 +1,225 @@
+// Owner-local Windows admin channel for the already-paired native Core.
+// A random per-start channel and a secret stored ONLY below the owner-private
+// native-DACL-checked directory are required to request one fixed action.
+// The named pipe is not a security principal: Win32 default pipe DACLs can
+// allow other principals to READ. Each request uses a fresh secret proof and
+// native owner/consent checks remain enforced by the grant registry.
+// No TCP, HTTP, MCP grant, silent approval, alternate owner, or admin elevation.
+import fs from 'node:fs';
+import net from 'node:net';
+import path from 'node:path';
+import {randomBytes,timingSafeEqual} from 'node:crypto';
+import {ensureWindowsMonitorDirectories}
+  from './browser-companion-windows-private.mjs';
+
+const ID=/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+const HEX64=/^[a-f0-9]{64}$/;
+const HEX32=/^[a-f0-9]{32}$/;
+const fail=code=>{throw Object.assign(new Error(code),{code});};
+const ACTIONS=new Set(['inspect','approve_persistent_owner_pair',
+  'revoke_operation_policy']);
+export const WINDOWS_OWNER_ADMIN_DESCRIPTOR='owner-admin-channel.json';
+
+function privateFile(file){
+  const stat=fs.lstatSync(file,{bigint:true});
+  if(!stat.isFile()||stat.isSymbolicLink()||stat.nlink!==1n
+    ||stat.size<50n||stat.size>4096n)
+    fail('RC012_WINDOWS_ADMIN_CHANNEL_FILE_UNTRUSTED');
+}
+function parseRequest(raw,secret){
+  if(typeof raw!=='string'||Buffer.byteLength(raw)<80
+    ||Buffer.byteLength(raw)>384)
+    fail('RC012_WINDOWS_ADMIN_REQUEST_INVALID');
+  let value;
+  try{value=JSON.parse(raw);}
+  catch{fail('RC012_WINDOWS_ADMIN_REQUEST_INVALID');}
+  if(!value||typeof value!=='object'||Array.isArray(value)
+    ||Object.keys(value).join(',')!=='schema,action,nonce,secret'
+    ||value.schema!==1||!ACTIONS.has(value.action)
+    ||typeof value.nonce!=='string'||!HEX32.test(value.nonce)
+    ||typeof value.secret!=='string'||!HEX64.test(value.secret)
+    ||JSON.stringify(value)!==raw)
+    fail('RC012_WINDOWS_ADMIN_REQUEST_INVALID');
+  // Constant-time comparison of the exact 256-bit per-start owner proof.
+  const offered=Buffer.from(value.secret,'hex');
+  if(offered.length!==32||!timingSafeEqual(offered,secret))
+    fail('RC012_WINDOWS_ADMIN_REQUEST_UNAUTHENTICATED');
+  return Object.freeze({action:value.action,nonce:value.nonce});
+}
+/**
+ * Installed Core-only construction. No caller-supplied tool, policy or Worker
+ * identity can reach this interface. The actual administration controller
+ * requests current Windows native owner approval before changing the registry.
+ */
+export function createV012OwnerGrantAdminWindows({
+  directory,profileId,expectedOwnerSidHash,resolveOwnerSidHash,
+  administration
+}={}){
+  if(process.platform!=='win32'||typeof directory!=='string'
+    ||!path.win32.isAbsolute(directory)
+    ||!ID.test(profileId)||profileId==='.'||profileId==='..'
+    ||!HEX64.test(expectedOwnerSidHash)
+    ||typeof resolveOwnerSidHash!=='function'
+    ||typeof administration?.inspect!=='function'
+    ||typeof administration?.approvePersistentOwnerPair!=='function'
+    ||typeof administration?.revokeOperationPolicy!=='function')
+    fail('RC012_WINDOWS_ADMIN_BOOTSTRAP_INVALID');
+  const descriptor=path.join(directory,WINDOWS_OWNER_ADMIN_DESCRIPTOR);
+  let server=null,secret=null,started=false,closed=false;
+  let active=null;
+  const peers=new Set(),recent=new Map();
+  async function checkOwner(){
+    if(await resolveOwnerSidHash()!==expectedOwnerSidHash)
+      fail('RC012_WINDOWS_ADMIN_OWNER_CHANGED');
+  }
+  async function processRequest(raw,socket){
+    let request;
+    try{request=parseRequest(raw,secret);}
+    catch{socket.end('{"ok":false,"code":"OWNER_DENIED"}\n');return;}
+    if(closed||!started){
+      socket.end('{"ok":false,"code":"OWNER_DENIED"}\n');
+      return;
+    }
+    // Even a replayed nonce must remain bound to the current native owner.
+    try{await checkOwner();}
+    catch{socket.end('{"ok":false,"code":"OWNER_DENIED"}\n');return;}
+    const cacheKey=request.action+':'+request.nonce;
+    const cached=recent.get(cacheKey);
+    if(cached){
+      socket.end(cached+'\n');
+      return;
+    }
+    if(active){
+      socket.end('{"ok":false,"code":"BUSY"}\n');
+      return;
+    }
+    active=(async()=>{
+      try{
+        await checkOwner();
+        const result=request.action==='inspect'
+          ?await administration.inspect()
+          :request.action==='approve_persistent_owner_pair'
+            ?await administration.approvePersistentOwnerPair()
+            :await administration.revokeOperationPolicy();
+        await checkOwner();
+        if(closed)fail('RC012_WINDOWS_ADMIN_CLOSED');
+        const response=request.action==='inspect'
+          ?JSON.stringify({ok:true,
+              nativeOwnerBound:result?.nativeOwnerBound===true,
+              workerActive:result?.workerActive===true,
+              readOnlyCanaryAllowed:result?.readOnlyCanaryAllowed===true})
+          :request.action==='approve_persistent_owner_pair'
+            &&result?.approved===true
+            ?'{"ok":true,"approved":true}'
+            :request.action==='revoke_operation_policy'
+              &&result?.revoked===true
+              ?'{"ok":true,"revoked":true}'
+              :null;
+        if(!response)fail('RC012_WINDOWS_ADMIN_ACTION_DENIED');
+        recent.set(cacheKey,response);
+        while(recent.size>32)recent.delete(recent.keys().next().value);
+        socket.end(response+'\n');
+      }catch{
+        const response='{"ok":false,"code":"OWNER_DENIED"}';
+        recent.set(cacheKey,response);
+        while(recent.size>32)recent.delete(recent.keys().next().value);
+        socket.end(response+'\n');
+      }
+    })();
+    try{await active;}finally{active=null;}
+  }
+  function handle(socket){
+    peers.add(socket);
+    socket.once('close',()=>peers.delete(socket));
+    socket.once('error',()=>{});
+    if(closed||!started){socket.destroy();return;}
+    socket.setTimeout(90000,()=>socket.destroy());
+    let data='';
+    socket.on('data',chunk=>{
+      if(data===null)return;
+      data+=chunk.toString('utf8');
+      if(Buffer.byteLength(data)>384){
+        data=null;socket.end('{"ok":false,"code":"INVALID"}\n');return;
+      }
+      const i=data.indexOf('\n');
+      if(i<0)return;
+      if(i!==data.length-1){
+        data=null;socket.end('{"ok":false,"code":"INVALID"}\n');return;
+      }
+      const request=data.slice(0,-1);
+      data=null;
+      void processRequest(request,socket);
+    });
+  }
+  return Object.freeze({
+    async start(){
+      if(started||closed)
+        fail('RC012_WINDOWS_ADMIN_ALREADY_STARTED');
+      await ensureWindowsMonitorDirectories([directory],{create:false});
+      await checkOwner();
+      // A stale previous descriptor is valid only if still private.
+      if(fs.existsSync(descriptor)){
+        privateFile(descriptor);
+        await ensureWindowsMonitorDirectories([directory],{
+          create:false,ownerFiles:[descriptor]
+        });
+      }
+      const pipe='\\\\.\\pipe\\rc012-owner-'+randomBytes(16).toString('hex');
+      secret=randomBytes(32);
+      server=net.createServer({allowHalfOpen:false},handle);
+      server.on('error',()=>{
+        // A native pipe error disables new administration rather than
+        // killing an otherwise healthy protected Core process.
+        started=false;
+        for(const peer of peers)peer.destroy();
+      });
+      server.maxConnections=3;
+      try{
+        await new Promise((resolve,reject)=>{
+          server.once('error',reject);
+          server.listen(pipe,()=>{
+            server.removeListener('error',reject);resolve();
+          });
+        });
+        // The parent directory is owner-private; never publish the per-start
+        // secret into logs or an environment variable or an MCP response.
+        fs.writeFileSync(descriptor,JSON.stringify({
+          schema:1,profileId,pipe,secret:secret.toString('hex')
+        }),{encoding:'utf8',flag:'w',mode:0o600});
+        privateFile(descriptor);
+        await ensureWindowsMonitorDirectories([directory],{
+          create:false,ownerFiles:[descriptor]
+        });
+        await checkOwner();
+        started=true;
+        return Object.freeze({listening:true,ownerLocal:true,
+          nativeConsentRequired:true});
+      }catch(error){
+        closed=true;
+        try{server.close();}catch{}
+        secret?.fill(0);
+        // Never unlink a pre-existing, potentially concurrently replaced
+        // descriptor on a partial failure; this is a deny, not cleanup proof.
+        throw error;
+      }
+    },
+    async close(){
+      if(closed)return;
+      closed=true;
+      const closing=server?.listening
+        ?new Promise(resolve=>server.close(resolve))
+        :Promise.resolve();
+      for(const peer of peers)peer.destroy();
+      await closing;
+      await active?.catch(()=>{});
+      try{
+        privateFile(descriptor);
+        const current=JSON.parse(fs.readFileSync(descriptor,'utf8'));
+        const ours=current?.schema===1
+          &&current.secret===secret?.toString('hex');
+        if(ours)fs.unlinkSync(descriptor);
+      }catch{}
+      secret?.fill(0);
+    }
+  });
+}

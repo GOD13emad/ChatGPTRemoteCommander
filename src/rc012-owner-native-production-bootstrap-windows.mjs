@@ -325,6 +325,7 @@ export async function createOwnerPrivatePairBootstrap({
       nativeBindingTtlMs:3600000,directory:securityDir,
       issuer:'commander.local',audience:'remote-commander',
       nativeHostLeaseDirectory:lease,
+      ownerAdminWindowsDirectory:securityDir,
       resolveTrustedWorkflowRoot:resolveProductionWorkflowRoot,
       resolveOwnerRoute:async handle=>{
         if(handle!==sessionHandle)

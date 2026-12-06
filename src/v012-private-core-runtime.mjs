@@ -14,6 +14,7 @@ import {createV101G1PrivatePairRuntime}
   from './v101-g1-loopback-runtime.mjs';
 import {validateJsonSchema} from './schema-validator.mjs';
 import {createV012OwnerGrantAdminUnix} from './v012-owner-grant-admin-unix.mjs';
+import {createV012OwnerGrantAdminWindows} from './v012-owner-grant-admin-windows.mjs';
 import {createV012PrivateIngressOwnerRouteAdapter}
   from './v012-private-ingress-owner-route-adapter.mjs';
 
@@ -231,6 +232,20 @@ export function createV012PrivateCoreRuntime({
         socketPath:security.ownerAdminSocketPath,
         administration:localOwnerAdministration
       });
+    if(security.ownerAdminWindowsDirectory!==undefined
+      &&(process.platform!=='win32'
+        ||security.productionOperationIdentity!==true
+        ||!ownerAdminFactory
+        ||security.ownerAdminSocketPath!==undefined))
+      fail('RC012_WINDOWS_ADMIN_BOOTSTRAP_INVALID');
+    const localWindowsAdmin=security.ownerAdminWindowsDirectory===undefined?null:
+      createV012OwnerGrantAdminWindows({
+        directory:security.ownerAdminWindowsDirectory,
+        profileId:identity.profileId,
+        expectedOwnerSidHash:identity.expectedOwnerSidHash,
+        resolveOwnerSidHash:readOwner,
+        administration:localOwnerAdministration
+      });
     // On the FIRST real tool after a restart, restore the preapproved
     // host/owner/client grant without asking for another Commander consent.
     // Re-register the short-lived signed Worker identity from the same
@@ -284,6 +299,7 @@ export function createV012PrivateCoreRuntime({
         try{
           const state=await protectedRuntime.start();
           await localOwnerSocket?.start();
+          await localWindowsAdmin?.start();
           if(security.productionOperationIdentity===true)
             localOwnerAdministration?.startSignedWorkerAutoRenewal?.();
           return state;
@@ -291,6 +307,7 @@ export function createV012PrivateCoreRuntime({
           await localOwnerAdministration?.stopSignedWorkerAutoRenewal?.()
             .catch(()=>{});
           await localOwnerSocket?.close().catch(()=>{});
+          await localWindowsAdmin?.close().catch(()=>{});
           await protectedRuntime.close().catch(()=>{});
           throw error;
         }
@@ -300,7 +317,8 @@ export function createV012PrivateCoreRuntime({
         // pending approval cannot commit after this Core begins shutdown.
         const outcomes=await Promise.allSettled([
           localOwnerAdministration?.stopSignedWorkerAutoRenewal?.(),
-          localOwnerSocket?.close(),protectedRuntime.close()
+          localOwnerSocket?.close(),localWindowsAdmin?.close(),
+          protectedRuntime.close()
         ]);
         const failed=outcomes.find(x=>x.status==='rejected');
         if(failed)throw failed.reason;

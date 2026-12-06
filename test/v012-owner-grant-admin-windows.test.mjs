@@ -1,0 +1,125 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import net from 'node:net';
+import path from 'node:path';
+import os from 'node:os';
+import {randomBytes} from 'node:crypto';
+import {ensureWindowsMonitorDirectories}
+  from '../src/browser-companion-windows-private.mjs';
+import {createV012OwnerGrantAdminWindows,WINDOWS_OWNER_ADMIN_DESCRIPTOR}
+  from '../src/v012-owner-grant-admin-windows.mjs';
+
+const winTest=process.platform==='win32'?test:test.skip;
+const owner='a'.repeat(64);
+async function fixture(t){
+  const root=fs.mkdtempSync(path.join(
+    process.env.APPDATA||path.join(os.homedir(),'AppData','Roaming'),
+    'rc012-owner-admin-fixture-'));
+  t.after(()=>{try{fs.rmSync(root,{recursive:true,force:true});}catch{}});
+  await ensureWindowsMonitorDirectories([root],{create:true});
+  const observations={inspect:0,approve:0,revoke:0};
+  const server=createV012OwnerGrantAdminWindows({
+    directory:root,profileId:'chatgpt-remote-commander',
+    expectedOwnerSidHash:owner,resolveOwnerSidHash:async()=>owner,
+    administration:{
+      inspect:async()=>{
+        observations.inspect++;
+        return {nativeOwnerBound:true,workerActive:false,
+          readOnlyCanaryAllowed:false};
+      },
+      approvePersistentOwnerPair:async()=>{
+        observations.approve++;
+        return {approved:true};
+      },
+      revokeOperationPolicy:async()=>{
+        observations.revoke++;
+        return {revoked:true};
+      }
+    }
+  });
+  const result=await server.start();
+  assert.equal(result.nativeConsentRequired,true);
+  t.after(()=>server.close());
+  const file=path.join(root,WINDOWS_OWNER_ADMIN_DESCRIPTOR);
+  const channel=JSON.parse(fs.readFileSync(file,'utf8'));
+  return {root,server,file,channel,observations};
+}
+function request(channel,action,nonce,secret=channel.secret){
+  return new Promise((resolve,reject)=>{
+    const client=net.connect(channel.pipe);
+    client.setTimeout(8000,()=>client.destroy(Error('FIXTURE_TIMEOUT')));
+    let data='';
+    client.once('connect',()=>{
+      client.write(JSON.stringify({schema:1,action,nonce,secret})+'\n');
+    });
+    client.on('data',part=>{data+=part.toString('utf8');});
+    client.once('end',()=>{
+      try{resolve(JSON.parse(data.trim()));}
+      catch(e){reject(e);}
+    });
+    client.once('error',reject);
+  });
+}
+winTest('local Windows owner channel requires per-start proof and never auto-approves',async t=>{
+  const fx=await fixture(t);
+  assert.match(fx.channel.pipe,/^\\\\\.\\pipe\\rc012-owner-[a-f0-9]{32}$/);
+  assert.match(fx.channel.secret,/^[a-f0-9]{64}$/);
+  assert.equal(fx.observations.approve,0);
+  const nonce=randomBytes(16).toString('hex');
+  const denied=await request(fx.channel,'approve_persistent_owner_pair',nonce,
+    'f'.repeat(64));
+  assert.equal(denied.ok,false);
+  assert.equal(fx.observations.approve,0);
+  const inspected=await request(fx.channel,'inspect',
+    randomBytes(16).toString('hex'));
+  assert.equal(inspected.nativeOwnerBound,true);
+  assert.equal(inspected.workerActive,false);
+  assert.equal(fx.observations.inspect,1);
+  assert.equal(fx.observations.approve,0);
+  const approved=await request(fx.channel,'approve_persistent_owner_pair',nonce);
+  assert.equal(approved.approved,true);
+  assert.equal(fx.observations.approve,1);
+  const retry=await request(fx.channel,'approve_persistent_owner_pair',nonce);
+  assert.deepEqual(retry,approved);
+  assert.equal(fx.observations.approve,1);
+  const crossAction=await request(fx.channel,'inspect',nonce);
+  assert.equal(crossAction.nativeOwnerBound,true);
+  assert.equal(fx.observations.inspect,2);
+  const revoked=await request(fx.channel,'revoke_operation_policy',
+    randomBytes(16).toString('hex'));
+  assert.equal(revoked.revoked,true);
+  assert.equal(fx.observations.revoke,1);
+  await fx.server.close();
+  assert.equal(fs.existsSync(fx.file),false);
+});
+winTest('malformed token, wrong action or extra caller scope never reaches owner grant',async t=>{
+  const fx=await fixture(t);
+  for(const [action,nonce] of [
+    ['run_shell',randomBytes(16).toString('hex')],
+    ['approve_persistent_owner_pair','not-a-nonce']
+  ]){
+    const denied=await request(fx.channel,action,nonce);
+    assert.equal(denied.ok,false);
+  }
+  assert.equal(fx.observations.approve,0);
+});
+winTest('owner switch prevents Windows local admin channel startup',async t=>{
+  const root=fs.mkdtempSync(path.join(
+    process.env.APPDATA||path.join(os.homedir(),'AppData','Roaming'),
+    'rc012-owner-admin-deny-'));
+  t.after(()=>{try{fs.rmSync(root,{recursive:true,force:true});}catch{}});
+  await ensureWindowsMonitorDirectories([root],{create:true});
+  const server=createV012OwnerGrantAdminWindows({
+    directory:root,profileId:'MMZ',expectedOwnerSidHash:owner,
+    resolveOwnerSidHash:async()=> 'b'.repeat(64),
+    administration:{
+      inspect:async()=>null,approvePersistentOwnerPair:async()=>null,
+      revokeOperationPolicy:async()=>null
+    }
+  });
+  await assert.rejects(server.start(),
+    /RC012_WINDOWS_ADMIN_OWNER_CHANGED/);
+  assert.equal(fs.existsSync(path.join(
+    root,WINDOWS_OWNER_ADMIN_DESCRIPTOR)),false);
+});
