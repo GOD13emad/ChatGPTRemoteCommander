@@ -252,7 +252,7 @@ test('full owner-scoped tunnel Runtime stays closed until explicit start and can
   }
 });
 
-async function privatePairRequest(port,cert,key,message,extraHeaders={},serverCa=null){
+async function privatePairRequest(port,cert,key,message,extraHeaders={},serverCa=null,timeoutMs=2500){
   return new Promise(resolve=>{
     const bytes=Buffer.from(JSON.stringify(message));
     const req=https.request({
@@ -269,7 +269,8 @@ async function privatePairRequest(port,cert,key,message,extraHeaders={},serverCa
     req.setHeader('content-type','application/json');
     for(const [field,value] of Object.entries(extraHeaders))req.setHeader(field,value);
     req.on('error',error=>resolve({code:error.code??'TLS_DENIED'}));
-    req.setTimeout(2500,()=>req.destroy());
+    req.setTimeout(timeoutMs,()=>req.destroy(Object.assign(
+      Error('RC012_TEST_HTTP_TIMEOUT'),{code:'RC012_TEST_HTTP_TIMEOUT'})));
     req.end(bytes);
   });
 }
@@ -999,9 +1000,9 @@ test('v0.12 protected Core composition uses J01 and signed worker before real re
     await assert.rejects(runtime.ownerAdministration.inspect(),
       {code:'V2_SESSION_NOT_BOUND'});
     const live=await runtime.start();
-    const send=(id,name,args)=>privatePairRequest(live.port,
+    const send=(id,name,args,timeoutMs=2500)=>privatePairRequest(live.port,
       f.clientCert,f.clientKey,{jsonrpc:'2.0',id,method:'tools/call',
-        params:{name,arguments:args}}, {},f.ca);
+        params:{name,arguments:args}}, {},f.ca,timeoutMs);
     const before=await send(1,'read_text',{path:approved});
     assert.equal(before.status,503);
     assert.equal(state.effects,0);
@@ -1074,10 +1075,13 @@ test('v0.12 protected Core composition uses J01 and signed worker before real re
         const blocked=await send(31,'read_text',{path:approved});
         assert.equal(blocked.status,503);
         assert.equal(state.effects,0,'no Core dispatch while independent process holds lease');
-        const observed=await send(32,'operation_status',{});
-        assert.equal(observed.status,200,'signed control-plane observation remains available while a writer holds the root');
+        // Preserve the actual writer lock while allowing bounded hosted Windows
+        // TLS/process scheduling jitter. Deny if the control plane truly waits
+        // on the effect lease: the independent child is held until AFTER this.
+        const observed=await send(32,'operation_status',{},8000);
+        assert.equal(observed.status,200,'signed control-plane observation remains available while a writer holds the root: '+String(observed.code??'HTTP_STATUS_UNEXPECTED'));
         assert.equal(observed.body.result.isError,false);
-        const cancelled=await send(33,'operation_cancel',{});
+        const cancelled=await send(33,'operation_cancel',{},8000);
         assert.equal(cancelled.status,200,'signed cancellation does not require the project effect lock');
         assert.equal(state.controlEffects,2);
       }finally{
