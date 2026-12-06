@@ -131,11 +131,16 @@ export function createWindowsNoGrantSecurity({
  * No MCP, JSON, browser or chat arguments are allowed to supply a privilege,
  * Worker, host, route, new credential or credential-enrollment callback.
  */
-export async function createOwnerPrivatePairBootstrap({
+// Shared verified evidence for the same pre-enrolled Windows owner/Tunnel.
+// A Production-only source module may consume it, but never changes the
+// installed NO_GRANT export or accepts an untrusted client-selected scope.
+export async function inspectWindowsEnrolledOwnerPair({
   profileId,configSha256,trustedCoreHostId,trustedCoreBindAddress
-}={}){
+}={},requiredScope='OWNER_ENROLLED_NO_GRANT'){
+  if(!['OWNER_ENROLLED_NO_GRANT','OWNER_PINNED_OPERATIONS_V1'].includes(requiredScope))
+    fail('RC012_WINDOWS_NO_GRANT_BOOTSTRAP_SCOPE_INVALID');
   if(process.platform!=='win32'
-    ||process.env.RC012_OWNER_BOOTSTRAP_SCOPE!=='OWNER_ENROLLED_NO_GRANT'
+    ||process.env.RC012_OWNER_BOOTSTRAP_SCOPE!==requiredScope
     ||!name(profileId)||!hash(configSha256)
     ||!name(trustedCoreHostId)||trustedCoreBindAddress!=='127.0.0.1')
     fail('RC012_WINDOWS_NO_GRANT_BOOTSTRAP_REQUIRED');
@@ -228,12 +233,7 @@ export async function createOwnerPrivatePairBootstrap({
   await ensureWindowsMonitorDirectories([pairDir],{
     create:false,ownerFiles:[serverCertPath,clientCaPath]
   });
-  // Only after verified native owner, live process, certificates and config:
-  const stateDir=path.join(pairDir,'no-grant-security');
-  // Reuse the native owner-only Windows DACL verifier/creator. POSIX modes
-  // alone do not prove Windows storage privacy; never repair broad ACLs here.
-  await ensureWindowsMonitorDirectories([stateDir],{create:true});
-  canonicalDirectory(stateDir);
+  // No new files or consent in this read-only owner evidence inspection.
   return Object.freeze({
     port:httpsPort,
     identity:Object.freeze({
@@ -249,8 +249,27 @@ export async function createOwnerPrivatePairBootstrap({
       clientCaPem:clientCa.toString('utf8'),
       expectedClientLeafDerSha256:scope.expectedClientLeafDerSha256
     }),
+    native:Object.freeze({
+      roaming,pairDir,ownerRoot,pairRoot,pin:Object.freeze(pin),
+      owner,sessionHandle,ownerRoute:Object.freeze(ownerRoute)
+    })
+  });
+}
+
+// The original installed NO_GRANT behavior remains non-operational after
+// an owner pair consent. Only production uses the separately pinned mode.
+export async function createOwnerPrivatePairBootstrap(options={}){
+  const inspected=await inspectWindowsEnrolledOwnerPair(
+    options,'OWNER_ENROLLED_NO_GRANT');
+  const stateDir=path.join(inspected.native.pairDir,'no-grant-security');
+  // Native ACL creation is permitted ONLY for the fixed local staging state.
+  await ensureWindowsMonitorDirectories([stateDir],{create:true});
+  canonicalDirectory(stateDir);
+  return Object.freeze({
+    port:inspected.port,identity:inspected.identity,tls:inspected.tls,
     security:createWindowsNoGrantSecurity({
-      directory:stateDir,sessionHandle,ownerRoute
+      directory:stateDir,sessionHandle:inspected.native.sessionHandle,
+      ownerRoute:inspected.native.ownerRoute
     })
   });
 }
