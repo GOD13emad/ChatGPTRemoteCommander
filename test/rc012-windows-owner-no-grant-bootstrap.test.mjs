@@ -158,18 +158,17 @@ function requireFsForSourceOnly(){return fsForSourceOnly;}
 test('native Windows rejects foreign trust-pin ACL even when private pair directory and server key pass',{
   skip:process.platform!=='win32',timeout:120000
 },async(t)=>{
-  const [{writeFile,readFile,rm},path,child,helper,crypto]=await Promise.all([
-    import('node:fs/promises'),import('node:path'),
+  const [{writeFile,readFile,rm},os,path,child,helper,crypto]=await Promise.all([
+    import('node:fs/promises'),import('node:os'),import('node:path'),
     import('node:child_process'),import('../src/browser-companion-windows-private.mjs'),
     import('node:crypto')
   ]);
-  // GitHub-hosted Windows TEMP can be a shared runner mount with a different
-  // access-control regime than the user's known profile. Stage this disposable
-  // fixture under the current Windows user AppData instead; native PowerShell
-  // still creates both new directories atomically with owner-private DACLs.
-  // Never alter the parent ACL or use this test path as production config.
-  const ownerTempRoot=process.env.APPDATA;
-  assert.match(ownerTempRoot??'',/^[A-Za-z]:[\\/]/);
+  // Hosted Windows TEMP is runner-managed, and need not share the owner's
+  // user-profile ACL semantics. Stage the disposable test root under the
+  // current OS user profile, without accepting a caller-chosen environment
+  // path. The unchanged native helper creates the new owner-private DACL.
+  // Never modify an existing parent ACL or treat this as production config.
+  const ownerTempRoot=path.join(os.homedir(),'AppData','Roaming');
   assert.equal(fsForSourceOnly.existsSync(ownerTempRoot),true);
   const temp=path.join(ownerTempRoot,'rc012-owner-pin-dacl-'+crypto.randomUUID());
   const pair=path.join(temp,'private-pair');
