@@ -99,7 +99,9 @@ function mutationIdentity(tool,args){
  if(!declared||!Object.hasOwn(declared,'value')
    ||typeof declared.value!=='string'||!TOKEN.test(declared.value))
   fail('RC012_PRODUCTION_MUTATION_ID_REQUIRED');
- return {version:1,id:declared.value,argsHash:null};
+ const argsHash=createHash('sha256')
+   .update(canonicalNativeArguments(args)).digest('hex');
+ return {version:1,id:declared.value,argsHash};
 }
 
 export function createV012OwnerProductionOperationRoute({

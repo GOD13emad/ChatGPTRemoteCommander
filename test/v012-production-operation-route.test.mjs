@@ -162,3 +162,30 @@ test('missing CAS and unsafe or changed payloads cannot masquerade as exact repl
  assert.throws(()=>call('workflow_note',getter),
    {code:'RC012_PRODUCTION_MUTATION_ARGUMENTS_UNTRUSTED'});
 });
+
+
+test('requestId reuse with changed exact operation arguments cannot reuse owner route',()=>{
+ const make=createV012OwnerProductionOperationRoute({
+  catalog,isMutation:name=>name==='run_shell'
+ });
+ const check=createV012OwnerProductionRouteVerifier({
+  catalog,isMutation:name=>name==='run_shell'
+ });
+ const original={requestId:'operation-exact',command:'echo allowed',timeoutMs:1000};
+ const changed={requestId:'operation-exact',command:'echo different',timeoutMs:1000};
+ const a=make({nativeRoute:native,ownerContext:owner,tool:'run_shell',arguments:original});
+ const stable=make({nativeRoute:native,ownerContext:owner,tool:'run_shell',
+  arguments:{timeoutMs:1000,command:'echo allowed',requestId:'operation-exact'}});
+ const other=make({nativeRoute:native,ownerContext:owner,tool:'run_shell',arguments:changed});
+ assert.equal(a.operationId,stable.operationId,'identical effect must preserve idempotency');
+ assert.notEqual(a.operationId,other.operationId,'changed effect cannot share signed owner route');
+ assert.equal(check({route:a,nativeRoute:native,ownerContext:owner,
+  tool:'run_shell',arguments:original}),true);
+ assert.equal(check({route:a,nativeRoute:native,ownerContext:owner,
+  tool:'run_shell',arguments:changed}),false);
+ const getter={requestId:'operation-exact'};
+ Object.defineProperty(getter,'command',{enumerable:true,get(){throw Error('MUST_NOT_ACCESS')}});
+ assert.throws(()=>make({nativeRoute:native,ownerContext:owner,tool:'run_shell',
+  arguments:getter}),{code:'RC012_PRODUCTION_MUTATION_ARGUMENTS_UNTRUSTED'});
+});
+
