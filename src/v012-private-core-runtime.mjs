@@ -90,6 +90,10 @@ export function createV012PrivateCoreRuntime({
     fail('V012_PRIVATE_NATIVE_HOST_LEASE_REQUIRED');
   const factory=security.bindWorkerToNativeOwner;
   const ownerAdminFactory=security.createOwnerGrantAdministration;
+  if(security.resolvePersistedOwnerPair!==undefined
+    &&(typeof security.resolvePersistedOwnerPair!=='function'
+      ||typeof factory!=='function'))
+    fail('V012_OWNER_PERSISTENT_PAIR_RESOLVER_INVALID');
   if(ownerAdminFactory!==undefined
     &&(typeof ownerAdminFactory!=='function'||typeof factory!=='function'))
     fail('V012_PRIVATE_OWNER_ADMIN_FACTORY_REQUIRED');
@@ -130,7 +134,8 @@ export function createV012PrivateCoreRuntime({
       expectedOwnerSidHash:identity.expectedOwnerSidHash,
       attestTransport,resolveOwnerRoute:security.resolveOwnerRoute,
       ownerSessionOptions:security.ownerSessionOptions??{},
-      nativeBindingTtlMs:security.nativeBindingTtlMs??300000,now
+      nativeBindingTtlMs:security.nativeBindingTtlMs??300000,
+      resolvePersistedOwnerPair:security.resolvePersistedOwnerPair??null,now
     });
     // The factory may bind to the already verified native J01 state and
     // durable grant registry, avoiding a circular owner/worker dependency.
@@ -226,7 +231,24 @@ export function createV012PrivateCoreRuntime({
         socketPath:security.ownerAdminSocketPath,
         administration:localOwnerAdministration
       });
-    const protectedRuntime=createV101G1PrivatePairRuntime({
+    // On the FIRST real tool after a restart, restore the preapproved
+    // host/owner/client grant without asking for another Commander consent.
+    // Re-register the short-lived signed Worker identity from the same
+    // previously approved fixed worker.register policy, not from caller input.
+    // The local owner controller keeps all OS keys and the grant DB private.
+    if(security.resolvePersistedOwnerPair!==undefined
+      &&(security.productionOperationIdentity!==true
+        ||typeof localOwnerAdministration?.registerSignedWorker!=='function'))
+      fail('V012_PERSISTENT_PAIR_SIGNED_RESTORE_REQUIRED');
+    const ingressOwnerStack=security.resolvePersistedOwnerPair===undefined
+      ?ownerStack:Object.freeze({...ownerStack,
+        restoreOwnerBinding:async input=>{
+          const restored=await ownerStack.restoreOwnerBinding(input);
+          if(restored.restoredApprovedPair===true)
+            await localOwnerAdministration.registerSignedWorker();
+          return restored;
+        }
+      });    const protectedRuntime=createV101G1PrivatePairRuntime({
       port,
       hostOptions:{
         certificatePem:tls.certificatePem,
@@ -239,7 +261,7 @@ export function createV012PrivateCoreRuntime({
           expectedTunnelIdHash:identity.expectedTunnelIdHash,
           expectedOwnerSidHash:identity.expectedOwnerSidHash,
           resolveCurrentOwnerSidHash:readOwner,
-          ownerStack,operationGate:gate,
+          ownerStack:ingressOwnerStack,operationGate:gate,
           trustedToolCatalog:core.catalog,
           validateToolInput:async(tool,args)=>
             names.has(tool)

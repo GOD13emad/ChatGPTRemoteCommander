@@ -11,7 +11,8 @@ import {createV101V2ProtectedDispatcherFactory} from './v101-v2-protected-dispat
 
 export function createWindowsV101OwnerSecurityStack({
   directory,attestPlatformSession,resolveOwnerRoute,now=Date.now,
-  ownerSessionOptions={},nativeBindingTtlMs=300000
+  ownerSessionOptions={},nativeBindingTtlMs=300000,
+  resolvePersistentPairBinding=null
 }={}){
   if(typeof directory!=='string'||!path.isAbsolute(directory)
     ||typeof attestPlatformSession!=='function'
@@ -19,7 +20,9 @@ export function createWindowsV101OwnerSecurityStack({
     ||!ownerSessionOptions||typeof ownerSessionOptions!=='object'
     ||Array.isArray(ownerSessionOptions)
     ||!Number.isSafeInteger(nativeBindingTtlMs)
-    ||nativeBindingTtlMs<1000||nativeBindingTtlMs>3600000)
+    ||nativeBindingTtlMs<1000||nativeBindingTtlMs>3600000
+    ||(resolvePersistentPairBinding!==null
+      &&typeof resolvePersistentPairBinding!=='function'))
     throw new TypeError('V101_WINDOWS_OWNER_STACK_BOOTSTRAP_REQUIRED');
   const ownerSession=createWindowsNativeOwnerSessionProvider(ownerSessionOptions);
   const nativeSessionBindings=createV2NativeOwnerSessionBindings({
@@ -28,6 +31,7 @@ export function createWindowsV101OwnerSecurityStack({
     resolveOwnerSidHash:ownerSession.resolveOwnerSidHash,
     authorizeBinding:ownerSession.authorizeBinding,
     authorizeRevocation:ownerSession.authorizeRevocation,
+    resolvePersistentPairGrant:resolvePersistentPairBinding,
     now,ttlMs:nativeBindingTtlMs
   });
   try{

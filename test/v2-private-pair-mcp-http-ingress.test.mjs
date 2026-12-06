@@ -861,3 +861,94 @@ test('no-argument private status and owner bind accept omitted or null MCP argum
   assert.equal(f.state.bound,2);
   assert.equal(f.state.operations,0);
 });
+
+
+// Production direct tools may restore a previously enrolled pair from its
+// owner-controlled registry. No new native-owner prompt is requested via MCP.
+test('authenticated Core tool automatically restores the SAME prior owner-approved pair after Core restart',async()=>{
+ const state={restored:0,toolCalls:0,enabled:false};
+ const trustedRoute=route();
+ const ingress=createV2PrivatePairMcpIngress({
+   attestTransport:async()=>({authenticated:true,
+     peerType:'owner-pinned-private-tunnel-mtls',
+     sessionSource:'native-owner-private-pair'}),
+   resolveTrustedConversation:async()=>({
+     source:'native-conversation-attested',sessionHandle:'chat1'
+   }),
+   ownerStack:{
+     requestOwnerBinding:async()=>{throw Error('MUST_NOT_OPEN_NEW_OWNER_DIALOG');},
+     restoreOwnerBinding:async({sessionHandle})=>{
+       assert.equal(sessionHandle,'chat1');
+       state.restored++;
+       state.enabled=true;
+       return {restoredApprovedPair:true};
+     },
+     nativeSessionBindings:{
+       resolveNativeRoute:async()=>{
+         if(!state.enabled)throw Object.assign(Error('NO_BIND'),{
+           code:'V2_SESSION_NOT_BOUND'
+         });
+         return {...trustedRoute,operationId:'owner-bind'};
+       }
+     }
+   },
+   trustedToolCatalog:[{name:'read_text',description:'Allowed',
+     inputSchema:{type:'object',additionalProperties:false,
+       required:['path'],properties:{path:{type:'string'}}}}],
+   validateToolInput:async()=>true,
+   resolveTrustedToolRoute:async()=>trustedRoute,
+   operationGate:{execute:async({tool})=>{
+     assert.equal(tool,'read_text');state.toolCalls++;
+     return {ok:true};
+   }}
+ });
+ const invoke=async opts=>{
+  const res=response();
+  await ingress.handle(makeRequest(tool('read_text',{path:'hello'}),opts),res);
+  return res;
+ };
+ const noTLS=await invoke({tls:false});
+ assert.equal(noTLS.status,403);
+ assert.equal(state.restored,0);
+ const accepted=await invoke();
+ assert.equal(accepted.status,200);
+ assert.equal(JSON.parse(accepted.buffer).result.isError,false);
+ assert.equal(state.restored,1);
+ assert.equal(state.toolCalls,1);
+ const repeated=await invoke();
+ assert.equal(repeated.status,200);
+ assert.equal(state.restored,1,'no repeat lookup or dialog after initial restoration');
+ assert.equal(state.toolCalls,2);
+});
+test('direct Core tool never opens first-time owner approval if no persisted enrollment exists',async()=>{
+ const ingress=createV2PrivatePairMcpIngress({
+   attestTransport:async()=>({authenticated:true,
+     peerType:'owner-pinned-private-tunnel-mtls',
+     sessionSource:'native-owner-private-pair'}),
+   resolveTrustedConversation:async()=>({
+     source:'native-conversation-attested',sessionHandle:'chat1'}),
+   ownerStack:{
+     requestOwnerBinding:async()=>{throw Error('MUST_NOT_PROMPT');},
+     restoreOwnerBinding:async()=>{throw Object.assign(Error('not enrolled'),{
+       code:'V2_SESSION_PERSISTENT_GRANT_ABSENT'
+     });},
+     nativeSessionBindings:{
+       resolveNativeRoute:async()=>{throw Object.assign(Error('not bound'),{
+         code:'V2_SESSION_NOT_BOUND'
+       });}
+     }
+   },
+   trustedToolCatalog:[{name:'read_text',description:'Allowed',
+     inputSchema:{type:'object',additionalProperties:false,
+       required:['path'],properties:{path:{type:'string'}}}}],
+   validateToolInput:async()=>true,
+   resolveTrustedToolRoute:async()=>route(),
+   operationGate:{execute:async()=>{throw Error('UNAUTHORIZED_HOST_EFFECT');}}
+ });
+ const res=response();
+ await ingress.handle(makeRequest(tool('read_text',{path:'hello'})),res);
+ assert.equal(res.status,503);
+ assert.deepEqual(JSON.parse(res.buffer),{
+   error:'private_owner_admission_unavailable'
+ });
+});

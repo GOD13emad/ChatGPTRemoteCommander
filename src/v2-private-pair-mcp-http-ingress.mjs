@@ -415,8 +415,24 @@ export function createV2PrivatePairMcpIngress({
         if(!inputAllowed){
           json(res,200,error(id,modern));return;
         }
-        const nativeRoute=normalizeV2Route(
-          await ownerStack.nativeSessionBindings.resolveNativeRoute(session));
+        let nativeRoute;
+        try{
+          nativeRoute=normalizeV2Route(
+            await ownerStack.nativeSessionBindings.resolveNativeRoute(session));
+        }catch(error){
+          // Automatic (non-interactive) restoration only when the owner
+          // has ALREADY approved this exact signed client/host pair.
+          // No native prompt or new grant can be issued from tools/call.
+          if(!['V2_SESSION_NOT_BOUND','V2_SESSION_BINDING_EXPIRED']
+            .includes(error?.code)
+            ||typeof ownerStack.restoreOwnerBinding!=='function')
+            throw error;
+          await ownerStack.restoreOwnerBinding({
+            request:req,sessionHandle:session
+          });
+          nativeRoute=normalizeV2Route(
+            await ownerStack.nativeSessionBindings.resolveNativeRoute(session));
+        }
         // Native J01 establishes only the owner pair and conversation.
         // It is NOT a reusable operationId for multiple distinct tools.
         if(nativeRoute.conversationId!==session){

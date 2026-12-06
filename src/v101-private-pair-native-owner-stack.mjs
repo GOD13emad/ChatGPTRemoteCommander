@@ -43,7 +43,8 @@ export function deriveV101PrivatePairSessionHandle({
 export function createV101PrivatePairNativeOwnerStack({
   platform=process.platform,directory,profileId,expectedTunnelIdHash,
   expectedOwnerSidHash,attestTransport,resolveOwnerRoute,now=Date.now,
-  ownerSessionOptions={},nativeBindingTtlMs=300000
+  ownerSessionOptions={},nativeBindingTtlMs=300000,
+  resolvePersistedOwnerPair=null
 }={}){
   if(platform!==process.platform||!['win32','linux'].includes(platform)
     ||typeof directory!=='string'||!path.isAbsolute(directory)
@@ -51,6 +52,8 @@ export function createV101PrivatePairNativeOwnerStack({
     ||typeof expectedTunnelIdHash!=='string'||!HASH.test(expectedTunnelIdHash)
     ||typeof expectedOwnerSidHash!=='string'||!HASH.test(expectedOwnerSidHash)
     ||typeof attestTransport!=='function'||typeof resolveOwnerRoute!=='function'
+    ||(resolvePersistedOwnerPair!==null
+      &&typeof resolvePersistedOwnerPair!=='function')
     ||typeof now!=='function'||!ownerSessionOptions
     ||typeof ownerSessionOptions!=='object'||Array.isArray(ownerSessionOptions)
     ||!Number.isSafeInteger(nativeBindingTtlMs)
@@ -75,13 +78,22 @@ export function createV101PrivatePairNativeOwnerStack({
       ?createWindowsV101OwnerSecurityStack
       :createLinuxV101OwnerSecurityStack;
     stack=factory({directory,attestPlatformSession:proof.consume,
-      resolveOwnerRoute,now,ownerSessionOptions,nativeBindingTtlMs});
+      resolveOwnerRoute,now,ownerSessionOptions,nativeBindingTtlMs,
+      resolvePersistentPairBinding:resolvePersistedOwnerPair});
     let closed=false;
     let pendingPairBinding=null;
     const issueBinding=async(request,sessionHandle)=>{
       const capability=await proof.issue({request,sessionHandle});
-      // Existing single-use Native J01 and OS SID checks remain authoritative.
+      // Existing strict J01 remains for first-time owner enrollment.
       return stack.nativeSessionBindings.bindTrusted(capability);
+    };
+    const restoreOwnerBinding=async({request,sessionHandle}={})=>{
+      if(closed)fail('V101_PRIVATE_OWNER_STACK_CLOSED');
+      if(resolvePersistedOwnerPair===null
+        ||sessionHandle!==pairHandle)
+        fail('V101_PERSISTENT_OWNER_PAIR_RESTORE_NOT_CONFIGURED');
+      const capability=await proof.issue({request,sessionHandle});
+      return stack.nativeSessionBindings.restoreTrusted(capability);
     };
     return Object.freeze({
       async resolveTrustedConversation(transport){
@@ -99,6 +111,11 @@ export function createV101PrivatePairNativeOwnerStack({
         return Object.freeze({
           source:'native-owner-pair-attested',sessionHandle:pairHandle
         });
+      },
+      async restoreOwnerBinding({request,sessionHandle}={}){
+        // No prompt, no first-time enrollment. Only existing signed,
+        // native owner and tunnel-verified durable grants can restore.
+        return restoreOwnerBinding({request,sessionHandle});
       },
       async requestOwnerBinding({request,sessionHandle}={}){
         if(closed)fail('V101_PRIVATE_OWNER_STACK_CLOSED');
@@ -120,7 +137,18 @@ export function createV101PrivatePairNativeOwnerStack({
         // A concurrent chat may be awaiting the native consent dialog; keep
         // one owner prompt and one binding insertion for this pair.
         if(pendingPairBinding)return pendingPairBinding;
-        const work=issueBinding(request,pairHandle);
+        const work=(async()=>{
+          if(resolvePersistedOwnerPair!==null){
+            try{return await restoreOwnerBinding({
+              request,sessionHandle:pairHandle
+            });}
+            catch(error){
+              if(error?.code!=='V2_SESSION_PERSISTENT_GRANT_ABSENT')
+                throw error;
+            }
+          }
+          return issueBinding(request,pairHandle);
+        })();
         pendingPairBinding=work;
         try{return await work;}
         finally{if(pendingPairBinding===work)pendingPairBinding=null;}

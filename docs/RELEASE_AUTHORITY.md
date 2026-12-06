@@ -69,6 +69,26 @@ then C/rollback, installed artifacts and the fleet. NO_PROMOTE applies
 to the existing blocked production cutover until the relevant exact
 product and installer acceptance tests pass. No phone-only critical path.
 
+### Source-only persisted pair restoration — current acceptance boundary
+
+The new trusted native owner-pair restore path uses the ALREADY enrolled
+owner+Worker+tool policy in the existing SQLite registry, with fresh OS
+owner seat/SID recheck, current pinned mTLS/Tunnel identity, a verified
+native Worker key and revoked/rotated-key rejection. It reuses the same
+approved binding ID across Core restart, re-registers the short-lived
+signed Worker automatically from the previously approved fixed
+`worker.register` scope, and never opens a new Commander prompt on an
+ordinary direct tool request. A missing/invalid/revoked record fails
+closed; first-time enrollment still requires actual user action.
+
+This path is presently **source-only**: it is wired into the production
+Linux owner bootstrap and opt-in owner-pair stack, but has NOT been
+installed on the six live hosts, validated against a real owner OS
+session + ChatGPT authenticated current tool, or packaged as a qualified
+native persistent Administrator/root Windows service. Windows Native
+Core currently has no equivalent production persist resolver wired; the
+one-click source contract and fixed local Unix CLI are not a finished
+fleet cutover. NoPromote and reversible old routes remain in effect.
 ## One-time owner authorization — latest owner decision 2026-12-06
 
 This newer decision SUPERSEDES older requirements for a separate J01

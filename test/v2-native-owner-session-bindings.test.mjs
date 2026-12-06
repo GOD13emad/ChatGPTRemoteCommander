@@ -254,3 +254,103 @@ test('native owner binding bootstrap requires an independent OS identity provide
     authorizeBinding:async()=>true,authorizeRevocation:async()=>true
   }),/V2_SESSION_OWNER_BOOTSTRAP_REQUIRED/);
 });
+
+
+// Existing owner approval can be recovered after restart ONLY with an
+// independently re-attested OS owner+seat, genuine pinned mTLS capability,
+// and a fresh backend read of the revocable durable approved-pair record.
+test('approved owner pair restores automatically across restart and lease expiry, without new owner prompt',async()=>{
+ const state={now:1_800_000_000_000,ownerSidHash:OWNER,seat:'qa-seat',
+   approved:true,reads:0,ownerPrompts:0,bindingId:'d'.repeat(64)};
+ const persistent=async({route:observed,ownerSidHash,sessionHandle})=>{
+   state.reads++;
+   if(!state.approved||ownerSidHash!==OWNER||observed.hostId!=='qa-host'
+     ||sessionHandle!=='qa-chat')return null;
+   return {bindingId:state.bindingId,expiresAtMs:253402300799000};
+ };
+ const mk=()=>createV2NativeOwnerSessionBindings({
+   attestPlatformSession:async proof=>proof==='exact-authenticated-private-pair'
+     ?{source:'native-platform-session',sessionHandle:'qa-chat',
+       tokenSha256:TOKEN_SHA}:null,
+   resolveOwnerRoute:async()=>route,
+   observedNativeSession:async()=>state.seat,
+   resolveOwnerSidHash:async()=>state.ownerSidHash,
+   authorizeBinding:async()=>{state.ownerPrompts++;throw Error('NO_NEW_POPUP');},
+   authorizeRevocation:async()=>true,
+   resolvePersistentPairGrant:persistent,now:()=>state.now,ttlMs:3000
+ });
+ let b=mk();
+ try{
+  await assert.rejects(b.restoreTrusted('forged-pair'),
+    {code:'V2_SESSION_PLATFORM_ATTESTATION_REQUIRED'});
+  assert.equal(b.size,0);
+  const approved=await b.restoreTrusted('exact-authenticated-private-pair');
+  assert.equal(approved.restoredApprovedPair,true);
+  assert.equal(approved.bindingId,state.bindingId);
+  assert.equal(state.ownerPrompts,0);
+  assert.equal((await b.resolveNativeOwnerContext('qa-chat')).bindingId,state.bindingId);
+  assert.equal(b.size,1);
+  // A local revocation is NOT merely clearing the in-memory binding:
+  // first revoke the durable owner grant through the real native admin path.
+  await assert.rejects(b.revokeTrusted({sessionHandle:'qa-chat'}),
+    {code:'V2_SESSION_PERSISTENT_REVOKE_GRANT_REGISTRY_REQUIRED'});
+  b.close();b=mk(); // Real process restart loses its in-memory map.
+  const second=await b.restoreTrusted('exact-authenticated-private-pair');
+  assert.equal(second.bindingId,state.bindingId);
+  assert.equal(state.ownerPrompts,0);
+  state.now+=120*86400000;
+  await assert.rejects(b.resolveNativeOwnerContext('qa-chat'),
+    {code:'V2_SESSION_BINDING_EXPIRED'});
+  const later=await b.restoreTrusted('exact-authenticated-private-pair');
+  assert.equal(later.bindingId,state.bindingId);
+  assert.equal((await b.resolveNativeRoute('qa-chat')).conversationId,'qa-chat');
+  assert.equal(state.ownerPrompts,0);
+  state.approved=false; // immediate revocation of persistent parent.
+  await assert.rejects(b.resolveNativeOwnerContext('qa-chat'),
+    {code:'V2_SESSION_PERSISTENT_GRANT_REVOKED'});
+  assert.equal(b.size,0);
+  await assert.rejects(b.restoreTrusted('exact-authenticated-private-pair'),
+    {code:'V2_SESSION_PERSISTENT_GRANT_ABSENT'});
+  assert.equal(b.size,0);
+  assert.ok(state.reads>=8);
+ }finally{b.close();}
+});
+test('owner pair restore refuses changed seat/SID or rotated stored binding during asynchronous registry reads',async()=>{
+ for(const kind of ['seat','sid','binding','badRecord']){
+  const state={now:1_800_000_000_000,seat:'qa-seat',
+    ownerSidHash:OWNER,reads:0,bindingId:'d'.repeat(64)};
+  const b=createV2NativeOwnerSessionBindings({
+    attestPlatformSession:async()=>({source:'native-platform-session',
+      sessionHandle:'qa-chat',tokenSha256:TOKEN_SHA}),
+    resolveOwnerRoute:async()=>route,
+    observedNativeSession:async()=>state.seat,
+    resolveOwnerSidHash:async()=>state.ownerSidHash,
+    authorizeBinding:async()=>true,authorizeRevocation:async()=>true,
+    resolvePersistentPairGrant:async()=>{
+      state.reads++;
+      if(kind==='badRecord')return {bindingId:'a'.repeat(64),expiresAtMs:12,
+        extra:true};
+      if(state.reads===1){
+        if(kind==='seat')state.seat='different-seat';
+        if(kind==='sid')state.ownerSidHash=OTHER;
+        if(kind==='binding')state.bindingId='e'.repeat(64);
+        return {bindingId:'d'.repeat(64),expiresAtMs:253402300799000};
+      }
+      return {bindingId:state.bindingId,expiresAtMs:253402300799000};
+    },
+    now:()=>state.now,ttlMs:3000
+  });
+  try{
+   await assert.rejects(b.restoreTrusted('proof'));
+   assert.equal(b.size,0,'no restored owner binding on any mismatch');
+  }finally{b.close();}
+ }
+});
+test('legacy native sessions remain short-lived and cannot be auto-restored without a registry resolver',async()=>{
+ const f=fixture();
+ try{
+  await assert.rejects(f.bindings.restoreTrusted('platform-proof'),
+    {code:'V2_SESSION_PERSISTENT_RESOLVER_REQUIRED'});
+  assert.equal(f.bindings.size,0);
+ }finally{f.close();}
+});

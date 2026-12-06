@@ -358,6 +358,42 @@ export async function createPinnedOwnerPrivatePairBootstrap({
         return securityFactory(scope);
       },
       ownerAdminSocketPath:socketPath,
+      // Opt-in source only: after the original one-time owner enrollment,
+      // restore the SAME SQLite grant after an OS/Core reboot, with NO new
+      // desktop/phone prompt. Both real signed Tunnel and real local
+      // OS Worker key evidence are refreshed on EVERY restoration/read.
+      ...(production?{resolvePersistedOwnerPair:async({
+        route:currentRoute,ownerSidHash,sessionHandle
+      })=>{
+        if(!stackRef||sessionHandle!==pairHandle
+          ||currentRoute?.hostId!==enrolled.hostId
+          ||currentRoute.profileId!==selected
+          ||currentRoute.principalId!==principalId
+          ||currentRoute.conversationId!==pairHandle
+          ||ownerSidHash!==osOwner)return null;
+        const observed=await signedBroker.resolveTransportIdentity();
+        if(observed?.authenticated!==true
+          ||observed.controlPlanePollOk!==true)return null;
+        const proof=await keyAttestor.resolveVerifiedWorkerKey();
+        if(proof?.verified!==true||proof.hostId!==enrolled.hostId
+          ||proof.profileId!==selected||proof.ownerSidHash!==ownerSidHash
+          ||proof.deviceProvider!=='native-key-store')return null;
+        const workerId=deriveWorkerId({
+          hostId:enrolled.hostId,profileId:selected,
+          ownerSidHash,deviceProvider:proof.deviceProvider,
+          deviceIdHash:proof.deviceIdHash,keyId:proof.keyId
+        });
+        return stackRef.grantRegistry.readPersistedOwnerPair({
+          hostId:enrolled.hostId,profileId:selected,
+          principalId,conversationId:pairHandle,
+          workerId,keyId:proof.keyId,ownerSidHash,
+          deviceProvider:proof.deviceProvider,
+          deviceIdHash:proof.deviceIdHash,
+          tunnelProvider:'openai-secure-mcp-tunnel',
+          tunnelIdHash:signedBroker.expectedTunnelIdHash,
+          capabilityPolicyDigest:proof.capabilityPolicyDigest
+        });
+      }}:{}),
       createOwnerGrantAdministration:({ownerStack,identity,worker})=>
         createV012OwnerGrantAdministration({
           ownerStack,identity,workerAuthority:worker.workerAuthority,

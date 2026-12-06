@@ -248,6 +248,35 @@ test('ONE real owner consent atomically enables persistent scoped tools across r
   f.cleanup();
  }
 });
+
+// A real V2 registry read is tied to the current registered Worker key,
+// owner SID and Tunnel/host profile; the client cannot supply an old epoch.
+test('persistent owner pair lookup rehydrates only exact live Worker identity and becomes null immediately after revoke',async()=>{
+ const f=pairedOwnerFixture();
+ try{
+  assert.equal(f.registry.readPersistedOwnerPair(
+    Object.fromEntries(Object.entries(id).filter(([k])=>k!=='bindingId'))),null);
+  await persistent(f);
+  const probe=Object.fromEntries(Object.entries(id).filter(([k])=>k!=='bindingId'));
+  const current=f.registry.readPersistedOwnerPair(probe);
+  assert.deepEqual(current,{bindingId:id.bindingId,
+    expiresAtMs:253402300799000});
+  for(const key of ['hostId','profileId','principalId','conversationId',
+    'workerId','keyId','ownerSidHash','deviceIdHash','tunnelIdHash',
+    'capabilityPolicyDigest']){
+    const bad={...probe,[key]:
+      ['hostId','profileId','principalId','conversationId'].includes(key)
+        ?'other-identity' : key==='workerId'
+          ? 'cw_'+'f'.repeat(64) : 'f'.repeat(64)};
+    assert.equal(f.registry.readPersistedOwnerPair(bad),null,key);
+  }
+  await f.registry.changeWorkerGrant({
+   workerContext:id,status:'REVOKED',expectedRevision:1,
+   actor:'owner',reason:'Owner revoked the permanent pair'
+  });
+  assert.equal(f.registry.readPersistedOwnerPair(probe),null);
+ }finally{f.registry.close();f.cleanup();}
+});
 test('ONE persistent-pair request denies forged scopes, denied prompts and changing native owner seat',async()=>{
  const f=pairedOwnerFixture();
  try{

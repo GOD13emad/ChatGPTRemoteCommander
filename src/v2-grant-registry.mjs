@@ -316,6 +316,33 @@ export class V2GrantRegistry {
       .get(c.hostId,c.principalId,c.profileId,c.conversationId,c.workerId);
     return toWorkerGrant(row);
   }
+  // Read only a genuinely persistent, unrevoked paired-client grant.
+  // This is invoked exclusively by the independently trusted OS owner
+  // + signed key + pinned Tunnel provider, NEVER by caller JSON/MCP.
+  // An expired, revoked or identity-rotated record returns no binding.
+  readPersistedOwnerPair(probe){
+    const v=exactRecord(probe,
+      WORKER_CONTEXT_FIELDS.filter(key=>key!=='bindingId'),
+      'V2_PERSISTENT_PAIR_IDENTITY_INVALID');
+    // Validate the full exact owner/Worker/key/tunnel identity using the
+    // normal validator; a fixed dummy epoch is only used for validation.
+    const c=workerContextOf({...v,bindingId:'0'.repeat(64)});
+    const row=this.db.prepare('SELECT * FROM v2_worker_grants WHERE '+
+      'host=? AND principal=? AND profile=? AND conversation=? AND worker_id=?')
+      .get(c.hostId,c.principalId,c.profileId,c.conversationId,c.workerId);
+    const now=this.now();
+    if(!Number.isSafeInteger(now)||now<0)
+      fail('V2_WORKER_GRANT_CLOCK_INVALID');
+    if(!row||row.status!=='ACTIVE'
+      ||row.expires_at_ms!==253402300799000
+      ||row.expires_at_ms<=now
+      ||typeof row.binding_id!=='string'||!BINDING.test(row.binding_id))
+      return null;
+    if(!workerExactMatches(row,{...c,bindingId:row.binding_id}))
+      return null;
+    return Object.freeze({bindingId:row.binding_id,
+      expiresAtMs:Number(row.expires_at_ms)});
+  }
   async changeWorkerGrant({workerContext,status,expectedRevision,actor,reason,expiresAtMs}) {
     const c=workerContextOf(workerContext);
     if(!WORKER_STATUSES.has(status))fail('V2_WORKER_GRANT_STATUS_INVALID');

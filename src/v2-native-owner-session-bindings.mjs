@@ -9,6 +9,26 @@ import { normalizeV2Route } from './v2-routing-contract.mjs';
 
 const ID=/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const HASH=/^[a-f0-9]{64}$/;
+const PERSISTENT_OWNER_GRANT_EXPIRES_AT_MS=253402300799000;
+function exactPersistentGrant(v){
+  if(v===null)return null;
+  if(!v||typeof v!=='object'||Array.isArray(v)||isProxy(v)
+    ||![Object.prototype,null].includes(Object.getPrototypeOf(v))
+    ||Reflect.ownKeys(v).length!==2)
+    fail('V2_SESSION_PERSISTENT_GRANT_INVALID');
+  const o=Object.create(null);
+  for(const k of ['bindingId','expiresAtMs']){
+    const d=Object.getOwnPropertyDescriptor(v,k);
+    if(!d||!d.enumerable||!Object.hasOwn(d,'value'))
+      fail('V2_SESSION_PERSISTENT_GRANT_INVALID');
+    o[k]=d.value;
+  }
+  if(typeof o.bindingId!=='string'||!HASH.test(o.bindingId)
+    ||o.expiresAtMs!==PERSISTENT_OWNER_GRANT_EXPIRES_AT_MS)
+    fail('V2_SESSION_PERSISTENT_GRANT_INVALID');
+  return Object.freeze(o);
+}
+
 const fail=code=>{throw Object.assign(new Error(code),{code});};
 // Only fixed categorical reasons may reach the owner-local service Journal.
 export function safeNativeOwnerBindingLossCode(error){
@@ -42,14 +62,17 @@ function exactPlatformSession(value){
 
 export function createV2NativeOwnerSessionBindings({
   attestPlatformSession,resolveOwnerRoute,observedNativeSession,
-  resolveOwnerSidHash,authorizeBinding,authorizeRevocation,now=Date.now,
+  resolveOwnerSidHash,authorizeBinding,authorizeRevocation,
+  resolvePersistentPairGrant=null,now=Date.now,
   ttlMs=300000,maxBindings=256
 }={}){
   if([attestPlatformSession,resolveOwnerRoute,observedNativeSession,
       resolveOwnerSidHash,authorizeBinding,authorizeRevocation,now]
       .some(v=>typeof v!=='function')
     ||!Number.isSafeInteger(ttlMs)||ttlMs<1000||ttlMs>3600000
-    ||!Number.isSafeInteger(maxBindings)||maxBindings<1||maxBindings>10000)
+    ||!Number.isSafeInteger(maxBindings)||maxBindings<1||maxBindings>10000
+    ||(resolvePersistentPairGrant!==null
+      &&typeof resolvePersistentPairGrant!=='function'))
     fail('V2_SESSION_OWNER_BOOTSTRAP_REQUIRED');
   const active=new Map();
   let lossDiagnosticsRemaining=12;
@@ -107,6 +130,30 @@ export function createV2NativeOwnerSessionBindings({
     }
     if(active.get(handle)!==record)fail('V2_SESSION_BINDING_REVOKED');
     expire(handle,record,timestamp());
+    if(record.persisted===true){
+      let grant=null;
+      try{grant=exactPersistentGrant(await resolvePersistentPairGrant(
+        Object.freeze({route:observed.route,osSessionId:observed.seat,
+          ownerSidHash:observed.ownerSidHash,sessionHandle:handle,
+          tokenSha256:record.tokenSha256})));}
+      catch(error){
+        active.delete(handle);
+        throw error;
+      }
+      if(!grant||grant.bindingId!==record.bindingId){
+        active.delete(handle);
+        fail('V2_SESSION_PERSISTENT_GRANT_REVOKED');
+      }
+      // A revoked or rotated key is never re-authorized by a previously
+      // observed OS seat, especially while registry resolution awaited.
+      const last=await trustedState(handle);
+      if(!same(last.route,observed.route)
+        ||last.seat!==observed.seat
+        ||last.ownerSidHash!==observed.ownerSidHash){
+        active.delete(handle);
+        fail('V2_SESSION_TRUST_LOST');
+      }
+    }
     if(!same(observed.route,record.route)||observed.seat!==record.seat
       ||observed.ownerSidHash!==record.ownerSidHash){
       const reason=observed.ownerSidHash!==record.ownerSidHash?'OWNER_CHANGED'
@@ -177,6 +224,50 @@ export function createV2NativeOwnerSessionBindings({
         expiresAtMs:record.expiresAtMs
       });
     },
+    // Refresh only an already owner-enrolled, durable grant after restart
+    // or native binding expiry. This internal source-controlled resolver
+    // MUST read the real V2 grant registry under currently trusted host
+    // owner + signed Worker key + pinned tunnel; it is NOT caller JSON.
+    // No OS owner prompt is needed for a still-active approved grant.
+    async restoreTrusted(platformProof){
+      if(resolvePersistentPairGrant===null)
+        fail('V2_SESSION_PERSISTENT_RESOLVER_REQUIRED');
+      const platform=exactPlatformSession(await attestPlatformSession(platformProof));
+      const handle=platform.sessionHandle,tokenSha256=platform.tokenSha256;
+      if(active.has(handle))fail('V2_SESSION_BINDING_EXISTS');
+      const first=await trustedState(handle),t=timestamp();
+      const request=Object.freeze({
+        route:first.route,osSessionId:first.seat,
+        ownerSidHash:first.ownerSidHash,sessionHandle:handle,tokenSha256
+      });
+      const grant=exactPersistentGrant(await resolvePersistentPairGrant(request));
+      if(!grant)fail('V2_SESSION_PERSISTENT_GRANT_ABSENT');
+      const second=await trustedState(handle);
+      const again=exactPersistentGrant(await resolvePersistentPairGrant(Object.freeze({
+        route:second.route,osSessionId:second.seat,
+        ownerSidHash:second.ownerSidHash,sessionHandle:handle,tokenSha256
+      })));
+      const end=timestamp();
+      if(!again||grant.bindingId!==again.bindingId
+        ||!same(first.route,second.route)||first.seat!==second.seat
+        ||first.ownerSidHash!==second.ownerSidHash
+        ||end<t||!Number.isSafeInteger(end+ttlMs))
+        fail('V2_SESSION_PERSISTENT_GRANT_CHANGED');
+      if(active.size>=maxBindings)fail('V2_SESSION_CAPACITY_REACHED');
+      if(active.has(handle))fail('V2_SESSION_BINDING_EXISTS');
+      // Keep short in-memory leases to re-observe current OS seat and
+      // revocation; rehydrate automatically with the same durable epoch.
+      const record=Object.freeze({route:second.route,
+        seat:second.seat,ownerSidHash:second.ownerSidHash,
+        tokenSha256,bindingId:grant.bindingId,
+        expiresAtMs:end+ttlMs,persisted:true});
+      active.set(handle,record);
+      return Object.freeze({
+        sessionHandle:handle,bindingId:grant.bindingId,
+        ownerSidHash:record.ownerSidHash,expiresAtMs:record.expiresAtMs,
+        restoredApprovedPair:true
+      });
+    },
     async resolveAttestedTokenBinding(tokenSha256){
       if(typeof tokenSha256!=='string'||!HASH.test(tokenSha256))return null;
       const candidates=[...active.entries()].filter(([,record])=>
@@ -203,6 +294,11 @@ export function createV2NativeOwnerSessionBindings({
     },
     async revokeTrusted({sessionHandle,adminProof}={}){
       const {record}=await current(sessionHandle);
+      // Revoking only the ephemeral map would let a persistent grant
+      // reappear on the next authenticated request. Revoke the durable
+      // V2 worker grant first using its owner-approved admin path.
+      if(record.persisted===true)
+        fail('V2_SESSION_PERSISTENT_REVOKE_GRANT_REGISTRY_REQUIRED');
       const approved=await authorizeRevocation(Object.freeze({
         sessionHandle,route:record.route,osSessionId:record.seat,
         ownerSidHash:record.ownerSidHash,bindingId:record.bindingId,adminProof
