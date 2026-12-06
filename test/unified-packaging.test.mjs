@@ -253,7 +253,19 @@ test('all staged Core, Companion, packaging and qualification inputs trigger bot
  assert.ok(packageJob,'missing native package matrix');
  const uploads=packageJob.split(/^      - /m).filter(step=>
    /^(?: {8})?uses: actions\/upload-artifact@/m.test(step));
- assert.equal(uploads.length,3,'exact Core inventory and two native package uploads');
+ // Historical baseline archive is distinct from the *current* candidate's
+ // three signed-source artifacts. It is dispatch-only and must not be a
+ // candidate package, public release, or extra native Core inventory.
+ const historical=uploads.filter(step=>
+   step.includes('name: rc012-historical-dev88-linux-verified-nopromote'));
+ const candidateUploads=uploads.filter(step=>!historical.includes(step));
+ assert.equal(candidateUploads.length,3,
+   'exact Core inventory and two candidate native package uploads');
+ assert.equal(historical.length,1,'one separately verified old Linux QA archive');
+ assert.ok(historical[0].includes("if: runner.os == 'Linux' && github.event_name == 'workflow_dispatch'"));
+ assert.ok(historical[0].includes('retention-days: 90'));
+ assert.ok(historical[0].includes(
+   'path: dist/qa-historical/Remote-Commander-Unified-0.12.0-dev.88-Linux-amd64.deb'));
  for(const step of uploads){
    assert.match(step,/^(?: {8})?uses: actions\/upload-artifact@[0-9a-f]{40}(?: #[^\r\n]*)?\s*$/m);
    assert.ok(step.includes('if-no-files-found: error'),'missing artifact must fail closed');
@@ -263,7 +275,7 @@ test('all staged Core, Companion, packaging and qualification inputs trigger bot
    ['rc-unified-linux-deb-qa','dist/unified/*.deb','Linux'],
    ['rc-unified-windows-nsis-qa','dist/unified/*.exe','Windows']
  ]){
-   const matches=uploads.filter(step=>step.split(/\r?\n/).some(line=>line.trim()===('name: '+name)));
+   const matches=candidateUploads.filter(step=>step.split(/\r?\n/).some(line=>line.trim()===('name: '+name)));
    assert.equal(matches.length,1,'missing or duplicate upload: '+name);
    const step=matches[0];
    assert.ok(step.split(/\r?\n/).some(line=>line.trim()===('path: '+artifact)),'wrong artifact path: '+name);
