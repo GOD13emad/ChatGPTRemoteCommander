@@ -216,3 +216,38 @@ winTest('unknown post-effect revoke invalidates prior approval cache',async t=>{
   assert.equal(approvals,1,'must not run old approval again');
   assert.equal(revocations,1);
 });
+
+
+winTest('read-only inspect churn must never evict a mutating nonce receipt',async t=>{
+  const fx=await fixture(t);
+  const nonce=randomBytes(16).toString('hex');
+  const approved=await request(fx.channel,'approve_persistent_owner_pair',nonce);
+  assert.equal(approved.approved,true);
+  assert.equal(fx.observations.approve,1);
+  for(let i=0;i<40;i++){
+    const inspected=await request(fx.channel,'inspect',
+      randomBytes(16).toString('hex'));
+    assert.equal(inspected.ok,true);
+  }
+  assert.deepEqual(await request(fx.channel,'approve_persistent_owner_pair',nonce),
+    approved);
+  assert.equal(fx.observations.approve,1,
+    'read-only traffic cannot replay owner consent as a new mutation');
+});
+winTest('bounded mutation ledger denies new mutations without replaying evicted nonces',async t=>{
+  const fx=await fixture(t);
+  const initial=randomBytes(16).toString('hex');
+  assert.equal((await request(fx.channel,'approve_persistent_owner_pair',initial))
+    .approved,true);
+  for(let i=1;i<32;i++)
+    assert.equal((await request(fx.channel,'approve_persistent_owner_pair',
+      randomBytes(16).toString('hex'))).approved,true);
+  assert.equal(fx.observations.approve,32);
+  assert.deepEqual(await request(fx.channel,'approve_persistent_owner_pair',
+    randomBytes(16).toString('hex')),
+    {ok:false,code:'REPLAY_LEDGER_FULL'});
+  assert.equal(fx.observations.approve,32);
+  assert.deepEqual(await request(fx.channel,'approve_persistent_owner_pair',initial),
+    {ok:false,code:'STALE_RECEIPT'});
+  assert.equal(fx.observations.approve,32);
+});

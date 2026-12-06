@@ -67,7 +67,8 @@ export function createV012OwnerGrantAdminWindows({
   const descriptor=path.join(directory,WINDOWS_OWNER_ADMIN_DESCRIPTOR);
   let server=null,secret=null,started=false,closed=false;
   let active=null,policyEpoch=0;
-  const peers=new Set(),recent=new Map();
+  // Mutating nonces must never be evicted to make room for read-only traffic.
+  const peers=new Set(),recentMutations=new Map(),recentInspects=new Map();
   async function checkOwner(){
     if(await resolveOwnerSidHash()!==expectedOwnerSidHash)
       fail('RC012_WINDOWS_ADMIN_OWNER_CHANGED');
@@ -84,7 +85,9 @@ export function createV012OwnerGrantAdminWindows({
     try{await checkOwner();}
     catch{socket.end('{"ok":false,"code":"OWNER_DENIED"}\n');return;}
     const cacheKey=request.action+':'+request.nonce;
-    const cached=recent.get(cacheKey);
+    const mutating=request.action!=='inspect';
+    const cache=mutating?recentMutations:recentInspects;
+    const cached=cache.get(cacheKey);
     if(cached){
       if(cached.policyEpoch!==policyEpoch){
         // A replay from a superseded grant epoch is not live consent.
@@ -93,7 +96,7 @@ export function createV012OwnerGrantAdminWindows({
           socket.end('{"ok":false,"code":"STALE_RECEIPT"}\n');
           return;
         }
-        recent.delete(cacheKey);
+        cache.delete(cacheKey);
       }else{
         socket.end(cached.response+'\n');
         return;
@@ -101,6 +104,12 @@ export function createV012OwnerGrantAdminWindows({
     }
     if(active){
       socket.end('{"ok":false,"code":"BUSY"}\n');
+      return;
+    }
+    // A fixed-size replay ledger cannot silently discard mutating nonces.
+    // Once exhausted, refuse new mutations until a new owner-local session.
+    if(mutating&&recentMutations.size>=32){
+      socket.end('{"ok":false,"code":"REPLAY_LEDGER_FULL"}\n');
       return;
     }
     active=(async()=>{
@@ -130,13 +139,13 @@ export function createV012OwnerGrantAdminWindows({
               ?'{"ok":true,"revoked":true}'
               :null;
         if(!response)fail('RC012_WINDOWS_ADMIN_ACTION_DENIED');
-        recent.set(cacheKey,Object.freeze({response,policyEpoch}));
-        while(recent.size>32)recent.delete(recent.keys().next().value);
+        cache.set(cacheKey,Object.freeze({response,policyEpoch}));
+        if(!mutating)while(cache.size>8)cache.delete(cache.keys().next().value);
         socket.end(response+'\n');
       }catch{
         const response='{"ok":false,"code":"OWNER_DENIED"}';
-        recent.set(cacheKey,Object.freeze({response,policyEpoch}));
-        while(recent.size>32)recent.delete(recent.keys().next().value);
+        cache.set(cacheKey,Object.freeze({response,policyEpoch}));
+        if(!mutating)while(cache.size>8)cache.delete(cache.keys().next().value);
         socket.end(response+'\n');
       }
     })();
