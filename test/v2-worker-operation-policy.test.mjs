@@ -30,7 +30,7 @@ function fixture(){
    state.events.push(args);return state.approved;
   }
  });
- return {registry,state,close(){
+ return {registry,state,directory:path.join(dir,'private'),cleanup:()=>fs.rmSync(dir,{recursive:true,force:true}),close(){
   registry.close();fs.rmSync(dir,{recursive:true,force:true});
  }};
 }
@@ -119,4 +119,40 @@ test('invalid scope properties fail before native consent or database changes',a
   assert.equal(f.state.events.length,before);
   assert.equal(f.registry.isWorkerAllowed(route('q'),id,'system_status'),false);
  }finally{f.close();}
+});
+
+
+// Existing reusable batch grant works without per-command approvals,
+// including through a registry restart. It does NOT prove the missing
+// full one-click host installation or an indefinite admin/root token.
+test('owner batch grant spans operations and registry restart without repeated prompts',async()=>{
+ const f=fixture();let reopened=null;
+ try{
+  await grant(f);await policy(f);
+  assert.equal(f.state.events.length,2,'current enrollment and batch policy are two consent callbacks');
+  for(let i=0;i<60;i++){
+    assert.equal(f.registry.isWorkerAllowed(route('cmd-'+i),id,'run_shell'),true);
+    assert.equal(f.registry.isWorkerAllowed(route('read-'+i),id,'system_status'),true);
+  }
+  assert.equal(f.state.events.length,2);
+  f.registry.close();
+  reopened=new V2GrantRegistry({
+    directory:f.directory,now:()=>f.state.now,
+    authorizeAdministration:async request=>{
+      f.state.events.push(request);
+      return request.kind==='worker-policy-grant' && request.action==='REVOKED';
+    }
+  });
+  assert.equal(reopened.isWorkerAllowed(route('post-restart'),id,'run_shell'),true);
+  assert.equal(f.state.events.length,2);
+  await reopened.changeWorkerOperationPolicy({
+    workerContext:id,scopes,status:'REVOKED',actor:'owner',
+    reason:'Owner revoked the paired client',expiresAtMs:null
+  });
+  assert.equal(reopened.isWorkerAllowed(route('post-revoke'),id,'run_shell'),false);
+  assert.equal(f.state.events.length,3);
+ }finally{
+  if(reopened)reopened.close();else{try{f.registry.close()}catch{}}
+  f.cleanup();
+ }
 });
