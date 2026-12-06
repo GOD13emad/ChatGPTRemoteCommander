@@ -73,6 +73,7 @@ fi
 systemd-run --user --quiet --pipe --wait --collect --unit="$qaUnit" \
  -p PrivateTmp=yes -p ProtectSystem=full -p NoNewPrivileges=yes \
  -p RuntimeMaxSec="$coreMaxAge" \
+ -E REMOTE_COMMANDER_CONFIG="$config" \
  -E RC012_CORE_PROFILE="$coreProfile" \
  -E RC012_OWNER_BOOTSTRAP_SCOPE=OWNER_ENROLLED_NO_GRANT \
  -E RC012_CORE_BROKER_QA_SCOPE=NO_EFFECTS \
