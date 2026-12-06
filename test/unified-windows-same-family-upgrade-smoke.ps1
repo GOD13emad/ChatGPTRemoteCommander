@@ -1,5 +1,5 @@
 #requires -Version 7.0
-# Disposable GitHub-hosted Windows ONLY: real same-family dev.12 -> candidate -> dev.12.
+# Disposable GitHub-hosted Windows ONLY: real same-family dev.88 -> candidate -> dev.88.
 param(
  [Parameter(Mandatory)][string]$OldInstaller,
  [Parameter(Mandatory)][string]$CandidateInstaller
@@ -15,7 +15,7 @@ if($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_OS -ne 'Windows' -or
 if((git -C $env:GITHUB_WORKSPACE rev-parse HEAD).Trim() -cne $env:GITHUB_SHA){
  throw 'RC012_NSIS_EXACT_SOURCE_CHANGED'
 }
-$oldVersion='0.12.0-dev.12'
+$oldVersion='0.12.0-dev.88'
 $newVersion=(node -p 'require(process.argv[1]).version' (Join-Path $env:GITHUB_WORKSPACE 'package.json')).Trim()
 $expectedVersion=(node -p 'require(process.argv[1]).sourceVersion' (Join-Path $env:GITHUB_WORKSPACE 'docs/release-train-0.12.json')).Trim()
 if($newVersion -cne $expectedVersion -or $newVersion -notmatch '^0\.12\.0-dev\.[1-9][0-9]*$'){throw 'RC012_NSIS_EXPECTED_CANDIDATE_CHANGED'}
@@ -24,12 +24,12 @@ $new=Get-Item -LiteralPath $CandidateInstaller -ErrorAction Stop
 if($old.FullName -ceq $new.FullName -or
  $old.Name -cne "Remote-Commander-Unified-$oldVersion-Windows-x64.exe" -or
  $new.Name -cne "Remote-Commander-Unified-$newVersion-Windows-x64.exe" -or
- $old.Length -ne 122149729 -or $new.Length -lt 80000000){
+ $old.Length -ne 122405337 -or $new.Length -lt 80000000){
  throw 'RC012_NSIS_NATIVE_ASSET_SET_INVALID'
 }
 $oldHash=(Get-FileHash $old.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
 $newHash=(Get-FileHash $new.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-if($oldHash -cne 'bd04e3f300985a7e11750b6d34e0210cea354a7243ed04336f860e4bb83edf89' -or
+if($oldHash -cne 'a3440414849c474b981d45cc4aa1fb33cf984ebc0a3cfb5ce4ec53e2f550ffaa' -or
  $newHash -eq $oldHash){throw 'RC012_NSIS_SOURCE_BYTES_UNVERIFIED'}
 $install=Join-Path $env:LOCALAPPDATA 'Programs\remote-commander-unified'
 $exe=Join-Path $install 'Remote Commander.exe'

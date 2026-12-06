@@ -140,10 +140,10 @@ jobs:
         run: node test/universal-native-coordinator-hosted.mjs --run --expected-commit "${{ github.event.pull_request.head.sha || github.sha }}"
       # The native Core and merged candidate now correctly share one version.
       # A real upgrade must start from different, independently attested bytes.
-      # Nov 30 dev.12 run attempt 2: both packages, byte parity, signed
-      # provenance jobs passed, but the overall run FAILED downstream.
-      # Never substitute the failed overall status for scoped job evidence.
-      # Exact historical artifacts expire; all checks must fail closed.
+      # Dec 1 dev.88 run attempt 1: the overall run and all six native,
+      # provenance, rollback and parity jobs succeeded on the exact source.
+      # Expiring artifacts remain fail-closed and are retained separately
+      # with verified SHA and source attestation for a bounded QA period.
       - name: Fetch exact attested historical Linux DEB (NoPromote)
         if: runner.os == 'Linux'
         shell: bash
@@ -152,44 +152,54 @@ jobs:
         run: |
           set -euo pipefail
           repo=GOD13emad/ChatGPTRemoteCommander
-          old_commit=e2d58bb0d59eb11ac8d6075913ff4258cab32d47
-          old_ref=refs/heads/fix/rc012-dev12-minimatch-runtime-20261123
-          old_hash=45ab6c2796735ff6ee94ca8fafc5b74b5a707846adebd5ac451d4a52d90ac1b8
-          run=45153904956
-          attempt=2
+          old_commit=17b586c0930b0051de14444696fd4de29e87ef7c
+          old_ref=refs/heads/fix/rc012-personal-node26-canary-20261201
+          old_hash=9bcc854bec62eca946ae73a7f663c8608fcd1ed824d95fbebdfa6543cc1fa93d
+          run=46696156234
+          attempt=1
           gh api "repos/$repo/actions/runs/$run/attempts/$attempt" | \
             jq -e --arg sha "$old_commit" --arg ref "$old_ref" \
-              '.head_sha==$sha and ("refs/heads/"+.head_branch)==$ref and .run_attempt==2 and .status=="completed" and .event=="workflow_dispatch"' >/dev/null
+              '.head_sha==$sha and ("refs/heads/"+.head_branch)==$ref and .run_attempt==1 and .status=="completed" and .conclusion=="success" and .event=="workflow_dispatch"' >/dev/null
           gh api "repos/$repo/actions/runs/$run/attempts/$attempt/jobs?per_page=100" | jq -e '
             [.jobs[] | select(
-              (.id==141795835442 and .name=="windows-latest — source-pinned installer" and .conclusion=="success") or
-              (.id==141795836007 and .name=="ubuntu-latest — source-pinned installer" and .conclusion=="success") or
-              (.id==141797976285 and .name=="Windows + Linux - same Core source, zero live deployment" and .conclusion=="success") or
-              (.id==141798076534 and .name=="Source-pinned native QA provenance (NoPromote)" and .conclusion=="success")
-            )] | length==4' >/dev/null
+              (.id==142816628986 and .name=="windows-latest — source-pinned installer" and .conclusion=="success") or
+              (.id==142816628444 and .name=="ubuntu-latest — source-pinned installer" and .conclusion=="success") or
+              (.id==142820733185 and .name=="Windows + Linux - same Core source, zero live deployment" and .conclusion=="success") or
+              (.id==142822621429 and .name=="Source-pinned native QA provenance (NoPromote)" and .conclusion=="success") or
+              (.id==142816628454 and .name=="Linux owner-scoped encrypted credentials v256+ (NoPromote)" and .conclusion=="success") or
+              (.id==142829547262 and .name=="Windows NSIS old-to-candidate-to-old rollback (NoPromote)" and .conclusion=="success")
+            )] | length==6' >/dev/null
           gh api "repos/$repo/actions/runs/$run/artifacts?per_page=100" | jq -e '
             [.artifacts[]|select(
-              .id==15372001566 and .name=="rc-unified-linux-deb-qa" and
+              .id==15514617304 and .name=="rc-unified-linux-deb-qa" and
               .expired==false and
-              .digest=="sha256:1bfa41a4b57832e6791f232f4fb50cbe2a8a605bef1630f6c9a13658d440666a"
+              .digest=="sha256:253d9b969c1b762cb1f1703eb22307a595534ed5596847c4dfee3bc1802532b6"
             )] | length==1' >/dev/null
           dest="$GITHUB_WORKSPACE/dist/qa-historical"
           test ! -e "$dest" && test ! -L "$dest"
           mkdir -m 700 "$dest"
           gh run download "$run" --repo "$repo" --name rc-unified-linux-deb-qa --dir "$dest"
-          old="$dest/Remote-Commander-Unified-0.12.0-dev.12-Linux-amd64.deb"
+          old="$dest/Remote-Commander-Unified-0.12.0-dev.88-Linux-amd64.deb"
           test -f "$old" && test ! -L "$old"
           printf '%s  %s\n' "$old_hash" "$old" | sha256sum -c -
           gh attestation verify "$old" --repo "$repo" --source-digest "$old_commit" \
             --source-ref "$old_ref" --signer-workflow "$repo/.github/workflows/unified-installer-pilot.yml" \
             --deny-self-hosted-runners
           test "$(dpkg-deb --field "$old" Package)" = chatgpt-remote-commander
-          test "$(dpkg-deb --field "$old" Version)" = '0.12.0~dev.12'
+          test "$(dpkg-deb --field "$old" Version)" = '0.12.0~dev.88'
           test "$(dpkg-deb --field "$old" Architecture)" = amd64
           candidate="$(node -p "require('./package.json').version.replace('-dev.','~dev.')")"
-          dpkg --compare-versions "$candidate" gt '0.12.0~dev.12'
+          dpkg --compare-versions "$candidate" gt '0.12.0~dev.88'
           echo RC012_HISTORICAL_DEB_NEWER_CANDIDATE_ASSERTED
           echo RC012_HISTORICAL_DEB_ATTESTED_PASS
+      - name: Retain verified historical Linux DEB, private nonpromoted QA
+        if: runner.os == 'Linux' && github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # official v4
+        with:
+          name: rc012-historical-dev88-linux-verified-nopromote
+          path: dist/qa-historical/Remote-Commander-Unified-0.12.0-dev.88-Linux-amd64.deb
+          retention-days: 90
+          if-no-files-found: error
       - name: One common native install/upgrade/rollback lifecycle on both hosted OSes (NoPromote)
         shell: bash
         run: node tools/universal-install/native-smoke.mjs --run --expected-commit "${{ github.event.pull_request.head.sha || github.sha }}"
@@ -428,7 +438,7 @@ jobs:
 
 
   native-windows-same-family-cycle:
-    # Exact native dev.12/new binaries; no owner host affected.
+    # Exact native dev.88/new binaries; no owner host affected.
     name: Windows NSIS old-to-candidate-to-old rollback (NoPromote)
     if: github.event_name == 'workflow_dispatch'
     needs: [qa-provenance]
@@ -456,27 +466,30 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $ErrorActionPreference='Stop'
-          # Preserve the exact source+attempt and four completed successful
-          # jobs; the later failed rollback is never inherited as acceptance.
-          $run=45153904956
-          $attempt=2
+          # Require one completed successful run, immutable source/attempt,
+          # and ALL six successful jobs including the native rollback.
+          $run=46696156234
+          $attempt=1
           $oldRepo='GOD13emad/ChatGPTRemoteCommander'
-          $oldRef='refs/heads/fix/rc012-dev12-minimatch-runtime-20261123'
-          $oldCommit='e2d58bb0d59eb11ac8d6075913ff4258cab32d47'
+          $oldRef='refs/heads/fix/rc012-personal-node26-canary-20261201'
+          $oldCommit='17b586c0930b0051de14444696fd4de29e87ef7c'
           $record=gh api "repos/$oldRepo/actions/runs/$run/attempts/$attempt" | ConvertFrom-Json
           if($LASTEXITCODE -ne 0 -or $record.head_sha -cne $oldCommit -or
              ('refs/heads/'+$record.head_branch) -cne $oldRef -or
-             $record.run_attempt -ne 2 -or $record.status -cne 'completed' -or
+             $record.run_attempt -ne 1 -or $record.status -cne 'completed' -or
+             $record.conclusion -cne 'success' -or
              $record.event -cne 'workflow_dispatch'){
             throw 'RC012_NSIS_OLD_NATIVE_SOURCE_UNVERIFIED'
           }
           $jobs=(gh api "repos/$oldRepo/actions/runs/$run/attempts/$attempt/jobs?per_page=100" | ConvertFrom-Json).jobs
           if($LASTEXITCODE -ne 0){throw 'RC012_NSIS_OLD_JOBS_UNVERIFIED'}
           $expectedJobs=@(
-            @{Id=141795835442;Name='windows-latest — source-pinned installer'},
-            @{Id=141795836007;Name='ubuntu-latest — source-pinned installer'},
-            @{Id=141797976285;Name='Windows + Linux - same Core source, zero live deployment'},
-            @{Id=141798076534;Name='Source-pinned native QA provenance (NoPromote)'}
+            @{Id=142816628986;Name='windows-latest — source-pinned installer'},
+            @{Id=142816628444;Name='ubuntu-latest — source-pinned installer'},
+            @{Id=142820733185;Name='Windows + Linux - same Core source, zero live deployment'},
+            @{Id=142822621429;Name='Source-pinned native QA provenance (NoPromote)'},
+            @{Id=142816628454;Name='Linux owner-scoped encrypted credentials v256+ (NoPromote)'},
+            @{Id=142829547262;Name='Windows NSIS old-to-candidate-to-old rollback (NoPromote)'}
           )
           foreach($expected in $expectedJobs){
             if(@($jobs|Where-Object { $_.id -eq $expected.Id -and
@@ -486,25 +499,32 @@ jobs:
           }
           $artifacts=(gh api "repos/$oldRepo/actions/runs/$run/artifacts?per_page=100" | ConvertFrom-Json).artifacts
           if($LASTEXITCODE -ne 0 -or @($artifacts|Where-Object {
-             $_.id -eq 15370358318 -and $_.name -ceq 'rc-unified-windows-nsis-qa' -and
-             $_.expired -eq $false -and $_.digest -ceq 'sha256:662c2a51a27caed00296cad6805d71781e39c1547c4e61508da9e5180688fb23'
+             $_.id -eq 15511919459 -and $_.name -ceq 'rc-unified-windows-nsis-qa' -and
+             $_.expired -eq $false -and $_.digest -ceq 'sha256:43c6a1a85560b871038d5e0c375dd991463ba38733a504f157ac004694d27137'
           }).Count -ne 1){throw 'RC012_NSIS_OLD_ARCHIVE_UNAVAILABLE'}
           gh run download $run --repo $oldRepo --name rc-unified-windows-nsis-qa --dir (Join-Path $env:RUNNER_TEMP 'rc012-old-nsis')
           if($LASTEXITCODE -ne 0){throw 'RC012_NSIS_OLD_ASSET_UNAVAILABLE'}
-          $old=Join-Path $env:RUNNER_TEMP 'rc012-old-nsis/Remote-Commander-Unified-0.12.0-dev.12-Windows-x64.exe'
+          $old=Join-Path $env:RUNNER_TEMP 'rc012-old-nsis/Remote-Commander-Unified-0.12.0-dev.88-Windows-x64.exe'
           if(-not (Test-Path -LiteralPath $old -PathType Leaf)){throw 'RC012_NSIS_OLD_ASSET_NOT_FOUND'}
           $actual=(Get-FileHash -LiteralPath $old -Algorithm SHA256).Hash.ToLowerInvariant()
-          if($actual -cne 'bd04e3f300985a7e11750b6d34e0210cea354a7243ed04336f860e4bb83edf89'){
+          if($actual -cne 'a3440414849c474b981d45cc4aa1fb33cf984ebc0a3cfb5ce4ec53e2f550ffaa'){
             throw 'RC012_NSIS_OLD_ASSET_DIGEST_MISMATCH'
           }
           gh attestation verify $old --repo $oldRepo --source-ref $oldRef --source-digest $oldCommit --signer-workflow "$oldRepo/.github/workflows/unified-installer-pilot.yml" --deny-self-hosted-runners | Out-Null
           if($LASTEXITCODE -ne 0){throw 'RC012_NSIS_OLD_ATTESTATION_UNVERIFIED'}
+      - name: Retain verified historical Windows NSIS, private nonpromoted QA
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # official v4
+        with:
+          name: rc012-historical-dev88-windows-verified-nopromote
+          path: ${{ runner.temp }}/rc012-old-nsis/Remote-Commander-Unified-0.12.0-dev.88-Windows-x64.exe
+          retention-days: 90
+          if-no-files-found: error
       - name: Prove actual same-family NSIS upgrade and rollback without live owner effects
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
           $version=(node -p 'require("./package.json").version').Trim()
-          $old=Join-Path $env:RUNNER_TEMP 'rc012-old-nsis/Remote-Commander-Unified-0.12.0-dev.12-Windows-x64.exe'
+          $old=Join-Path $env:RUNNER_TEMP 'rc012-old-nsis/Remote-Commander-Unified-0.12.0-dev.88-Windows-x64.exe'
           $new=Join-Path $env:RUNNER_TEMP ('rc012-new-nsis/Remote-Commander-Unified-'+$version+'-Windows-x64.exe')
           & ./test/unified-windows-same-family-upgrade-smoke.ps1 -OldInstaller $old -CandidateInstaller $new
           if($LASTEXITCODE -ne 0){throw 'RC012_NSIS_SAME_FAMILY_NATIVE_QA_FAILED'}

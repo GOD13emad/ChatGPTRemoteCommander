@@ -18,8 +18,8 @@ ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
   echo RC012_NATIVE_UPGRADE_TEST_OWNER_INSTALL_REFUSED >&2;exit 3;
 }
 cd "$ROOT"
-OLD="$ROOT/dist/qa-historical/Remote-Commander-Unified-0.12.0-dev.12-Linux-amd64.deb"
-OLD_SHA256=45ab6c2796735ff6ee94ca8fafc5b74b5a707846adebd5ac451d4a52d90ac1b8
+OLD="$ROOT/dist/qa-historical/Remote-Commander-Unified-0.12.0-dev.88-Linux-amd64.deb"
+OLD_SHA256=9bcc854bec62eca946ae73a7f663c8608fcd1ed824d95fbebdfa6543cc1fa93d
 command -v node >/dev/null || { echo RC012_SOURCE_VERSION_NODE_MISSING >&2; exit 3; }
 VERSION="$(node -p 'require(process.argv[1]).version' "$ROOT/package.json")"
 GUI_VERSION="$(node -p 'require(process.argv[1]).version' "$ROOT/packaging/unified/package.json")"
@@ -40,7 +40,7 @@ for artifact in "$OLD" "$NEW"; do
   test "$(dpkg-deb --field "$artifact" Package)" = chatgpt-remote-commander
   test "$(dpkg-deb --field "$artifact" Architecture)" = amd64
 done
-test "$(dpkg-deb --field "$OLD" Version)" = '0.12.0~dev.12'
+test "$(dpkg-deb --field "$OLD" Version)" = '0.12.0~dev.88'
 test "$(dpkg-deb --field "$NEW" Version)" = "${VERSION/-dev./~dev.}"
 dpkg --compare-versions "$(dpkg-deb --field "$NEW" Version)" gt "$(dpkg-deb --field "$OLD" Version)" || {
   echo RC012_NATIVE_UPGRADE_VERSION_ORDER_INVALID >&2; exit 3;

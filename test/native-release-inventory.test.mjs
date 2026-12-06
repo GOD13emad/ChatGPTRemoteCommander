@@ -233,32 +233,36 @@ test('native QA uses one exact same-run two-package inventory before provenance 
  assert.ok(job.includes('path: ${{ runner.temp }}/rc012-native-inventory.json'));
  assert.ok(!job.includes('contents: write'));
  assert.ok(!job.includes('gh release'));
+ assert.ok(y.includes('rc012-historical-dev88-linux-verified-nopromote'));
+ assert.ok(y.includes('rc012-historical-dev88-windows-verified-nopromote'));
+ assert.equal((y.match(/retention-days: 90/g)||[]).length,2);
 });
 test('historical Windows rollback fetch and attestation share the actual public repository, run, branch and commit',()=>{
  const y=fs.readFileSync(new URL('../.github/workflows/unified-installer-pilot.yml',import.meta.url),'utf8');
  const job=y.split('\n  native-windows-same-family-cycle:\n')[1];
  assert.ok(job);
  for(const literal of [
-  "$run=45153904956",
+  "$run=46696156234",
   "$oldRepo='GOD13emad/ChatGPTRemoteCommander'",
-  "$oldRef='refs/heads/fix/rc012-dev12-minimatch-runtime-20261123'",
-  "$oldCommit='e2d58bb0d59eb11ac8d6075913ff4258cab32d47'",
+  "$oldRef='refs/heads/fix/rc012-personal-node26-canary-20261201'",
+  "$oldCommit='17b586c0930b0051de14444696fd4de29e87ef7c'",
   'gh api "repos/$oldRepo/actions/runs/$run/attempts/$attempt"',
   "('refs/heads/'+$record.head_branch) -cne $oldRef",
   "$record.event -cne 'workflow_dispatch'",
+  "$record.conclusion -cne 'success'",
   'gh run download $run --repo $oldRepo --name rc-unified-windows-nsis-qa',
-  'bd04e3f300985a7e11750b6d34e0210cea354a7243ed04336f860e4bb83edf89',
+  'a3440414849c474b981d45cc4aa1fb33cf984ebc0a3cfb5ce4ec53e2f550ffaa',
   'gh attestation verify $old --repo $oldRepo --source-ref $oldRef --source-digest $oldCommit --signer-workflow "$oldRepo/.github/workflows/unified-installer-pilot.yml" --deny-self-hosted-runners'
  ])assert.ok(job.includes(literal),literal);
  assert.ok(!job.includes('--repo $env:GITHUB_REPOSITORY'));
 });
 
 
-test('Windows historical rollback asset guard pins exact dev.12 byte length and SHA-256',()=>{
+test('Windows historical rollback asset guard pins exact dev.88 byte length and SHA-256',()=>{
  const script=fs.readFileSync(new URL('./unified-windows-same-family-upgrade-smoke.ps1',import.meta.url),'utf8');
- assert.ok(script.includes("$oldVersion='0.12.0-dev.12'"));
- assert.ok(script.includes('$old.Length -ne 122149729'));
- assert.ok(script.includes("'bd04e3f300985a7e11750b6d34e0210cea354a7243ed04336f860e4bb83edf89'"));
+ assert.ok(script.includes("$oldVersion='0.12.0-dev.88'"));
+ assert.ok(script.includes('$old.Length -ne 122405337'));
+ assert.ok(script.includes("'a3440414849c474b981d45cc4aa1fb33cf984ebc0a3cfb5ce4ec53e2f550ffaa'"));
  assert.ok(script.includes("throw 'RC012_NSIS_NATIVE_ASSET_SET_INVALID'"));
  assert.ok(script.includes("throw 'RC012_NSIS_SOURCE_BYTES_UNVERIFIED'"));
  assert.ok(!script.includes('122281401'));

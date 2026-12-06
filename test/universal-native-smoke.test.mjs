@@ -52,12 +52,13 @@ test('commit/profile/platform mismatches fail closed; synthetic CI variables can
   assert.equal(admittedDisposableHost({spec,env:{}}),false);
 });
 
-test('Linux same-family rollback uses independently attested dev.12 rather than the current native component',()=>{
+test('Linux same-family rollback uses fully successful attested dev.88 rather than the current native component',()=>{
   const workflow=fs.readFileSync(path.join(root,'.github/workflows/unified-installer-pilot.yml'),'utf8');
   const shell=fs.readFileSync(path.join(root,'test/unified-native-upgrade-smoke.sh'),'utf8');
-  const oldHash='45ab6c2796735ff6ee94ca8fafc5b74b5a707846adebd5ac451d4a52d90ac1b8';
-  const oldCommit='e2d58bb0d59eb11ac8d6075913ff4258cab32d47';
-  assert.ok(workflow.includes('45153904956'));
+  const oldHash='9bcc854bec62eca946ae73a7f663c8608fcd1ed824d95fbebdfa6543cc1fa93d';
+  const oldCommit='17b586c0930b0051de14444696fd4de29e87ef7c';
+  assert.ok(workflow.includes('46696156234'));
+  assert.match(workflow,/\.conclusion=="success"/);
   assert.ok(workflow.includes(oldCommit));
   assert.ok(workflow.includes(oldHash));
   assert.match(workflow,/gh attestation verify /);
@@ -65,7 +66,7 @@ test('Linux same-family rollback uses independently attested dev.12 rather than 
   assert.match(workflow,/--signer-workflow/);
   assert.match(workflow,/--deny-self-hosted-runners/);
   assert.ok(shell.includes(oldHash));
-  assert.match(shell,/OLD="\$ROOT\/dist\/qa-historical\/Remote-Commander-Unified-0\.12\.0-dev\.12-Linux-amd64\.deb"/);
+  assert.match(shell,/OLD="\$ROOT\/dist\/qa-historical\/Remote-Commander-Unified-0\.12\.0-dev\.88-Linux-amd64\.deb"/);
   assert.doesNotMatch(shell,/OLD="\$ROOT\/dist\/installer\//);
   assert.match(shell,/RC012_HISTORICAL_DEB_DIGEST_MISMATCH/);
   assert.match(shell,/RC012_NATIVE_UPGRADE_VERSION_ORDER_INVALID/);
@@ -102,9 +103,9 @@ test('historical DEB digest guard rejects changed bytes before any install and D
     assert.equal(run().status,3);
     const order=(a,b)=>spawnSync('dpkg',['--compare-versions',a,'gt',b],{
       encoding:'utf8',timeout:5000}).status;
-    assert.equal(order('0.12.0~dev.13','0.12.0~dev.12'),0);
+    assert.equal(order('0.12.0~dev.13','0.12.0~dev.88'),0);
     assert.equal(order('0.12.0~dev.13','0.12.0~dev.13'),1);
-    assert.equal(order('0.12.0~dev.12','0.12.0~dev.13'),1);
+    assert.equal(order('0.12.0~dev.88','0.12.0~dev.13'),1);
   }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
 
