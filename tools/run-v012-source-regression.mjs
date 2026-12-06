@@ -61,7 +61,8 @@ const files = [
   "test/native-tunnel-supervisor-linux.test.mjs",
   "test/linux-private-tunnel-owner-pin.test.mjs",
   "test/j01-owner-snapshot.test.mjs",
-  "test/v101-j01-webauthn-standalone.test.mjs"
+  "test/v101-j01-webauthn-standalone.test.mjs",
+  "test/rc012-windows-owner-no-grant-bootstrap.test.mjs"
 ];
 
 // Keep each test executable once. WorkflowStore's two slow process fixtures
@@ -116,7 +117,8 @@ const batches = [
   files.slice(56, 57), // Tunnel recovery, verified WAN and independent outage regression
   files.slice(57, 58), // Native owner-authorized packaged executable relocation and rollback
   files.slice(58, 59), // J01 immutable signed owner snapshot and replay denial
-  files.slice(59, 60) // J01 WebAuthn exact signed assertion and nonce scope
+  files.slice(59, 60), // J01 WebAuthn exact signed assertion and nonce scope
+  files.slice(60, 61) // Windows owner private DACL roots and trust pin, disposable native fixture
 ];
 if(batches.flat().length!==files.length
   ||new Set(batches.flat()).size!==files.length
@@ -231,6 +233,7 @@ for (let index = range.first-1; index < range.last; index++) {
         : index === 26 ? 125000
         : index === 27 ? 125000
         : index === 28 ? 100000
+        : index === 46 ? 150000 // Windows native private DACL validation includes timed PowerShell child processes
         : 30000
     });
     if (result.error) {
