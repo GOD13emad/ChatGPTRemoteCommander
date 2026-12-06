@@ -34,7 +34,7 @@ function fixture(){
  ].join('\n');
  fs.writeFileSync(file,baseline,{mode:0o600});
  let pid=501,old=42,restartFails=false,changedOnRead=false,candidateState='active';
- let wrongWitnessRuntime=false;
+ let wrongWitnessRuntime=false,extraDropins=[];
  const calls=[];
  const run=(binary,args)=>{
   assert.equal(binary,'systemctl');
@@ -48,7 +48,7 @@ function fixture(){
    }
    if(args[2]===unit){
     if(changedOnRead){changedOnRead=false;fs.appendFileSync(file,'# race from another writer\n');}
-    return `ActiveState=${candidateState}\nDropInPaths=${file}\nMainPID=${candidateState==='active'?pid:0}\n`;
+    return `ActiveState=${candidateState}\nDropInPaths=${[file,...extraDropins].join(' ')}\nMainPID=${candidateState==='active'?pid:0}\n`;
    }
    assert.equal(args[2],'chatgpt-remote-commander.service');
    return `MainPID=${old}\nActiveState=active\n`;
@@ -64,6 +64,7 @@ function fixture(){
  const adapter=createNativeLinuxProductionService({home,run,uid:process.getuid()});
  return {adapter,run,home,dir,file,baseline,calls,
   setRestartFail:v=>{restartFails=v;},
+  setExtraDropIns:paths=>{extraDropins=paths;},
   setWitnessRuntimeMismatch:v=>{wrongWitnessRuntime=v;},
   setLegacyPid:v=>{old=v;},
   changeOnRead:()=>{changedOnRead=true;},
@@ -361,4 +362,47 @@ test('systemd recovers an isolated Tunnel/Witness/Core chain after process failu
   for(const f of files){try{fs.unlinkSync(f);}catch(e){if(e.code!=='ENOENT')throw e;}}
   fs.rmdirSync(q);
  }
+});
+
+testLinux('known owner-only systemd sidecars coexist with fixed activation and rollback',()=>{
+ const f=fixture();try{
+  const runtime=path.join(f.dir,'20-owner-runtime-directory.conf');
+  const pilot=path.join(f.dir,'zz-node26-runtime-pilot.conf');
+  fs.writeFileSync(runtime,'[Service]\n'
+    +'RuntimeDirectory=rc012-owner-admin-chatgpt-remote-commander\n'
+    +'RuntimeDirectoryMode=0700\n',{mode:0o600});
+  fs.writeFileSync(pilot,'[Service]\nExecStart=\n'
+    +'ExecStart=/usr/local/bin/node '
+    +'/usr/lib/chatgpt-remote-commander/app/src/server-v0.3.mjs\n',
+    {mode:0o600});
+  f.setExtraDropIns([runtime,pilot]);
+  assert.equal(f.adapter.read().scope,CAN);
+  assert.equal(f.adapter.activate(activePlan).scope,PROD);
+  assert.equal(f.adapter.restore(activePlan).scope,CAN);
+  assert.equal(f.adapter.read().scope,CAN);
+ }finally{f.cleanup();}
+});
+testLinux('foreign, modified or aliased service drop-in blocks production with no restart',()=>{
+ const f=fixture();try{
+  const sidecar=path.join(f.dir,'20-owner-runtime-directory.conf');
+  const original='[Service]\n'
+    +'RuntimeDirectory=rc012-owner-admin-chatgpt-remote-commander\n'
+    +'RuntimeDirectoryMode=0700\n';
+  fs.writeFileSync(sidecar,original,{mode:0o600});
+  f.setExtraDropIns([sidecar]);
+  assert.equal(f.adapter.read().scope,CAN);
+  fs.writeFileSync(sidecar,original+'# extra effect\n',{mode:0o600});
+  assert.throws(()=>f.adapter.read(),{
+    code:'RC012_SYSTEMD_ADDITIONAL_DROPIN_UNTRUSTED'
+  });
+  assert.equal(f.calls.filter(x=>x.includes('restart')).length,0);
+  f.setExtraDropIns([path.join(f.dir,'99-unapproved.conf')]);
+  assert.throws(()=>f.adapter.read(),{
+    code:'RC012_SYSTEMD_ADDITIONAL_DROPIN_UNTRUSTED'
+  });
+  f.setExtraDropIns([sidecar,sidecar]);
+  assert.throws(()=>f.adapter.read(),{
+    code:'RC012_SYSTEMD_UNIT_NOT_READY'
+  });
+ }finally{f.cleanup();}
 });

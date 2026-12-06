@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
+import {readPinnedFileSync} from '../../src/pinned-file-read-sync.mjs';
 const fail=c=>{throw Object.assign(new Error(c),{code:c});};
 const sha=x=>createHash('sha256').update(x).digest('hex');
 const ID=/^[a-f0-9]{64}$/;
@@ -16,6 +17,41 @@ const CANARY='OWNER_PINNED_READ_ONLY_CANARY';
 const PROD='OWNER_PINNED_OPERATIONS_V1';
 const dropin='10-private-ingress-no-grant.conf';
 const allowed=['default-v012'];
+// systemd permits multiple sorted drop-ins. Only these TWO previously
+// inspected, owner-private sidecars may accompany the fixed activation
+// drop-in; neither a caller-supplied path nor a new ExecStart is trusted.
+const pinnedSidecars=Object.freeze({
+ '20-owner-runtime-directory.conf':
+  '91aacc1975cf8467f248af6ce468c695bd16164ccfd8ea5796ea8a696bc3e72a',
+ 'zz-node26-runtime-pilot.conf':
+  'e717fb3620f4e152d65063ae48a4fc73537eb58e0cf878a31bcfb696759e8682'
+});
+function validateServiceDropIns(raw,main,uid){
+ if(typeof raw!=='string'||raw.length>4096||raw.includes('\n')
+   ||!Number.isSafeInteger(uid)||uid<1)
+  fail('RC012_SYSTEMD_UNIT_NOT_READY');
+ const paths=raw.split(' ');
+ if(paths.length<1||paths.length>3||paths.some(p=>!p)
+   ||new Set(paths).size!==paths.length||paths[0]!==main)
+  fail('RC012_SYSTEMD_UNIT_NOT_READY');
+ const parent=path.dirname(main);
+ for(const name of paths.slice(1)){
+  if(path.dirname(name)!==parent
+    ||!Object.hasOwn(pinnedSidecars,path.basename(name))
+    ||name!==path.join(parent,path.basename(name)))
+   fail('RC012_SYSTEMD_ADDITIONAL_DROPIN_UNTRUSTED');
+  trustedTree(name,uid);
+  const st=fs.lstatSync(name,{bigint:true});
+  if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1n
+    ||st.size<32n||st.size>2048n)
+   fail('RC012_SYSTEMD_ADDITIONAL_DROPIN_UNTRUSTED');
+  const bytes=readPinnedFileSync(name,2048,st,
+    'RC012_SYSTEMD_ADDITIONAL_DROPIN_UNTRUSTED');
+  if(sha(bytes)!==pinnedSidecars[path.basename(name)])
+   fail('RC012_SYSTEMD_ADDITIONAL_DROPIN_UNTRUSTED');
+ }
+ return Object.freeze([...paths]);
+}
 const witness='rc012-native-witness-default.service';
 function trustedTree(file,uid){
  const canonical=path.resolve(file);
@@ -104,7 +140,7 @@ function defaultRun(cmd,args){
  if(r.error||r.signal||r.status!==0)fail('RC012_SYSTEMD_USER_COMMAND_FAILED');
  return String(r.stdout||'');
 }
-function exactUnit(raw,dropinPath,{allowStoppedCandidate=false}={}){
+function exactUnit(raw,dropinPath,{allowStoppedCandidate=false,uid}={}){
  if(typeof raw!=='string'||raw.length>8192)fail('RC012_SYSTEMD_UNIT_STATUS_UNTRUSTED');
  const lines=raw.split(/\r?\n/).filter(Boolean);
  const props=Object.create(null);
@@ -114,8 +150,9 @@ function exactUnit(raw,dropinPath,{allowStoppedCandidate=false}={}){
   props[key]=line.slice(eq+1);
  }
  if(Object.keys(props).sort().join('|')!=='ActiveState|DropInPaths|MainPID'
-  ||props.DropInPaths!==dropinPath)
+  )
   fail('RC012_SYSTEMD_UNIT_NOT_READY');
+ validateServiceDropIns(props.DropInPaths,dropinPath,uid);
  const running=props.ActiveState==='active'&&/^[1-9]\d*$/.test(props.MainPID);
  const stopped=allowStoppedCandidate
   &&['failed','inactive'].includes(props.ActiveState)&&props.MainPID==='0';
@@ -154,7 +191,7 @@ export function createNativeLinuxProductionService({
   if(observedDigest!==null&&observedDigest!==sha(raw))
    fail('RC012_SYSTEMD_DROPIN_OUT_OF_BAND_CHANGED');
   const pid=exactUnit(run('systemctl',['--user','show',unit,
-    '-p','MainPID','-p','ActiveState','-p','DropInPaths']),file,{allowStoppedCandidate});
+    '-p','MainPID','-p','ActiveState','-p','DropInPaths']),file,{allowStoppedCandidate,uid});
   // The independent 0.11 legacy unit is never a target of service mutation.
   const old=run('systemctl',['--user','show','chatgpt-remote-commander.service',
     '-p','MainPID','-p','ActiveState']);
