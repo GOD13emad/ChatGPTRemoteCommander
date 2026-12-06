@@ -75,6 +75,7 @@ for(const label of ['isolated','same-factory']){
   const f=fixture();try{
    const before=f.adapter.read();
    assert.equal(before.scope,CAN);
+   assert.equal(before.installedModule,canary);
    assert.equal(before.mainPid,501);
    assert.equal(before.legacyPid,42);
    const updated=f.adapter.activate(activePlan);

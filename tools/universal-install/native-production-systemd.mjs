@@ -40,7 +40,7 @@ function validateServiceDropIns(raw,main,uid){
     ||!Object.hasOwn(pinnedSidecars,path.basename(name))
     ||name!==path.join(parent,path.basename(name)))
    fail('RC012_SYSTEMD_ADDITIONAL_DROPIN_UNTRUSTED');
-  trustedTree(name,uid);
+  trustedTree(name,uid,32);
   const st=fs.lstatSync(name,{bigint:true});
   if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1n
     ||st.size<32n||st.size>2048n)
@@ -53,7 +53,7 @@ function validateServiceDropIns(raw,main,uid){
  return Object.freeze([...paths]);
 }
 const witness='rc012-native-witness-default.service';
-function trustedTree(file,uid){
+function trustedTree(file,uid,minSize=100){
  const canonical=path.resolve(file);
  let cur=path.parse(canonical).root;
  for(const seg of canonical.slice(cur.length).split(path.sep).filter(Boolean)){
@@ -62,7 +62,7 @@ function trustedTree(file,uid){
   if(st.isSymbolicLink())fail('RC012_SYSTEMD_SYMLINK_DENIED');
  }
  const st=fs.lstatSync(canonical);
- if(!st.isFile()||st.uid!==uid||st.mode&0o077||st.size<100||st.size>8192)
+ if(!st.isFile()||st.uid!==uid||st.mode&0o077||st.size<minSize||st.size>8192)
   fail('RC012_SYSTEMD_DROPIN_OWNER_UNTRUSTED');
  return canonical;
 }
@@ -200,7 +200,8 @@ export function createNativeLinuxProductionService({
   if(observedDigest===null)observedDigest=sha(raw);
   return Object.freeze({scope:observed.state,sha256:sha(raw),
     mainPid:pid,legacyPid:Number(match[1]),
-    installedModule:observed.moduleLine.split('=').slice(1).join('='),
+    installedModule:observed.moduleLine.slice(
+      'Environment=REMOTE_COMMANDER_PRIVATE_BOOTSTRAP_MODULE='.length),
     unit,ownerUid:uid});
  }
  function transition(plan,action){
