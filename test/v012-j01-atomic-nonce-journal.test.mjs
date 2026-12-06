@@ -460,3 +460,58 @@ test('nonce expiry is evaluated while the registry write transaction is held',tt
     {consumed:false,counterAccepted:false});
   assert.equal(j.inspect().claimed,0);
 });
+
+test('journal and receipts reject conflicting replacement even with recursive triggers disabled',t=>{
+  const f=fixture(t),j=f.make();f.seed();
+  const c=f.claim();
+  assert.equal(j.consumeNonce(c).consumed,true);
+  assert.equal(j.archiveExactGrant(f.archive()).archived,true);
+  f.registry.db.exec('PRAGMA recursive_triggers=OFF');
+  for(const table of ['v2_j01_nonce_claims','v2_j01_signed_receipts']){
+    const before=f.registry.db.prepare('SELECT * FROM '+table).all();
+    assert.throws(()=>f.registry.db.exec('INSERT OR REPLACE INTO '+table+
+      ' SELECT * FROM '+table),/APPEND_ONLY/);
+    assert.deepEqual(f.registry.db.prepare('SELECT * FROM '+table).all(),before);
+  }
+  assert.equal(j.consumeNonce(c).consumed,false);
+});
+import {spawn} from 'node:child_process';
+test('four independent processes sharing one synthetic registry accept one nonce exactly once',{timeout:15000},async t=>{
+  const f=fixture(t),j=f.make();f.seed();
+  const claim=f.claim({signCount:0});
+  const code=[
+    "import {V2GrantRegistry} from "+JSON.stringify(new URL('../src/v2-grant-registry.mjs',import.meta.url).href)+";",
+    "import {createV012J01AtomicNonceJournal} from "+JSON.stringify(new URL('../src/v012-j01-atomic-nonce-journal.mjs',import.meta.url).href)+";",
+    "const v=JSON.parse(process.argv[1]);",
+    "const r=new V2GrantRegistry({directory:v.directory,authorizeAdministration:async()=>false,now:()=>v.now});",
+    "try {const journal=createV012J01AtomicNonceJournal({grantRegistry:r,pinnedEnrollment:v.pin,now:()=>v.now});",
+    "console.log('READY');await new Promise(resolve=>process.stdin.once('data',resolve));process.stdin.pause();",
+    "console.log(JSON.stringify(journal.consumeNonce(v.claim)));}finally{r.close();}"
+  ].join('\n');
+  const children=[];
+  t.after(()=>{for(const child of children)if(child.exitCode===null&&child.signalCode===null)child.kill();});
+  const input=JSON.stringify({directory:f.registry.directory,pin:f.pin,now:f.now,claim});
+  const handles=Array.from({length:4},()=>{
+    const child=spawn(process.execPath,['--input-type=module','-e',code,input],{stdio:['pipe','pipe','pipe'],windowsHide:true});
+    children.push(child);let out='',err='';
+    let readyResolve,readyReject;
+    const ready=new Promise((resolve,reject)=>{readyResolve=resolve;readyReject=reject;});
+    const result=new Promise((resolve,reject)=>{
+      child.on('error',e=>{readyReject(e);reject(e);});
+      child.stdout.setEncoding('utf8');child.stderr.setEncoding('utf8');
+      child.stdout.on('data',chunk=>{out+=chunk;if(out.includes('READY'))readyResolve();});
+      child.stderr.on('data',chunk=>{err+=chunk;});
+      child.on('close',code=>{
+        if(code!==0){const e=new Error('child failed '+code+' '+err);readyReject(e);reject(e);return;}
+        try{resolve(JSON.parse(out.trim().split(/\r?\n/).at(-1)));}catch(e){reject(e);}
+      });
+    });
+    result.catch(()=>{});return {child,ready,result};
+  });
+  await Promise.all(handles.map(x=>x.ready));
+  for(const x of handles)x.child.stdin.end('GO');
+  const results=await Promise.all(handles.map(x=>x.result));
+  assert.equal(results.filter(x=>x.consumed===true).length,1);
+  assert.equal(results.filter(x=>x.consumed===false&&x.counterAccepted===false).length,3);
+  assert.equal(j.inspect().claimed,1);
+});

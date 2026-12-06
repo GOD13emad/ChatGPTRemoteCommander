@@ -116,6 +116,13 @@ export function createV012J01AtomicNonceJournal({
       "revocation_epoch INTEGER NOT NULL, evidence_json TEXT NOT NULL,"+
       "evidence_sha256 TEXT NOT NULL, archived_at_ms INTEGER NOT NULL,"+
       "PRIMARY KEY(issuer,grant_sha256), UNIQUE(issuer,consent_nonce))");
+    // Guard both unique identities before SQLite conflict resolution.
+    for(const table of ['v2_j01_nonce_claims','v2_j01_signed_receipts']){
+      db.exec('CREATE TRIGGER IF NOT EXISTS '+table+'_no_conflicting_insert '+
+        'BEFORE INSERT ON '+table+' WHEN EXISTS(SELECT 1 FROM '+table+
+        ' WHERE issuer=NEW.issuer AND (consent_nonce=NEW.consent_nonce OR '+
+        "grant_sha256=NEW.grant_sha256)) BEGIN SELECT RAISE(ABORT,'APPEND_ONLY'); END");
+    }
     for(const action of ['UPDATE','DELETE']){
       db.exec('CREATE TRIGGER IF NOT EXISTS v2_j01_signed_receipts_no_'+
         action.toLowerCase()+' BEFORE '+action+
@@ -177,7 +184,12 @@ export function createV012J01AtomicNonceJournal({
       const previous=enrolled.sign_count;
       if(previous>0&&claim.signCount<=previous)
         return Object.freeze({consumed:false,counterAccepted:false});
-      const spent=db.prepare('INSERT OR IGNORE INTO v2_j01_nonce_claims '+
+      // The write lock serializes the replay lookup with insertion.
+      if(db.prepare('SELECT 1 FROM v2_j01_nonce_claims WHERE issuer=? AND '+
+        '(consent_nonce=? OR grant_sha256=?)').get(
+          pin.issuer,claim.consentNonce,claim.grantSha256))
+        return Object.freeze({consumed:false,counterAccepted:false});
+      const spent=db.prepare('INSERT INTO v2_j01_nonce_claims '+
         '(issuer,consent_nonce,credential_id,operation_id,incident_id,'+
         'grant_sha256,revocation_epoch,counter,expires_at_ms,claimed_at_ms) '+
         'VALUES(?,?,?,?,?,?,?,?,?,?)').run(

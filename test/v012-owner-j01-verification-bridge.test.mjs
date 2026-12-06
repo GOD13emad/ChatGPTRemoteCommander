@@ -69,11 +69,11 @@ function fixture(t,{enrolled=true,ownerChangesAt=Infinity}={}){
       requestedInput:{pointer:true,keyboard:false},ttlSeconds:15
     };
   };
-  const make=()=>createV012OwnerJ01VerificationBridge({
+  const make=(options={})=>createV012OwnerJ01VerificationBridge({
     grantRegistry:registry,pinnedEnrollment:pin,enrolledPublicKey:keys.publicKey,
     rpId:RP,origin:'https://'+RP,signerPrincipal:'qa-j01-signer',
     keyId:'qa-j01-key',resolveNativeOwnerPayload,
-    resolveNativeExpectedContext,now:()=>timestamp
+    resolveNativeExpectedContext,now:()=>timestamp,...options
   });
   function signed(proposal,{flags=0x05,signCount=1,otherRP=false,otherKey=false}={}){
     const auth=Buffer.alloc(37);
@@ -192,4 +192,23 @@ test('two concurrent verifications on one prepared challenge have at most one wi
   assert.equal(results.filter(x=>x.cryptographicProofVerified===true).length,1);
   assert.equal(results.filter(x=>x.verified===true).length,0);
   assert.equal(f.registry.db.prepare('SELECT COUNT(*) AS n FROM v2_j01_signed_receipts').get().n,1);
+});
+
+test('parallel prepare calls cannot exceed the pending bound',async t=>{
+  const f=fixture(t),b=f.make({maxPending:1});
+  const result=await Promise.allSettled(Array.from({length:6},()=>b.prepare()));
+  assert.equal(result.filter(x=>x.status==='fulfilled').length,1);
+  assert.equal(b.status().pendingProposalCount,1);
+});
+test('failed native prepare releases the reserved slot',async t=>{
+  const f=fixture(t),b=f.make({maxPending:1,resolveNativeOwnerPayload:async()=>{throw Error('fixture denial');}});
+  for(let i=0;i<2;i++)await assert.rejects(b.prepare(),/fixture denial/);
+  assert.equal(b.status().pendingProposalCount,0);
+});
+test('prepared proposal is not returned if time expired during native context lookup',async t=>{
+  const f=fixture(t);
+  let reads=0;
+  const b=f.make({now:()=>f.now+(++reads>1?16000:0)});
+  await assert.rejects(b.prepare(),/RC012_J01_PREPARED_PROPOSAL_EXPIRED/);
+  assert.equal(b.status().pendingProposalCount,0);
 });

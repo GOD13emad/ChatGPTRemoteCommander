@@ -82,6 +82,7 @@ export function createV012OwnerJ01VerificationBridge({
     clock:now
   });
   const pending=new Map();
+  let preparing=0;
   function timestamp(){
     const t=now();
     if(!Number.isSafeInteger(t)||t<0)
@@ -103,33 +104,40 @@ export function createV012OwnerJ01VerificationBridge({
   async function prepare(){
     const t=timestamp();
     purge(t);
-    if(pending.size>=maxPending)
+    if(pending.size+preparing>=maxPending)
       fail('RC012_J01_TOO_MANY_PENDING_OWNER_REQUESTS');
     if(journal.inspect().current!==true)
       fail('RC012_J01_INDEPENDENT_ENROLLMENT_MISSING');
-    const consentNonce=randomUUID();
-    const p=snapshotJ01GrantPayload(await resolveNativeOwnerPayload(
-      Object.freeze({consentNonce})
-    ));
-    const expected=await current(consentNonce);
-    if(p.consentNonce!==consentNonce||!matches(p,expected)
-      ||p.issuedAtMs>t+3000||p.issuedAtMs<t-30_000
-      ||p.expiresAtMs<=t||p.expiresAtMs>t+MAX_PENDING_MS)
-      fail('RC012_J01_PROPOSED_OWNER_CONTEXT_MISMATCH');
-    const canonical=canonicalJ01Grant(p);
-    const digest=createHash('sha256').update(canonical).digest();
-    const expiresAtMs=Math.min(p.expiresAtMs,t+MAX_PENDING_MS);
-    pending.set(consentNonce,Object.freeze({
-      digest,expectedDigest:expected.digest,expiresAtMs
-    }));
-    // This is a signing PROPOSAL, not an actual owner approval. The phone RP
-    // must independently display the exact request and obtain a fresh UV
-    // WebAuthn assertion. No approval is implied by displaying this object.
-    return Object.freeze({
-      proposal:'RC012_J01_WEBAUTHN_PROPOSAL_NOT_AUTHORIZATION',
-      consentNonce,challenge:j01WebAuthnChallenge(p),
-      payload:p,expiresAtMs,workerGrantIssued:false
-    });
+    preparing++;
+    try{
+      const consentNonce=randomUUID();
+      const p=snapshotJ01GrantPayload(await resolveNativeOwnerPayload(
+        Object.freeze({consentNonce})
+      ));
+      const expected=await current(consentNonce);
+      if(p.consentNonce!==consentNonce||!matches(p,expected)
+        ||p.issuedAtMs>t+3000||p.issuedAtMs<t-30_000
+        ||p.expiresAtMs<=t||p.expiresAtMs>t+MAX_PENDING_MS)
+        fail('RC012_J01_PROPOSED_OWNER_CONTEXT_MISMATCH');
+      const canonical=canonicalJ01Grant(p);
+      const digest=createHash('sha256').update(canonical).digest();
+      const expiresAtMs=Math.min(p.expiresAtMs,t+MAX_PENDING_MS);
+      if(expiresAtMs<=timestamp())
+        fail('RC012_J01_PREPARED_PROPOSAL_EXPIRED');
+      if(journal.inspect().current!==true)
+        fail('RC012_J01_INDEPENDENT_ENROLLMENT_MISSING');
+      pending.set(consentNonce,Object.freeze({
+        digest,expectedDigest:expected.digest,expiresAtMs
+      }));
+      // This is a signing PROPOSAL, not an actual owner approval. The phone RP
+      // must independently display the exact request and obtain a fresh UV
+      // WebAuthn assertion. No approval is implied by displaying this object.
+      return Object.freeze({
+        proposal:'RC012_J01_WEBAUTHN_PROPOSAL_NOT_AUTHORIZATION',
+        consentNonce,challenge:j01WebAuthnChallenge(p),
+        payload:p,expiresAtMs,workerGrantIssued:false
+      });
+    }finally{preparing--;}
   }
   async function verify({signedOwnerGrant}={}){
     let envelope,p;
