@@ -164,8 +164,11 @@ test('native Windows rejects foreign trust-pin ACL even when private pair direct
     import('node:crypto'),import('../src/native-owner-session-provider-windows.mjs')
   ]);
   // Resolve ApplicationData through the current Windows token, never through
-  // APPDATA, USERPROFILE or TEMP. Verify the existing parent DACL before any
-  // disposable child is created; never repair or widen an existing ACL.
+  // APPDATA, USERPROFILE or TEMP. This Known Folder is only the parent path,
+  // not a product-private root: Windows may assign its owner to SYSTEM or
+  // Administrators. The helper validates path components and creates new
+  // disposable child roots with an explicit user-owned, protected DACL; never
+  // repair or widen the existing parent ACL.
   const ownerTempRoot=await ownerProvider.resolveWindowsNativeOwnerRoamingDirectory();
   assert.equal(fsForSourceOnly.existsSync(ownerTempRoot),true);
   const temp=path.join(ownerTempRoot,'rc012-owner-pin-dacl-'+crypto.randomUUID());
@@ -194,7 +197,8 @@ test('native Windows rejects foreign trust-pin ACL even when private pair direct
     }
   };
   try{
-    await checked('VERIFY_PRIVATE_OWNER_ROAMING_ROOT',[ownerTempRoot],{create:false});
+    // Do not demand that the standard Known Folder itself be owner-private;
+    // prove the newly created child roots, which are the actual trust boundary.
     await checked('CREATE_PRIVATE_ROOT',[temp,pair],{create:true});
     for(const f of [pinPath,serverKeyPath,clientCertPath,serverCertPath,clientCaPath])
       await writeFile(f,'INERT-NO-CREDENTIALS',{flag:'wx'});
