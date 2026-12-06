@@ -31,7 +31,8 @@ cleanup(){
  systemctl --user reset-failed "$qaUnit.service" >/dev/null 2>&1 || :
  systemctl --user stop "$brokerUnit.service" >/dev/null 2>&1 || :
  # RuntimeMaxSec may leave a failed transient unit loaded after owner denial.
- systemctl --user reset-failed "$brokerUnit.service" >/dev/null 2>&1 || : if [ "${qaCreated:-0}" = 1 ];then
+ systemctl --user reset-failed "$brokerUnit.service" >/dev/null 2>&1 || :
+ if [ "${qaCreated:-0}" = 1 ];then
   currentIdentity="$(stat -c '%d:%i:%u:%a' "$qa" 2>/dev/null || true)"
   if [ -d "$qa" ] && [ ! -L "$qa" ] && [ "$currentIdentity" = "$qaIdentity" ];then
    rm -f -- "$qa/proof.sock" "$qa/private.pem" "$qa/public.pem"

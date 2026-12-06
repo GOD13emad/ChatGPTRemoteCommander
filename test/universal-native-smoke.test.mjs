@@ -244,3 +244,16 @@ test('Linux offline-source preflight works before Git installation and rejects w
   assert.notEqual(run(url).status,0);
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
+
+test('native private Core broker QA cleanup remains shell-parseable and fail-closed',()=>{
+ const script=path.join(root,'tools/qa-v012-protected-broker-run-linux.sh');
+ const source=fs.readFileSync(script,'utf8');
+ assert.doesNotMatch(source,/\r/,'CR byte could merge two cleanup statements');
+ assert.match(source,/trap cleanup EXIT/);
+ assert.match(source,/RC012_CORE_BROKER_QA_SCOPE=NO_EFFECTS/);
+ assert.match(source,/RC012_PRODUCTION_CORE_AND_TUNNEL_UNCHANGED_NO_GRANT_QA_COMPLETE/);
+ if(process.platform==='linux'){
+  const parsed=spawnSync('/bin/bash',['-n',script],{encoding:'utf8',timeout:4000});
+  assert.equal(parsed.status,0,parsed.stderr);
+ }
+});
