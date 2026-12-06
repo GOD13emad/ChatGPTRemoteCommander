@@ -67,3 +67,14 @@ winTest('owner switch, process drift, and stale control-plane all deny',async()=
   await assert.rejects(fixture({badHealth:true}).enrollSnapshot(),
     /NATIVE_TUNNEL_HEALTH_UNVERIFIED/);
 });
+
+import fs from 'node:fs';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
+const sourceDir=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../src');
+test('native observer on slow owner hosts preserves bounded PowerShell timeout contract',()=>{
+ const files={observer:fs.readFileSync(path.join(sourceDir,'windows-native-owner-tunnel-observer.mjs'),'utf8'),bootstrap:fs.readFileSync(path.join(sourceDir,'rc012-owner-enrolled-no-grant-bootstrap-windows.mjs'),'utf8')};
+ assert.match(files.observer,/timeout:15000,windowsHide:true,maxBuffer:4096/);
+ assert.match(files.bootstrap,/createWindowsNativeOwnerSessionProvider\(\{snapshotTimeoutMs:10000\}\)/);
+ assert.match(files.observer,/if\(before\.pid!==after\.pid\|\|before\.startedAtMs!==after\.startedAtMs\)/);
+});

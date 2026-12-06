@@ -178,7 +178,7 @@ export async function createOwnerPrivatePairBootstrap({
     create:false,ownerFiles:[serverCertPath,clientCaPath]
   });
   const pin=parsePinnedJson(pinnedFile(pinPath,4096));
-  const owner=createWindowsNativeOwnerSessionProvider();
+  const owner=createWindowsNativeOwnerSessionProvider({snapshotTimeoutMs:10000});
   const seat=await owner.getOwnerSessionSnapshot();
   const cert=new X509Certificate(pinnedFile(clientCertPath,65536));
   const clientLeafSha256=sha256(cert.raw);

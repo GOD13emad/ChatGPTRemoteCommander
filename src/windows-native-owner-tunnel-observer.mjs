@@ -31,7 +31,7 @@ export function inspectWindowsOwnerTunnelNativeProcess(profileId,healthPort){
     const out=execFileSync(PWSH,[
       '-NoLogo','-NoProfile','-NonInteractive','-File',HELPER,
       '-Profile',profileId,'-HealthPort',String(healthPort)
-    ],{encoding:'utf8',timeout:8500,windowsHide:true,maxBuffer:4096});
+    ],{encoding:'utf8',timeout:15000,windowsHide:true,maxBuffer:4096});
     return JSON.parse(out);
   }catch{fail('RC012_WINDOWS_NATIVE_OBSERVER_PROCESS_UNAVAILABLE');}
 }
