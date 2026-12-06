@@ -158,17 +158,15 @@ function requireFsForSourceOnly(){return fsForSourceOnly;}
 test('native Windows rejects foreign trust-pin ACL even when private pair directory and server key pass',{
   skip:process.platform!=='win32',timeout:120000
 },async(t)=>{
-  const [{writeFile,readFile,rm},os,path,child,helper,crypto]=await Promise.all([
-    import('node:fs/promises'),import('node:os'),import('node:path'),
+  const [{writeFile,readFile,rm},path,child,helper,crypto,ownerProvider]=await Promise.all([
+    import('node:fs/promises'),import('node:path'),
     import('node:child_process'),import('../src/browser-companion-windows-private.mjs'),
-    import('node:crypto')
+    import('node:crypto'),import('../src/native-owner-session-provider-windows.mjs')
   ]);
-  // Hosted Windows TEMP is runner-managed, and need not share the owner's
-  // user-profile ACL semantics. Stage the disposable test root under the
-  // current OS user profile, without accepting a caller-chosen environment
-  // path. The unchanged native helper creates the new owner-private DACL.
-  // Never modify an existing parent ACL or treat this as production config.
-  const ownerTempRoot=path.join(os.homedir(),'AppData','Roaming');
+  // Resolve ApplicationData through the current Windows token, never through
+  // APPDATA, USERPROFILE or TEMP. Verify the existing parent DACL before any
+  // disposable child is created; never repair or widen an existing ACL.
+  const ownerTempRoot=await ownerProvider.resolveWindowsNativeOwnerRoamingDirectory();
   assert.equal(fsForSourceOnly.existsSync(ownerTempRoot),true);
   const temp=path.join(ownerTempRoot,'rc012-owner-pin-dacl-'+crypto.randomUUID());
   const pair=path.join(temp,'private-pair');
@@ -196,6 +194,7 @@ test('native Windows rejects foreign trust-pin ACL even when private pair direct
     }
   };
   try{
+    await checked('VERIFY_PRIVATE_OWNER_ROAMING_ROOT',[ownerTempRoot],{create:false});
     await checked('CREATE_PRIVATE_ROOT',[temp,pair],{create:true});
     for(const f of [pinPath,serverKeyPath,clientCertPath,serverCertPath,clientCaPath])
       await writeFile(f,'INERT-NO-CREDENTIALS',{flag:'wx'});
