@@ -807,7 +807,7 @@ test('PRIVATE status cannot bypass mTLS, attested conversation or input schema',
     const r=await f.send(tool('v2_private_status',{}),opts);
     assert.notEqual(r.status,200);
   }
-  for(const params of [null,[],{command:'run_shell'},
+  for(const params of [[],{command:'run_shell'},
     {allowFullAccess:true},{phoneRequired:false},{bluetoothRequired:false}]){
     const r=await f.send(tool('v2_private_status',params));
     assert.equal(r.status,200);
@@ -840,4 +840,24 @@ test('PRIVATE status keeps real system_status and host tools on the original pro
   }));
   assert.equal(protectedCall.data.result.isError,false);
   assert.equal(f.state.operations,1);
+});
+
+test('no-argument private status and owner bind accept omitted or null MCP arguments',async()=>{
+  const f=fixture();
+  const noStatus=await f.send(tool('v2_private_status',undefined));
+  assert.equal(noStatus.status,200);
+  assert.equal(noStatus.data.result.isError,false);
+  const nullStatus=await f.send(tool('v2_private_status',null));
+  assert.equal(nullStatus.status,200);
+  assert.equal(nullStatus.data.result.isError,false);
+  assert.equal(f.state.bound,0);
+  assert.equal(f.state.operations,0);
+  const noBind=await f.send(tool('v2_private_owner_bind',undefined));
+  assert.equal(noBind.status,200);
+  assert.equal(noBind.data.result.isError,false);
+  const nullBind=await f.send(tool('v2_private_owner_bind',null));
+  assert.equal(nullBind.status,200);
+  assert.equal(nullBind.data.result.isError,false);
+  assert.equal(f.state.bound,2);
+  assert.equal(f.state.operations,0);
 });

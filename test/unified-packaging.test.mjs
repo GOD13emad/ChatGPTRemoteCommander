@@ -448,7 +448,15 @@ test('immutable packaged source and restricted preview boot',async()=>{
        await ingress.handle(req,res);
        assert.equal(responseStatus,200,
          'private one-tunnel discovery cannot represent actual Core catalog');
-       const privateCatalog=JSON.parse(String(responseBytes)).result.tools.slice(2);
+       const privateTools=JSON.parse(String(responseBytes)).result.tools;
+       // Strip reserved private-control tools by identity, not position.
+       // Adding a no-effect status tool must not shift Core catalog parity.
+       const privateControlNames=new Set([
+         'v2_private_status','v2_private_owner_bind','v2_workflow_step'
+       ]);
+       const privateCatalog=privateTools.filter(tool=>!privateControlNames.has(tool.name));
+       assert.equal(privateTools.filter(tool=>privateControlNames.has(tool.name)).length,3,
+         'all reserved private-control tools must remain separate from the Core catalog');
        assert.deepEqual(privateCatalog,realCatalog,
          'private catalog must preserve every actual Core tool definition');
        const coreRead=realCatalog.find(t=>t.name==='read_text');

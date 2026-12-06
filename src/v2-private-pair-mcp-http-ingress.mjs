@@ -353,8 +353,10 @@ export function createV2PrivatePairMcpIngress({
       // and never invokes the native owner stack or Worker operation gate.
       // Transport + current independently attested session are mandatory.
       if(name==='v2_private_status'){
-        const args=message.params.arguments;
-        if(!args||typeof args!=='object'||Array.isArray(args)
+        // MCP tools/call arguments are optional; absent/null is the empty
+        // object for this strictly no-argument diagnostic.
+        const args=message.params.arguments??{};
+        if(typeof args!=='object'||Array.isArray(args)
           ||Object.keys(args).length!==0){
           json(res,200,error(id,modern));return;
         }
@@ -372,11 +374,11 @@ export function createV2PrivatePairMcpIngress({
       }
       if(name==='v2_private_owner_bind'){
         // Explicit native owner action, never automatic on tools/list.
+        // MCP arguments are optional; normalize absent/null to an empty object.
         // A successful binding still does not grant tools or OS privileges.
-        if(message.params.arguments===null
-          ||typeof message.params.arguments!=='object'
-          ||Array.isArray(message.params.arguments)
-          ||Object.keys(message.params.arguments).length!==0){
+        const args=message.params.arguments??{};
+        if(typeof args!=='object'||Array.isArray(args)
+          ||Object.keys(args).length!==0){
           json(res,200,error(id,modern));return;
         }
         noteOwnerBind('RECEIVED');
