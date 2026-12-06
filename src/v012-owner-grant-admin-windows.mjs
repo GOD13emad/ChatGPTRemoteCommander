@@ -157,13 +157,9 @@ export function createV012OwnerGrantAdminWindows({
         fail('RC012_WINDOWS_ADMIN_ALREADY_STARTED');
       await ensureWindowsMonitorDirectories([directory],{create:false});
       await checkOwner();
-      // A stale previous descriptor is valid only if still private.
-      if(fs.existsSync(descriptor)){
-        privateFile(descriptor);
-        await ensureWindowsMonitorDirectories([directory],{
-          create:false,ownerFiles:[descriptor]
-        });
-      }
+      // Never check-then-overwrite a descriptor: another local process may
+      // replace it after an existence check. Exclusive create below denies
+      // a stale descriptor or a racing owner session without any truncation.
       const pipe='\\\\.\\pipe\\rc012-owner-'+randomBytes(16).toString('hex');
       secret=randomBytes(32);
       server=net.createServer({allowHalfOpen:false},handle);
@@ -183,9 +179,15 @@ export function createV012OwnerGrantAdminWindows({
         });
         // The parent directory is owner-private; never publish the per-start
         // secret into logs or an environment variable or an MCP response.
-        fs.writeFileSync(descriptor,JSON.stringify({
-          schema:1,profileId,pipe,secret:secret.toString('hex')
-        }),{encoding:'utf8',flag:'w',mode:0o600});
+        const descriptorFd=fs.openSync(descriptor,
+          fs.constants.O_WRONLY|fs.constants.O_CREAT|fs.constants.O_EXCL
+          |(fs.constants.O_NOFOLLOW??0),0o600);
+        try{
+          fs.writeFileSync(descriptorFd,JSON.stringify({
+            schema:1,profileId,pipe,secret:secret.toString('hex')
+          }),{encoding:'utf8'});
+          fs.fsyncSync(descriptorFd);
+        }finally{fs.closeSync(descriptorFd);}
         privateFile(descriptor);
         await ensureWindowsMonitorDirectories([directory],{
           create:false,ownerFiles:[descriptor]

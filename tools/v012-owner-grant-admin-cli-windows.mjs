@@ -14,6 +14,7 @@ import {ensureWindowsMonitorDirectories}
   from '../src/browser-companion-windows-private.mjs';
 import {WINDOWS_OWNER_ADMIN_DESCRIPTOR}
   from '../src/v012-owner-grant-admin-windows.mjs';
+import {readPinnedFileSync} from '../src/pinned-file-read-sync.mjs';
 
 const fail=code=>{throw Object.assign(new Error(code),{code});};
 const ACTIONS=Object.freeze({
@@ -73,15 +74,21 @@ async function main(){
   if(process.platform!=='win32'
     ||process.argv.length!==4||!Object.hasOwn(ACTIONS,process.argv[2]))
     fail('RC012_WINDOWS_ADMIN_CLI_EXPLICIT_ACTION_REQUIRED');
-  const profile=process.argv[3];
-  if(!['chatgpt-remote-commander','MMZ','saeed-emad'].includes(profile))
-    fail('RC012_WINDOWS_ADMIN_CLI_PROFILE_INVALID');
+  // Map command-line input to an owned constant. Never construct filesystem
+  // paths directly from a tainted argv string, even after regex validation.
+  let profile,selected;
+  switch(process.argv[3]){
+    case 'chatgpt-remote-commander':
+      profile='chatgpt-remote-commander';selected='default';break;
+    case 'MMZ':profile='MMZ';selected='MMZ';break;
+    case 'saeed-emad':profile='saeed-emad';selected='saeed-emad';break;
+    default:fail('RC012_WINDOWS_ADMIN_CLI_PROFILE_INVALID');
+  }
   const owner=createWindowsNativeOwnerSessionProvider({
     snapshotTimeoutMs:10000
   });
   const first=await owner.getOwnerSessionSnapshot();
   const roaming=await resolveWindowsNativeOwnerRoamingDirectory();
-  const selected=profile==='chatgpt-remote-commander'?'default':profile;
   const dir=path.join(roaming,'ChatGPTRemoteCommander',
     'private-pair',selected,'production-security');
   const file=path.join(dir,WINDOWS_OWNER_ADMIN_DESCRIPTOR);
@@ -93,7 +100,8 @@ async function main(){
     ||stat.size<100n||stat.size>4096n)
     fail('RC012_WINDOWS_ADMIN_CLI_CHANNEL_UNTRUSTED');
   let channel;
-  try{channel=JSON.parse(fs.readFileSync(file,'utf8'));}
+  try{channel=JSON.parse(readPinnedFileSync(file,4096,stat,
+    'RC012_WINDOWS_ADMIN_CLI_CHANNEL_CHANGED').toString('utf8'));}
   catch{fail('RC012_WINDOWS_ADMIN_CLI_CHANNEL_INVALID');}
   if(!channel||Object.keys(channel).join(',')!=='schema,profileId,pipe,secret'
     ||channel.schema!==1||channel.profileId!==profile

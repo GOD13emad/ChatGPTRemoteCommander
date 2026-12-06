@@ -123,3 +123,22 @@ winTest('owner switch prevents Windows local admin channel startup',async t=>{
   assert.equal(fs.existsSync(path.join(
     root,WINDOWS_OWNER_ADMIN_DESCRIPTOR)),false);
 });
+winTest('preexisting channel descriptor is never checked then truncated',async t=>{
+  const root=fs.mkdtempSync(path.join(
+    process.env.APPDATA||path.join(os.homedir(),'AppData','Roaming'),
+    'rc012-owner-admin-exclusive-'));
+  t.after(()=>{try{fs.rmSync(root,{recursive:true,force:true});}catch{}});
+  await ensureWindowsMonitorDirectories([root],{create:true});
+  const file=path.join(root,WINDOWS_OWNER_ADMIN_DESCRIPTOR);
+  const previous='{"schema":1,"previous":"never-overwrite"}';
+  fs.writeFileSync(file,previous,{flag:'wx'});
+  const server=createV012OwnerGrantAdminWindows({
+    directory:root,profileId:'chatgpt-remote-commander',
+    expectedOwnerSidHash:owner,resolveOwnerSidHash:async()=>owner,
+    administration:{inspect:async()=>null,
+      approvePersistentOwnerPair:async()=>null,
+      revokeOperationPolicy:async()=>null}
+  });
+  await assert.rejects(server.start(),error=>error?.code==='EEXIST');
+  assert.equal(fs.readFileSync(file,'utf8'),previous);
+});
