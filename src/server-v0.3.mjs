@@ -386,6 +386,9 @@ if(ownerBootstrapModule){
     const options=await provider.createOwnerPrivatePairBootstrap(Object.freeze({
       profileId:config.instance?.profile??'default',
       configSha256,projectDir,
+      // Core-owned immutable startup fields; never derive trust from MCP args.
+      trustedCoreHostId:config.deviceName,
+      trustedCoreBindAddress:config.host,
       // Only the already-constructed Core WorkflowStore may register an
       // owner-authorized signed Worker. Never accept a bootstrap-selected
       // second registry or user-provided database.

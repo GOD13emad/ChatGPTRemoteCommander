@@ -1,3 +1,4 @@
+import fsForSourceOnly from 'node:fs';
 // Windows NO_GRANT owner-pair bootstrap source QA: pure boundary tests.
 // No GUI, native owner approval, secrets, Tunnel or installed Core is used.
 import test from 'node:test';
@@ -133,3 +134,17 @@ test('no-grant staging requires native Windows private-DACL attestation',async()
  assert.match(source,/create:false,ownerFiles:/);
  assert.doesNotMatch(source,/Set-Acl|icacls\.exe|RC012_OWNER_GRANT_AUTO_ALLOW/);
 });
+
+test('bootstrap reads core-attested host identity rather than untrusted config path',()=>{
+ const fs=requireFsForSourceOnly();
+ const moduleSource=fs.readFileSync(new URL('../src/rc012-owner-enrolled-no-grant-bootstrap-windows.mjs',import.meta.url),'utf8');
+ const coreSource=fs.readFileSync(new URL('../src/server-v0.3.mjs',import.meta.url),'utf8');
+ assert.doesNotMatch(moduleSource,/process\.env\.REMOTE_COMMANDER_CONFIG/);
+ assert.match(moduleSource,/trustedCoreHostId/);
+ assert.match(coreSource,/trustedCoreHostId:config\.deviceName/);
+ assert.match(coreSource,/trustedCoreBindAddress:config\.host/);
+ assert.match(moduleSource,/case 'chatgpt-remote-commander'/);
+ assert.match(moduleSource,/case 'MMZ'/);
+ assert.match(moduleSource,/case 'saeed-emad'/);
+});
+function requireFsForSourceOnly(){return fsForSourceOnly;}

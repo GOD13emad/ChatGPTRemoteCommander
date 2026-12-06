@@ -131,36 +131,36 @@ export function createWindowsNoGrantSecurity({
  * No MCP, JSON, browser or chat arguments are allowed to supply a privilege,
  * Worker, host, route, new credential or credential-enrollment callback.
  */
-export async function createOwnerPrivatePairBootstrap({profileId,configSha256}={}){
+export async function createOwnerPrivatePairBootstrap({
+  profileId,configSha256,trustedCoreHostId,trustedCoreBindAddress
+}={}){
   if(process.platform!=='win32'
     ||process.env.RC012_OWNER_BOOTSTRAP_SCOPE!=='OWNER_ENROLLED_NO_GRANT'
-    ||!name(profileId)||!hash(configSha256))
+    ||!name(profileId)||!hash(configSha256)
+    ||!name(trustedCoreHostId)||trustedCoreBindAddress!=='127.0.0.1')
     fail('RC012_WINDOWS_NO_GRANT_BOOTSTRAP_REQUIRED');
   const requested=process.env.RC012_OWNER_TUNNEL_PROFILE;
   const httpsPort=Number(process.env.RC012_OWNER_PRIVATE_HTTPS_PORT);
   if(!name(requested)||!port(httpsPort))
     fail('RC012_WINDOWS_NO_GRANT_PROFILE_PORT_REQUIRED');
-  const configPath=process.env.REMOTE_COMMANDER_CONFIG;
-  if(typeof configPath!=='string'||!path.win32.isAbsolute(configPath)
-    ||path.win32.normalize(configPath)!==configPath)
-    fail('RC012_WINDOWS_NO_GRANT_CONFIG_PATH_REQUIRED');
-  const rawConfig=pinnedFile(configPath);
-  if(sha256(rawConfig)!==configSha256)
-    fail('RC012_WINDOWS_NO_GRANT_CONFIG_CHANGED');
-  let config;
-  try{config=JSON.parse(rawConfig.toString('utf8'));}
-  catch{fail('RC012_WINDOWS_NO_GRANT_CONFIG_INVALID');}
-  if(config?.instance?.profile!==profileId||config?.host!=='127.0.0.1'
-    ||!name(config?.deviceName))
-    fail('RC012_WINDOWS_NO_GRANT_CONFIG_INVALID');
+  // The trusted Core already loaded and hash-pinned its own configuration.
+  // Use only its immutable native startup arguments for host/profile scope;
+  // never select another config file through an untrusted environment path.
 
   // Windows Known Folder is queried from the current token by the native
   // provider; inherited APPDATA/USERPROFILE environment is not trusted.
   const roaming=await resolveWindowsNativeOwnerRoamingDirectory();
   const ownerRoot=path.join(roaming,'ChatGPTRemoteCommander');
   const pairRoot=path.join(ownerRoot,'private-pair');
-  const pairDir=path.join(pairRoot,
-    requested==='chatgpt-remote-commander'?'default':requested);
+  // These are literal, already owner-enrolled Windows Tunnel directories.
+  // Never splice an environment-selected string into a filesystem path.
+  let pairDir;
+  switch(requested){
+    case 'chatgpt-remote-commander':pairDir=path.join(pairRoot,'default');break;
+    case 'MMZ':pairDir=path.join(pairRoot,'MMZ');break;
+    case 'saeed-emad':pairDir=path.join(pairRoot,'saeed-emad');break;
+    default:fail('RC012_WINDOWS_NO_GRANT_PROFILE_NOT_ENROLLED');
+  }
   for(const d of [ownerRoot,pairRoot,pairDir])canonicalDirectory(d);
   // An owner-approved pin does not imply the server private key has a
   // private Windows DACL. Check both the owner root and this key in native
@@ -177,7 +177,7 @@ export async function createOwnerPrivatePairBootstrap({profileId,configSha256}={
     fail('RC012_WINDOWS_NO_GRANT_CLIENT_CERT_EXPIRED');
   const scope=assertWindowsNoGrantOwnerPairScope({
     coreProfileId:profileId,tunnelProfileId:requested,
-    configuredHostId:config.deviceName,
+    configuredHostId:trustedCoreHostId,
     observedHostId:os.hostname(),
     pin,ownerSidHash:seat.ownerSidHash,clientLeafSha256,httpsPort
   });
