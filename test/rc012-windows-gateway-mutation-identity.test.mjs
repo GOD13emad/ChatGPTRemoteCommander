@@ -1,0 +1,39 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import {isWindowsOwnerProductionMutation as mut} from '../src/rc012-owner-native-production-bootstrap-windows.mjs';
+import {createV012OwnerProductionOperationRoute,createV012OwnerProductionRouteVerifier} from '../src/v012-production-operation-route.mjs';
+const catalog=[{name:'system_status',annotations:{readOnlyHint:true}},{name:'workflow_status',annotations:{readOnlyHint:true}},{name:'operation_start',annotations:{readOnlyHint:false}},{name:'delivery_claim',annotations:{readOnlyHint:false}},{name:'workflow_note',annotations:{readOnlyHint:false}},{name:'run_shell',annotations:{readOnlyHint:false}},{name:'unannotated'}];
+const isMutation=tool=>mut(catalog,tool);
+const native={hostId:'host1',profileId:'owner',principalId:'principal',conversationId:'pair-a',operationId:'owner-bind',target:{kind:'desktop-seat',id:'current-owner'}};
+const owner={source:'native-owner-attested',hostId:'host1',profileId:'owner',principalId:'principal',conversationId:'pair-a',bindingId:'a'.repeat(32),expiresAtMs:Date.now()+300000};
+const plan=createV012OwnerProductionOperationRoute({catalog,isMutation,entropy:()=>Buffer.alloc(16,7)});
+const verify=createV012OwnerProductionRouteVerifier({catalog,isMutation});
+const route=(tool,args)=>plan({nativeRoute:native,ownerContext:owner,tool,arguments:args});
+test('both production route consumers bind to installed classifier',()=>{
+ const s=fs.readFileSync(new URL('../src/rc012-owner-native-production-bootstrap-windows.mjs',import.meta.url),'utf8');
+ assert.match(s,/const isMutation=tool=>\s*isWindowsOwnerProductionMutation\(policy\.catalog,tool\)/);
+ assert.match(s,/const plan=createV012OwnerProductionOperationRoute\(\{\s*catalog:policy\.catalog,isMutation/);
+ assert.match(s,/const verify=createV012OwnerProductionRouteVerifier\(\{\s*catalog:policy\.catalog,isMutation/);
+});
+test('only explicitly read-only tools bypass mutation identity',()=>{
+ for(const t of ['operation_start','delivery_claim','workflow_note','run_shell','unannotated','not_installed']) assert.equal(isMutation(t),true,t);
+ for(const t of ['system_status','workflow_status']) assert.equal(isMutation(t),false,t);
+ assert.equal(mut(null,'system_status'),true);
+ assert.equal(mut(catalog,null),true);
+});
+test('mutating prefix tools must carry deterministic retry-bound requestId',()=>{
+ for(const tool of ['operation_start','delivery_claim','workflow_note','run_shell','unannotated']){
+  assert.throws(()=>route(tool,{}),{code:'RC012_PRODUCTION_MUTATION_ID_REQUIRED'},tool);
+  const a=route(tool,{requestId:'same-req'});
+  assert.equal(a.operationId,route(tool,{requestId:'same-req'}).operationId);
+  assert.notEqual(a.operationId,route(tool,{requestId:'different-req'}).operationId);
+  assert.equal(verify({route:a,nativeRoute:native,ownerContext:owner,tool,arguments:{requestId:'same-req'}}),true);
+  assert.equal(verify({route:a,nativeRoute:native,ownerContext:owner,tool,arguments:{requestId:'different-req'}}),false);
+ }
+ assert.throws(()=>route('not_installed',{}),{code:'RC012_PRODUCTION_ROUTE_TOOL_NOT_INSTALLED'});
+ for(const tool of ['system_status','workflow_status']){
+  const a=route(tool,{});
+  assert.equal(verify({route:a,nativeRoute:native,ownerContext:owner,tool,arguments:{}}),true);
+ }
+});

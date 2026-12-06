@@ -108,6 +108,15 @@ export function assertWindowsOwnerProductionConfig({
   });
 }
 
+// Only explicit trusted installed read-only annotations bypass request IDs.
+// Missing annotations fail conservatively; the installed catalog still denies
+// tools absent from its allowlist.
+export function isWindowsOwnerProductionMutation(catalog,tool){
+  if(!Array.isArray(catalog)||typeof tool!=='string')return true;
+  return catalog.find(item=>item?.name===tool)
+    ?.annotations?.readOnlyHint!==true;
+}
+
 export async function createOwnerPrivatePairBootstrap({
   profileId,configSha256,projectDir,trustedCoreHostId,
   trustedCoreBindAddress,ownerWorkerRegistry,
@@ -196,9 +205,8 @@ export async function createOwnerPrivatePairBootstrap({
   if(proof.verified!==true||proof.hostId!==hostId)
     fail('RC012_WINDOWS_PRODUCTION_WORKER_UNVERIFIED');
 
-  const isMutation=tool=>!(/^(operation_|delivery_|workflow_)/.test(tool))
-    &&policy.catalog.find(item=>item.name===tool)
-      ?.annotations?.readOnlyHint===false;
+  const isMutation=tool=>
+    isWindowsOwnerProductionMutation(policy.catalog,tool);
   const plan=createV012OwnerProductionOperationRoute({
     catalog:policy.catalog,isMutation
   });
