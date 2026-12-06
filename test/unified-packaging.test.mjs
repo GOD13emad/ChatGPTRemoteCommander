@@ -586,7 +586,9 @@ test('hosted public native DEB path policy admits audited packaging files and re
     'packaging/unified/owner-dpapi-profile-recovery.ps1',
     'packaging/unified/owner-systemd-creds-profile-recovery.sh'];
   const installerPaths=['installer','installer/products.json','installer/universal-install-contract.json'];
-  const historical=base.slice();
+  // Independently attested dev88 and current dev98 both have these exact
+  // two public installer metadata documents. Historical must not be weaker.
+  const historical=[...base,...installerPaths];
   base.push(...installerPaths);
   const execute=(paths,types={})=>{
     const listingFor=entries=>entries.map(rel=>{
@@ -696,13 +698,17 @@ test('hosted public native DEB path policy checks actual archive entry types bef
     fs.symlinkSync('package.json',dest);
   };
   try{
-    const historical=build('historical',null,false);
+    const historical=build('historical');
     const valid=build('valid');
     const positive=run(historical,valid);
     assert.equal(positive.status,0,positive.stderr);
     const missing=run(historical,build('missing-installer',null,false));
     assert.notEqual(missing.status,0);
     assert.match(missing.stderr,/RC012_PUBLIC_NATIVE_APP_REQUIRED_FILE_MISSING/u);
+    // Source-pinned dev88 must NOT pass if its own installer manifest is absent.
+    const missingHistorical=run(build('missing-historical-installer',null,false),valid);
+    assert.notEqual(missingHistorical.status,0);
+    assert.match(missingHistorical.stderr,/RC012_PUBLIC_NATIVE_APP_REQUIRED_FILE_MISSING/u);
     for(const [name,change] of [
       ['provenance-link',app=>replaceWithLink(app,'packaging/unified/owner-pinned-provenance.mjs')],
       ['recovery-link',app=>replaceWithLink(app,'packaging/unified/owner-systemd-creds-profile-recovery.sh')],
