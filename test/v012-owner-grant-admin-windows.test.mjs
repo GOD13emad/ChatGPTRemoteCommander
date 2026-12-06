@@ -142,3 +142,37 @@ winTest('preexisting channel descriptor is never checked then truncated',async t
   await assert.rejects(server.start(),error=>error?.code==='EEXIST');
   assert.equal(fs.readFileSync(file,'utf8'),previous);
 });
+
+winTest('revocation invalidates stale approval responses without regrant',async t=>{
+  const fx=await fixture(t);
+  const a=randomBytes(16).toString('hex');
+  const b=randomBytes(16).toString('hex');
+  const c=randomBytes(16).toString('hex');
+  const first=await request(fx.channel,'approve_persistent_owner_pair',a);
+  assert.equal(first.approved,true);
+  assert.deepEqual(await request(fx.channel,'approve_persistent_owner_pair',a),first);
+  assert.equal(fx.observations.approve,1);
+  assert.equal((await request(fx.channel,'revoke_operation_policy',b)).revoked,true);
+  assert.equal(fx.observations.revoke,1);
+  const stale=await request(fx.channel,'approve_persistent_owner_pair',a);
+  assert.deepEqual(stale,{ok:false,code:'STALE_RECEIPT'});
+  assert.equal(fx.observations.approve,1);
+  assert.equal((await request(fx.channel,'approve_persistent_owner_pair',c)).approved,true);
+  assert.equal(fx.observations.approve,2);
+  assert.deepEqual(await request(fx.channel,'revoke_operation_policy',b),
+    {ok:false,code:'STALE_RECEIPT'});
+  assert.equal(fx.observations.revoke,1);
+});
+winTest('inspect with reused nonce refreshes after a grant policy transition',async t=>{
+  const fx=await fixture(t);
+  const a=randomBytes(16).toString('hex');
+  const b=randomBytes(16).toString('hex');
+  const initial=await request(fx.channel,'inspect',a);
+  assert.equal(initial.ok,true);
+  assert.equal(fx.observations.inspect,1);
+  assert.deepEqual(await request(fx.channel,'inspect',a),initial);
+  assert.equal(fx.observations.inspect,1);
+  assert.equal((await request(fx.channel,'approve_persistent_owner_pair',b)).approved,true);
+  assert.deepEqual(await request(fx.channel,'inspect',a),initial);
+  assert.equal(fx.observations.inspect,2,'stale read-only nonce is re-evaluated');
+});

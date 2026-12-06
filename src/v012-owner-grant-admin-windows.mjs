@@ -66,7 +66,7 @@ export function createV012OwnerGrantAdminWindows({
     fail('RC012_WINDOWS_ADMIN_BOOTSTRAP_INVALID');
   const descriptor=path.join(directory,WINDOWS_OWNER_ADMIN_DESCRIPTOR);
   let server=null,secret=null,started=false,closed=false;
-  let active=null;
+  let active=null,policyEpoch=0;
   const peers=new Set(),recent=new Map();
   async function checkOwner(){
     if(await resolveOwnerSidHash()!==expectedOwnerSidHash)
@@ -86,8 +86,18 @@ export function createV012OwnerGrantAdminWindows({
     const cacheKey=request.action+':'+request.nonce;
     const cached=recent.get(cacheKey);
     if(cached){
-      socket.end(cached+'\n');
-      return;
+      if(cached.policyEpoch!==policyEpoch){
+        // A replay from a superseded grant epoch is not live consent.
+        // Old read-only inspections may be recomputed instead.
+        if(request.action!=='inspect'){
+          socket.end('{"ok":false,"code":"STALE_RECEIPT"}\n');
+          return;
+        }
+        recent.delete(cacheKey);
+      }else{
+        socket.end(cached.response+'\n');
+        return;
+      }
     }
     if(active){
       socket.end('{"ok":false,"code":"BUSY"}\n');
@@ -116,12 +126,14 @@ export function createV012OwnerGrantAdminWindows({
               ?'{"ok":true,"revoked":true}'
               :null;
         if(!response)fail('RC012_WINDOWS_ADMIN_ACTION_DENIED');
-        recent.set(cacheKey,response);
+        // A successful approval or revocation invalidates prior receipts.
+        if(request.action!=='inspect')policyEpoch++;
+        recent.set(cacheKey,Object.freeze({response,policyEpoch}));
         while(recent.size>32)recent.delete(recent.keys().next().value);
         socket.end(response+'\n');
       }catch{
         const response='{"ok":false,"code":"OWNER_DENIED"}';
-        recent.set(cacheKey,response);
+        recent.set(cacheKey,Object.freeze({response,policyEpoch}));
         while(recent.size>32)recent.delete(recent.keys().next().value);
         socket.end(response+'\n');
       }
