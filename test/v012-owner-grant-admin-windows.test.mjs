@@ -176,3 +176,43 @@ winTest('inspect with reused nonce refreshes after a grant policy transition',as
   assert.deepEqual(await request(fx.channel,'inspect',a),initial);
   assert.equal(fx.observations.inspect,2,'stale read-only nonce is re-evaluated');
 });
+
+
+winTest('unknown post-effect revoke invalidates prior approval cache',async t=>{
+  const root=fs.mkdtempSync(path.join(
+    process.env.APPDATA||path.join(os.homedir(),'AppData','Roaming'),
+    'rc012-owner-admin-unknown-revoke-'));
+  t.after(()=>{try{fs.rmSync(root,{recursive:true,force:true});}catch{}});
+  await ensureWindowsMonitorDirectories([root],{create:true});
+  let granted=false,approvals=0,revocations=0;
+  const server=createV012OwnerGrantAdminWindows({
+    directory:root,profileId:'chatgpt-remote-commander',
+    expectedOwnerSidHash:owner,resolveOwnerSidHash:async()=>owner,
+    administration:{
+      inspect:async()=>({nativeOwnerBound:true,workerActive:granted}),
+      approvePersistentOwnerPair:async()=>{
+        approvals++;granted=true;return {approved:true};
+      },
+      revokeOperationPolicy:async()=>{
+        revocations++;granted=false;
+        throw Error('SYNTHETIC_REPLY_LOST_AFTER_COMMIT');
+      }
+    }
+  });
+  const result=await server.start();
+  assert.equal(result.nativeConsentRequired,true);
+  t.after(()=>server.close());
+  const channel=JSON.parse(fs.readFileSync(
+    path.join(root,WINDOWS_OWNER_ADMIN_DESCRIPTOR),'utf8'));
+  const a=randomBytes(16).toString('hex');
+  const b=randomBytes(16).toString('hex');
+  assert.equal((await request(channel,'approve_persistent_owner_pair',a)).approved,true);
+  assert.equal(granted,true);
+  assert.deepEqual(await request(channel,'revoke_operation_policy',b),
+    {ok:false,code:'OWNER_DENIED'});
+  assert.equal(granted,false,'backend mutation completed before transport denial');
+  assert.deepEqual(await request(channel,'approve_persistent_owner_pair',a),
+    {ok:false,code:'STALE_RECEIPT'});
+  assert.equal(approvals,1,'must not run old approval again');
+  assert.equal(revocations,1);
+});

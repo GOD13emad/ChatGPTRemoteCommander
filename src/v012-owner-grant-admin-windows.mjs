@@ -106,6 +106,10 @@ export function createV012OwnerGrantAdminWindows({
     active=(async()=>{
       try{
         await checkOwner();
+        // Mutations may commit before they throw or lose their reply.
+        // Invalidate prior cached receipts *before* entering the backend;
+        // fail-closed invalidation is safer than stale approved=true.
+        if(request.action!=='inspect')policyEpoch++;
         const result=request.action==='inspect'
           ?await administration.inspect()
           :request.action==='approve_persistent_owner_pair'
@@ -126,8 +130,6 @@ export function createV012OwnerGrantAdminWindows({
               ?'{"ok":true,"revoked":true}'
               :null;
         if(!response)fail('RC012_WINDOWS_ADMIN_ACTION_DENIED');
-        // A successful approval or revocation invalidates prior receipts.
-        if(request.action!=='inspect')policyEpoch++;
         recent.set(cacheKey,Object.freeze({response,policyEpoch}));
         while(recent.size>32)recent.delete(recent.keys().next().value);
         socket.end(response+'\n');
