@@ -252,6 +252,9 @@ test('native private Core broker QA cleanup remains shell-parseable and fail-clo
  assert.match(source,/trap cleanup EXIT/);
  assert.match(source,/RC012_CORE_BROKER_QA_SCOPE=NO_EFFECTS/);
  assert.match(source,/-E REMOTE_COMMANDER_CONFIG="\$config"/);
+ const coreQA=fs.readFileSync(path.join(root,'tools/qa-v012-broker-core-no-grant-linux.mjs'),'utf8');
+ assert.match(coreQA,/createOwnerPrivatePairBootstrap\(\{profileId:coreProfile,configSha256\}\)/);
+ assert.doesNotMatch(coreQA,/createOwnerPrivatePairBootstrap\(\{profileId:pin\.profileId,configSha256\}\)/);
  assert.match(source,/RC012_PRODUCTION_CORE_AND_TUNNEL_UNCHANGED_NO_GRANT_QA_COMPLETE/);
  if(process.platform==='linux'){
   const parsed=spawnSync('/bin/bash',['-n',script],{encoding:'utf8',timeout:4000});
