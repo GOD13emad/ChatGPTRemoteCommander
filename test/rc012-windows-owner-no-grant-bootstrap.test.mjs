@@ -157,17 +157,21 @@ function requireFsForSourceOnly(){return fsForSourceOnly;}
 // credential store or installed Tunnel is touched; all files are disposable.
 test('native Windows rejects foreign trust-pin ACL even when private pair directory and server key pass',{
   skip:process.platform!=='win32',timeout:120000
-},async()=>{
-  const [{writeFile,readFile,rm},os,path,child,helper,crypto]=await Promise.all([
-    import('node:fs/promises'),import('node:os'),import('node:path'),
+},async(t)=>{
+  const [{writeFile,readFile,rm},path,child,helper,crypto]=await Promise.all([
+    import('node:fs/promises'),import('node:path'),
     import('node:child_process'),import('../src/browser-companion-windows-private.mjs'),
     import('node:crypto')
   ]);
-  // Hosted Windows TEMP can inherit additional runner-account ACEs. The
-  // disposable fixture root must start with an independently private native
-  // ACL, rather than mkdtemp's inherited, out-of-policy DACL. The production
-  // verifier is unchanged and remains fail-closed on pre-existing roots.
-  const temp=path.join(os.tmpdir(),'rc012-owner-pin-dacl-'+crypto.randomUUID());
+  // GitHub-hosted Windows TEMP can be a shared runner mount with a different
+  // access-control regime than the user's known profile. Stage this disposable
+  // fixture under the current Windows user AppData instead; native PowerShell
+  // still creates both new directories atomically with owner-private DACLs.
+  // Never alter the parent ACL or use this test path as production config.
+  const ownerTempRoot=process.env.APPDATA;
+  assert.match(ownerTempRoot??'',/^[A-Za-z]:[\\/]/);
+  assert.equal(fsForSourceOnly.existsSync(ownerTempRoot),true);
+  const temp=path.join(ownerTempRoot,'rc012-owner-pin-dacl-'+crypto.randomUUID());
   const pair=path.join(temp,'private-pair');
   const pinPath=path.join(pair,'owner-tunnel-trust.json');
   const serverKeyPath=path.join(pair,'server.key');
@@ -180,15 +184,27 @@ test('native Windows rejects foreign trust-pin ACL even when private pair direct
     ],{encoding:'utf8',windowsHide:true,timeout:10000,maxBuffer:2048});
     assert.equal(result.status,0,result.stderr?.slice(-500));
   }
+  const checked=async(phase,roots,options)=>{
+    try{return await helper.ensureWindowsMonitorDirectories(roots,options);}
+    catch(e){
+      // Fixed taxonomy only, no SIDs, ACL contents, secrets or native paths.
+      const code=typeof e?.monitorFailureCode==='string'
+        && /^[A-Z0-9_]{3,48}$/.test(e.monitorFailureCode)
+        ?e.monitorFailureCode:'UNCLASSIFIED';
+      t.diagnostic(`RC012_DISPOSABLE_ACL_FIXTURE_${phase}_${code}`);
+      t.diagnostic(`RC012_DISPOSABLE_ACL_EXISTS_ROOT=${fsForSourceOnly.existsSync(temp)?1:0}_PAIR=${fsForSourceOnly.existsSync(pair)?1:0}`);
+      throw e;
+    }
+  };
   try{
-    await helper.ensureWindowsMonitorDirectories([temp,pair],{create:true});
+    await checked('CREATE_PRIVATE_ROOT',[temp,pair],{create:true});
     for(const f of [pinPath,serverKeyPath,clientCertPath,serverCertPath,clientCaPath])
       await writeFile(f,'INERT-NO-CREDENTIALS');
     // Positive: the same native verifier accepts all owner-private files.
-    await helper.ensureWindowsMonitorDirectories([pair],{
+    await checked('VERIFY_PRIVATE_TRUST_FILES',[pair],{
       create:false,ownerFiles:[pinPath,serverKeyPath,clientCertPath]
     });
-    await helper.ensureWindowsMonitorDirectories([pair],{
+    await checked('VERIFY_PRIVATE_CA_FILES',[pair],{
       create:false,ownerFiles:[serverCertPath,clientCaPath]
     });
     // A private child is not sufficient when its parent is foreign-readable.
@@ -197,7 +213,7 @@ test('native Windows rejects foreign trust-pin ACL even when private pair direct
       create:false,ownerFiles:[pinPath,serverKeyPath,clientCertPath]
     }),/BROWSER_COMPANION_WINDOWS_PRIVATE_ROOT_UNPROVEN/);
     // The pair is still privately secured, unlike its ancestor.
-    await helper.ensureWindowsMonitorDirectories([pair],{
+    await checked('RECHECK_AFTER_FOREIGN_PARENT',[pair],{
       create:false,ownerFiles:[pinPath,serverKeyPath,clientCertPath]
     });
     // Now make only the trust pin accessible to an unapproved SID.
