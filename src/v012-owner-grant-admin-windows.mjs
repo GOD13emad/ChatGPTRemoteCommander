@@ -107,8 +107,12 @@ export function createV012OwnerGrantAdminWindows({
       return;
     }
     // A fixed-size replay ledger cannot silently discard mutating nonces.
-    // Once exhausted, refuse new mutations until a new owner-local session.
-    if(mutating&&recentMutations.size>=32){
+    // Reserve the final entry for one emergency revoke: ordinary approvals
+    // must not exhaust the only remaining owner-local revocation route.
+    // A full ledger still fails closed until a new owner-local session.
+    if(mutating&&(recentMutations.size>=32
+      ||(request.action==='approve_persistent_owner_pair'
+        &&recentMutations.size>=31))){
       socket.end('{"ok":false,"code":"REPLAY_LEDGER_FULL"}\n');
       return;
     }

@@ -239,15 +239,47 @@ winTest('bounded mutation ledger denies new mutations without replaying evicted 
   const initial=randomBytes(16).toString('hex');
   assert.equal((await request(fx.channel,'approve_persistent_owner_pair',initial))
     .approved,true);
-  for(let i=1;i<32;i++)
+  // One of the 32 fixed mutation receipts is reserved for owner revoke.
+  for(let i=1;i<31;i++)
     assert.equal((await request(fx.channel,'approve_persistent_owner_pair',
       randomBytes(16).toString('hex'))).approved,true);
-  assert.equal(fx.observations.approve,32);
+  assert.equal(fx.observations.approve,31);
   assert.deepEqual(await request(fx.channel,'approve_persistent_owner_pair',
     randomBytes(16).toString('hex')),
     {ok:false,code:'REPLAY_LEDGER_FULL'});
-  assert.equal(fx.observations.approve,32);
+  assert.equal(fx.observations.approve,31);
   assert.deepEqual(await request(fx.channel,'approve_persistent_owner_pair',initial),
     {ok:false,code:'STALE_RECEIPT'});
-  assert.equal(fx.observations.approve,32);
+  assert.equal(fx.observations.approve,31);
+});
+
+
+winTest('reserves one final mutation ledger slot for native emergency revoke',async t=>{
+  const fx=await fixture(t);
+  const old=randomBytes(16).toString('hex');
+  assert.equal((await request(fx.channel,'approve_persistent_owner_pair',old))
+    .approved,true);
+  for(let i=1;i<31;i++)
+    assert.equal((await request(fx.channel,'approve_persistent_owner_pair',
+      randomBytes(16).toString('hex'))).approved,true);
+  assert.equal(fx.observations.approve,31);
+  assert.deepEqual(await request(fx.channel,'approve_persistent_owner_pair',
+    randomBytes(16).toString('hex')),
+    {ok:false,code:'REPLAY_LEDGER_FULL'},
+    'new approval must not consume final emergency revoke slot');
+  assert.equal(fx.observations.approve,31);
+  const nonce=randomBytes(16).toString('hex');
+  const revoked=await request(fx.channel,'revoke_operation_policy',nonce);
+  assert.equal(revoked.revoked,true);
+  assert.equal(fx.observations.revoke,1);
+  assert.deepEqual(await request(fx.channel,'revoke_operation_policy',nonce),
+    revoked,'same-nonce revoke retry must be idempotent');
+  assert.equal(fx.observations.revoke,1);
+  assert.deepEqual(await request(fx.channel,'approve_persistent_owner_pair',old),
+    {ok:false,code:'STALE_RECEIPT'});
+  assert.equal(fx.observations.approve,31);
+  assert.deepEqual(await request(fx.channel,'revoke_operation_policy',
+    randomBytes(16).toString('hex')),
+    {ok:false,code:'REPLAY_LEDGER_FULL'});
+  assert.equal(fx.observations.revoke,1);
 });
