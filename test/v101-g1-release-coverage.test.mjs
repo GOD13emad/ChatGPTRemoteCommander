@@ -40,6 +40,12 @@ test('exact V1-01 adapter digest is pinned to independently reviewed source',()=
   ).digest('hex');
   assert.equal(actual,V101_ACCEPTED_ADAPTER_SHA256);
   assert.match(V102_ACCEPTED_WIN_JOB_SHA256,/^[a-f0-9]{64}$/);
+  const verifierDigest=createHash('sha256').update(
+    fs.readFileSync(path.join(base,'src/gui-j01-webauthn-verifier.mjs'))
+  ).digest('hex');
+  assert.equal(verifierDigest,J01_VERIFIER_SHA256['src/gui-j01-webauthn-verifier.mjs']);
+  // The earlier reviewed digest must no longer accept the pre-fix verifier.
+  assert.notEqual(verifierDigest,'da99f40d017d786308dc62a28451b187ebf0d71709655b4948f51f6140921fb4');
 });
 test('source coverage is not authenticated G1 even when every required module is present',()=>{
   const root=fixture();
