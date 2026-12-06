@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {randomUUID} from 'node:crypto';
+import {randomUUID,createHash} from 'node:crypto';
+import {canonicalJ01Grant} from '../src/gui-j01-owner-grant-verifier.mjs';
 import {V2GrantRegistry} from '../src/v2-grant-registry.mjs';
 import {createV012J01AtomicNonceJournal}
   from '../src/v012-j01-atomic-nonce-journal.mjs';
@@ -36,16 +37,50 @@ function fixture(t,pinOverrides={}){
   };
   const make=()=>createV012J01AtomicNonceJournal({
     grantRegistry:registry,pinnedEnrollment:pin,now:()=>now});
-  const claim=(overrides={})=>({
-    consentNonce:randomUUID(),operationId:'system-status-canary',
-    incidentId:'case-1',credentialId:CRED,signCount:1,
-    grantSha256:'c'.repeat(64),expiresAtMs:now+60_000,...overrides
-  });
-  const archive=(sha='c'.repeat(64),overrides={})=>({
-    grant:{},grantSha256:sha,enrolledPublicKeyFingerprint:pin.publicKeyFingerprint,
-    rpId:RP,origin:'https://'+RP,attestedCaller:pin.chatPrincipal,
-    ...overrides
-  });
+  let lastEvidence=null,lastDigest=null;
+  function claim(overrides={}){
+    const requested={consentNonce:randomUUID(),
+      operationId:'system-status-canary',incidentId:'case-1',
+      credentialId:CRED,signCount:1,
+      expiresAtMs:now+60_000,...overrides};
+    // Fake bytes for STORAGE tests only; full integration uses real ES256.
+    const p={
+      protocol:'Commander-J01-OS-OWNER-GRANT-V1',
+      origin:'OS_PROTECTED_OWNER_SIGNER',
+      signerPrincipal:'qa-j01-signer',keyId:'qa-j01-key',
+      incidentId:requested.incidentId,operationId:requested.operationId,
+      callerPrincipal:pin.chatPrincipal,ownerPrincipal:'QA_OWNER',
+      sessionId:'session',seatId:'seat',displayId:'display',
+      consentNonce:requested.consentNonce,
+      requestedInput:{pointer:true,keyboard:false},
+      ttlSeconds:60,issuedAtMs:now,expiresAtMs:requested.expiresAtMs,
+      ownerInteracted:true
+    };
+    const canonical=canonicalJ01Grant(p);
+    const auth=Buffer.alloc(37);
+    createHash('sha256').update(RP).digest().copy(auth,0);
+    auth[32]=0x05;auth.writeUInt32BE(requested.signCount,33);
+    const client=Buffer.from(JSON.stringify({
+      type:'webauthn.get',origin:'https://'+RP,
+      challenge:createHash('sha256').update(canonical).digest('base64url'),
+      crossOrigin:false
+    }));
+    const sig=Buffer.alloc(64,1); // deliberately UNVERIFIED synthetic fixture
+    lastEvidence={payload:p,webAuthnAssertion:{
+      credentialId:CRED,clientDataJSON:client.toString('base64url'),
+      authenticatorData:auth.toString('base64url'),
+      signature:sig.toString('base64url')
+    }};
+    lastDigest=createHash('sha256')
+      .update(Buffer.concat([canonical,client,auth,sig])).digest('hex');
+    return {...requested,grantSha256:overrides.grantSha256??lastDigest};
+  }
+  function archive(sha=lastDigest,overrides={}){
+    return {grant:lastEvidence??{},grantSha256:sha??'c'.repeat(64),
+      enrolledPublicKeyFingerprint:pin.publicKeyFingerprint,
+      rpId:RP,origin:'https://'+RP,attestedCaller:pin.chatPrincipal,
+      ...overrides};
+  }
   return {registry,pin,seed,make,claim,archive,get now(){return now;},
     advance:ms=>{now+=ms;}};
 }
@@ -99,9 +134,11 @@ test('passkey zero counter is allowed ONLY with unique one-time nonces',t=>{
 });
 test('fresh nonce cannot reuse a signed grant digest, even for other operation',t=>{
   const f=fixture(t),j=f.make();f.seed();
-  assert.equal(j.consumeNonce(f.claim()).consumed,true);
+  const first=f.claim();
+  assert.equal(j.consumeNonce(first).consumed,true);
   assert.equal(j.consumeNonce(f.claim({
-    operationId:'another-read',signCount:2})).consumed,false);
+    operationId:'another-read',signCount:2,grantSha256:first.grantSha256
+  })).consumed,false);
   assert.equal(j.inspect().claimed,1);
 });
 test('revocation epoch invalidates unarchived signature and every later nonce',t=>{
@@ -155,8 +192,8 @@ test('archive requires pinned rp, credential fingerprint and current claimed dig
   assert.equal(j.archiveExactGrant(f.archive()).archived,false);
   assert.equal(j.consumeNonce(f.claim()).consumed,true);
   assert.equal(j.archiveExactGrant(f.archive('d'.repeat(64))).archived,false);
-  assert.equal(j.archiveExactGrant(f.archive('c'.repeat(64),{rpId:'evil.example'})).archived,false);
-  assert.equal(j.archiveExactGrant(f.archive('c'.repeat(64),{
+  assert.equal(j.archiveExactGrant(f.archive(undefined,{rpId:'evil.example'})).archived,false);
+  assert.equal(j.archiveExactGrant(f.archive(undefined,{
     enrolledPublicKeyFingerprint:'f'.repeat(64)})).archived,false);
   assert.equal(j.archiveExactGrant(f.archive()).archived,true);
 });
@@ -166,7 +203,7 @@ test('closed existing registry refuses further writes rather than minting a new 
   assert.throws(()=>j.consumeNonce(f.claim()));
 });
 
-import {generateKeyPairSync,createHash,sign} from 'node:crypto';
+import {generateKeyPairSync,sign} from 'node:crypto';
 import {createJ01WebAuthnVerifier,j01WebAuthnChallenge}
   from '../src/gui-j01-webauthn-verifier.mjs';
 
@@ -227,6 +264,16 @@ test('full synthetic ES256 verifier writes nonce and counter into SAME V2 regist
   assert.equal(result.archiveConfirmed,true);
   assert.equal(journal.inspect().claimed,1);
   assert.equal(journal.inspect().counter,1);
+  const receipt=journal.readSignedReceipt(result.grantSha256);
+  assert.equal(receipt.grantSha256,result.grantSha256);
+  assert.equal(receipt.operationId,'system-status-canary');
+  assert.equal(receipt.activeOwnerCredential,true);
+  assert.equal(receipt.workerGrantIssued,false);
+  const signed=JSON.parse(receipt.signedEvidenceJson);
+  assert.equal(signed.webAuthnAssertion.signature,
+    signedOwnerGrant.webAuthnAssertion.signature);
+  assert.equal(signed.assurance,
+    'SIGNED_WEBAUTHN_ASSERTION_VERIFIER_CALLBACK_NOT_DISPLAY_ATTESTATION');
   const replay=await verify({signedOwnerGrant,expected});
   assert.equal(replay.verified,false);
   assert.equal(replay.code,'J01_REPLAY_OR_COUNTER_NOT_RESERVED');
@@ -249,7 +296,7 @@ test('noncanonical credentials and RP IDs cannot bootstrap a journal',t=>{
 test('archive refuses untrusted HTTPS origin even if caller claims pinned RP',t=>{
   const f=fixture(t),j=f.make();f.seed();
   assert.equal(j.consumeNonce(f.claim()).consumed,true);
-  assert.deepEqual(j.archiveExactGrant(f.archive('c'.repeat(64),{
+  assert.deepEqual(j.archiveExactGrant(f.archive(undefined,{
     origin:'https://phishing.owner.example'
   })),{archived:false});
   assert.deepEqual(j.archiveExactGrant(f.archive()),{archived:true});
@@ -263,8 +310,138 @@ test('claim journal rejects UPDATE of identity fields even before archival',t=>{
   assert.equal(j.inspect().claimed,1);
 });
 
-test('nonprimitive claim scalar fields never invoke coercion hooks',t=>{
+test('archived signed public receipt is append-only, verifiable and survives owner revocation',t=>{
   const f=fixture(t),j=f.make();f.seed();
+  const c=f.claim();
+  assert.equal(j.consumeNonce(c).consumed,true);
+  assert.deepEqual(j.archiveExactGrant(f.archive()),{archived:true});
+  const receipt=j.readSignedReceipt(c.grantSha256);
+  assert.ok(receipt?.signedEvidenceJson.includes('webAuthnAssertion'));
+  assert.equal(receipt.workerGrantIssued,false);
+  assert.equal(receipt.evidenceSha256,
+    createHash('sha256').update(receipt.signedEvidenceJson).digest('hex'));
+  assert.throws(()=>f.registry.db.exec(
+    "UPDATE v2_j01_signed_receipts SET operation_id='forged'"),/APPEND_ONLY/);
+  assert.throws(()=>f.registry.db.exec(
+    'DELETE FROM v2_j01_signed_receipts'),/APPEND_ONLY/);
+  f.registry.db.exec(
+    "UPDATE v2_j01_protected_credentials SET status='REVOKED',revocation_epoch=revocation_epoch+1");
+  assert.equal(j.readSignedReceipt(c.grantSha256).activeOwnerCredential,false);
+  assert.equal(j.inspect().claimed,1);
+});
+test('storage refuses empty envelopes and a valid nonce with mismatched signed bytes',t=>{
+  const f=fixture(t),j=f.make();f.seed();
+  const c=f.claim();
+  assert.equal(j.consumeNonce(c).consumed,true);
+  assert.deepEqual(j.archiveExactGrant({
+    ...f.archive(),grant:{}
+  }),{archived:false});
+  const wrong=f.archive();
+  wrong.grant={
+    ...wrong.grant,webAuthnAssertion:{
+      ...wrong.grant.webAuthnAssertion,
+      signature:Buffer.alloc(64,7).toString('base64url')
+    }
+  };
+  assert.deepEqual(j.archiveExactGrant(wrong),{archived:false});
+  assert.equal(j.readSignedReceipt(c.grantSha256),null);
+  assert.deepEqual(j.archiveExactGrant(f.archive()),{archived:true});
+});
+test('claim operation, incident, nonce and expiration must match the signed evidence',t=>{
+  const f=fixture(t),j=f.make();f.seed();
+  const c=f.claim();
+  assert.equal(j.consumeNonce(c).consumed,true);
+  for(const field of ['operationId','incidentId','consentNonce','expiresAtMs']){
+    const wrong=f.archive();
+    wrong.grant={...wrong.grant,payload:{
+      ...wrong.grant.payload,[field]:field==='expiresAtMs'
+        ?wrong.grant.payload[field]+1:'unexpected-other'
+    }};
+    assert.deepEqual(j.archiveExactGrant(wrong),{archived:false});
+  }
+  assert.equal(j.readSignedReceipt(c.grantSha256),null);
+  assert.deepEqual(j.archiveExactGrant(f.archive()),{archived:true});
+});
+
+test('signed evidence receipt survives a real database close and reopen without a new authority',t=>{
+  const f=fixture(t),j=f.make();f.seed();
+  const claim=f.claim();
+  assert.equal(j.consumeNonce(claim).consumed,true);
+  assert.equal(j.archiveExactGrant(f.archive()).archived,true);
+  const original=j.readSignedReceipt(claim.grantSha256);
+  const location=f.registry.directory;
+  f.registry.close();
+  const reopened=new V2GrantRegistry({
+    directory:location,authorizeAdministration:async()=>false,now:()=>f.now
+  });
+
+  const recovered=createV012J01AtomicNonceJournal({
+    grantRegistry:reopened,pinnedEnrollment:f.pin,now:()=>f.now
+  });
+  const result=recovered.readSignedReceipt(claim.grantSha256);
+  assert.equal(result.evidenceSha256,original.evidenceSha256);
+  assert.equal(result.signedEvidenceJson,original.signedEvidenceJson);
+  assert.equal(recovered.consumeNonce(claim).consumed,false);
+  assert.equal(reopened.db.prepare(
+    'SELECT COUNT(*) AS n FROM v2_worker_grants').get().n,0);
+  reopened.close();
+});
+test('owner signature count and presented signed counter must exactly agree at archive',t=>{
+  const f=fixture(t),j=f.make();f.seed();
+  const claim=f.claim({signCount:1});
+  assert.equal(j.consumeNonce({...claim,signCount:2}).consumed,true);
+  assert.deepEqual(j.archiveExactGrant(f.archive()),{archived:false});
+  assert.equal(j.readSignedReceipt(claim.grantSha256),null);
+});
+test('a failed signed receipt insertion rolls back the original nonce archival marker',t=>{
+  const f=fixture(t),j=f.make();f.seed();
+  const claim=f.claim();
+  assert.equal(j.consumeNonce(claim).consumed,true);
+  // Simulate a conflicting receipt from an independently recovered process.
+  f.registry.db.prepare('INSERT INTO v2_j01_signed_receipts '+
+    '(issuer,grant_sha256,consent_nonce,credential_id,operation_id,'+
+    'incident_id,revocation_epoch,evidence_json,evidence_sha256,archived_at_ms) '+
+    'VALUES(?,?,?,?,?,?,?,?,?,?)').run(
+      f.pin.issuer,claim.grantSha256,claim.consentNonce,
+      claim.credentialId,claim.operationId,claim.incidentId,
+      f.pin.revocationEpoch,'{}','0'.repeat(64),f.now
+    );
+  assert.throws(()=>j.archiveExactGrant(f.archive()));
+  assert.equal(f.registry.db.prepare(
+    'SELECT archived_at_ms FROM v2_j01_nonce_claims WHERE issuer=? AND consent_nonce=?'
+  ).get(f.pin.issuer,claim.consentNonce).archived_at_ms,null);
+  assert.throws(()=>j.readSignedReceipt(claim.grantSha256),
+    /RC012_J01_RECEIPT_INTEGRITY_FAILURE/);
+});
+test('direct archive rejects wrong WebAuthn challenge and foreign RP hash',t=>{
+  const f=fixture(t),j=f.make();f.seed();
+  const claim=f.claim();
+  assert.equal(j.consumeNonce(claim).consumed,true);
+  const a=f.archive();
+  const oldClient=JSON.parse(Buffer.from(
+    a.grant.webAuthnAssertion.clientDataJSON,'base64url'));
+  const cross={
+    ...a,grant:{...a.grant,webAuthnAssertion:{
+      ...a.grant.webAuthnAssertion,clientDataJSON:
+        Buffer.from(JSON.stringify({...oldClient,challenge:'forged'}))
+          .toString('base64url')
+    }}
+  };
+  assert.deepEqual(j.archiveExactGrant(cross),{archived:false});
+  const auth=Buffer.from(a.grant.webAuthnAssertion.authenticatorData,'base64url');
+  createHash('sha256').update('attacker.example').digest().copy(auth,0);
+  const foreign={...a,grant:{...a.grant,webAuthnAssertion:{
+    ...a.grant.webAuthnAssertion,
+    authenticatorData:auth.toString('base64url')
+  }}};
+  assert.deepEqual(j.archiveExactGrant(foreign),{archived:false});
+  assert.deepEqual(j.archiveExactGrant(f.archive()),{archived:true});
+});
+
+// Regression re-integrated from the concurrently accepted PR851 head
+// 6e8c8fc; preserve the other writer's security fix on the SAME branch.
+test('nonprimitive claim scalar fields never invoke coercion hooks',tt=>{
+  const f=fixture(tt),j=f.make();f.seed();
   let called=0;
   const hostile={toString(){called++;return 'c'.repeat(64);}};
   assert.deepEqual(j.consumeNonce(f.claim({grantSha256:hostile})),
@@ -272,8 +449,8 @@ test('nonprimitive claim scalar fields never invoke coercion hooks',t=>{
   assert.equal(called,0);
   assert.equal(j.inspect().claimed,0);
 });
-test('nonce expiry is evaluated while the registry write transaction is held',t=>{
-  const f=fixture(t);f.make();f.seed();
+test('nonce expiry is evaluated while the registry write transaction is held',tt=>{
+  const f=fixture(tt);f.make();f.seed();
   assert.equal(typeof f.registry.db.isTransaction,'boolean');
   const j=createV012J01AtomicNonceJournal({
     grantRegistry:f.registry,pinnedEnrollment:f.pin,

@@ -4,6 +4,9 @@
 // qualified OS-protected authority must provision/revoke enrolled credential rows.
 // Never use the QA fixture's self-declared "protected display" label as evidence.
 import {isProxy} from 'node:util/types';
+import {createHash,timingSafeEqual} from 'node:crypto';
+import {canonicalJ01Grant,snapshotJ01PlainData,snapshotJ01GrantPayload}
+  from './gui-j01-owner-grant-verifier.mjs';
 
 import {V2GrantRegistry} from './v2-grant-registry.mjs';
 
@@ -12,6 +15,15 @@ const ID=/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const CREDENTIAL=/^[A-Za-z0-9_-]{22,1366}$/;
 const RP=/^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+const BASE64URL=/^[A-Za-z0-9_-]+$/;
+const sha256=value=>createHash('sha256').update(value).digest();
+function decodeCanonical(value,min,max){
+  if(typeof value!=='string'||value.length>max*2||
+    !BASE64URL.test(value))return null;
+  const bytes=Buffer.from(value,'base64url');
+  return bytes.length>=min&&bytes.length<=max&&
+    bytes.toString('base64url')===value?bytes:null;
+}
 const PIN_FIELDS=Object.freeze([
   'issuer','ownerAccountId','hostId','profileId','chatPrincipal',
   'credentialId','rpId','publicKeyFingerprint','policyDigest','revocationEpoch'
@@ -95,6 +107,20 @@ export function createV012J01AtomicNonceJournal({
       "counter INTEGER NOT NULL, expires_at_ms INTEGER NOT NULL,"+
       "claimed_at_ms INTEGER NOT NULL, archived_at_ms INTEGER,"+
       "PRIMARY KEY(issuer,consent_nonce), UNIQUE(issuer,grant_sha256))");
+    // Signed public assertion evidence is durable, not merely a success flag.
+    // Append-only receipts live in THE SAME existing V2GrantRegistry SQLite DB.
+    db.exec("CREATE TABLE IF NOT EXISTS v2_j01_signed_receipts ("+
+      "issuer TEXT NOT NULL, grant_sha256 TEXT NOT NULL,"+
+      "consent_nonce TEXT NOT NULL, credential_id TEXT NOT NULL,"+
+      "operation_id TEXT NOT NULL, incident_id TEXT NOT NULL,"+
+      "revocation_epoch INTEGER NOT NULL, evidence_json TEXT NOT NULL,"+
+      "evidence_sha256 TEXT NOT NULL, archived_at_ms INTEGER NOT NULL,"+
+      "PRIMARY KEY(issuer,grant_sha256), UNIQUE(issuer,consent_nonce))");
+    for(const action of ['UPDATE','DELETE']){
+      db.exec('CREATE TRIGGER IF NOT EXISTS v2_j01_signed_receipts_no_'+
+        action.toLowerCase()+' BEFORE '+action+
+        " ON v2_j01_signed_receipts BEGIN SELECT RAISE(ABORT,'APPEND_ONLY'); END");
+    }
     for(const kind of ['update','delete']){
       db.exec('CREATE TRIGGER IF NOT EXISTS v2_j01_nonce_no_'+kind+' '+
         'BEFORE '+kind.toUpperCase()+' ON v2_j01_nonce_claims '+
@@ -140,6 +166,7 @@ export function createV012J01AtomicNonceJournal({
       ||!Number.isSafeInteger(claim.expiresAtMs))
       return Object.freeze({consumed:false,counterAccepted:false});
     return transaction(db,()=>{
+      // Check TTL under the SAME SQLite write lock as nonce and counter.
       const t=time();
       if(claim.expiresAtMs<=t||claim.expiresAtMs>t+120_000)
         return Object.freeze({consumed:false,counterAccepted:false});
@@ -169,34 +196,112 @@ export function createV012J01AtomicNonceJournal({
       return Object.freeze({consumed:true,counterAccepted:true});
     });
   }
+  // Must only be called after createJ01WebAuthnVerifier accepts the exact
+  // signed ES256 assertion. Recompute the immutable signed digest so a caller
+  // cannot archive a harmless {} envelope under a real nonce reservation.
+  // This storage callback is NOT a WebAuthn signature-verification API.
   function archiveExactGrant(value){
-    const grant=exact(value,[
+    const input=exact(value,[
       'grant','grantSha256','enrolledPublicKeyFingerprint',
       'rpId','origin','attestedCaller'
     ],'RC012_J01_ARCHIVE_INVALID');
-    if(typeof grant.grantSha256!=='string'||!HEX.test(grant.grantSha256)
-      ||grant.enrolledPublicKeyFingerprint!==pin.publicKeyFingerprint
-      ||grant.rpId!==pin.rpId||grant.attestedCaller!==pin.chatPrincipal
-      ||grant.origin!=='https://'+pin.rpId)
+    if(typeof input.grantSha256!=='string'||!HEX.test(input.grantSha256)
+      ||input.enrolledPublicKeyFingerprint!==pin.publicKeyFingerprint
+      ||input.rpId!==pin.rpId||input.attestedCaller!==pin.chatPrincipal
+      ||input.origin!=='https://'+pin.rpId)
       return Object.freeze({archived:false});
-    // The full signed assertion is verified by createJ01WebAuthnVerifier,
-    // not by the storage adapter. Never trust a direct archive call as a grant.
+    let payload,assertion,rawClient,rawAuth,rawSig,evidenceJson,evidenceDigest;
+    try{
+      const envelope=snapshotJ01PlainData(input.grant,
+        ['payload','webAuthnAssertion'],'RC012_J01_ARCHIVE_INVALID');
+      payload=snapshotJ01GrantPayload(envelope.payload);
+      assertion=snapshotJ01PlainData(envelope.webAuthnAssertion,
+        ['credentialId','clientDataJSON','authenticatorData','signature'],
+        'RC012_J01_ARCHIVE_INVALID');
+      if(assertion.credentialId!==pin.credentialId
+        ||payload.callerPrincipal!==pin.chatPrincipal)
+        return Object.freeze({archived:false});
+      rawClient=decodeCanonical(assertion.clientDataJSON,10,8192);
+      rawAuth=decodeCanonical(assertion.authenticatorData,37,8192);
+      rawSig=decodeCanonical(assertion.signature,16,1024);
+      if(!rawClient||!rawAuth||!rawSig||rawAuth.length!==37)
+        return Object.freeze({archived:false});
+      const canonical=canonicalJ01Grant(payload);
+      const clientData=JSON.parse(rawClient.toString('utf8'));
+      if(clientData?.type!=='webauthn.get'
+        ||clientData.origin!==input.origin||clientData.crossOrigin===true
+        ||Object.hasOwn(clientData,'topOrigin')
+        ||clientData.challenge!==sha256(canonical).toString('base64url'))
+        return Object.freeze({archived:false});
+      const rpHash=sha256(Buffer.from(pin.rpId,'utf8'));
+      if(!timingSafeEqual(rpHash,rawAuth.subarray(0,32))
+        ||(rawAuth[32]&0x05)!==0x05)
+        return Object.freeze({archived:false});
+      const digest=sha256(Buffer.concat([canonical,rawClient,rawAuth,rawSig]))
+        .toString('hex');
+      if(digest!==input.grantSha256)return Object.freeze({archived:false});
+      evidenceJson=JSON.stringify({
+        version:'RC012_SIGNED_J01_EVIDENCE_V1',
+        payload,webAuthnAssertion:assertion,
+        rpId:input.rpId,origin:input.origin,
+        enrolledPublicKeyFingerprint:pin.publicKeyFingerprint,
+        attestedCaller:pin.chatPrincipal,
+        assurance:'SIGNED_WEBAUTHN_ASSERTION_VERIFIER_CALLBACK_NOT_DISPLAY_ATTESTATION'
+      });
+      if(Buffer.byteLength(evidenceJson,'utf8')>32768)
+        return Object.freeze({archived:false});
+      evidenceDigest=sha256(Buffer.from(evidenceJson,'utf8')).toString('hex');
+    }catch{return Object.freeze({archived:false})}
     return transaction(db,()=>{
       if(!same(read(),pin))return Object.freeze({archived:false});
       const t=time();
       const saved=db.prepare('SELECT * FROM v2_j01_nonce_claims '+
         'WHERE issuer=? AND grant_sha256=? AND credential_id=?').get(
-          pin.issuer,grant.grantSha256,pin.credentialId);
+          pin.issuer,input.grantSha256,pin.credentialId);
       if(!saved||saved.revocation_epoch!==pin.revocationEpoch
-        ||saved.archived_at_ms!==null||saved.expires_at_ms<=t)
+        ||saved.archived_at_ms!==null||saved.expires_at_ms<=t
+        ||saved.consent_nonce!==payload.consentNonce
+        ||saved.operation_id!==payload.operationId
+        ||saved.incident_id!==payload.incidentId
+        ||saved.expires_at_ms!==payload.expiresAtMs
+        ||saved.counter!==rawAuth.readUInt32BE(33))
         return Object.freeze({archived:false});
+      db.prepare('INSERT INTO v2_j01_signed_receipts '+
+        '(issuer,grant_sha256,consent_nonce,credential_id,'+
+        'operation_id,incident_id,revocation_epoch,evidence_json,'+
+        'evidence_sha256,archived_at_ms) VALUES(?,?,?,?,?,?,?,?,?,?)')
+        .run(pin.issuer,input.grantSha256,payload.consentNonce,pin.credentialId,
+          payload.operationId,payload.incidentId,pin.revocationEpoch,
+          evidenceJson,evidenceDigest,t);
       const updated=db.prepare('UPDATE v2_j01_nonce_claims SET archived_at_ms=? '+
-        'WHERE issuer=? AND grant_sha256=? AND archived_at_ms IS NULL').run(
-          t,pin.issuer,grant.grantSha256);
-      return Object.freeze({archived:updated.changes===1});
+        'WHERE issuer=? AND grant_sha256=? AND archived_at_ms IS NULL')
+        .run(t,pin.issuer,input.grantSha256);
+      if(updated.changes!==1)fail('RC012_J01_RECEIPT_ATOMICITY_ERROR');
+      return Object.freeze({archived:true});
     });
   }
-  return Object.freeze({consumeNonce,archiveExactGrant,inspect,
+  // Owner-local forensic read, never a live Worker permission or J01 proof.
+  // A past receipt remains observable after revocation without re-enabling it.
+  function readSignedReceipt(grantSha256){
+    if(typeof grantSha256!=='string'||!HEX.test(grantSha256))
+      fail('RC012_J01_RECEIPT_HASH_REQUIRED');
+    const row=db.prepare('SELECT * FROM v2_j01_signed_receipts '+
+      'WHERE issuer=? AND grant_sha256=?').get(pin.issuer,grantSha256);
+    if(!row)return null;
+    const digest=sha256(Buffer.from(row.evidence_json,'utf8')).toString('hex');
+    if(digest!==row.evidence_sha256)
+      fail('RC012_J01_RECEIPT_INTEGRITY_FAILURE');
+    return Object.freeze({
+      grantSha256:row.grant_sha256,consentNonce:row.consent_nonce,
+      operationId:row.operation_id,incidentId:row.incident_id,
+      revocationEpoch:row.revocation_epoch,
+      evidenceSha256:row.evidence_sha256,
+      signedEvidenceJson:row.evidence_json,
+      archivedAtMs:row.archived_at_ms,
+      activeOwnerCredential:same(read(),pin),workerGrantIssued:false
+    });
+  }
+  return Object.freeze({consumeNonce,archiveExactGrant,readSignedReceipt,inspect,
     // Verification callbacks only; never create or change an owner enrollment.
     source:'existing-v2-access-sqlite-no-enrollment'});
 }

@@ -33,6 +33,19 @@ The owner's accepted execution goal is a single **usable, unified Remote Command
 - **Continuation contract.** At each new chat resume from this active authority plus the existing Project Brain/Notion P0 and current Git/host evidence; inspect only changed dependencies. Report verified product behavior, the single decisive remaining blocker and the next executable step. Avoid repeated whole-account or branch audits without a new dependency.
 
 Success means **a real owner can approve one exact operation, ChatGPT can execute that operation on the new native product with a current revocable signed grant, and that host can restore the old route without loss**. This criterion applies before a Stable or Full Access claim, with the full required release gates below still mandatory.
+### Current vertical proof boundary — 2026-12-06
+
+The native-host J01 verification bridge and V2-registry atomic signed
+receipt implementation exist as source only, scoped to legacy GUI
+pointer/keyboard grant semantics. They require independently enrolled
+trusted credentials and a host-owned native context resolver. The bridge
+generates no approval and no Worker grant. The full signed public
+assertion receipt remains auditable after revocation, with no second
+permission DB. Locally tested synthetic ES256 evidence must never count
+as owner attendance, independent transaction display, real ChatGPT
+authorization, system_status approval or production cutover. The next
+actual product dependency is protected owner-account/RP enrollment and a
+reviewed exact action-specific signed Worker admission path.
 ## Required acceptance
 
 1. Inspect and reconcile every relevant active personal and organizational developer contribution by exact SHA/patch equivalence, retaining unique accepted security and functional changes. Preserve uncommitted changes and distinct history until verified replacement.

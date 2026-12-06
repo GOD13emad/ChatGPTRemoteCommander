@@ -53,6 +53,36 @@ No existing Linux X11, Wayland, Windows OS account, polkit prompt or platform
 WebAuthn UV response by itself proves that a trusted UI showed the exact J01
 privileged action. Do not silently downgrade that security gate.
 
+## Owner-host verified-proof bridge (source-only, NO_GRANT)
+
+The source module src/v012-owner-j01-verification-bridge.mjs provides a
+native-host-only proposal/verification adapter over existing
+createJ01WebAuthnVerifier and V2GrantRegistry: fresh nonce, native owner/seat
+context before/after, exact canonical payload, independent pinned WebAuthn
+credential with UP+UV, atomic counter claim and append-only signed public
+evidence receipt. It cannot sign an owner approval, enroll a device, grant
+a Worker, or relax the real native-owner authorizer.
+
+The module src/v012-j01-atomic-nonce-journal.mjs stores complete signed
+public evidence and validates operation/incident/nonce/counter/digest in
+one SQLite transaction; v2-access.sqlite remains the ONLY permission DB.
+A receipt is forensic evidence, NOT permission. Synthetic ES256 tests
+establish only protocol compatibility.
+
+The existing J01 schema covers GUI pointer/keyboard requests only.
+It is NOT a system_status tool grant. Actual read-only tool approval
+requires its own signed exact-action contract. Before live cutover,
+an independently trusted HTTPS owner RP and exact-operation display must
+still be enrolled and verified. Plain WebAuthn UV proves credential use,
+not protected display of the transaction text. Hardware-protected
+Android Protected Confirmation may be an option on supported devices
+with separately verified attestation; no hardware capability is inferred.
+
+The bridge is not exposed as MCP or enabled by the existing install:
+a qualified OS-owner service must inject the trusted native payload and
+context resolvers; the externally protected RP must supply the fresh
+signed assertion. All outputs have workerGrantIssued:false.
+No caller-supplied test signer or ordinary GUI can claim that authority.
 ## Native Windows Hello availability preflight (QA only)
 
 `platform-readiness-windows.ps1` uses Microsoft's supported
