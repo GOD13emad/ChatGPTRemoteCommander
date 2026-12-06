@@ -335,6 +335,80 @@ export function createV012OwnerGrantAdministration({
         fail('V012_OWNER_GRANT_REVOKE_POST_CONSENT_UNVERIFIED');
       return Object.freeze({revoked:true,alreadyInactive:false});
     },
+    // One fixed-scope owner-local ONBOARDING action. No HTTP/MCP client
+    // controls the tool list, host, AI identity, or permanent expiry.
+    // The durable V2 registry gets ONE real native-owner consent and commits
+    // both Worker enrollment and bounded operation policy atomically.
+    async approvePersistentOwnerPair(){
+      if(typeof resolveTrustedOperationScopes!=='function'
+        ||typeof registry.enrollPersistentOwnerPair!=='function')
+        fail('V012_OWNER_PERSISTENT_PAIR_NOT_CONFIGURED');
+      const first=await evidence();
+      const trusted=await resolveTrustedOperationScopes(Object.freeze({
+        workerContext:first.workerContext,route:first.route
+      }));
+      if(!Array.isArray(trusted)||trusted.length<1)
+        fail('V012_OWNER_PERSISTENT_PAIR_EMPTY_POLICY');
+      // When a real native signer exists, explicitly include only its
+      // fixed internal worker.register capability in this SAME initial
+      // consent; signed registrations can then auto-renew without
+      // additional popups while the current host/client pair is trusted.
+      const scopes=workerAuthority&&resolveSignedWorkerEnvelope
+        ?[...trusted,Object.freeze({tool:'worker.register',
+          target:Object.freeze({kind:'host-shell',id:'system-status'})})]
+        :trusted;
+      const parent=registry.readWorkerGrant(first.workerContext);
+      // A repeated CLI request to a fully active pair is read-only and
+      // does not generate another owner-confirmation dialog.
+      const expiration=253402300799000;
+      const allCurrent=parent?.status==='ACTIVE'
+        &&parent.bindingId===first.workerContext.bindingId
+        &&parent.expiresAtMs===expiration
+        &&scopes.every(item=>{
+          const route=normalizeV2Route({
+            hostId:first.workerContext.hostId,
+            profileId:first.workerContext.profileId,
+            principalId:first.workerContext.principalId,
+            conversationId:first.workerContext.conversationId,
+            operationId:'owner-policy-scope-v1',target:item.target
+          });
+          const grant=registry.readWorkerToolGrant(
+            route,first.workerContext,item.tool);
+          return grant?.status==='ENABLED'
+            &&grant.bindingId===first.workerContext.bindingId
+            &&grant.expiresAtMs===expiration
+            &&registry.isWorkerAllowed(route,first.workerContext,item.tool);
+        });
+      if(allCurrent)return Object.freeze({
+        approved:true,alreadyActive:true,toolCount:scopes.length
+      });
+      const result=await registry.enrollPersistentOwnerPair({
+        workerContext:first.workerContext,
+        scopes,expectedRevision:parent?.revision??0,
+        actor:identity.principalId,
+        reason:'Owner explicitly enabled one persistent paired AI and tools'
+      });
+      const after=await evidence();
+      if(!sameCanary(first,after)
+        ||result.status!=='ACTIVE'
+        ||result.persistentUntilRevoked!==true
+        ||result.toolsApproved!==scopes.length)
+        fail('V012_OWNER_PERSISTENT_PAIR_POST_APPROVAL_UNVERIFIED');
+      for(const item of scopes){
+        const route=normalizeV2Route({
+          hostId:after.workerContext.hostId,
+          profileId:after.workerContext.profileId,
+          principalId:after.workerContext.principalId,
+          conversationId:after.workerContext.conversationId,
+          operationId:'owner-policy-audit-probe',target:item.target
+        });
+        if(registry.isWorkerAllowed(route,after.workerContext,item.tool)!==true)
+          fail('V012_OWNER_PERSISTENT_PAIR_POST_APPROVAL_UNVERIFIED');
+      }
+      return Object.freeze({
+        approved:true,alreadyActive:false,toolCount:scopes.length
+      });
+    },
     async approveOperationPolicy(){
       if(typeof resolveTrustedOperationScopes!=='function'
         ||typeof registry.changeWorkerOperationPolicy!=='function')

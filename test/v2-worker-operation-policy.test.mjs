@@ -4,6 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {V2GrantRegistry} from '../src/v2-grant-registry.mjs';
+import {createNativeOwnerAdministrationAuthorizer}
+  from '../src/native-owner-administration-authorizer.mjs';
 
 const id=Object.freeze({
  hostId:'host-a',principalId:'owner',profileId:'profile',
@@ -155,4 +157,113 @@ test('owner batch grant spans operations and registry restart without repeated p
   if(reopened)reopened.close();else{try{f.registry.close()}catch{}}
   f.cleanup();
  }
+});
+
+
+// This is a true native-authorizer integration (owner/session callback fixture),
+// not an MCP flag that can mint grants or a substitute for OS UAC/sudo.
+function pairedOwnerFixture(){
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-owner-once-'));
+ const state={now:Date.now(),approved:true,prompts:[],bindingId:id.bindingId,
+   onConsent:null};
+ const owner=()=>({
+   source:'native-owner-attested',hostId:id.hostId,profileId:id.profileId,
+   principalId:id.principalId,conversationId:id.conversationId,
+   bindingId:state.bindingId,ownerSidHash:id.ownerSidHash,
+   expiresAtMs:state.now+45000
+ });
+ const seat=()=>({
+   ownerSidHash:id.ownerSidHash,osSessionId:'windows-session-1',
+   seatId:'console',displayId:'default',sessionType:'win32',leaderPid:550
+ });
+ const authorization=createNativeOwnerAdministrationAuthorizer({
+   now:()=>state.now,
+   nativeSessionBindings:{
+     resolveNativeOwnerContext:async()=>owner()
+   },
+   ownerSessionProvider:{
+     getOwnerSessionSnapshot:async()=>seat(),
+     requestConsent:async request=>{
+       state.prompts.push(request);
+       state.onConsent?.();
+       return state.approved;
+     }
+   }
+ });
+ const directory=path.join(dir,'private');
+ const registry=new V2GrantRegistry({
+   directory,now:()=>state.now,authorizeAdministration:authorization
+ });
+ return {directory,registry,state,authorization,
+   cleanup(){fs.rmSync(dir,{recursive:true,force:true});}};
+}
+const persistent=async(f,overrides={})=>f.registry.enrollPersistentOwnerPair({
+ workerContext:id,scopes,expectedRevision:0,actor:'owner',
+ reason:'Owner explicitly enrolled this persistent AI client',...overrides
+});
+test('ONE real owner consent atomically enables persistent scoped tools across restart, time and revocation',async()=>{
+ const f=pairedOwnerFixture();let reopened=null;
+ try{
+  assert.equal(f.registry.isWorkerAllowed(route('none'),id,'run_shell'),false);
+  const grant=await persistent(f);
+  assert.equal(grant.status,'ACTIVE');
+  assert.equal(grant.persistentUntilRevoked,true);
+  assert.equal(grant.toolsApproved,2);
+  assert.equal(grant.expiresAtMs,253402300799000);
+  assert.equal(f.state.prompts.length,1);
+  assert.match(f.state.prompts[0].message,/persistent paired-client approval/i);
+  assert.match(f.state.prompts[0].message,/until OWNER REVOCATION/i);
+  assert.match(f.state.prompts[0].message,/run_shell/);
+  assert.equal(f.registry.workerGrantEvents(id).length,1);
+  assert.equal(f.registry.isWorkerAllowed(route('any-1'),id,'run_shell'),true);
+  assert.equal(f.registry.isWorkerAllowed(route('any-2'),id,'system_status'),true);
+  assert.equal(f.registry.isWorkerAllowed(route('any-3'),id,'delete_path'),false);
+  assert.equal(f.state.prompts.length,1,'no extra popup for each tool');
+  f.registry.close();
+  // The host's own registration and scoped grant survive many 24h windows.
+  f.state.now+=120*86400000;
+  reopened=new V2GrantRegistry({
+    directory:f.directory,now:()=>f.state.now,
+    authorizeAdministration:f.authorization
+  });
+  assert.equal(reopened.isWorkerAllowed(route('later-run'),id,'run_shell'),true);
+  assert.equal(reopened.isWorkerAllowed(route('later-read'),id,'system_status'),true);
+  assert.equal(f.state.prompts.length,1);
+  const before=reopened.readWorkerGrant(id);
+  await reopened.changeWorkerGrant({
+    workerContext:id,status:'REVOKED',expectedRevision:before.revision,
+    actor:'owner',reason:'Owner revoked this persistent device pair'
+  });
+  assert.equal(f.state.prompts.length,2,'revoke requires explicit owner action');
+  assert.equal(reopened.isWorkerAllowed(route('revoked-1'),id,'run_shell'),false);
+  assert.equal(reopened.isWorkerAllowed(route('revoked-2'),id,'system_status'),false);
+  assert.equal(reopened.workerGrantEvents(id).length,2);
+  await assert.rejects(reopened.enrollPersistentOwnerPair({
+    workerContext:id,scopes,expectedRevision:2,actor:'owner',
+    reason:'Try to reuse already revoked owner binding'
+  }),{code:'V2_OWNER_PAIR_BINDING_REUSE'});
+  assert.equal(f.state.prompts.length,2);
+ }finally{
+  if(reopened)reopened.close();else{try{f.registry.close()}catch{}}
+  f.cleanup();
+ }
+});
+test('ONE persistent-pair request denies forged scopes, denied prompts and changing native owner seat',async()=>{
+ const f=pairedOwnerFixture();
+ try{
+  await assert.rejects(persistent(f,{
+    scopes:[...scopes,{tool:'v2_private_owner_bind',target:scopes[0].target}]
+  }),{code:'V2_OWNER_PAIR_RESERVED_SCOPE'});
+  assert.equal(f.state.prompts.length,0);
+  assert.equal(f.registry.readWorkerGrant(id),null);
+  f.state.approved=false;
+  await assert.rejects(persistent(f),{code:'V2_OWNER_PAIR_NATIVE_APPROVAL_REQUIRED'});
+  assert.equal(f.registry.readWorkerGrant(id),null);
+  assert.equal(f.registry.workerGrantEvents(id).length,0);
+  f.state.approved=true;
+  f.state.onConsent=()=>{f.state.bindingId='b'.repeat(64);};
+  await assert.rejects(persistent(f),{code:'V2_OWNER_PAIR_NATIVE_APPROVAL_REQUIRED'});
+  assert.equal(f.registry.readWorkerGrant(id),null);
+  assert.equal(f.registry.workerGrantEvents(id).length,0);
+ }finally{f.close?.();f.registry.close();f.cleanup();}
 });

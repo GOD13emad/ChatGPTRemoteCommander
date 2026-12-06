@@ -500,3 +500,49 @@ test('production signed Worker renewal continues only under an already owner-app
   f.close();
  }
 });
+
+
+// This owner-local API accepts no tool, expiry or elevation request from
+// the IPC caller: all scopes come from the trusted production bootstrap.
+test('owner-local enable-once grants a trusted multi-tool batch with exactly one native prompt',async()=>{
+ const f=fixture({withPolicy:true});
+ try{
+  assert.equal(f.state.prompts.length,0);
+  const first=await f.controller.approvePersistentOwnerPair();
+  assert.deepEqual(first,{approved:true,alreadyActive:false,toolCount:2});
+  assert.equal(f.state.prompts.length,1);
+  assert.match(f.state.prompts[0].message,/persistent paired-client approval/i);
+  const again=await f.controller.approvePersistentOwnerPair();
+  assert.deepEqual(again,{approved:true,alreadyActive:true,toolCount:2});
+  assert.equal(f.state.prompts.length,1);
+  assert.equal((await f.controller.inspect()).workerActive,true);
+ }finally{f.close();}
+});
+test('owner-local enable-once never prompts when policy source absent',async()=>{
+ const f=fixture();
+ try{
+  await assert.rejects(f.controller.approvePersistentOwnerPair(),
+    {code:'V012_OWNER_PERSISTENT_PAIR_NOT_CONFIGURED'});
+  assert.equal(f.state.prompts.length,0);
+ }finally{f.close();}
+});
+
+
+// Signed Worker auto-registration is part of the one owner decision:
+// no second native dialog for a fixed internally signed renewal route.
+test('owner-local enable-once includes fixed signed Worker registration, no second approval',async()=>{
+ const f=fixture({withPolicy:true,withSigner:true});
+ try{
+  const result=await f.controller.approvePersistentOwnerPair();
+  assert.deepEqual(result,{approved:true,alreadyActive:false,toolCount:3});
+  assert.equal(f.state.prompts.length,1);
+  assert.match(f.state.prompts[0].message,/worker.register/);
+  const registered=await f.controller.registerSignedWorker();
+  assert.equal(registered.registered,true);
+  assert.equal(f.state.prompts.length,1);
+  assert.equal(f.state.registrationCalls,1);
+  const again=await f.controller.approvePersistentOwnerPair();
+  assert.deepEqual(again,{approved:true,alreadyActive:true,toolCount:3});
+  assert.equal(f.state.prompts.length,1);
+ }finally{f.close();}
+});

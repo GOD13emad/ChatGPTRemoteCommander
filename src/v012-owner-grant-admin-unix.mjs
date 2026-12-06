@@ -10,7 +10,7 @@ import path from 'node:path';
 
 const ACTIONS=new Set(['inspect','approve_worker','approve_system_status_canary',
   'approve_worker_registration','register_signed_worker',
-  'approve_operation_policy','revoke_operation_policy',
+  'approve_operation_policy','approve_persistent_owner_pair','revoke_operation_policy',
   'revoke_canary_worker']);
 const fail=code=>{throw Object.assign(new Error(code),{code});};
 export function safeOwnerAdminDenialCode(error){
@@ -115,6 +115,8 @@ export function createV012OwnerGrantAdminUnix({
                   ?await administration.registerSignedWorker?.()
                   :action==='approve_operation_policy'
                     ?await administration.approveOperationPolicy?.()
+                    :action==='approve_persistent_owner_pair'
+                      ?await administration.approvePersistentOwnerPair?.()
                     :action==='revoke_operation_policy'
                       ?await administration.revokeOperationPolicy?.()
                       :await administration.revokeCanaryWorker?.();
@@ -129,6 +131,8 @@ export function createV012OwnerGrantAdminUnix({
             ?{ok:true,registered:result?.registered===true}
             :action==='approve_operation_policy'
               ?{ok:true,approved:result?.policyAllowed===true}
+              :action==='approve_persistent_owner_pair'
+                ?{ok:true,approved:result?.approved===true}
               :action==='revoke_operation_policy'
                 ?{ok:true,revoked:result?.revoked===true}
                 :action==='revoke_canary_worker'
@@ -157,10 +161,13 @@ export function createV012OwnerGrantAdminUnix({
             lastInspectDenialLabel=label;
           }
         }else if(action==='register_signed_worker'
-          ||action==='approve_operation_policy'){
+          ||action==='approve_operation_policy'
+          ||action==='approve_persistent_owner_pair'){
           try{process.stderr.write((action==='register_signed_worker'
             ?'RC012_OWNER_SIGNED_REGISTER_DENIED '
-            :'RC012_OWNER_OPERATION_POLICY_DENIED ')+
+            :action==='approve_persistent_owner_pair'
+              ?'RC012_OWNER_PERSISTENT_PAIR_DENIED '
+              :'RC012_OWNER_OPERATION_POLICY_DENIED ')+
             safeOwnerAdminDenialCode(error)+'\n');}catch{}
         }
         socket.end('{"ok":false,"code":"OWNER_DENIED"}\n');

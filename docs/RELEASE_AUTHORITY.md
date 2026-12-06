@@ -124,7 +124,18 @@ in multiple chats and after restart with ZERO repeat Commander approval
 prompts; separately prove an OS-authorized elevated service for selected
 Administrator/root actions; verify explicit revoke immediately denies
 new requests and can rollback the former installed route. Device input,
-certificate jargon or optional phone cannot be mandatory. This is
+certificate jargon or optional phone cannot be mandatory. Source-only implementation update: V2GrantRegistry.enrollPersistentOwnerPair
+now atomically commits the pinned parent Worker and explicit tool policy with
+ONE native owner approval. The signed internal worker.register can share
+that decision. Same-pair retries do not re-prompt, and the registry
+retains the grant until explicit revocation (or authenticated key change).
+This is not yet a qualified reboot-persistent product: the existing
+V2NativeOwnerSessionBindings intentionally expire after up to one hour
+and are cleared on restart; a separate verified durable owner-pair
+rehydration and native OS-approved Administrator/root service are required.
+No installed Core or Router has been promoted. NoPromote remains in force.
+
+This is
 ACCEPTED PRODUCT DIRECTION, not proof it is shipped; maintain NoPromote
 until the actual one-time mechanism and live-host installation pass.
 

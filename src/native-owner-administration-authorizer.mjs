@@ -6,6 +6,7 @@ const ID=/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const HASH=/^[a-f0-9]{64}$/;
 const BINDING=/^[a-f0-9]{32,64}$/;
 const WORKER=/^cw_[a-f0-9]{64}$/;
+const PERSISTENT_OWNER_EXPIRY_MS=253402300799000;
 const TOOL=/^(?=.{1,80}$)[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*$/;
 const OWNER_FIELDS=Object.freeze([
   'source','hostId','profileId','principalId','conversationId',
@@ -129,17 +130,20 @@ function normalizeRequest(value,now){
     return Object.freeze({kind:r.kind,actor:r.actor,status:r.status,
       reason:r.reason.trim(),expiresAtMs:r.expiresAtMs,workerContext,route,tool:r.tool});
   }
-  if(kind.value==='worker-policy-grant'){
+  if(kind.value==='worker-policy-grant'||kind.value==='owner-paired-persistent-grant'){
+    const persistent=kind.value==='owner-paired-persistent-grant';
     const r=exact(value,[
       'kind','action','status','actor','workerContext','scopes','reason','expiresAtMs'
     ],'NATIVE_OWNER_ADMIN_REQUEST_INVALID');
     const workerContext=workerOf(r.workerContext);
-    if(r.action!==r.status||!['ENABLED','REVOKED'].includes(r.status)
+    if(r.action!==r.status
+      ||(persistent?r.status!=='ACTIVE':!['ENABLED','REVOKED'].includes(r.status))
       ||!safeId(r.actor)||r.actor!==workerContext.principalId
       ||!safeReason(r.reason)
-      ||(r.status==='ENABLED'
-        ?!Number.isSafeInteger(r.expiresAtMs)||r.expiresAtMs<=now
-        :r.expiresAtMs!==null)
+      ||(persistent?r.expiresAtMs!==PERSISTENT_OWNER_EXPIRY_MS:
+        (r.status==='ENABLED'
+          ?!Number.isSafeInteger(r.expiresAtMs)||r.expiresAtMs<=now
+          :r.expiresAtMs!==null))
       ||!Array.isArray(r.scopes)||isProxy(r.scopes)
       ||Object.getPrototypeOf(r.scopes)!==Array.prototype
       ||r.scopes.length<1||r.scopes.length>128)
@@ -148,7 +152,8 @@ function normalizeRequest(value,now){
     for(const item of r.scopes){
       const x=exact(item,['tool','target'],'NATIVE_OWNER_ADMIN_REQUEST_INVALID');
       if(typeof x.tool!=='string'||!TOOL.test(x.tool)
-        ||['worker.register','v2_private_owner_bind','v2_workflow_step'].includes(x.tool))
+        ||['v2_private_owner_bind','v2_workflow_step'].includes(x.tool)
+        ||(!persistent&&x.tool==='worker.register'))
         fail('NATIVE_OWNER_ADMIN_REQUEST_INVALID');
       const route=normalizeV2Route({
         hostId:workerContext.hostId,profileId:workerContext.profileId,
@@ -156,6 +161,13 @@ function normalizeRequest(value,now){
         conversationId:workerContext.conversationId,
         operationId:'owner-policy-scope-v1',target:x.target
       });
+      // Automatic signed Worker renewal is exclusively internal and
+      // bound to the exact fixed native canary target. Never allow a
+      // network/CLI caller to choose a registration route or scope.
+      if(persistent&&x.tool==='worker.register'
+        &&(route.target.kind!=='host-shell'
+          ||route.target.id!=='system-status'))
+        fail('NATIVE_OWNER_ADMIN_REQUEST_INVALID');
       const key=JSON.stringify([x.tool,route.target.kind,route.target.id]);
       if(seen.has(key))fail('NATIVE_OWNER_ADMIN_REQUEST_INVALID');
       seen.add(key);
@@ -182,6 +194,9 @@ export function compactNativeOwnerGrantPrompt(request,owner,snapshot){
     'OS seat: '+snapshot.seatId,
     'Owner binding: '+owner.bindingId.slice(0,12)
   ];
+  if(request.kind==='owner-paired-persistent-grant')
+    lines.push('One-time persistent paired-client approval: valid until OWNER REVOCATION.',
+      'This allows the exact listed normal host-user tools without repeat Commander prompts.');
   if(request.scopes){
     lines.push('Exact allowed operations: '+request.scopes.length);
     // Consistent fingerprint: no truncation of the authorization scope itself.
@@ -189,6 +204,9 @@ export function compactNativeOwnerGrantPrompt(request,owner,snapshot){
       JSON.stringify(request.scopes.map(x=>[x.tool,x.target.kind,x.target.id]))
     ).digest('hex');
     lines.push('Scope fingerprint: '+fingerprint.slice(0,16));
+    if(request.kind==='owner-paired-persistent-grant')
+      lines.push('Approved tools and targets:',policyScopeSummary(request.scopes),
+        'A stolen AI/API client credential can control these approved host tools until revoked.');
   }
   if(request.route)lines.push('Operation: '+request.route.operationId.slice(0,64));
   if(request.tool)lines.push('Tool: '+request.tool);
@@ -229,9 +247,14 @@ export function createNativeOwnerAdministrationAuthorizer({
           ||request.workerContext.ownerSidHash!==before.ownerSidHash
         ))||(request.route&&!routeMatchesOwner(request.route,before)))
         return false;
-      if(request.expiresAtMs!==null&&request.expiresAtMs>before.expiresAtMs)return false;
+      // A one-time persistent profile intentionally outlives the short
+      // owner-session proof, but is allowed only after real native consent.
+      if(request.kind!=='owner-paired-persistent-grant'
+        &&request.expiresAtMs!==null&&request.expiresAtMs>before.expiresAtMs)return false;
       const approved=await ownerSessionProvider.requestConsent({
-        title:'Commander — Confirm exact access grant',
+        title:request.kind==='owner-paired-persistent-grant'
+          ?'Commander — Enable trusted AI access until revoked'
+          :'Commander — Confirm exact access grant',
         message:compactNativeOwnerGrantPrompt(request,before,snapshot),
         expectedOwnerSidHash:before.ownerSidHash,
         expectedOsSessionId:snapshot.osSessionId

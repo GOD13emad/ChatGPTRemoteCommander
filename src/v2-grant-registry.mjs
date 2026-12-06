@@ -21,6 +21,9 @@ const WORKER_CONTEXT_FIELDS = Object.freeze([
   'tunnelIdHash','capabilityPolicyDigest'
 ]);
 const MAX_WORKER_GRANT_TTL_MS = 86_400_000;
+// Persistent paired-owner grant is intentionally distinct from the ordinary
+// 24-hour temporary Worker grant. Valid until native owner revokes/rotates.
+const OWNER_PAIRED_PERSISTENT_EXPIRY_MS = 253402300799000;
 const OWNER_POLICY_OPERATION_ID='owner-policy-scope-v1';
 function exactRecord(value, fields, code) {
   if (!value || typeof value !== 'object' || Array.isArray(value) || isProxy(value)
@@ -482,6 +485,128 @@ export class V2GrantRegistry {
       this.db.exec('COMMIT');
       return this.readWorkerToolGrant(r,c,tool);
     } catch(error){try{this.db.exec('ROLLBACK');}catch{}throw error;}
+  }
+  // The host owner affirmatively enrolls one pinned AI/client Worker ONCE.
+  // This method does NOT accept an arbitrary MCP operation or install root.
+  // It inserts the parent and exact selected tool policy in ONE SQLite
+  // transaction after ONE real native-owner authorization callback.
+  // Existing signed Worker verification and OS token boundaries still apply.
+  async enrollPersistentOwnerPair({
+    workerContext,scopes,expectedRevision,actor,reason
+  }={}){
+    const c=workerContextOf(workerContext);
+    const selected=ownerPolicyScopes(scopes);
+    if(!Number.isSafeInteger(expectedRevision)||expectedRevision<0
+      ||actor!==c.principalId||!safeId(actor)
+      ||typeof reason!=='string'||reason.trim().length<5
+      ||reason.length>400)
+      fail('V2_OWNER_PAIR_ENROLLMENT_INVALID');
+    // These are control-plane actions, not owner-selected host tools.
+    if(selected.some(x=>
+      ['v2_private_owner_bind','v2_workflow_step'].includes(x.tool)
+      ||(x.tool==='worker.register'
+        &&(x.target.kind!=='host-shell'||x.target.id!=='system-status'))
+    ))fail('V2_OWNER_PAIR_RESERVED_SCOPE');
+    const before=this.readWorkerGrant(c);
+    let now=this.now();
+    if(!Number.isSafeInteger(now)||now<0
+      ||now>=OWNER_PAIRED_PERSISTENT_EXPIRY_MS
+      ||(before?.revision??0)!==expectedRevision)
+      fail('V2_OWNER_PAIR_EPOCH_CHANGED');
+    if(before?.status==='ACTIVE'&&before.expiresAtMs>now)
+      fail('V2_OWNER_PAIR_EXISTING_ACTIVE');
+    if(before?.bindingId===c.bindingId)
+      fail('V2_OWNER_PAIR_BINDING_REUSE');
+    // The native provider must show the exact client and selected tools
+    // including the persistent/until-revoked lifetime; not a fake flag.
+    if(await this.authorizeAdministration({
+      kind:'owner-paired-persistent-grant',action:'ACTIVE',
+      status:'ACTIVE',actor,workerContext:c,scopes:selected,
+      reason:reason.trim(),expiresAtMs:OWNER_PAIRED_PERSISTENT_EXPIRY_MS
+    })!==true)fail('V2_OWNER_PAIR_NATIVE_APPROVAL_REQUIRED');
+    this.db.exec('BEGIN IMMEDIATE');
+    try{
+      now=this.now();
+      if(!Number.isSafeInteger(now)||now<0
+        ||now>=OWNER_PAIRED_PERSISTENT_EXPIRY_MS)
+        fail('V2_OWNER_PAIR_CLOCK_INVALID');
+      const parent=this.db.prepare('SELECT * FROM v2_worker_grants WHERE '+
+        'host=? AND principal=? AND profile=? AND conversation=? AND worker_id=?')
+        .get(c.hostId,c.principalId,c.profileId,c.conversationId,c.workerId);
+      const oldRevision=Number(parent?.revision??0);
+      if(oldRevision!==expectedRevision)
+        fail('V2_OWNER_PAIR_EPOCH_CHANGED');
+      if(parent&&!workerStableMatches(parent,c))
+        fail('V2_OWNER_PAIR_WORKER_IDENTITY_CHANGED');
+      if(parent&&(
+        (parent.status==='ACTIVE'&&Number(parent.expires_at_ms)>now)
+        ||parent.binding_id===c.bindingId
+      ))fail('V2_OWNER_PAIR_EXISTING_OR_REPLAYED');
+      const revision=oldRevision+1,stamp=new Date(now).toISOString();
+      const expiry=OWNER_PAIRED_PERSISTENT_EXPIRY_MS;
+      this.db.prepare('INSERT INTO v2_worker_grants '+
+        '(host,principal,profile,conversation,worker_id,key_id,owner_sid_hash,'+
+        'device_provider,device_id_hash,tunnel_provider,tunnel_id_hash,'+
+        'capability_policy_digest,binding_id,status,revision,issued_at_ms,'+
+        'expires_at_ms,actor,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) '+
+        'ON CONFLICT(host,principal,profile,conversation,worker_id) DO UPDATE SET '+
+        'key_id=excluded.key_id,owner_sid_hash=excluded.owner_sid_hash,'+
+        'device_provider=excluded.device_provider,device_id_hash=excluded.device_id_hash,'+
+        'tunnel_provider=excluded.tunnel_provider,tunnel_id_hash=excluded.tunnel_id_hash,'+
+        'capability_policy_digest=excluded.capability_policy_digest,'+
+        'binding_id=excluded.binding_id,status=excluded.status,revision=excluded.revision,'+
+        'issued_at_ms=excluded.issued_at_ms,expires_at_ms=excluded.expires_at_ms,'+
+        'actor=excluded.actor,updated_at=excluded.updated_at')
+        .run(...workerColumns(c),'ACTIVE',revision,now,expiry,actor,stamp);
+      this.db.prepare('INSERT INTO v2_worker_grant_events '+
+        '(host,principal,profile,conversation,worker_id,binding_id,status,'+
+        'revision,issued_at_ms,expires_at_ms,actor,reason,occurred_at) '+
+        'VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)')
+        .run(c.hostId,c.principalId,c.profileId,c.conversationId,c.workerId,
+          c.bindingId,'ACTIVE',revision,now,expiry,actor,reason.trim(),stamp);
+      for(const item of selected){
+        const route=ownerPolicyRoute(c,item.target);
+        const scope=workerToolScope(route,item.tool);
+        const previous=this.db.prepare('SELECT * FROM v2_worker_tool_grants WHERE '+
+          'host=? AND principal=? AND profile=? AND conversation=? '+
+          'AND operation_id=? AND kind=? AND target=? AND tool=? AND worker_id=?')
+          .get(...scope,c.workerId);
+        if(previous&&!workerStableMatches(previous,c))
+          fail('V2_OWNER_PAIR_POLICY_IDENTITY_CHANGED');
+        if(previous?.status==='ENABLED'
+          &&previous.binding_id!==c.bindingId
+          &&parent?.status==='ACTIVE'
+          &&Number(previous.expires_at_ms)>now)
+          fail('V2_OWNER_PAIR_POLICY_ACTIVE_EPOCH_CONFLICT');
+        const toolRevision=Number(previous?.revision??0)+1;
+        this.db.prepare('INSERT INTO v2_worker_tool_grants '+
+          '(host,principal,profile,conversation,operation_id,kind,target,tool,worker_id,'+
+          'key_id,owner_sid_hash,device_provider,device_id_hash,tunnel_provider,'+
+          'tunnel_id_hash,capability_policy_digest,binding_id,status,revision,'+
+          'issued_at_ms,expires_at_ms,actor,updated_at) '+
+          'VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) '+
+          'ON CONFLICT(host,principal,profile,conversation,operation_id,kind,target,tool,worker_id) '+
+          'DO UPDATE SET key_id=excluded.key_id,owner_sid_hash=excluded.owner_sid_hash,'+
+          'device_provider=excluded.device_provider,device_id_hash=excluded.device_id_hash,'+
+          'tunnel_provider=excluded.tunnel_provider,tunnel_id_hash=excluded.tunnel_id_hash,'+
+          'capability_policy_digest=excluded.capability_policy_digest,binding_id=excluded.binding_id,'+
+          'status=excluded.status,revision=excluded.revision,issued_at_ms=excluded.issued_at_ms,'+
+          'expires_at_ms=excluded.expires_at_ms,actor=excluded.actor,updated_at=excluded.updated_at')
+          .run(...scope,c.workerId,c.keyId,c.ownerSidHash,c.deviceProvider,
+            c.deviceIdHash,c.tunnelProvider,c.tunnelIdHash,c.capabilityPolicyDigest,
+            c.bindingId,'ENABLED',toolRevision,now,expiry,actor,stamp);
+        this.db.prepare('INSERT INTO v2_worker_tool_grant_events '+
+          '(host,principal,profile,conversation,operation_id,kind,target,tool,worker_id,'+
+          'binding_id,status,revision,issued_at_ms,expires_at_ms,actor,reason,occurred_at) '+
+          'VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+          .run(...scope,c.workerId,c.bindingId,'ENABLED',toolRevision,now,expiry,
+            actor,reason.trim(),stamp);
+      }
+      this.db.exec('COMMIT');
+      return Object.freeze({status:'ACTIVE',revision,
+        expiresAtMs:expiry,toolsApproved:selected.length,
+        persistentUntilRevoked:true});
+    }catch(error){try{this.db.exec('ROLLBACK');}catch{}throw error;}
   }
   // One native-owner consent authorizes a set of exact tools and targets
   // across independent operation IDs. No wildcard or MCP endpoint for this.
