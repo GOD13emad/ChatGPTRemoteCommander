@@ -125,11 +125,15 @@ export function createWindowsNativeOwnerTunnelObserver({
     const stamp=now();
     if(!Number.isSafeInteger(stamp)||stamp<at||stamp-verified.lastPollAtMs>120000)
       fail('RC012_WINDOWS_NATIVE_OBSERVER_STALE');
+    // Persist the enrolled owner+certificate+binary pair identity, not a
+    // particular process instance. PID, start time, socket and fresh health
+    // remain independently verified above on EVERY observation. Otherwise
+    // ordinary restart/reboot would invalidate an owner-approved durable
+    // Worker grant even though its authenticated client pair is unchanged.
     const tunnelIdHash=digest(JSON.stringify([
-      'rc012.windows.native.tunnel.v1',scope.hostId,scope.profileId,
+      'rc012.windows.native.owner-pair.v2',scope.hostId,scope.profileId,
       scope.ownerSidHash,scope.expectedClientLeafDerSha256,
-      scope.expectedExecutableSha256,before.pid,before.startedAtMs,
-      verified.clientInstanceId
+      scope.expectedExecutableSha256
     ]));
     return Object.freeze({
       source:'native-tunnel-attestor',provider:'openai-secure-mcp-tunnel',

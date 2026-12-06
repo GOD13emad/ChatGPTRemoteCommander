@@ -11,20 +11,22 @@ const pin=Object.freeze({
   expectedExecutableSha256:'b'.repeat(64),expectedClientLeafDerSha256:'c'.repeat(64),
   healthPort:48335
 });
-function fixture({owner=pin.ownerSidHash,changedPid=false,badHealth=false,listenerAddresses=['127.0.0.1']}={}){
+function fixture({owner=pin.ownerSidHash,changedPid=false,badHealth=false,listenerAddresses=['127.0.0.1'],
+  processPid=111,processStartedAtMs=stamp-20000,clientInstanceId='rc012-synthetic-fixture-instance-12345',
+  selectedPin=pin}={}){
   let count=0;
   const inspectProcess=async()=>({
-    schema:1,source:'windows-native-owner-cim-tcp',profileId:pin.profileId,
-    pid:changedPid&&count++>0?222:111,startedAtMs:stamp-20000,
-    healthPort:pin.healthPort,processOwned:true,socketOwned:true,matchCount:1,
+    schema:1,source:'windows-native-owner-cim-tcp',profileId:selectedPin.profileId,
+    pid:changedPid&&count++>0?222:processPid,startedAtMs:processStartedAtMs,
+    healthPort:selectedPin.healthPort,processOwned:true,socketOwned:true,matchCount:1,
     listenerAddresses,
-    executablePath:pin.expectedExecutablePath,executableSha256:pin.expectedExecutableSha256
+    executablePath:selectedPin.expectedExecutablePath,executableSha256:selectedPin.expectedExecutableSha256
   });
   const fetchImpl=async url=>{
     const data=url.endsWith('/health?details=true')?{
       live:true,ready:true,runtime:{
-        started_at:new Date(stamp-20000).toISOString(),
-        instance_id:'rc012-synthetic-fixture-instance-12345'
+        started_at:new Date(processStartedAtMs).toISOString(),
+        instance_id:clientInstanceId
       }
     }:url.endsWith('/health/control-plane')?{
       component:'control-plane',status:'ok',state:'polling',limited:false,
@@ -34,7 +36,7 @@ function fixture({owner=pin.ownerSidHash,changedPid=false,badHealth=false,listen
     return new Response(JSON.stringify(data),{status:200});
   };
   return createWindowsNativeOwnerTunnelObserver({
-    pin,resolveOwnerSidHash:async()=>owner,hostname:()=>pin.hostId,
+    pin:selectedPin,resolveOwnerSidHash:async()=>owner,hostname:()=>selectedPin.hostId,
     inspectProcess,fetchImpl,now:()=>stamp
   });
 }
@@ -47,6 +49,30 @@ winTest('accepts a pinned native Windows process with fresh control-plane eviden
   const next=await obs.resolveTransportIdentity();
   assert.equal(next.tunnelIdHash,first.tunnelIdHash);
   assert.ok(next.expiresAtMs>stamp);
+});
+winTest('durable owner pair identity survives a freshly attested Tunnel restart',async()=>{
+  const original=await fixture().enrollSnapshot();
+  const restarted=await fixture({processPid:2222,
+    processStartedAtMs:stamp-8000,
+    clientInstanceId:'rc012-synthetic-fixture-instance-67890'}).enrollSnapshot();
+  assert.equal(restarted.tunnelIdHash,original.tunnelIdHash);
+  assert.equal(restarted.authenticated,true);
+  // A changed PID *during* any single proof is still refused. Persistence
+  // never substitutes for the native socket and owner-process checks.
+  await assert.rejects(fixture({changedPid:true}).enrollSnapshot(),
+    /RC012_WINDOWS_NATIVE_OBSERVER_PROCESS_CHANGED/);
+});
+winTest('pinned certificate, executable and owner rotation changes durable pair identity',async()=>{
+  const original=await fixture().enrollSnapshot();
+  for(const rotated of [
+    {...pin,expectedClientLeafDerSha256:'d'.repeat(64)},
+    {...pin,expectedExecutableSha256:'e'.repeat(64)},
+    {...pin,ownerSidHash:'f'.repeat(64)}
+  ]){
+    const newPair=await fixture({selectedPin:rotated,
+      owner:rotated.ownerSidHash}).enrollSnapshot();
+    assert.notEqual(newPair.tunnelIdHash,original.tunnelIdHash);
+  }
 });
 winTest('rejects wildcard or extra listeners on the owner health port',async()=>{
   for(const addresses of [
