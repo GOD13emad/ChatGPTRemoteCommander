@@ -109,3 +109,56 @@ test('trusted operation verifier rejects absent or invalid owner binding',()=>{
    tool:'system_status',arguments:{}}),false);
  }
 });
+
+test('Core-native CAS and delivery payloads are canonical, scope-bound and fail closed',()=>{
+ const tools=[
+  ['workflow_note',{id:'demo',expectedRevision:5,kind:'fact',text:'evidence'}],
+  ['workflow_run_start',{id:'demo',expectedRevision:5,runId:'run_1',checks:[{name:'pass',ok:true}]}],
+  ['workflow_plan_edit',{id:'demo',expectedRevision:5,stepId:'next',title:'new title'}],
+  ['delivery_claim',{deliveryId:'11111111-2222-3333-4444-555555555555',correlationId:'cor1',attemptId:'try1',leaseMs:8000}],
+  ['delivery_ack',{deliveryId:'11111111-2222-3333-4444-555555555555',correlationId:'cor1',attemptId:'try1'}],
+  ['operation_cancel',{operationId:'11111111-2222-3333-4444-555555555555'}],
+  ['workflow_create',{id:'demo',goal:'one target'}]
+ ];
+ const all=[...catalog,...tools.map(([name])=>({name}))];
+ const isMutation=name=>name==='run_shell'||tools.some(([n])=>n===name);
+ const make=createV012OwnerProductionOperationRoute({catalog:all,isMutation});
+ const verify=createV012OwnerProductionRouteVerifier({catalog:all,isMutation});
+ for(const [tool,args] of tools){
+  const before=JSON.stringify(args);
+  const a=make({nativeRoute:native,ownerContext:owner,tool,arguments:args});
+  assert.equal(a.operationId,make({nativeRoute:native,ownerContext:owner,tool,
+    arguments:Object.fromEntries(Object.entries(args).reverse())}).operationId);
+  assert.equal(JSON.stringify(args),before,'Core arguments must be untouched');
+  assert.equal(verify({route:a,nativeRoute:native,ownerContext:owner,
+    tool,arguments:args}),true);
+  assert.equal(verify({route:a,nativeRoute:native,ownerContext:owner,
+    tool,arguments:{...args,changed:'different'}}),false);
+  assert.throws(()=>make({nativeRoute:native,ownerContext:owner,tool,
+    arguments:{...args,requestId:'unadvertised'}}),
+    {code:'RC012_PRODUCTION_MUTATION_NATIVE_KEY_REQUIRED'});
+ }
+});
+test('missing CAS and unsafe or changed payloads cannot masquerade as exact replay',()=>{
+ const all=[...catalog,{name:'workflow_note'},{name:'workflow_run_tick'},
+  {name:'delivery_claim'},{name:'operation_cancel'}];
+ const make=createV012OwnerProductionOperationRoute({catalog:all,isMutation:t=>t!=='system_status'});
+ const call=(tool,args,ctx=owner)=>make({nativeRoute:native,ownerContext:ctx,tool,arguments:args});
+ for(const [tool,args] of [
+  ['workflow_note',{id:'demo',kind:'fact',text:'no revision'}],
+  ['delivery_claim',{deliveryId:'invalid',correlationId:'corr',attemptId:'try1'}],
+  ['operation_cancel',{}],['workflow_run_tick',{id:'demo',runId:'run_1'}]
+ ])assert.throws(()=>call(tool,args),{code:'RC012_PRODUCTION_MUTATION_ID_REQUIRED'});
+ const note={id:'demo',expectedRevision:3,kind:'fact',text:'one'};
+ const a=call('workflow_note',note);
+ assert.notEqual(a.operationId,call('workflow_note',{...note,text:'two'}).operationId);
+ assert.notEqual(a.operationId,call('workflow_note',note,{...owner,bindingId:'b'.repeat(32)}).operationId);
+ const cyclic={...note,metadata:{}};
+ cyclic.metadata.self=cyclic.metadata;
+ assert.throws(()=>call('workflow_note',cyclic),
+   {code:'RC012_PRODUCTION_MUTATION_ARGUMENTS_UNTRUSTED'});
+ const getter={...note};
+ Object.defineProperty(getter,'text',{enumerable:true,get(){throw Error('MUST_NOT_RUN')}});
+ assert.throws(()=>call('workflow_note',getter),
+   {code:'RC012_PRODUCTION_MUTATION_ARGUMENTS_UNTRUSTED'});
+});

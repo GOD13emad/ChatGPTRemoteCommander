@@ -21,6 +21,87 @@ export function v012ProductionTargetForTool(tool){
  if(typeof tool!=='string'||!TOOL.test(tool))return null;
  return category(tool);
 }
+// Gateway retry identity uses schema-native Core keys; never alters Core args.
+const WORKFLOW_ID=/^[a-z][a-z0-9_-]{0,63}$/;
+const OPAQUE_UUID=/^[a-f0-9-]{36}$/;
+function canonicalNativeArguments(value){
+ const seen=new WeakSet();let count=0;
+ function encode(v,depth){
+  if(++count>4096||depth>12)
+   fail('RC012_PRODUCTION_MUTATION_ARGUMENTS_UNTRUSTED');
+  if(v===null)return 'null';
+  if(typeof v==='string'||typeof v==='boolean')return JSON.stringify(v);
+  if(typeof v==='number'&&Number.isFinite(v))return JSON.stringify(v);
+  if(!v||typeof v!=='object'||seen.has(v))
+   fail('RC012_PRODUCTION_MUTATION_ARGUMENTS_UNTRUSTED');
+  seen.add(v);
+  if(Array.isArray(v)){
+   if(v.length>1024||Reflect.ownKeys(v).some(k=>
+     typeof k!=='string'||(k!=='length'&&!/^(?:0|[1-9]\d*)$/.test(k))))
+    fail('RC012_PRODUCTION_MUTATION_ARGUMENTS_UNTRUSTED');
+   const out=[];
+   for(let i=0;i<v.length;i++){
+    const d=Object.getOwnPropertyDescriptor(v,String(i));
+    if(!d?.enumerable||!Object.hasOwn(d,'value'))
+     fail('RC012_PRODUCTION_MUTATION_ARGUMENTS_UNTRUSTED');
+    out.push(encode(d.value,depth+1));
+   }
+   return '['+out.join(',')+']';
+  }
+  if(![null,Object.prototype].includes(Object.getPrototypeOf(v)))
+   fail('RC012_PRODUCTION_MUTATION_ARGUMENTS_UNTRUSTED');
+  const keys=Reflect.ownKeys(v);
+  if(keys.length>512||keys.some(k=>typeof k!=='string'))
+   fail('RC012_PRODUCTION_MUTATION_ARGUMENTS_UNTRUSTED');
+  return '{'+keys.sort().map(k=>{
+   const d=Object.getOwnPropertyDescriptor(v,k);
+   if(!d?.enumerable||!Object.hasOwn(d,'value'))
+    fail('RC012_PRODUCTION_MUTATION_ARGUMENTS_UNTRUSTED');
+   return JSON.stringify(k)+':'+encode(d.value,depth+1);
+  }).join(',')+'}';
+ }
+ const serialized=encode(value,0);
+ if(Buffer.byteLength(serialized)>65536)
+  fail('RC012_PRODUCTION_MUTATION_ARGUMENTS_UNTRUSTED');
+ return serialized;
+}
+function mutationIdentity(tool,args){
+ const declared=Object.getOwnPropertyDescriptor(args,'requestId');
+ let key=null;
+ if(tool==='delivery_claim'||tool==='delivery_ack'){
+  if(!OPAQUE_UUID.test(args.deliveryId)
+    ||typeof args.correlationId!=='string'||!TOKEN.test(args.correlationId)
+    ||typeof args.attemptId!=='string'||!TOKEN.test(args.attemptId))
+   fail('RC012_PRODUCTION_MUTATION_ID_REQUIRED');
+  key='delivery:'+args.deliveryId+':'+args.correlationId+':'+args.attemptId;
+ }else if(tool==='operation_cancel'){
+  if(!OPAQUE_UUID.test(args.operationId))
+   fail('RC012_PRODUCTION_MUTATION_ID_REQUIRED');
+  key='cancel:'+args.operationId;
+ }else if(tool==='workflow_create'){
+  if(typeof args.id!=='string'||!WORKFLOW_ID.test(args.id))
+   fail('RC012_PRODUCTION_MUTATION_ID_REQUIRED');
+  key='create:'+args.id;
+ }else if(tool.startsWith('workflow_')&&tool!=='workflow_run_resolve'
+   &&Object.hasOwn(args,'expectedRevision')){
+  if(typeof args.id!=='string'||!WORKFLOW_ID.test(args.id)
+    ||!Number.isSafeInteger(args.expectedRevision)
+    ||args.expectedRevision<1||args.expectedRevision>10000)
+   fail('RC012_PRODUCTION_MUTATION_ID_REQUIRED');
+  key='cas:'+args.id+':'+args.expectedRevision;
+ }
+ if(key!==null){
+  if(declared)fail('RC012_PRODUCTION_MUTATION_NATIVE_KEY_REQUIRED');
+  const argsHash=createHash('sha256')
+    .update(canonicalNativeArguments(args)).digest('hex');
+  return {version:2,id:key,argsHash};
+ }
+ if(!declared||!Object.hasOwn(declared,'value')
+   ||typeof declared.value!=='string'||!TOKEN.test(declared.value))
+  fail('RC012_PRODUCTION_MUTATION_ID_REQUIRED');
+ return {version:1,id:declared.value,argsHash:null};
+}
+
 export function createV012OwnerProductionOperationRoute({
  catalog,isMutation,entropy=()=>randomBytes(16)
 }={}){
@@ -54,15 +135,14 @@ export function createV012OwnerProductionOperationRoute({
   if(!target)fail('RC012_PRODUCTION_WORKFLOW_ROOT_NOT_ENROLLED');
   let operationId;
   if(isMutation(tool)===true){
-   const id=args.requestId;
-   if(typeof id!=='string'||!TOKEN.test(id))
-    fail('RC012_PRODUCTION_MUTATION_ID_REQUIRED');
-   // Scoped to native epoch AND tool; an equal requestId on two tools must
-   // not alias the same idempotency/operation receipt.
-   const digest=createHash('sha256').update(JSON.stringify([
-    1,native.hostId,native.principalId,native.profileId,
-    native.conversationId,ownerContext.bindingId,tool,id
-   ])).digest('hex');
+   const identity=mutationIdentity(tool,args);
+   const payload=[
+    identity.version,native.hostId,native.principalId,native.profileId,
+    native.conversationId,ownerContext.bindingId,tool,identity.id
+   ];
+   if(identity.argsHash!==null)payload.push(identity.argsHash);
+   const digest=createHash('sha256')
+     .update(JSON.stringify(payload)).digest('hex');
    operationId='op-'+digest.slice(0,48);
   }else{
    const bytes=entropy();
