@@ -76,7 +76,7 @@ test('historical 0.11 provenance stays archived while first Stable 0.12.1 remain
  assert.equal(a.distribution.noLatestChannelRetargetUntilUpdaterMigration,true);
  const current=JSON.parse(read('docs/release-train-0.12.json'));
  assert.equal(current.firstStable,'0.12.1');
- assert.equal(current.sourceVersion,'0.12.0-dev.98');
+ assert.equal(current.sourceVersion,JSON.parse(read('package.json')).version);
  assert.equal(current.status,'INTEGRATION_CANDIDATE_NOT_FINAL');
  assert.equal(current.publishApproved,false);
  assert.equal(current.installedPromotionApproved,false);
