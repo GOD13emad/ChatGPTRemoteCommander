@@ -33,9 +33,10 @@ const id=x=>typeof x==='string'&&ID.test(x)&&x!=='.'&&x!=='..';
 function pinOf(value){
   const p=exact(value,PIN_FIELDS,'RC012_J01_PIN_INVALID');
   if(![p.issuer,p.ownerAccountId,p.hostId,p.profileId,p.chatPrincipal].every(id)
-    ||!CREDENTIAL.test(p.credentialId)
+    ||typeof p.credentialId!=='string'||!CREDENTIAL.test(p.credentialId)
     ||Buffer.from(p.credentialId,'base64url').toString('base64url')!==p.credentialId
-    ||!HEX.test(p.publicKeyFingerprint)||!HEX.test(p.policyDigest)
+    ||typeof p.publicKeyFingerprint!=='string'||!HEX.test(p.publicKeyFingerprint)
+    ||typeof p.policyDigest!=='string'||!HEX.test(p.policyDigest)
     ||typeof p.rpId!=='string'||!RP.test(p.rpId)
     ||!Number.isSafeInteger(p.revocationEpoch)||p.revocationEpoch<1)
     fail('RC012_J01_PIN_INVALID');
@@ -132,16 +133,16 @@ export function createV012J01AtomicNonceJournal({
       'consentNonce','operationId','incidentId','credentialId',
       'signCount','grantSha256','expiresAtMs'
     ],'RC012_J01_NONCE_CLAIM_INVALID');
-    if(!UUID.test(claim.consentNonce)||!id(claim.operationId)
+    if(typeof claim.consentNonce!=='string'||!UUID.test(claim.consentNonce)||!id(claim.operationId)
       ||!id(claim.incidentId)||claim.credentialId!==pin.credentialId
       ||!Number.isSafeInteger(claim.signCount)||claim.signCount<0
-      ||claim.signCount>0xffffffff||!HEX.test(claim.grantSha256)
+      ||claim.signCount>0xffffffff||typeof claim.grantSha256!=='string'||!HEX.test(claim.grantSha256)
       ||!Number.isSafeInteger(claim.expiresAtMs))
       return Object.freeze({consumed:false,counterAccepted:false});
-    const t=time();
-    if(claim.expiresAtMs<=t||claim.expiresAtMs>t+120_000)
-      return Object.freeze({consumed:false,counterAccepted:false});
     return transaction(db,()=>{
+      const t=time();
+      if(claim.expiresAtMs<=t||claim.expiresAtMs>t+120_000)
+        return Object.freeze({consumed:false,counterAccepted:false});
       const enrolled=read();
       // The CURRENT protected credential policy/epoch is checked under
       // the same SQLite write lock as nonce and sign-count reservation.
@@ -173,7 +174,7 @@ export function createV012J01AtomicNonceJournal({
       'grant','grantSha256','enrolledPublicKeyFingerprint',
       'rpId','origin','attestedCaller'
     ],'RC012_J01_ARCHIVE_INVALID');
-    if(!HEX.test(grant.grantSha256)
+    if(typeof grant.grantSha256!=='string'||!HEX.test(grant.grantSha256)
       ||grant.enrolledPublicKeyFingerprint!==pin.publicKeyFingerprint
       ||grant.rpId!==pin.rpId||grant.attestedCaller!==pin.chatPrincipal
       ||grant.origin!=='https://'+pin.rpId)

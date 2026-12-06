@@ -262,3 +262,24 @@ test('claim journal rejects UPDATE of identity fields even before archival',t=>{
   ),/APPEND_ONLY/);
   assert.equal(j.inspect().claimed,1);
 });
+
+test('nonprimitive claim scalar fields never invoke coercion hooks',t=>{
+  const f=fixture(t),j=f.make();f.seed();
+  let called=0;
+  const hostile={toString(){called++;return 'c'.repeat(64);}};
+  assert.deepEqual(j.consumeNonce(f.claim({grantSha256:hostile})),
+    {consumed:false,counterAccepted:false});
+  assert.equal(called,0);
+  assert.equal(j.inspect().claimed,0);
+});
+test('nonce expiry is evaluated while the registry write transaction is held',t=>{
+  const f=fixture(t);f.make();f.seed();
+  assert.equal(typeof f.registry.db.isTransaction,'boolean');
+  const j=createV012J01AtomicNonceJournal({
+    grantRegistry:f.registry,pinnedEnrollment:f.pin,
+    now:()=>f.now+(f.registry.db.isTransaction?20:0)
+  });
+  assert.deepEqual(j.consumeNonce(f.claim({expiresAtMs:f.now+10})),
+    {consumed:false,counterAccepted:false});
+  assert.equal(j.inspect().claimed,0);
+});
