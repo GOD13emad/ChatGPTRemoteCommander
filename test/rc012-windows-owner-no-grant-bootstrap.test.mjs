@@ -158,11 +158,16 @@ function requireFsForSourceOnly(){return fsForSourceOnly;}
 test('native Windows rejects foreign trust-pin ACL even when private pair directory and server key pass',{
   skip:process.platform!=='win32',timeout:120000
 },async()=>{
-  const [{mkdtemp,writeFile,readFile,rm},os,path,child,helper]=await Promise.all([
+  const [{writeFile,readFile,rm},os,path,child,helper,crypto]=await Promise.all([
     import('node:fs/promises'),import('node:os'),import('node:path'),
-    import('node:child_process'),import('../src/browser-companion-windows-private.mjs')
+    import('node:child_process'),import('../src/browser-companion-windows-private.mjs'),
+    import('node:crypto')
   ]);
-  const temp=await mkdtemp(path.join(os.tmpdir(),'rc012-owner-pin-dacl-'));
+  // Hosted Windows TEMP can inherit additional runner-account ACEs. The
+  // disposable fixture root must start with an independently private native
+  // ACL, rather than mkdtemp's inherited, out-of-policy DACL. The production
+  // verifier is unchanged and remains fail-closed on pre-existing roots.
+  const temp=path.join(os.tmpdir(),'rc012-owner-pin-dacl-'+crypto.randomUUID());
   const pair=path.join(temp,'private-pair');
   const pinPath=path.join(pair,'owner-tunnel-trust.json');
   const serverKeyPath=path.join(pair,'server.key');
@@ -176,7 +181,7 @@ test('native Windows rejects foreign trust-pin ACL even when private pair direct
     assert.equal(result.status,0,result.stderr?.slice(-500));
   }
   try{
-    await helper.ensureWindowsMonitorDirectories([pair],{create:true});
+    await helper.ensureWindowsMonitorDirectories([temp,pair],{create:true});
     for(const f of [pinPath,serverKeyPath,clientCertPath,serverCertPath,clientCaPath])
       await writeFile(f,'INERT-NO-CREDENTIALS');
     // Positive: the same native verifier accepts all owner-private files.
