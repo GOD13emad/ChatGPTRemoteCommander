@@ -163,7 +163,7 @@ jobs:
           gh api "repos/$repo/actions/runs/$run/attempts/$attempt/jobs?per_page=100" | jq -e '
             [.jobs[] | select(
               (.id==142816628986 and .name=="windows-latest — source-pinned installer" and .conclusion=="success") or
-              (.id==142816628444 and .name=="ubuntu-latest — source-pinned installer" and .conclusion=="success") or
+              (.id==142816628444 and .name=="ubuntu-24.04 — source-pinned installer" and .conclusion=="success") or
               (.id==142820733185 and .name=="Windows + Linux - same Core source, zero live deployment" and .conclusion=="success") or
               (.id==142822621429 and .name=="Source-pinned native QA provenance (NoPromote)" and .conclusion=="success") or
               (.id==142816628454 and .name=="Linux owner-scoped encrypted credentials v256+ (NoPromote)" and .conclusion=="success") or
@@ -485,7 +485,7 @@ jobs:
           if($LASTEXITCODE -ne 0){throw 'RC012_NSIS_OLD_JOBS_UNVERIFIED'}
           $expectedJobs=@(
             @{Id=142816628986;Name='windows-latest — source-pinned installer'},
-            @{Id=142816628444;Name='ubuntu-latest — source-pinned installer'},
+            @{Id=142816628444;Name='ubuntu-24.04 — source-pinned installer'},
             @{Id=142820733185;Name='Windows + Linux - same Core source, zero live deployment'},
             @{Id=142822621429;Name='Source-pinned native QA provenance (NoPromote)'},
             @{Id=142816628454;Name='Linux owner-scoped encrypted credentials v256+ (NoPromote)'},
