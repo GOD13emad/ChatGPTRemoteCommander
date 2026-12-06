@@ -106,9 +106,18 @@ export function createSystemdCredentialDirectoryLoader({
   if(directory.length>4096||directory.includes('\0')||!path.isAbsolute(directory)
     ||path.normalize(directory)!==directory||directory.endsWith('/'))
     fail('NATIVE_WORKER_CREDENTIAL_DIRECTORY_UNTRUSTED');
-  const userCredentialRoot='/run/user/'+uid+'/systemd/units/';
+  // systemd --user puts LoadCredential* files under its private user runtime.
+  // Match a single service unit leaf; never trust a caller-chosen subdirectory.
+  const userCredentialRoot='/run/user/'+uid+'/credentials/';
+  const userServiceLeaf=directory.startsWith(userCredentialRoot)
+    ?directory.slice(userCredentialRoot.length):null;
+  const trustedUserServiceCredentialDirectory=typeof userServiceLeaf==='string'
+    &&/^[A-Za-z0-9][A-Za-z0-9_.@:-]{0,192}[.]service$/.test(userServiceLeaf);
+  const legacyUserRoot='/run/user/'+uid+'/systemd/units/';
   const systemCredentialRoot='/run/credentials/';
-  if(!directory.startsWith(userCredentialRoot)&&!directory.startsWith(systemCredentialRoot))
+  if(!trustedUserServiceCredentialDirectory
+    &&!directory.startsWith(legacyUserRoot)
+    &&!directory.startsWith(systemCredentialRoot))
     fail('NATIVE_WORKER_CREDENTIAL_DIRECTORY_UNTRUSTED');
   const components=directory.slice('/run/'.length).split('/');
   if(components.length>64)
