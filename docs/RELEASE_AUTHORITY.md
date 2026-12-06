@@ -21,6 +21,54 @@ All owner-controlled products, including Remote Commander `v0.12.1` and subseque
 
 **Distribution-mode consent is not release acceptance.** Exact-source Windows/Linux CI, CodeQL, independent security/Code Owner review, GitHub Sigstore provenance and SHA-256 integrity, native owner G01/J01, HTTPS/mTLS, Signed Worker, installer/updater/R157, rollback/rescue, boot/login and complete fleet acceptance remain required. Do not tag, publish, retarget Latest or install/promote while `NoPromote` is in force. Revalidate actual code-signing trust before moving to free signed releases. The active machine-checkable Commander policy is [UNSIGNED_WINDOWS_RELEASE_POLICY.json](UNSIGNED_WINDOWS_RELEASE_POLICY.json); the version-specific v0.12.0 waiver remains historical.
 
+## Practical device-independent security — owner correction 2026-12-06
+
+The product must be useful on headless servers, older PCs, and machines
+without Bluetooth, a smartphone, Windows Hello, or an active GUI. **Phone,
+Bluetooth and stronger device-confirmation methods remain OPTIONAL
+owner-selected enhancements**, never mandatory hardware requirements.
+Do not delete existing optional phone/J01 research, supported connectors,
+documentation or a future opt-in UI on this basis.
+
+Use proportionate security rather than treating every action as an admin
+transaction:
+
+- **Tier A — Connection diagnostics:** authenticated pinned private mTLS
+  transport and independently attested pair/conversation; read-only
+  v2_private_status, discovery and bounded health. No repeat J01 prompt,
+  phone or Worker grant. No privileged tool, arbitrary system_status
+  metadata, filesystem, shell or process access at this level.
+- **Tier B — Ordinary owner-token work (target behavior):** host-owner
+  filesystem/project and permitted shell within an explicitly enrolled
+  owner profile and current scoped authenticated session. Prefer one
+  bounded owner session approval over repeated prompts, with action
+  identifiers, revocation and audits. No Administrator/root implied.
+  Existing signed Worker admission remains required until a separately
+  reviewed per-session owner-token policy has passed real-host tests.
+  This paragraph is a target, **not an authorization to bypass J01 now**.
+- **Tier C — Elevated or destructive effects:** root/Administrator
+  privilege, enrollment, delete/overwrite with high impact, security
+  changes, public publish and irreversible routing require the relevant
+  native OS permission and an exact, logged, revocable authorization.
+  Never silence UAC/sudo, accept spoofable desktop prompts, or fabricate
+  owner approval.
+- **Optional stronger factors:** phone/Android Protected Confirmation,
+  Bluetooth, platform WebAuthn, Windows Hello or an external key may be
+  enabled when independently qualified and the owner chooses them.
+  Their absence never blocks A or normal local owner-token workflows.
+- **Headless/old-device fallback:** use existing OS account, owner-pinned
+  private TLS/SSH credentials, an approved scoped machine identity, and
+  recorded approval through a genuinely supported native remote operator
+  workflow; do not require a local Windows Hello prompt or phone on a
+  headless server. Admin operations remain blocked until a valid
+  administrative authorization is received.
+
+Rollout proceeds in independent gates: enable A without J01 once secure
+pair identity is verified; independently qualify B on one owner host;
+then C/rollback, installed artifacts and the fleet. NO_PROMOTE applies
+to the existing blocked production cutover until the relevant exact
+product and installer acceptance tests pass. No phone-only critical path.
+
 ## Product-first execution priority — owner decision 2026-12-06
 
 The owner's accepted execution goal is a single **usable, unified Remote Commander product**, not an expanding count of commits, workflows, scanner passes, PRs or candidate versions. This decision directs execution order and testing cadence; it **does not waive** any independent identity, J01, security, live-host rollback, CodeOwner or release acceptance.

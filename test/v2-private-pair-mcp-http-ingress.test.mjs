@@ -68,7 +68,7 @@ test('PRIVATE MCP exposes discovery only over independently trusted mTLS',async(
   const list=await f.send(envelope('tools/list'));
   assert.equal(list.status,200);
   assert.deepEqual(list.data.result.tools.map(t=>t.name),
-    ['v2_private_owner_bind','v2_workflow_step']);
+    ['v2_private_status','v2_private_owner_bind','v2_workflow_step']);
   assert.equal(f.state.bound,0);
   assert.equal(f.state.operations,0);
   assert.equal(list.headers['cache-control'],'no-store');
@@ -246,7 +246,7 @@ test('one private Tunnel advertises multiple Core tools and resolves native rout
   const listed=await send(envelope('tools/list'));
   assert.equal(listed.status,200);
   assert.deepEqual(listed.data.result.tools.map(t=>t.name),[
-    'v2_private_owner_bind','v2_workflow_step',
+    'v2_private_status','v2_private_owner_bind','v2_workflow_step',
     'read_text','gui_click','browser_navigate'
   ]);
   assert.equal(log.canonical,0);
@@ -341,7 +341,7 @@ test('large owner-approved Core catalog remains available on one PRIVATE Tunnel'
   await ingress.handle(makeRequest(envelope('tools/list')),res);
   assert.equal(res.status,200);
   assert.ok(Number(res.headers['content-length'])>65536);
-  assert.equal(JSON.parse(String(res.buffer)).result.tools.length,50);
+  assert.equal(JSON.parse(String(res.buffer)).result.tools.length,51);
 });
 
 test('direct operations require distinct owner-issued routes, not a reused J01 enrollment or JSON-RPC id',async()=>{
@@ -433,7 +433,7 @@ test('PRIVATE MCP supports stateless modern 2026-07-28 discovery, list and exact
   const tools=await f.send(list,modernOptions(list));
   assert.equal(tools.status,200);
   assert.equal(tools.data.result.resultType,'complete');
-  assert.equal(tools.data.result.tools.length,2);
+  assert.equal(tools.data.result.tools.length,3);
   assert.equal(tools.data.result.cacheScope,'private');
   assert.equal(f.state.bound,0);
   const bind=modernMessage('tools/call',{name:'v2_private_owner_bind',arguments:{}});
@@ -778,4 +778,66 @@ test('private ingress diagnostics reveal only bounded machine error classes',()=
      new Proxy({},{get(){throw Error('SECRET');}})]){
   assert.equal(safePrivateIngressErrorCode(x),'UNCLASSIFIED');
  }
+});
+
+
+// Practical phone-optional policy: no J01 for authenticated connection
+// diagnostics; no ability to invoke any protected or host-level action.
+test('PRIVATE status is prompt-free on trusted mTLS+session; phone and Bluetooth optional',async()=>{
+  const f=fixture();
+  const result=await f.send(tool('v2_private_status',{}));
+  assert.equal(result.status,200);
+  assert.equal(result.data.result.isError,false);
+  const x=JSON.parse(result.data.result.content[0].text);
+  assert.equal(x.status,'AUTHENTICATED_PRIVATE_PAIR');
+  assert.equal(x.scope,'READ_ONLY_CONNECTION_DIAGNOSTIC');
+  assert.equal(x.phoneRequired,false);
+  assert.equal(x.bluetoothRequired,false);
+  assert.equal(x.ownerActionAuthorized,false);
+  assert.equal(x.workerGrantIssued,false);
+  assert.equal(x.hostToolExecuted,false);
+  assert.equal(f.state.bound,0);
+  assert.equal(f.state.operations,0);
+});
+
+test('PRIVATE status cannot bypass mTLS, attested conversation or input schema',async()=>{
+  const f=fixture();
+  for(const opts of [{tls:false},{authorized:false},
+    {headers:['Authorization','Bearer ordinary-user']}]) {
+    const r=await f.send(tool('v2_private_status',{}),opts);
+    assert.notEqual(r.status,200);
+  }
+  for(const params of [null,[],{command:'run_shell'},
+    {allowFullAccess:true},{phoneRequired:false},{bluetoothRequired:false}]){
+    const r=await f.send(tool('v2_private_status',params));
+    assert.equal(r.status,200);
+    assert.equal(r.data.result.isError,true);
+  }
+  const bad=createV2PrivatePairMcpIngress({
+    attestTransport:async()=>({authenticated:true,
+      peerType:'owner-pinned-private-tunnel-mtls',
+      sessionSource:'native-owner-private-pair'}),
+    resolveTrustedConversation:async()=>null,
+    ownerStack:{requestOwnerBinding:async()=>{throw Error('MUST_NOT_BIND');}},
+    operationGate:{execute:async()=>{throw Error('MUST_NOT_RUN');}}
+  });
+  const result=response();
+  await bad.handle(makeRequest(tool('v2_private_status',{})),result);
+  assert.equal(result.status,403);
+  assert.equal(f.state.bound,0);
+  assert.equal(f.state.operations,0);
+});
+
+test('PRIVATE status keeps real system_status and host tools on the original protected path',async()=>{
+  const f=fixture();
+  assert.equal((await f.send(tool('v2_private_status',{}))).status,200);
+  const raw=await f.send(tool('system_status',{}));
+  assert.equal(raw.status,200);
+  assert.equal(raw.data.result.isError,true);
+  assert.equal(f.state.operations,0);
+  const protectedCall=await f.send(tool('v2_workflow_step',{
+    route:route(),tool:'run_shell',arguments:{command:'echo safe'}
+  }));
+  assert.equal(protectedCall.data.result.isError,false);
+  assert.equal(f.state.operations,1);
 });

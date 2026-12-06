@@ -11,7 +11,7 @@ import {snapshotV2PrivateOperationArguments}
 // worker action grants remain mandatory at every protected tools/call.
 const SESSION=/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const TOOL=/^[a-z][a-z0-9_]{0,79}$/;
-const RESERVED=new Set(['v2_private_owner_bind','v2_workflow_step']);
+const RESERVED=new Set(['v2_private_status','v2_private_owner_bind','v2_workflow_step']);
 const MODERN_VERSION='2026-07-28';
 const LEGACY_VERSIONS=Object.freeze(['2025-11-25']);
 const SERVER_INFO=Object.freeze({name:'commander-v012-private-candidate',version:CORE_VERSION});
@@ -198,6 +198,11 @@ async function payload(req,limit){
 
 const TOOLS=Object.freeze([
   Object.freeze({
+    name:'v2_private_status',
+    description:'Read the authenticated private-pair connection state only. No OS tools, native-owner prompt, signed grant, phone or Bluetooth are required.',
+    inputSchema:{type:'object',additionalProperties:false,properties:{}}
+  }),
+  Object.freeze({
     name:'v2_private_owner_bind',
     description:'Request native OS-owner approval for this exact private conversation; grants no tool privileges.',
     inputSchema:{type:'object',additionalProperties:false,properties:{}}
@@ -342,6 +347,28 @@ export function createV2PrivatePairMcpIngress({
       if(trustedSession.scope==='conversation'
         &&hinted!==undefined&&hinted!==session){
         noteDenial('SESSION_HINT_MISMATCH');json(res,403,{error:'private_session_mismatch'});return;
+      }
+      // Low-risk connection status is the ONE deliberately prompt-free
+      // private tool. It is not a host tool, not a bypass for system_status,
+      // and never invokes the native owner stack or Worker operation gate.
+      // Transport + current independently attested session are mandatory.
+      if(name==='v2_private_status'){
+        const args=message.params.arguments;
+        if(!args||typeof args!=='object'||Array.isArray(args)
+          ||Object.keys(args).length!==0){
+          json(res,200,error(id,modern));return;
+        }
+        json(res,200,rpc(id,{isError:false,content:[{
+          type:'text',text:JSON.stringify(Object.freeze({
+            status:'AUTHENTICATED_PRIVATE_PAIR',
+            scope:'READ_ONLY_CONNECTION_DIAGNOSTIC',
+            transport:'owner-pinned-private-tunnel-mtls',
+            ownerSessionRequiredForHostActions:true,
+            phoneRequired:false,bluetoothRequired:false,
+            ownerActionAuthorized:false,workerGrantIssued:false,
+            fullAccessConfirmed:false,hostToolExecuted:false
+          }))
+        }]},modern));return;
       }
       if(name==='v2_private_owner_bind'){
         // Explicit native owner action, never automatic on tools/list.

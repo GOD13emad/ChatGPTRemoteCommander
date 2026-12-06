@@ -323,7 +323,7 @@ test('PRIVATE pair HTTPS authenticates a pinned tunnel without OAuth and still r
     const known=await privatePairRequest(port,f.clientCert,f.clientKey,listMessage);
     assert.equal(known.status,200);
     assert.deepEqual(known.body.result.tools.map(x=>x.name),
-      ['v2_private_owner_bind','v2_workflow_step','read_text']);
+      ['v2_private_status','v2_private_owner_bind','v2_workflow_step','read_text']);
     assert.equal(actions.bind,0);
     assert.equal(actions.work,0);
     const discovery={
@@ -1410,7 +1410,7 @@ test('PRIVATE TLS bootstrap returns 401 only for pinned initialize without nativ
     assert.equal((await send(init)).status,200);
     const list=await send(rpc('tools/list'));
     assert.equal(list.status,200);
-    assert.deepEqual(list.body.result.tools.map(x=>x.name),['v2_private_owner_bind','v2_workflow_step']);
+    assert.deepEqual(list.body.result.tools.map(x=>x.name),['v2_private_status','v2_private_owner_bind','v2_workflow_step']);
     assert.equal(bindings,0);assert.equal(effects,0);
   }finally{
     if(server?.listening)await new Promise(resolve=>server.close(resolve));
