@@ -239,15 +239,21 @@ test('historical Windows rollback fetch and attestation share the actual public 
  const job=y.split('\n  native-windows-same-family-cycle:\n')[1];
  assert.ok(job);
  for(const literal of [
-  "$run=46139963234",
+  "$run=45114621889",
   "$oldRepo='GOD13emad/ChatGPTRemoteCommander'",
-  "$oldRef='refs/heads/fix/rc012-https-private-tunnel-supervisor-20261128'",
-  "$oldCommit='d9a847da34c1488959182676d386e20b308cc15a'",
-  'gh run view $run --repo $oldRepo --json headSha,headBranch,conclusion,event',
+  "$oldRef='refs/heads/review/emad-rc012-dev12-source-pinned-20261123'",
+  "$oldCommit='6d67dfd107d6b434e2b81186a583463036649d40'",
+  'gh run view $run --repo $oldRepo --json headSha,headBranch,conclusion,event,attempt,jobs',
   "('refs/heads/'+$record.headBranch) -cne $oldRef",
   "$record.event -cne 'workflow_dispatch'",
-  'gh run download $run --repo $oldRepo --name rc-unified-windows-nsis-qa',
-  'd7f1bd0fe25b64912927f55df0b283bce2eff21bcd3d9f02a515275ac25bf319',
+    '$record.attempt -ne 2',
+  '$record.conclusion -cne \'failure\'',
+  'RC012_NSIS_OLD_REQUIRED_JOB_UNVERIFIED',
+  'RC012_NSIS_OLD_ROLLBACK_FAILURE_IDENTITY_CHANGED',
+  'RC012_NSIS_OLD_UNEXPECTED_JOB_FAILURE',
+  'rc012-old-nsis/Remote-Commander-Unified-0.12.0-dev.12-Windows-x64.exe',
+ 'gh run download $run --repo $oldRepo --name rc-unified-windows-nsis-qa',
+  '2894daa8fa8b10814ed319884f0b6f1ebfd28e5db31a4984be6b1630dd5aaa79',
   'gh attestation verify $old --repo $oldRepo --source-ref $oldRef --source-digest $oldCommit --signer-workflow "$oldRepo/.github/workflows/unified-installer-pilot.yml" --deny-self-hosted-runners'
  ])assert.ok(job.includes(literal),literal);
  assert.ok(!job.includes('--repo $env:GITHUB_REPOSITORY'));
