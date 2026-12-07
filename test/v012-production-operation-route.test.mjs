@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {normalizeV2Route,assertV2CallerBinding} from '../src/v2-routing-contract.mjs';
 import {createV012OwnerProductionOperationRoute,createV012OwnerProductionRouteVerifier} from '../src/v012-production-operation-route.mjs';
+import {WORKFLOW_TOOL_DEFINITIONS,PROJECT_ENGINE_TOOL_DEFINITIONS} from '../src/workflow-tools.mjs';
 const native=Object.freeze({
  hostId:'host1',profileId:'owner',principalId:'principal',conversationId:'pair-a',
  operationId:'owner-bind',target:{kind:'desktop-seat',id:'current-owner'}
@@ -339,4 +340,41 @@ test('V2 route still accepts plain, frozen and null-prototype own-data records',
  root.target=Object.assign(Object.create(null),v2Base.target);
  assert.equal(normalizeV2Route(root).operationId,v2Base.operationId);
  assert.equal(normalizeV2Route(Object.freeze({...v2Base})).hostId,'host1');
+});
+
+test('manual workflow ticks expose schema-compatible scoped retry identities',()=>{
+ const named=[...WORKFLOW_TOOL_DEFINITIONS,...PROJECT_ENGINE_TOOL_DEFINITIONS];
+ const tickTools=['workflow_scheduler_tick','workflow_run_tick'];
+ const catalog=tickTools.map(name=>({name}));
+ const isMutation=name=>tickTools.includes(name);
+ const make=createV012OwnerProductionOperationRoute({catalog,isMutation});
+ const verify=createV012OwnerProductionRouteVerifier({catalog,isMutation});
+ for(const tool of tickTools){
+  const def=named.find(entry=>entry.name===tool);
+  assert.ok(def,tool+' must be advertised');
+  assert.equal(def.inputSchema.additionalProperties,false);
+  assert.deepEqual(def.inputSchema.properties.requestId,
+   {type:'string',minLength:1,maxLength:128,pattern:'^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$'},
+   tool+' must admit the same retry key as protected routing');
+  assert.equal(def.inputSchema.required.includes('requestId'),false,
+   'legacy non-production callers keep their existing local API');
+  const args=tool==='workflow_run_tick'
+   ?{runId:'run-one',requestId:'tick-unique-a'}
+   :{requestId:'tick-unique-a'};
+  const before=JSON.stringify(args);
+  const first=make({nativeRoute:native,ownerContext:owner,tool,arguments:args});
+  const replay=make({nativeRoute:native,ownerContext:owner,tool,
+   arguments:{...args}});
+  assert.equal(first.operationId,replay.operationId);
+  assert.equal(verify({route:first,nativeRoute:native,ownerContext:owner,
+   tool,arguments:args}),true);
+  assert.equal(verify({route:first,nativeRoute:native,ownerContext:owner,
+   tool,arguments:{...args,requestId:'tick-unique-b'}}),false);
+  assert.notEqual(make({nativeRoute:native,ownerContext:owner,tool,
+   arguments:{...args,requestId:'tick-unique-b'}}).operationId,first.operationId);
+  assert.throws(()=>make({nativeRoute:native,ownerContext:owner,tool,
+   arguments:tool==='workflow_run_tick'?{runId:'run-one'}:{}}),
+   {code:'RC012_PRODUCTION_MUTATION_ID_REQUIRED'});
+  assert.equal(JSON.stringify(args),before,'no Core-argument mutation');
+ }
 });

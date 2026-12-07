@@ -1,16 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import {spawn} from 'node:child_process';
 import net from 'node:net';
 import path from 'node:path';
 import {randomBytes} from 'node:crypto';
-import {spawn} from 'node:child_process';
 import {ensureWindowsMonitorDirectories}
   from '../src/browser-companion-windows-private.mjs';
 import {resolveWindowsNativeOwnerRoamingDirectory}
   from '../src/native-owner-session-provider-windows.mjs';
 import {createV012OwnerGrantAdminWindows,WINDOWS_OWNER_ADMIN_DESCRIPTOR,
-  readLiveV012OwnerAdminChannel,publishWindowsOwnerAdminDescriptorNoReplace}
+  readLiveV012OwnerAdminChannel,
+  publishWindowsOwnerAdminDescriptorNoReplace,
+  classifyWindowsOwnerChannelProbeError}
   from '../src/v012-owner-grant-admin-windows.mjs';
 
 const winTest=process.platform==='win32'?test:test.skip;
@@ -78,6 +80,14 @@ function request(channel,action,nonce,secret=channel.secret){
     client.once('error',reject);
   });
 }
+test('Windows owner channel uncertain pipe probe codes never become ABSENT',()=>{
+  for(const code of ['EACCES','EPERM','EBUSY','ETIMEDOUT','ECONNRESET',undefined]){
+    assert.equal(classifyWindowsOwnerChannelProbeError({code}),'UNCERTAIN');
+  }
+  for(const code of ['ENOENT','ECONNREFUSED']){
+    assert.equal(classifyWindowsOwnerChannelProbeError({code}),'ABSENT');
+  }
+});
 winTest('local Windows owner channel requires per-start proof and never auto-approves',async t=>{
   const fx=await fixture(t);
   assert.match(fx.channel.pipe,/^\\\\\.\\pipe\\rc012-owner-[a-f0-9]{32}$/);
@@ -136,6 +146,26 @@ winTest('owner switch prevents Windows local admin channel startup',async t=>{
     /RC012_WINDOWS_ADMIN_OWNER_CHANGED/);
   assert.equal(fs.readdirSync(root).some(name=>
     /^owner-admin-channel-[a-f0-9]{32}\.json$/.test(name)),false);
+});
+winTest('descriptor publisher rejects untrusted stage and final basenames fail-closed',async t=>{
+  const root=await privateFixtureRoot(t,'rc012-owner-admin-fixture-');
+  await ensureWindowsMonitorDirectories([root],{create:true});
+  const stage=path.join(root,'.owner-admin-channel-stage-'+
+    randomBytes(16).toString('hex')+'.tmp');
+  const badStage=path.join(root,'untrusted-stage.tmp');
+  const dest=path.join(root,'owner-admin-channel-'+
+    randomBytes(16).toString('hex')+'.json');
+  const badDest=path.join(root,'owner-admin-channel-untrusted.json');
+  fs.writeFileSync(stage,'pinned-fixture-payload',{flag:'wx',mode:0o600});
+  fs.writeFileSync(badStage,'wrong-name',{flag:'wx',mode:0o600});
+  await assert.rejects(publishWindowsOwnerAdminDescriptorNoReplace(stage,badDest),
+    {code:'RC012_WINDOWS_ADMIN_NEW_DESCRIPTOR_SCOPE_INVALID'});
+  await assert.rejects(publishWindowsOwnerAdminDescriptorNoReplace(badStage,dest),
+    {code:'RC012_WINDOWS_ADMIN_NEW_DESCRIPTOR_SCOPE_INVALID'});
+  assert.equal(fs.readFileSync(stage,'utf8'),'pinned-fixture-payload');
+  assert.equal(fs.readFileSync(badStage,'utf8'),'wrong-name');
+  assert.equal(fs.existsSync(dest),false);
+  assert.equal(fs.existsSync(badDest),false);
 });
 winTest('atomic owner descriptor publication refuses existing destination without clobber',async t=>{
   const root=await privateFixtureRoot(t,'rc012-owner-admin-fixture-');
@@ -359,6 +389,36 @@ winTest('bounded mutation ledger denies new mutations without replaying evicted 
 });
 
 
+winTest('reserves one final mutation ledger slot for native emergency revoke',async t=>{
+  const fx=await fixture(t);
+  const old=randomBytes(16).toString('hex');
+  assert.equal((await request(fx.channel,'approve_persistent_owner_pair',old))
+    .approved,true);
+  for(let i=1;i<31;i++)
+    assert.equal((await request(fx.channel,'approve_persistent_owner_pair',
+      randomBytes(16).toString('hex'))).approved,true);
+  assert.equal(fx.observations.approve,31);
+  assert.deepEqual(await request(fx.channel,'approve_persistent_owner_pair',
+    randomBytes(16).toString('hex')),
+    {ok:false,code:'REPLAY_LEDGER_FULL'},
+    'new approval must not consume final emergency revoke slot');
+  assert.equal(fx.observations.approve,31);
+  const nonce=randomBytes(16).toString('hex');
+  const revoked=await request(fx.channel,'revoke_operation_policy',nonce);
+  assert.equal(revoked.revoked,true);
+  assert.equal(fx.observations.revoke,1);
+  assert.deepEqual(await request(fx.channel,'revoke_operation_policy',nonce),
+    revoked,'same-nonce revoke retry must be idempotent');
+  assert.equal(fx.observations.revoke,1);
+  assert.deepEqual(await request(fx.channel,'approve_persistent_owner_pair',old),
+    {ok:false,code:'STALE_RECEIPT'});
+  assert.equal(fx.observations.approve,31);
+  assert.deepEqual(await request(fx.channel,'revoke_operation_policy',
+    randomBytes(16).toString('hex')),
+    {ok:false,code:'REPLAY_LEDGER_FULL'});
+  assert.equal(fx.observations.revoke,1);
+});
+
 winTest('forced child Core termination leaves an inert descriptor; new owner channel recovers',async t=>{
   const root=await privateFixtureRoot(t,'rc012-owner-admin-fixture-');
   await ensureWindowsMonitorDirectories([root],{create:true});
@@ -433,7 +493,6 @@ winTest('forced child Core termination leaves an inert descriptor; new owner cha
 });
 
 
-
 winTest('an incomplete private staging file is never discoverable as an owner channel',async t=>{
   const fx=await fixture(t);
   const incomplete=path.join(fx.root,'.owner-admin-channel-stage-'+
@@ -445,34 +504,4 @@ winTest('an incomplete private staging file is never discoverable as an owner ch
   });
   assert.equal(resolved.pipe,fx.channel.pipe);
   assert.equal(fx.observations.approve,0);
-});
-
-winTest('reserves one final mutation ledger slot for native emergency revoke',async t=>{
-  const fx=await fixture(t);
-  const old=randomBytes(16).toString('hex');
-  assert.equal((await request(fx.channel,'approve_persistent_owner_pair',old))
-    .approved,true);
-  for(let i=1;i<31;i++)
-    assert.equal((await request(fx.channel,'approve_persistent_owner_pair',
-      randomBytes(16).toString('hex'))).approved,true);
-  assert.equal(fx.observations.approve,31);
-  assert.deepEqual(await request(fx.channel,'approve_persistent_owner_pair',
-    randomBytes(16).toString('hex')),
-    {ok:false,code:'REPLAY_LEDGER_FULL'},
-    'new approval must not consume final emergency revoke slot');
-  assert.equal(fx.observations.approve,31);
-  const nonce=randomBytes(16).toString('hex');
-  const revoked=await request(fx.channel,'revoke_operation_policy',nonce);
-  assert.equal(revoked.revoked,true);
-  assert.equal(fx.observations.revoke,1);
-  assert.deepEqual(await request(fx.channel,'revoke_operation_policy',nonce),
-    revoked,'same-nonce revoke retry must be idempotent');
-  assert.equal(fx.observations.revoke,1);
-  assert.deepEqual(await request(fx.channel,'approve_persistent_owner_pair',old),
-    {ok:false,code:'STALE_RECEIPT'});
-  assert.equal(fx.observations.approve,31);
-  assert.deepEqual(await request(fx.channel,'revoke_operation_policy',
-    randomBytes(16).toString('hex')),
-    {ok:false,code:'REPLAY_LEDGER_FULL'});
-  assert.equal(fx.observations.revoke,1);
 });
