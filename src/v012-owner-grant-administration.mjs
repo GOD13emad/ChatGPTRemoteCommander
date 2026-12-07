@@ -361,27 +361,59 @@ export function createV012OwnerGrantAdministration({
       // A repeated CLI request to a fully active pair is read-only and
       // does not generate another owner-confirmation dialog.
       const expiration=253402300799000;
-      const allCurrent=parent?.status==='ACTIVE'
-        &&parent.bindingId===first.workerContext.bindingId
-        &&parent.expiresAtMs===expiration
-        &&scopes.every(item=>{
-          const route=normalizeV2Route({
-            hostId:first.workerContext.hostId,
-            profileId:first.workerContext.profileId,
-            principalId:first.workerContext.principalId,
-            conversationId:first.workerContext.conversationId,
-            operationId:'owner-policy-scope-v1',target:item.target
-          });
-          const grant=registry.readWorkerToolGrant(
-            route,first.workerContext,item.tool);
-          return grant?.status==='ENABLED'
-            &&grant.bindingId===first.workerContext.bindingId
-            &&grant.expiresAtMs===expiration
-            &&registry.isWorkerAllowed(route,first.workerContext,item.tool);
+      const currentScopes=scopes.map(item=>{
+        const route=normalizeV2Route({
+          hostId:first.workerContext.hostId,
+          profileId:first.workerContext.profileId,
+          principalId:first.workerContext.principalId,
+          conversationId:first.workerContext.conversationId,
+          operationId:'owner-policy-scope-v1',target:item.target
         });
+        return {item,route,grant:registry.readWorkerToolGrant(
+          route,first.workerContext,item.tool)};
+      });
+      const sameParent=parent?.status==='ACTIVE'
+        &&parent.bindingId===first.workerContext.bindingId
+        &&parent.expiresAtMs===expiration;
+      const allCurrent=sameParent&&currentScopes.every(({item,route,grant})=>
+        grant?.status==='ENABLED'
+          &&grant.bindingId===first.workerContext.bindingId
+          &&grant.expiresAtMs===expiration
+          &&registry.isWorkerAllowed(route,first.workerContext,item.tool)===true);
       if(allCurrent)return Object.freeze({
         approved:true,alreadyActive:true,toolCount:scopes.length
       });
+      // Re-enable only the EXACT previously enrolled and fully revoked
+      // persistent policy. Newly added scopes, a different owner epoch or
+      // a partially active set must remain fail-closed. A fresh native owner
+      // approval is performed by the registry before any policy write.
+      const allRevoked=sameParent&&currentScopes.every(({item,route,grant})=>
+        grant?.status==='REVOKED'
+          &&grant.bindingId===first.workerContext.bindingId
+          &&grant.expiresAtMs===expiration
+          &&registry.isWorkerAllowed(route,first.workerContext,item.tool)===false);
+      if(allRevoked){
+        if(typeof registry.restoreRevokedPersistentOwnerPair!=='function')
+          fail('V012_OWNER_PERSISTENT_PAIR_RESTORE_NOT_CONFIGURED');
+        await registry.restoreRevokedPersistentOwnerPair({
+          workerContext:first.workerContext,scopes,
+          expectedRevision:parent.revision,actor:identity.principalId,
+          reason:'Owner explicitly restored the exact revoked paired-tool policy'
+        });
+        const after=await evidence();
+        if(!sameCanary(first,after)||currentScopes.some(({item})=>{
+          const route=normalizeV2Route({
+            hostId:after.workerContext.hostId,profileId:after.workerContext.profileId,
+            principalId:after.workerContext.principalId,
+            conversationId:after.workerContext.conversationId,
+            operationId:'owner-policy-audit-probe',target:item.target
+          });
+          return registry.isWorkerAllowed(route,after.workerContext,item.tool)!==true;
+        }))fail('V012_OWNER_PERSISTENT_PAIR_POST_APPROVAL_UNVERIFIED');
+        return Object.freeze({
+          approved:true,alreadyActive:false,toolCount:scopes.length
+        });
+      }
       const result=await registry.enrollPersistentOwnerPair({
         workerContext:first.workerContext,
         scopes,expectedRevision:parent?.revision??0,
@@ -472,11 +504,27 @@ export function createV012OwnerGrantAdministration({
         ||typeof registry.changeWorkerOperationPolicy!=='function')
         fail('V012_OWNER_OPERATION_POLICY_NOT_CONFIGURED');
       const before=await evidence();
-      const scopes=await resolveTrustedOperationScopes(Object.freeze({
+      const trusted=await resolveTrustedOperationScopes(Object.freeze({
         workerContext:before.workerContext,route:before.route
       }));
-      if(!Array.isArray(scopes)||scopes.length<1)
+      if(!Array.isArray(trusted)||trusted.length<1)
         fail('V012_OWNER_OPERATION_POLICY_EMPTY');
+      // Revoke the internal signed Worker renewal grant if actually enrolled,
+      // including after restart when the signer dependency is unavailable.
+      // Never require a nonexistent registration grant merely because this
+      // process has a signer configured for a shorter-lived policy.
+      const registrationTarget=Object.freeze({kind:'host-shell',id:'system-status'});
+      const registrationRoute=normalizeV2Route({
+        hostId:before.workerContext.hostId,profileId:before.workerContext.profileId,
+        principalId:before.workerContext.principalId,
+        conversationId:before.workerContext.conversationId,
+        operationId:'owner-policy-scope-v1',target:registrationTarget
+      });
+      const registrationGrant=registry.readWorkerToolGrant(
+        registrationRoute,before.workerContext,'worker.register');
+      const scopes=registrationGrant?.status==='ENABLED'
+        ?[...trusted,Object.freeze({tool:'worker.register',
+          target:registrationTarget})]:trusted;
       await registry.changeWorkerOperationPolicy({
         workerContext:before.workerContext,scopes,status:'REVOKED',
         actor:identity.principalId,

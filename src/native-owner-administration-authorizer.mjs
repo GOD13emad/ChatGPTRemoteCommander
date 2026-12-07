@@ -153,7 +153,7 @@ function normalizeRequest(value,now){
       const x=exact(item,['tool','target'],'NATIVE_OWNER_ADMIN_REQUEST_INVALID');
       if(typeof x.tool!=='string'||!TOOL.test(x.tool)
         ||['v2_private_owner_bind','v2_workflow_step'].includes(x.tool)
-        ||(!persistent&&x.tool==='worker.register'))
+        ||(!persistent&&x.tool==='worker.register'&&r.status!=='REVOKED'))
         fail('NATIVE_OWNER_ADMIN_REQUEST_INVALID');
       const route=normalizeV2Route({
         hostId:workerContext.hostId,profileId:workerContext.profileId,
@@ -164,7 +164,10 @@ function normalizeRequest(value,now){
       // Automatic signed Worker renewal is exclusively internal and
       // bound to the exact fixed native canary target. Never allow a
       // network/CLI caller to choose a registration route or scope.
-      if(persistent&&x.tool==='worker.register'
+      // Only persistent enrollment can ENABLE signed registration. A policy
+      // revocation may disable its exact pinned scope; normal policy approval
+      // can never re-enable or redirect that privileged internal capability.
+      if(x.tool==='worker.register'
         &&(route.target.kind!=='host-shell'
           ||route.target.id!=='system-status'))
         fail('NATIVE_OWNER_ADMIN_REQUEST_INVALID');

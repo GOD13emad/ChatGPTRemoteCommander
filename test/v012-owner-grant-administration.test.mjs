@@ -118,7 +118,7 @@ function fixture({withSigner=false,withPolicy=false,withAutoRenew=false}={}){
       }
     }:{}),
     ...(withPolicy?{
-      resolveTrustedOperationScopes:async()=>[
+      resolveTrustedOperationScopes:async()=>state.ownerPolicyScopes??[
         {tool:'system_status',target:{kind:'host-shell',id:'core-direct'}},
         {tool:'run_shell',target:{kind:'host-shell',id:'core-direct'}}
       ]
@@ -544,5 +544,61 @@ test('owner-local enable-once includes fixed signed Worker registration, no seco
   const again=await f.controller.approvePersistentOwnerPair();
   assert.deepEqual(again,{approved:true,alreadyActive:true,toolCount:3});
   assert.equal(f.state.prompts.length,1);
+ }finally{f.close();}
+});
+
+test('persistent policy revoke fences signed worker registration and requires fresh owner consent to re-enable',async()=>{
+ const f=fixture({withPolicy:true,withSigner:true});
+ try{
+  assert.deepEqual(await f.controller.approvePersistentOwnerPair(),
+    {approved:true,alreadyActive:false,toolCount:3});
+  assert.equal((await f.controller.registerSignedWorker()).registered,true);
+  assert.equal(f.state.prompts.length,1);
+  assert.deepEqual(await f.controller.revokeOperationPolicy(),
+    {revoked:true,toolCount:3});
+  assert.equal(f.state.prompts.length,2);
+  await assert.rejects(f.controller.registerSignedWorker(),
+    {code:'V012_OWNER_GRANT_WORKER_REGISTER_APPROVAL_REQUIRED'});
+  f.state.consent=false;
+  await assert.rejects(f.controller.approvePersistentOwnerPair(),
+    {code:'V2_OWNER_PAIR_NATIVE_APPROVAL_REQUIRED'});
+  assert.equal(f.state.prompts.length,3);
+  f.state.consent=true;
+  assert.deepEqual(await f.controller.approvePersistentOwnerPair(),
+    {approved:true,alreadyActive:false,toolCount:3});
+  assert.equal(f.state.prompts.length,4);
+  assert.deepEqual(await f.controller.approvePersistentOwnerPair(),
+    {approved:true,alreadyActive:true,toolCount:3});
+  assert.equal(f.state.prompts.length,4);
+  assert.equal((await f.controller.registerSignedWorker()).registered,true);
+ }finally{f.close();}
+});
+
+test('persistent owner reapproval refuses expanded source scopes without fresh enrollment epoch',async()=>{
+ const f=fixture({withPolicy:true});
+ try{
+  await f.controller.approvePersistentOwnerPair();
+  await f.controller.revokeOperationPolicy();
+  f.state.ownerPolicyScopes=[
+   {tool:'system_status',target:{kind:'host-shell',id:'core-direct'}},
+   {tool:'run_shell',target:{kind:'host-shell',id:'core-direct'}},
+   {tool:'read_text',target:{kind:'host-shell',id:'core-direct'}}
+  ];
+  const prompts=f.state.prompts.length;
+  await assert.rejects(f.controller.approvePersistentOwnerPair(),
+    {code:'V2_OWNER_PAIR_EXISTING_ACTIVE'});
+  assert.equal(f.state.prompts.length,prompts,'changed scope must not prompt or reactivate prior epoch');
+ }finally{f.close();}
+});
+
+test('ordinary short-lived policy revoke does not require missing signed-registration grant',async()=>{
+ const f=fixture({withPolicy:true,withSigner:true});
+ try{
+  await f.controller.approveWorker();
+  await f.controller.approveOperationPolicy();
+  assert.deepEqual(await f.controller.revokeOperationPolicy(),
+    {revoked:true,toolCount:2});
+  assert.equal(f.state.prompts.length,3);
+  assert.equal(f.state.registrationCalls,0);
  }finally{f.close();}
 });
