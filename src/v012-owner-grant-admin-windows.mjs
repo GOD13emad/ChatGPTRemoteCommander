@@ -66,6 +66,7 @@ const ACTIONS=new Set(['inspect','approve_persistent_owner_pair',
 export const WINDOWS_OWNER_ADMIN_DESCRIPTOR='owner-admin-channel.json';
 export const WINDOWS_OWNER_ADMIN_DESCRIPTOR_PREFIX='owner-admin-channel-';
 const GENERATED_DESCRIPTOR=/^owner-admin-channel-[a-f0-9]{32}\.json$/;
+const STAGED_DESCRIPTOR=/^\.owner-admin-channel-stage-[a-f0-9]{32}\.tmp$/;
 
 // Windows File.Move (via the fixed native Windows PowerShell executable) is
 // one OS-level rename which refuses a preexisting destination. This replaces
@@ -83,10 +84,11 @@ const PUBLISH_NO_REPLACE_SCRIPT=[
 
 export async function publishWindowsOwnerAdminDescriptorNoReplace(provisional,descriptor){
   if(process.platform!=='win32'||typeof provisional!=='string'
-    ||typeof descriptor!=='string'||!path.win32.isAbsolute(provisional)
-    ||!path.win32.isAbsolute(descriptor)
-    ||path.dirname(provisional)!==path.dirname(descriptor)
-    ||provisional===descriptor)
+    ||typeof descriptor!=='string'
+    ||!path.win32.isAbsolute(provisional)||!path.win32.isAbsolute(descriptor)
+    ||path.win32.dirname(provisional)!==path.win32.dirname(descriptor)
+    ||!STAGED_DESCRIPTOR.test(path.win32.basename(provisional))
+    ||!GENERATED_DESCRIPTOR.test(path.win32.basename(descriptor)))
     fail('RC012_WINDOWS_ADMIN_NEW_DESCRIPTOR_SCOPE_INVALID');
   const before=fs.lstatSync(provisional,{bigint:true});
   if(!before.isFile()||before.isSymbolicLink()||before.nlink!==1n)

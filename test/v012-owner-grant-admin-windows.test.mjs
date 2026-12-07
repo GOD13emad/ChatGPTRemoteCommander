@@ -147,6 +147,26 @@ winTest('owner switch prevents Windows local admin channel startup',async t=>{
   assert.equal(fs.readdirSync(root).some(name=>
     /^owner-admin-channel-[a-f0-9]{32}\.json$/.test(name)),false);
 });
+winTest('descriptor publisher rejects untrusted stage and final basenames fail-closed',async t=>{
+  const root=await privateFixtureRoot(t,'rc012-owner-admin-fixture-');
+  await ensureWindowsMonitorDirectories([root],{create:true});
+  const stage=path.join(root,'.owner-admin-channel-stage-'+
+    randomBytes(16).toString('hex')+'.tmp');
+  const badStage=path.join(root,'untrusted-stage.tmp');
+  const dest=path.join(root,'owner-admin-channel-'+
+    randomBytes(16).toString('hex')+'.json');
+  const badDest=path.join(root,'owner-admin-channel-untrusted.json');
+  fs.writeFileSync(stage,'pinned-fixture-payload',{flag:'wx',mode:0o600});
+  fs.writeFileSync(badStage,'wrong-name',{flag:'wx',mode:0o600});
+  await assert.rejects(publishWindowsOwnerAdminDescriptorNoReplace(stage,badDest),
+    {code:'RC012_WINDOWS_ADMIN_NEW_DESCRIPTOR_SCOPE_INVALID'});
+  await assert.rejects(publishWindowsOwnerAdminDescriptorNoReplace(badStage,dest),
+    {code:'RC012_WINDOWS_ADMIN_NEW_DESCRIPTOR_SCOPE_INVALID'});
+  assert.equal(fs.readFileSync(stage,'utf8'),'pinned-fixture-payload');
+  assert.equal(fs.readFileSync(badStage,'utf8'),'wrong-name');
+  assert.equal(fs.existsSync(dest),false);
+  assert.equal(fs.existsSync(badDest),false);
+});
 winTest('atomic owner descriptor publication refuses existing destination without clobber',async t=>{
   const root=await privateFixtureRoot(t,'rc012-owner-admin-fixture-');
   await ensureWindowsMonitorDirectories([root],{create:true});
