@@ -433,7 +433,7 @@ jobs:
 
 
   native-windows-same-family-cycle:
-    # Exact native dev.45/dev.50 binaries; no owner host affected.
+    # Exact independently attested native dev.12 and dev.98 binaries; disposable Windows runner only.
     name: Windows NSIS old-to-candidate-to-old rollback (NoPromote)
     if: github.event_name == 'workflow_dispatch'
     needs: [qa-provenance]
@@ -455,26 +455,56 @@ jobs:
         with:
           name: rc-unified-windows-nsis-qa
           path: ${{ runner.temp }}/rc012-new-nsis
+      # This historic dev.12 run's four signed package/parity inputs succeeded,
+      # while an independent old dev.8 NSIS fetch failed. Only that exact
+      # archival failure is tolerated for the dev.12 Windows source witness.
+      # Do not call the old overall run successful or weaken signature checks.
       - name: Fetch old exact-source built NSIS from previous qualified run
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           $ErrorActionPreference='Stop'
-          $run=46139963234
+          $run=45114621889
           $oldRepo='GOD13emad/ChatGPTRemoteCommander'
-          $oldRef='refs/heads/fix/rc012-https-private-tunnel-supervisor-20261128'
-          $oldCommit='d9a847da34c1488959182676d386e20b308cc15a'
-          $record=gh run view $run --repo $oldRepo --json headSha,headBranch,conclusion,event | ConvertFrom-Json
-          if($LASTEXITCODE -ne 0 -or $record.headSha -cne $oldCommit -or ('refs/heads/'+$record.headBranch) -cne $oldRef -or $record.conclusion -cne 'success' -or $record.event -cne 'workflow_dispatch'){
+          $oldRef='refs/heads/review/emad-rc012-dev12-source-pinned-20261123'
+          $oldCommit='6d67dfd107d6b434e2b81186a583463036649d40'
+          $record=gh run view $run --repo $oldRepo --json headSha,headBranch,conclusion,event,attempt,jobs | ConvertFrom-Json
+          if($LASTEXITCODE -ne 0 -or $null -eq $record -or
+             $record.headSha -cne $oldCommit -or ('refs/heads/'+$record.headBranch) -cne $oldRef -or
+             $record.conclusion -cne 'failure' -or $record.event -cne 'workflow_dispatch' -or
+             $record.attempt -ne 2 -or $null -eq $record.jobs){
             throw 'RC012_NSIS_OLD_NATIVE_SOURCE_UNVERIFIED'
+          }
+          $required=@(
+            'ubuntu-latest — source-pinned installer',
+            'windows-latest — source-pinned installer',
+            'Windows + Linux - same Core source, zero live deployment',
+            'Source-pinned native QA provenance (NoPromote)'
+          )
+          foreach($name in $required){
+            if(@($record.jobs | Where-Object { $_.name -ceq $name -and $_.conclusion -ceq 'success' }).Count -ne 1){
+              throw 'RC012_NSIS_OLD_REQUIRED_JOB_UNVERIFIED'
+            }
+          }
+          $rollbackName='Windows NSIS old-to-candidate-to-old rollback (NoPromote)'
+          $rollback=@($record.jobs | Where-Object { $_.name -ceq $rollbackName })
+          if($rollback.Count -ne 1 -or $rollback[0].conclusion -cne 'failure'){
+            throw 'RC012_NSIS_OLD_ROLLBACK_FAILURE_SCOPE_CHANGED'
+          }
+          $failed=@($rollback[0].steps | Where-Object { $_.conclusion -ceq 'failure' })
+          if($failed.Count -ne 1 -or $failed[0].name -cne 'Fetch old exact-source built NSIS from previous qualified run'){
+            throw 'RC012_NSIS_OLD_ROLLBACK_FAILURE_IDENTITY_CHANGED'
+          }
+          if(@($record.jobs | Where-Object { $_.conclusion -cne 'success' -and $_.name -cne $rollbackName }).Count -ne 0){
+            throw 'RC012_NSIS_OLD_UNEXPECTED_JOB_FAILURE'
           }
           gh run download $run --repo $oldRepo --name rc-unified-windows-nsis-qa --dir (Join-Path $env:RUNNER_TEMP 'rc012-old-nsis')
           if($LASTEXITCODE -ne 0){throw 'RC012_NSIS_OLD_ASSET_UNAVAILABLE'}
-          $old=Join-Path $env:RUNNER_TEMP 'rc012-old-nsis/Remote-Commander-Unified-0.12.0-dev.45-Windows-x64.exe'
+          $old=Join-Path $env:RUNNER_TEMP 'rc012-old-nsis/Remote-Commander-Unified-0.12.0-dev.12-Windows-x64.exe'
           if(-not (Test-Path -LiteralPath $old -PathType Leaf)){throw 'RC012_NSIS_OLD_ASSET_NOT_FOUND'}
           $actual=(Get-FileHash -LiteralPath $old -Algorithm SHA256).Hash.ToLowerInvariant()
-          if($actual -cne 'd7f1bd0fe25b64912927f55df0b283bce2eff21bcd3d9f02a515275ac25bf319'){
+          if($actual -cne '2894daa8fa8b10814ed319884f0b6f1ebfd28e5db31a4984be6b1630dd5aaa79'){
             throw 'RC012_NSIS_OLD_ASSET_DIGEST_MISMATCH'
           }
           gh attestation verify $old --repo $oldRepo --source-ref $oldRef --source-digest $oldCommit --signer-workflow "$oldRepo/.github/workflows/unified-installer-pilot.yml" --deny-self-hosted-runners | Out-Null
@@ -484,7 +514,7 @@ jobs:
         run: |
           $ErrorActionPreference='Stop'
           $version=(node -p 'require("./package.json").version').Trim()
-          $old=Join-Path $env:RUNNER_TEMP 'rc012-old-nsis/Remote-Commander-Unified-0.12.0-dev.45-Windows-x64.exe'
+          $old=Join-Path $env:RUNNER_TEMP 'rc012-old-nsis/Remote-Commander-Unified-0.12.0-dev.12-Windows-x64.exe'
           $new=Join-Path $env:RUNNER_TEMP ('rc012-new-nsis/Remote-Commander-Unified-'+$version+'-Windows-x64.exe')
           & ./test/unified-windows-same-family-upgrade-smoke.ps1 -OldInstaller $old -CandidateInstaller $new
           if($LASTEXITCODE -ne 0){throw 'RC012_NSIS_SAME_FAMILY_NATIVE_QA_FAILED'}
