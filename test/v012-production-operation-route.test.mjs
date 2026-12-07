@@ -188,3 +188,47 @@ test('requestId reuse with changed exact operation arguments cannot reuse owner 
  assert.throws(()=>make({nativeRoute:native,ownerContext:owner,tool:'run_shell',
   arguments:getter}),{code:'RC012_PRODUCTION_MUTATION_ARGUMENTS_UNTRUSTED'});
 });
+
+
+test('schema-native mutation identity rejects accessors before executing them',()=>{
+ const tools=[
+  ['workflow_note',{id:'demo',expectedRevision:2,kind:'fact',text:'safe'},'id'],
+  ['workflow_note',{id:'demo',expectedRevision:2,kind:'fact',text:'safe'},'expectedRevision'],
+  ['delivery_claim',{deliveryId:'11111111-2222-3333-4444-555555555555',correlationId:'corr',attemptId:'try1'},'deliveryId'],
+  ['delivery_claim',{deliveryId:'11111111-2222-3333-4444-555555555555',correlationId:'corr',attemptId:'try1'},'correlationId'],
+  ['delivery_claim',{deliveryId:'11111111-2222-3333-4444-555555555555',correlationId:'corr',attemptId:'try1'},'attemptId'],
+  ['operation_cancel',{operationId:'11111111-2222-3333-4444-555555555555'},'operationId'],
+  ['workflow_create',{id:'demo',goal:'safe'},'id']
+ ];
+ const all=[...catalog,
+  ...[...new Set(tools.map(([name])=>name))].map(name=>({name}))];
+ const make=createV012OwnerProductionOperationRoute({catalog:all,isMutation:()=>true});
+ for(const [tool,values,field] of tools){
+  const args={...values},safe=values[field];let calls=0;
+  Object.defineProperty(args,field,{enumerable:true,get(){calls++;return safe;}});
+  assert.throws(()=>make({nativeRoute:native,ownerContext:owner,tool,arguments:args}),
+    {code:'RC012_PRODUCTION_MUTATION_ARGUMENTS_UNTRUSTED'},tool+':'+field);
+  assert.equal(calls,0,tool+':'+field+' executed an untrusted getter');
+ }
+});
+test('mutation argument Proxies are denied without invoking JavaScript traps',()=>{
+ let trapCalls=0;
+ const nested=new Proxy({value:123},{
+  ownKeys(x){trapCalls++;return Reflect.ownKeys(x);},
+  getPrototypeOf(x){trapCalls++;return Reflect.getPrototypeOf(x);}
+ });
+ const make=createV012OwnerProductionOperationRoute({
+  catalog,isMutation:tool=>tool==='run_shell'
+ });
+ const args={requestId:'same',metadata:nested};
+ assert.throws(()=>make({nativeRoute:native,ownerContext:owner,tool:'run_shell',arguments:args}),
+  {code:'RC012_PRODUCTION_MUTATION_ARGUMENTS_UNTRUSTED'});
+ assert.equal(trapCalls,0,'nested Proxy traps executed');
+ const root=new Proxy({requestId:'same',command:'safe'},{
+  ownKeys(x){trapCalls++;return Reflect.ownKeys(x);},
+  getOwnPropertyDescriptor(x,k){trapCalls++;return Reflect.getOwnPropertyDescriptor(x,k);}
+ });
+ assert.throws(()=>make({nativeRoute:native,ownerContext:owner,tool:'run_shell',arguments:root}),
+  {code:'RC012_PRODUCTION_MUTATION_ARGUMENTS_UNTRUSTED'});
+ assert.equal(trapCalls,0,'root Proxy traps executed');
+});
