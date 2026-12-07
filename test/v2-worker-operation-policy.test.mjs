@@ -296,3 +296,72 @@ test('ONE persistent-pair request denies forged scopes, denied prompts and chang
   assert.equal(f.registry.workerGrantEvents(id).length,0);
  }finally{f.close?.();f.registry.close();f.cleanup();}
 });
+
+test('revoked persistent scope restores only after new owner consent, never by replay or scope widening',async()=>{
+ const f=pairedOwnerFixture();
+ try{
+  await persistent(f);
+  assert.equal(f.registry.isWorkerAllowed(route('first'),id,'run_shell'),true);
+  await f.registry.changeWorkerOperationPolicy({
+    workerContext:id,scopes,status:'REVOKED',actor:'owner',
+    reason:'Owner revoked the paired operation policy',expiresAtMs:null
+  });
+  assert.equal(f.registry.isWorkerAllowed(route('after-revoke'),id,'run_shell'),false);
+  assert.equal(f.state.prompts.length,2);
+  const restore=()=>f.registry.restoreRevokedPersistentOwnerPair({
+    workerContext:id,scopes,expectedRevision:1,actor:'owner',
+    reason:'Owner explicitly restored the exact revoked paired-tool policy'
+  });
+  const denied={
+    code:'V2_OWNER_PAIR_NATIVE_APPROVAL_REQUIRED'
+  };
+  f.state.approved=false;
+  await assert.rejects(restore(),denied);
+  assert.equal(f.registry.isWorkerAllowed(route('denied'),id,'run_shell'),false);
+  assert.equal(f.state.prompts.length,3);
+  const before=f.state.prompts.length;
+  f.state.approved=true;
+  await assert.rejects(f.registry.restoreRevokedPersistentOwnerPair({
+    workerContext:id,scopes:[...scopes,{
+      tool:'read_text',target:{kind:'host-shell',id:'core-direct'}
+    }],expectedRevision:1,actor:'owner',
+    reason:'Changed policy must not be silently restored'
+  }),{code:'V2_OWNER_PAIR_RESTORE_SCOPE_CHANGED'});
+  assert.equal(f.state.prompts.length,before,'scope mismatch must fail before consent');
+  const success=await restore();
+  assert.equal(success.status,'ACTIVE');
+  assert.equal(success.toolsApproved,2);
+  assert.equal(f.state.prompts.length,4);
+  assert.equal(f.registry.readWorkerGrant(id).revision,1,
+    'restoring a policy never reissues or changes its parent grant');
+  assert.equal(f.registry.isWorkerAllowed(route('after-restore'),id,'run_shell'),true);
+  await assert.rejects(restore(),{code:'V2_OWNER_PAIR_RESTORE_SCOPE_CHANGED'});
+  assert.equal(f.state.prompts.length,4,
+    'replaying the same restore must not create another owner approval');
+  const parent=f.registry.readWorkerGrant(id);
+  await f.registry.changeWorkerGrant({
+    workerContext:id,status:'REVOKED',expectedRevision:parent.revision,
+    actor:'owner',reason:'Owner revoked the entire Worker identity'
+  });
+  await assert.rejects(restore(),{code:'V2_OWNER_PAIR_RESTORE_EPOCH_CHANGED'});
+  assert.equal(f.registry.isWorkerAllowed(route('after-parent-revoke'),id,'run_shell'),false);
+ }finally{f.registry.close();f.cleanup();}
+});
+
+test('generic owner-policy ENABLED cannot mint internal signed Worker registration',async()=>{
+ const f=pairedOwnerFixture();
+ try{
+  await persistent(f);
+  const prompts=f.state.prompts.length;
+  await assert.rejects(f.registry.changeWorkerOperationPolicy({
+    workerContext:id,scopes:[{
+      tool:'worker.register',target:{kind:'host-shell',id:'system-status'}
+    }],status:'ENABLED',actor:'owner',
+    reason:'Attempt to bypass persistent enrollment-only worker registration',
+    expiresAtMs:f.state.now+30000
+  }),{code:'V2_WORKER_POLICY_NATIVE_OWNER_REQUIRED'});
+  assert.equal(f.state.prompts.length,prompts,'invalid request never reaches native owner prompt');
+  assert.equal(f.registry.isWorkerAllowed(route('blocked','worker.register',
+   {kind:'host-shell',id:'system-status'}),id,'worker.register'),false);
+ }finally{f.registry.close();f.cleanup();}
+});

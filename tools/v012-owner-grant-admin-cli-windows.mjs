@@ -3,18 +3,14 @@
 // A single fixed enable-once action, sent only to the same user's private
 // Core channel. This client never grants permissions, elevates, installs, or
 // supplies tool/root/Worker identity. The real registry checks native consent.
-import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import {randomBytes} from 'node:crypto';
 import {createWindowsNativeOwnerSessionProvider,
   resolveWindowsNativeOwnerRoamingDirectory}
   from '../src/native-owner-session-provider-windows.mjs';
-import {ensureWindowsMonitorDirectories}
-  from '../src/browser-companion-windows-private.mjs';
-import {WINDOWS_OWNER_ADMIN_DESCRIPTOR}
+import {readLiveV012OwnerAdminChannel}
   from '../src/v012-owner-grant-admin-windows.mjs';
-import {readPinnedFileSync} from '../src/pinned-file-read-sync.mjs';
 
 const fail=code=>{throw Object.assign(new Error(code),{code});};
 const ACTIONS=Object.freeze({
@@ -91,24 +87,9 @@ async function main(){
   const roaming=await resolveWindowsNativeOwnerRoamingDirectory();
   const dir=path.join(roaming,'ChatGPTRemoteCommander',
     'private-pair',selected,'production-security');
-  const file=path.join(dir,WINDOWS_OWNER_ADMIN_DESCRIPTOR);
-  await ensureWindowsMonitorDirectories([dir],{
-    create:false,ownerFiles:[file]
+  const channel=await readLiveV012OwnerAdminChannel({
+    directory:dir,profileId:profile
   });
-  const stat=fs.lstatSync(file,{bigint:true});
-  if(!stat.isFile()||stat.isSymbolicLink()||stat.nlink!==1n
-    ||stat.size<100n||stat.size>4096n)
-    fail('RC012_WINDOWS_ADMIN_CLI_CHANNEL_UNTRUSTED');
-  let channel;
-  try{channel=JSON.parse(readPinnedFileSync(file,4096,stat,
-    'RC012_WINDOWS_ADMIN_CLI_CHANNEL_CHANGED').toString('utf8'));}
-  catch{fail('RC012_WINDOWS_ADMIN_CLI_CHANNEL_INVALID');}
-  if(!channel||Object.keys(channel).join(',')!=='schema,profileId,pipe,secret'
-    ||channel.schema!==1||channel.profileId!==profile
-    ||typeof channel.pipe!=='string'
-    ||!/^\\\\\.\\pipe\\rc012-owner-[a-f0-9]{32}$/.test(channel.pipe)
-    ||typeof channel.secret!=='string'||!/^[a-f0-9]{64}$/.test(channel.secret))
-    fail('RC012_WINDOWS_ADMIN_CLI_CHANNEL_INVALID');
   const response=await responseFromPipe(channel.pipe,Object.freeze({
     schema:1,action:ACTIONS[process.argv[2]],
     nonce:randomBytes(16).toString('hex'),secret:channel.secret

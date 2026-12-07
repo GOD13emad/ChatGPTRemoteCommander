@@ -168,7 +168,7 @@ test('pinned native Witness serializes independent fresh challenges and fails cl
  {skip:process.platform!=='linux'},async t=>{
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'w-'));
   const hostId='qa-host',profileId='qa-profile';
-  const ownerSidHash='b'.repeat(64),tunnelIdHash='c'.repeat(64);
+  const ownerSidHash='b'.repeat(64);let tunnelIdHash='c'.repeat(64);
   const leafSha='d'.repeat(64),executableSha='e'.repeat(64);
   const pair=generateKeyPairSync('ed25519');
   const privateKeyPem=pair.privateKey.export({format:'pem',type:'pkcs8'});
@@ -249,9 +249,12 @@ test('pinned native Witness serializes independent fresh challenges and fails cl
   assert.equal(current.length,3);
   assert.equal(collisions,0,'native Broker must avoid 429 concurrent denial');
   assert.equal(successes,4,'bootstrap plus three fresh independently signed nonces');
+  assert.match(client.expectedTunnelIdHash,/^[a-f0-9]{64}$/);
+  assert.notEqual(client.expectedTunnelIdHash,tunnelIdHash,
+    'an ephemeral signed process hash cannot itself be a durable pair key');
   for(const item of current){
     assert.equal(item.authenticated,true);
-    assert.equal(item.tunnelIdHash,tunnelIdHash);
+    assert.equal(item.tunnelIdHash,client.expectedTunnelIdHash);
   }
   oneTimeBusy=true;
   assert.equal((await client.resolveTransportIdentity()).authenticated,true);
@@ -271,6 +274,19 @@ test('pinned native Witness serializes independent fresh challenges and fails cl
   denied=false;
   assert.equal((await client.resolveTransportIdentity()).authenticated,true,
     'failed evidence must not poison next fresh witness');
+  // A freshly signed native witness from a restarted Tunnel has a new
+  // process-instance hash, but the same pinned owner/certificate/profile.
+  // Restoring an owner-approved pair must not require another GUI consent.
+  const stable=client.expectedTunnelIdHash;
+  tunnelIdHash='9'.repeat(64);
+  assert.equal((await client.resolveTransportIdentity()).tunnelIdHash,stable,
+    'live PID/instance rotation must not change the durable paired owner label');
+  const restarted=await createLinuxSignedBrokerTransport({
+    hostId,profileId,expectedOwnerSidHash:ownerSidHash,
+    expectedClientLeafDerSha256:leafSha,expectedExecutableSha256:executableSha,
+    pinFile,socketPath,publicKeyPath,resolveOwnerSidHash:async()=>owner
+  });
+  assert.equal(restarted.expectedTunnelIdHash,stable);
   owner='f'.repeat(64);
   await assert.rejects(client.resolveTransportIdentity(),
     /RC012_NATIVE_WITNESS_OWNER_CHANGED/);
