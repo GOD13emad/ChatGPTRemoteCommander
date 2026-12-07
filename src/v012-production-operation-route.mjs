@@ -136,6 +136,7 @@ export function createV012OwnerProductionOperationRoute({
     ||typeof ownerContext.bindingId!=='string'
     ||!/^[a-f0-9]{32,64}$/.test(ownerContext.bindingId)
     ||typeof ownerContext.expiresAtMs!=='number'
+    ||!Number.isFinite(ownerContext.expiresAtMs)
     ||ownerContext.expiresAtMs<=Date.now())
     fail('RC012_PRODUCTION_ROUTE_NATIVE_OWNER_REQUIRED');
   if(typeof tool!=='string'||!tools.has(tool))
@@ -187,6 +188,8 @@ export function createV012OwnerProductionRouteVerifier({
   try{
    if(typeof tool!=='string'||!known.has(tool)
      ||!ownerContext||ownerContext.source!=='native-owner-attested'
+     ||typeof ownerContext.expiresAtMs!=='number'
+     ||!Number.isFinite(ownerContext.expiresAtMs)
      ||ownerContext.expiresAtMs<=Date.now())return false;
    const r=normalizeV2Route(route),n=normalizeV2Route(nativeRoute);
    if(r.hostId!==n.hostId||r.profileId!==n.profileId
