@@ -55,7 +55,7 @@ test('historical Linux witness accepts exact signed-source jobs, not unrelated e
   }
   assert.match(shell, /Remote-Commander-Unified-0\\.12\\.0-dev\\.12-Linux-amd64\\.deb/);
   assert.match(shell, /OLD_SHA256=e641dc9e/);
-  assert.match(shell, /Version\\)" = '0\\.12\\.0~dev\\.12'/);
+  assert.ok(shell.includes("Version)\" = '0.12.0~dev.12'"));
   assert.doesNotMatch(shell, /dev\\.45-Linux-amd64/);
   assert.ok(nativeTests.includes('45114621889'));
 
