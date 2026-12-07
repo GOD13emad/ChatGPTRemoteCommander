@@ -9,7 +9,8 @@ import {ensureWindowsMonitorDirectories}
   from '../src/browser-companion-windows-private.mjs';
 import {resolveWindowsNativeOwnerRoamingDirectory}
   from '../src/native-owner-session-provider-windows.mjs';
-import {createV012OwnerGrantAdminWindows,WINDOWS_OWNER_ADMIN_DESCRIPTOR}
+import {createV012OwnerGrantAdminWindows,WINDOWS_OWNER_ADMIN_DESCRIPTOR,
+  publishWindowsOwnerAdminDescriptorNoReplace}
   from '../src/v012-owner-grant-admin-windows.mjs';
 import {WINDOWS_OWNER_ADMIN_GENERATION_DESCRIPTOR_PATTERN,
   resolveUniqueLiveWindowsOwnerAdminChannel}
@@ -139,6 +140,28 @@ winTest('owner switch prevents Windows local admin channel startup',async t=>{
   assert.equal(fs.readdirSync(root).some(name=>
     WINDOWS_OWNER_ADMIN_GENERATION_DESCRIPTOR_PATTERN.test(name)),false);
 });
+winTest('atomic owner descriptor publication refuses existing destination without clobber',async t=>{
+  const root=await privateFixtureRoot(t,'rc012-owner-admin-fixture-');
+  await ensureWindowsMonitorDirectories([root],{create:true});
+  const provisional=path.join(root,'.owner-admin-channel-stage-'+
+    randomBytes(16).toString('hex')+'.tmp');
+  const descriptor=path.join(root,'owner-admin-channel-'+
+    randomBytes(16).toString('hex')+'.json');
+  fs.writeFileSync(provisional,'new-verified-payload',{flag:'wx',mode:0o600});
+  fs.writeFileSync(descriptor,'existing-other-owner-generation',{flag:'wx',mode:0o600});
+  assert.throws(()=>publishWindowsOwnerAdminDescriptorNoReplace(
+    provisional,descriptor),{code:'EEXIST'});
+  assert.equal(fs.readFileSync(descriptor,'utf8'),'existing-other-owner-generation');
+  assert.equal(fs.readFileSync(provisional,'utf8'),'new-verified-payload');
+  assert.equal(fs.statSync(provisional).nlink,1,'failed publication cannot link files');
+  fs.unlinkSync(descriptor);
+  publishWindowsOwnerAdminDescriptorNoReplace(provisional,descriptor);
+  assert.equal(fs.readFileSync(descriptor,'utf8'),'new-verified-payload');
+  assert.equal(fs.statSync(descriptor).nlink,1,
+    'successfully published descriptor must have exactly one link');
+  assert.equal(fs.existsSync(provisional),false,'private staging name must vanish');
+});
+
 winTest('preexisting channel descriptor is never checked then truncated',async t=>{
   const root=await privateFixtureRoot(t,'rc012-owner-admin-exclusive-');
   await ensureWindowsMonitorDirectories([root],{create:true});

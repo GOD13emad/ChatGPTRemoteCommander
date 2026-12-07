@@ -64,6 +64,23 @@ const ACTIONS=new Set(['inspect','approve_persistent_owner_pair',
   'revoke_operation_policy']);
 export const WINDOWS_OWNER_ADMIN_DESCRIPTOR='owner-admin-channel.json';
 
+// NTFS hard-link creation is atomic and refuses an existing destination.
+// Unlike fs.renameSync on Windows, this never replaces another generation.
+// The provisional source is already owner-DACL pinned, fully fsynced and
+// validated. After unlinking its staging name the published descriptor has
+// exactly one hard link, as required by privateFile()/CLI admission.
+// If hard links are unsupported, fail closed; never fall back to rename.
+// A crash in the brief two-link window leaves an untrusted nlink=2 descriptor.
+export function publishWindowsOwnerAdminDescriptorNoReplace(provisional,descriptor){
+  if(process.platform!=='win32'||typeof provisional!=='string'
+    ||typeof descriptor!=='string'
+    ||path.dirname(provisional)!==path.dirname(descriptor))
+    fail('RC012_WINDOWS_ADMIN_NEW_DESCRIPTOR_SCOPE_INVALID');
+  fs.linkSync(provisional,descriptor);
+  fs.unlinkSync(provisional);
+}
+
+
 function privateFile(file){
   const stat=fs.lstatSync(file,{bigint:true});
   if(!stat.isFile()||stat.isSymbolicLink()||stat.nlink!==1n
@@ -275,9 +292,9 @@ export function createV012OwnerGrantAdminWindows({
         // No discovered pathname exists until all owner/byte checks pass.
         // On interruption the private provisional file remains intentionally
         // inert; never remove a possibly substituted pathname on recovery.
-        if(fs.existsSync(descriptor))
-          fail('RC012_WINDOWS_ADMIN_NEW_DESCRIPTOR_COLLISION');
-        fs.renameSync(provisional,descriptor);
+        // The atomic link step alone enforces no-replace even if a same-owner
+        // process races publication. A preexisting name is never overwritten.
+        publishWindowsOwnerAdminDescriptorNoReplace(provisional,descriptor);
         privateFile(descriptor);
         await ensureWindowsMonitorDirectories([directory],{
           create:false,ownerFiles:[descriptor]
