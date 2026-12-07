@@ -53,10 +53,10 @@ test('historical Linux witness accepts exact signed-source jobs, not unrelated e
   for (const source of [shell, nativeTests]) {
     assert.ok(source.includes('e641dc9eb0a6ec2a35b61346b6627fbe3bd22ba7914517619460dcb42e7aa35e'));
   }
-  assert.match(shell, /Remote-Commander-Unified-0\\.12\\.0-dev\\.12-Linux-amd64\\.deb/);
+  assert.ok(shell.includes('Remote-Commander-Unified-0.12.0-dev.12-Linux-amd64.deb'));
   assert.match(shell, /OLD_SHA256=e641dc9e/);
   assert.ok(shell.includes("Version)\" = '0.12.0~dev.12'"));
-  assert.doesNotMatch(shell, /dev\\.45-Linux-amd64/);
+  assert.ok(!shell.includes('dev.45-Linux-amd64'));
   assert.ok(nativeTests.includes('45114621889'));
 
   const match = chunk.match(/jq -e --arg sha "\$old_commit" --arg ref "\$old_ref" \\\n\s+'([\s\S]*?)' >\/dev\/null/);
