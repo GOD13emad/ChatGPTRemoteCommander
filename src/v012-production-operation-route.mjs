@@ -2,6 +2,7 @@
 // Authorization remains exclusively with the native J01/Worker authority.
 // This module does NOT deploy a production bootstrap or trust caller identity.
 import {createHash,randomBytes} from 'node:crypto';
+import {types as utilTypes} from 'node:util';
 import {normalizeV2Route} from './v2-routing-contract.mjs';
 
 const TOKEN=/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
@@ -32,7 +33,7 @@ function canonicalNativeArguments(value){
   if(v===null)return 'null';
   if(typeof v==='string'||typeof v==='boolean')return JSON.stringify(v);
   if(typeof v==='number'&&Number.isFinite(v))return JSON.stringify(v);
-  if(!v||typeof v!=='object'||seen.has(v))
+  if(!v||typeof v!=='object'||utilTypes.isProxy(v)||seen.has(v))
    fail('RC012_PRODUCTION_MUTATION_ARGUMENTS_UNTRUSTED');
   seen.add(v);
   if(Array.isArray(v)){
@@ -66,6 +67,9 @@ function canonicalNativeArguments(value){
  return serialized;
 }
 function mutationIdentity(tool,args){
+ // Canonicalize first: reject accessors and Proxies before reading native keys.
+ const argsHash=createHash('sha256')
+   .update(canonicalNativeArguments(args)).digest('hex');
  const declared=Object.getOwnPropertyDescriptor(args,'requestId');
  let key=null;
  if(tool==='delivery_claim'||tool==='delivery_ack'){
@@ -92,15 +96,11 @@ function mutationIdentity(tool,args){
  }
  if(key!==null){
   if(declared)fail('RC012_PRODUCTION_MUTATION_NATIVE_KEY_REQUIRED');
-  const argsHash=createHash('sha256')
-    .update(canonicalNativeArguments(args)).digest('hex');
   return {version:2,id:key,argsHash};
  }
  if(!declared||!Object.hasOwn(declared,'value')
    ||typeof declared.value!=='string'||!TOKEN.test(declared.value))
   fail('RC012_PRODUCTION_MUTATION_ID_REQUIRED');
- const argsHash=createHash('sha256')
-   .update(canonicalNativeArguments(args)).digest('hex');
  return {version:1,id:declared.value,argsHash};
 }
 
