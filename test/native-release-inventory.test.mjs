@@ -256,6 +256,13 @@ test('historical Windows rollback fetch and attestation share the actual public 
   '2894daa8fa8b10814ed319884f0b6f1ebfd28e5db31a4984be6b1630dd5aaa79',
   'gh attestation verify $old --repo $oldRepo --source-ref $oldRef --source-digest $oldCommit --signer-workflow "$oldRepo/.github/workflows/unified-installer-pilot.yml" --deny-self-hosted-runners'
  ])assert.ok(job.includes(literal),literal);
+ const witness=job.split('      - name: Fetch old exact-source built NSIS from previous qualified run\n')[1]?.split('      - name: Prove actual same-family NSIS upgrade and rollback without live owner effects')[0];
+ assert.ok(witness,'must preserve the exact Windows historical witness step');
+ const nativeMetadata=witness.indexOf('gh run view $run --repo $oldRepo --json');
+ assert.ok(nativeMetadata>0,'must preserve exact native GitHub metadata fetch');
+ for(const guard of ['[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)','$OutputEncoding=[Text.UTF8Encoding]::new($false)']){
+  assert.ok(witness.indexOf(guard)>0&&witness.indexOf(guard)<nativeMetadata,'UTF-8 decoding must precede strict Unicode job-name matching: '+guard);
+ }
  assert.ok(!job.includes('--repo $env:GITHUB_REPOSITORY'));
 });
 

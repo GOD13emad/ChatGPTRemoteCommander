@@ -465,6 +465,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $ErrorActionPreference='Stop'
+          # Job titles contain Unicode; native Windows consoles may default to OEM 720.
+          [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
+          $OutputEncoding=[Text.UTF8Encoding]::new($false)
           $run=45114621889
           $oldRepo='GOD13emad/ChatGPTRemoteCommander'
           $oldRef='refs/heads/review/emad-rc012-dev12-source-pinned-20261123'
