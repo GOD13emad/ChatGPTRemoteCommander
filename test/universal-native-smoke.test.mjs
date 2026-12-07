@@ -77,6 +77,37 @@ test('Linux same-family rollback uses independently attested dev.12 rather than 
   assert.ok(fetch>=0&&fetch<lifecycle);
 });
 
+test('Windows historical rollback uses only the signed dev.12 NSIS with exact job identity and matching size/sha',()=>{
+  const workflow=fs.readFileSync(path.join(root,'.github/workflows/unified-installer-pilot.yml'),'utf8');
+  const native=fs.readFileSync(path.join(root,'test/unified-windows-same-family-upgrade-smoke.ps1'),'utf8');
+  const start=workflow.indexOf('  native-windows-same-family-cycle:');
+  assert.ok(start>0);
+  const witness=workflow.slice(start);
+  const oldSHA='2894daa8fa8b10814ed319884f0b6f1ebfd28e5db31a4984be6b1630dd5aaa79';
+  const oldCommit='6d67dfd107d6b434e2b81186a583463036649d40';
+  const oldRef='refs/heads/review/emad-rc012-dev12-source-pinned-20261123';
+  for(const expected of [
+    '$run=45114621889',oldCommit,oldRef,oldSHA,
+    'RC012_NSIS_OLD_REQUIRED_JOB_UNVERIFIED',
+    'RC012_NSIS_OLD_ROLLBACK_FAILURE_IDENTITY_CHANGED',
+    'RC012_NSIS_OLD_UNEXPECTED_JOB_FAILURE',
+    "record.attempt -ne 2",
+    'gh attestation verify $old',
+    '--deny-self-hosted-runners',
+    'rc012-old-nsis/Remote-Commander-Unified-0.12.0-dev.12-Windows-x64.exe'
+  ])assert.ok(witness.includes(expected),'missing old NSIS witness invariant: '+expected);
+  assert.ok(!witness.includes('$run=46139963234'));
+  assert.ok(!witness.includes('dev.45-Windows-x64.exe'));
+  for(const expected of [
+    "$oldVersion='0.12.0-dev.12'",
+    '$old.Length -ne 122149827',
+    oldSHA,
+    'RC012_NSIS_NATIVE_CYCLE_QA_PASS_NO_PROMOTE'
+  ])assert.ok(native.includes(expected),'installed Windows rollback contract drift: '+expected);
+  assert.ok(!native.includes('dev.45'));
+  assert.ok(!native.includes('d7f1bd0fe25b64912927f55df0b283bce2eff21bcd3d9f02a515275ac25bf319'));
+});
+
 test('historical DEB digest guard rejects changed bytes before any install and Debian requires a strict forward version',{
   skip:process.platform!=='linux'
 },()=>{
