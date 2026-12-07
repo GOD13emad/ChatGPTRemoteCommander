@@ -145,3 +145,42 @@ test('challenge expiry while nonce is being consumed rejects',async()=>{
   const input=setup();input.consumeNonce=async()=>{input.nowMs+=61_000;return true;};
   await rejects(input,'OWNER_QA_POSTCONSUME_CHANGED');
 });
+
+
+test('QA exact-record rejects root Proxy before getPrototypeOf trap execution',()=>{
+ let called=0;
+ const root=new Proxy(challenge(),{getPrototypeOf(){called++;return Object.prototype;}});
+ assert.throws(()=>canonicalChallenge(root),{code:'OWNER_QA_SCHEMA_INVALID'});
+ assert.equal(called,0);
+});
+test('QA exact-record rejects unexpected Symbol and hidden own keys',()=>{
+ const sym=challenge();sym[Symbol('extraUnreviewedScope')]=1;
+ assert.throws(()=>canonicalChallenge(sym),{code:'OWNER_QA_SCHEMA_INVALID'});
+ const hidden=challenge();Object.defineProperty(hidden,'secretExtra',{value:1});
+ assert.throws(()=>canonicalChallenge(hidden),{code:'OWNER_QA_SCHEMA_INVALID'});
+});
+test('trusted expected Proxy is denied with zero getPrototypeOf traps',async()=>{
+ let called=0;const input=setup();
+ input.expected=new Proxy(input.expected,{getPrototypeOf(){called++;return Object.prototype;}});
+ await rejects(input,'OWNER_QA_TRUST_ANCHOR_MISSING');
+ assert.equal(called,0);
+});
+test('trusted enrollment Proxy is denied with zero getPrototypeOf traps',async()=>{
+ let called=0;const input=setup();
+ input.enrollment=new Proxy(input.enrollment,{getPrototypeOf(){called++;return Object.prototype;}});
+ await rejects(input,'OWNER_QA_TRUST_ANCHOR_MISSING');
+ assert.equal(called,0);
+});
+test('fresh trust Proxy after nonce commit fails closed without traps',async()=>{
+ let called=0;const input=setup();const fresh=input.readCurrentTrust;
+ input.readCurrentTrust=async()=>new Proxy(await fresh(),{
+   getPrototypeOf(){called++;return Object.prototype;}
+ });
+ await rejects(input,'OWNER_QA_POSTCONSUME_CHANGED');
+ assert.equal(called,0);
+});
+test('revoked root Proxy is rejected without applying revoked traps',()=>{
+ const p=Proxy.revocable(challenge(),{});
+ p.revoke();
+ assert.throws(()=>canonicalChallenge(p.proxy),{code:'OWNER_QA_SCHEMA_INVALID'});
+});

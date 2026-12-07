@@ -2,6 +2,7 @@
 // NOT a WebAuthn/CTAP authenticator, trusted-display implementation, grant issuer,
 // persistent authorization mechanism, or production-ready security boundary.
 import { createHash, createPublicKey, verify as verifySignature } from 'node:crypto';
+import { isProxy } from 'node:util/types';
 
 export const CHALLENGE_SCHEMA = 'rc012-owner-confirmation-qa/1';
 const FIELDS = Object.freeze([
@@ -32,8 +33,9 @@ function ownData(object, key) {
   return d.value;
 }
 function exactRecord(value, fields) {
-  if (!value || Object.getPrototypeOf(value) !== Object.prototype ||
-      Object.keys(value).length !== fields.length ||
+  if (!value || typeof value !== 'object' || isProxy(value) ||
+      Object.getPrototypeOf(value) !== Object.prototype ||
+      Reflect.ownKeys(value).length !== fields.length ||
       !fields.every(k => Object.hasOwn(value, k))) deny('OWNER_QA_SCHEMA_INVALID');
   const obj = Object.create(null);
   for (const key of fields) obj[key] = ownData(value, key);
@@ -82,8 +84,10 @@ export async function verifyOwnerConfirmation({
   if (challengeJson !== normalized(parsed)) deny('OWNER_QA_NONCANONICAL_CHALLENGE');
   if (!Number.isSafeInteger(nowMs) || nowMs < c.issuedAtMs || nowMs >= c.expiresAtMs)
     deny('OWNER_QA_CHALLENGE_EXPIRED');
-  if (!expected || Object.getPrototypeOf(expected) !== Object.prototype ||
-      !enrollment || Object.getPrototypeOf(enrollment) !== Object.prototype)
+  if (!expected || typeof expected !== 'object' || isProxy(expected) ||
+      Object.getPrototypeOf(expected) !== Object.prototype ||
+      !enrollment || typeof enrollment !== 'object' || isProxy(enrollment) ||
+      Object.getPrototypeOf(enrollment) !== Object.prototype)
     deny('OWNER_QA_TRUST_ANCHOR_MISSING');
   for (const key of ['issuer','keyId','ownerAccountId','deviceId','hostId',
     'profileId','chatPrincipal','capabilityDigest','policyDigest','operationDigest']) {
