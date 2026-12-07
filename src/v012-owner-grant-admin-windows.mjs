@@ -64,20 +64,48 @@ const ACTIONS=new Set(['inspect','approve_persistent_owner_pair',
   'revoke_operation_policy']);
 export const WINDOWS_OWNER_ADMIN_DESCRIPTOR='owner-admin-channel.json';
 
-// NTFS hard-link creation is atomic and refuses an existing destination.
-// Unlike fs.renameSync on Windows, this never replaces another generation.
-// The provisional source is already owner-DACL pinned, fully fsynced and
-// validated. After unlinking its staging name the published descriptor has
-// exactly one hard link, as required by privateFile()/CLI admission.
-// If hard links are unsupported, fail closed; never fall back to rename.
-// A crash in the brief two-link window leaves an untrusted nlink=2 descriptor.
-export function publishWindowsOwnerAdminDescriptorNoReplace(provisional,descriptor){
+// Windows File.Move (via the fixed native Windows PowerShell executable) is
+// one OS-level rename which refuses a preexisting destination. This replaces
+// the two-syscall hard-link/unlink publisher: a process kill cannot strand an
+// observable final descriptor with nlink=2 in the interval between calls.
+// Source and destination are random names in the already owner-pinned directory.
+// The PowerShell source is static: no caller path is embedded in command text.
+const PUBLISH_NO_REPLACE_SCRIPT=[
+  "$ErrorActionPreference='Stop'",
+  "$source=$env:RC012_ADMIN_STAGED_PATH",
+  "$destination=$env:RC012_ADMIN_FINAL_PATH",
+  "[IO.File]::Move($source,$destination)",
+  "[Console]::Out.Write('RC012_ADMIN_DESCRIPTOR_ATOMIC_MOVED')"
+].join('\n');
+
+export async function publishWindowsOwnerAdminDescriptorNoReplace(provisional,descriptor){
   if(process.platform!=='win32'||typeof provisional!=='string'
-    ||typeof descriptor!=='string'
-    ||path.dirname(provisional)!==path.dirname(descriptor))
+    ||typeof descriptor!=='string'||!path.win32.isAbsolute(provisional)
+    ||!path.win32.isAbsolute(descriptor)
+    ||path.dirname(provisional)!==path.dirname(descriptor)
+    ||provisional===descriptor)
     fail('RC012_WINDOWS_ADMIN_NEW_DESCRIPTOR_SCOPE_INVALID');
-  fs.linkSync(provisional,descriptor);
-  fs.unlinkSync(provisional);
+  const before=fs.lstatSync(provisional,{bigint:true});
+  if(!before.isFile()||before.isSymbolicLink()||before.nlink!==1n)
+    fail('RC012_WINDOWS_ADMIN_NEW_DESCRIPTOR_UNSAFE');
+  await new Promise((resolve,reject)=>execFile(
+    'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
+    ['-NoLogo','-NoProfile','-NonInteractive','-Command',PUBLISH_NO_REPLACE_SCRIPT],
+    {windowsHide:true,timeout:15000,maxBuffer:2048,
+      env:{...process.env,RC012_ADMIN_STAGED_PATH:provisional,
+        RC012_ADMIN_FINAL_PATH:descriptor}},
+    (error,stdout,stderr)=>{
+      if(error||stderr.trim()||stdout!=='RC012_ADMIN_DESCRIPTOR_ATOMIC_MOVED')
+        reject(Object.assign(Error('RC012_WINDOWS_ADMIN_NEW_DESCRIPTOR_PUBLISH_FAILED'),
+          {code:'RC012_WINDOWS_ADMIN_NEW_DESCRIPTOR_PUBLISH_FAILED'}));
+      else resolve();
+    }
+  ));
+  const after=fs.lstatSync(descriptor,{bigint:true});
+  if(!after.isFile()||after.isSymbolicLink()||after.nlink!==1n
+    ||after.dev!==before.dev||after.ino!==before.ino
+    ||fs.existsSync(provisional))
+    fail('RC012_WINDOWS_ADMIN_NEW_DESCRIPTOR_CHANGED');
 }
 
 
@@ -292,9 +320,9 @@ export function createV012OwnerGrantAdminWindows({
         // No discovered pathname exists until all owner/byte checks pass.
         // On interruption the private provisional file remains intentionally
         // inert; never remove a possibly substituted pathname on recovery.
-        // The atomic link step alone enforces no-replace even if a same-owner
-        // process races publication. A preexisting name is never overwritten.
-        publishWindowsOwnerAdminDescriptorNoReplace(provisional,descriptor);
+        // A single Windows no-replace move enforces the final name atomically:
+        // a crash cannot leave a two-link generation. Existing names stay intact.
+        await publishWindowsOwnerAdminDescriptorNoReplace(provisional,descriptor);
         privateFile(descriptor);
         await ensureWindowsMonitorDirectories([directory],{
           create:false,ownerFiles:[descriptor]
