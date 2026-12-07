@@ -165,18 +165,19 @@ jobs:
           old_ref=refs/heads/review/emad-rc012-dev12-source-pinned-20261123
           old_hash=e641dc9eb0a6ec2a35b61346b6627fbe3bd22ba7914517619460dcb42e7aa35e
           run=45114621889
-          gh run view "$run" --repo "$repo" --json headSha,headBranch,event,jobs | \
+          gh run view "$run" --repo "$repo" --json headSha,headBranch,event,attempt,jobs | \
             jq -e --arg sha "$old_commit" --arg ref "$old_ref" \
               '.headSha == $sha
                and ("refs/heads/" + .headBranch) == $ref
                and .event == "workflow_dispatch"
+               and .attempt == 2
                and (.jobs | type == "array")
                and ([.jobs[] | select(.name == "ubuntu-latest — source-pinned installer" and .conclusion == "success")] | length) == 1
                and ([.jobs[] | select(.name == "windows-latest — source-pinned installer" and .conclusion == "success")] | length) == 1
                and ([.jobs[] | select(.name == "Windows + Linux - same Core source, zero live deployment" and .conclusion == "success")] | length) == 1
                and ([.jobs[] | select(.name == "Source-pinned native QA provenance (NoPromote)" and .conclusion == "success")] | length) == 1
                and ([.jobs[] | select(.name == "Windows NSIS old-to-candidate-to-old rollback (NoPromote)" and (.conclusion == "success" or .conclusion == "failure"))] | length) == 1
-               and all(.jobs[]; .conclusion == "success" or (.name == "Windows NSIS old-to-candidate-to-old rollback (NoPromote)" and .conclusion == "failure"))' >/dev/null
+               and all(.jobs[]; .conclusion == "success" or (.name == "Windows NSIS old-to-candidate-to-old rollback (NoPromote)" and .conclusion == "failure" and ([.steps[]? | select(.conclusion == "failure") | .name] == ["Fetch old exact-source built NSIS from previous qualified run"])))' >/dev/null
           dest="$GITHUB_WORKSPACE/dist/qa-historical"
           test ! -e "$dest" && test ! -L "$dest"
           mkdir -m 700 "$dest"
