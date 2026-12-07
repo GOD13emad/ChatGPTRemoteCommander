@@ -245,32 +245,56 @@ for(const side of ['+','-']){
   if(!probe.finish().has('Private key block'))
     throw new Error('SECURITY_AUDIT_HISTORY_PEM_POSITIVE_CONTROL_FAILED:'+side);
 }
-// Small-limit regression exercises the same production scanner without allocating
-// 16 MiB fixtures. LF and CRLF bytes count toward the complete line limit.
-for (const eol of ['\\n','\\r\\n','']) {
-  const marker = eol.replace('\\n','\n').replace('\\r','\r');
-  const scanner = makeHistoryScanner(patterns, 64);
-  let rejected = false;
-  try { scanner.write('X'.repeat(65) + marker); }
-  catch (error) {
-    if (error?.message !== 'SECURITY_AUDIT_HISTORY_LINE_TOO_LONG') throw error;
-    rejected = true;
+// Production uses the 16 MiB limit. Cover both full terminated lines and
+// partial chunks, with LF/CRLF counting toward the limit before regex scanning.
+// Fixtures contain no credential bytes; failed probes never print their input.
+function rejectOverlong(scanner,value,label){
+  let rejected=false;
+  try {scanner.write(value);}
+  catch(error){
+    if(error?.message!=='SECURITY_AUDIT_HISTORY_LINE_TOO_LONG')throw error;
+    rejected=true;
   }
-  if (!rejected) throw new Error('SECURITY_AUDIT_HISTORY_OVERLONG_ACCEPTED');
+  if(!rejected)throw new Error('SECURITY_AUDIT_HISTORY_OVERLONG_ACCEPTED:'+label);
 }
-const lineAtLimit = makeHistoryScanner(patterns, 64);
-lineAtLimit.write('X'.repeat(63));
-lineAtLimit.write('\n');
-lineAtLimit.finish();
-const splitOverlong = makeHistoryScanner(patterns, 64);
+for(const ending of ['\n','\r\n','']){
+  const exact=makeHistoryScanner(patterns,64);
+  exact.write(' '.repeat(64-ending.length)+ending);
+  exact.finish();
+  rejectOverlong(makeHistoryScanner(patterns,64),
+    'X'.repeat(65-ending.length)+ending,
+    ending==='\r\n'?'crlf':'lf');
+}
+const noNewlineAtLimit=makeHistoryScanner(patterns,64);
+noNewlineAtLimit.write(' '.repeat(64));
+noNewlineAtLimit.finish();
+rejectOverlong(makeHistoryScanner(patterns,64),'X'.repeat(65),'unterminated');
+
+const splitAtLimit=makeHistoryScanner(patterns,64);
+splitAtLimit.write(' '.repeat(31));
+splitAtLimit.write(' '.repeat(32)+'\n');
+splitAtLimit.finish();
+const splitOverlong=makeHistoryScanner(patterns,64);
 splitOverlong.write('X'.repeat(32));
-let splitRejected = false;
-try { splitOverlong.write('X'.repeat(33) + '\n'); }
-catch (error) {
-  if (error?.message !== 'SECURITY_AUDIT_HISTORY_LINE_TOO_LONG') throw error;
-  splitRejected = true;
-}
-if (!splitRejected) throw new Error('SECURITY_AUDIT_HISTORY_SPLIT_OVERLONG_ACCEPTED');
+rejectOverlong(splitOverlong,'X'.repeat(33)+'\n','split-chunk');
+
+const bearerAtEnd='Bearer '+'A'.repeat(25)+'\n';
+const historicalRegexNearLimit=makeHistoryScanner(patterns,64);
+historicalRegexNearLimit.write(' '.repeat(64-bearerAtEnd.length)+bearerAtEnd);
+if(!historicalRegexNearLimit.finish().has('Bearer token literal'))
+  throw new Error('SECURITY_AUDIT_HISTORY_BOUNDARY_TOKEN_MISSED');
+
+// Exercise the actual production 16 MiB cap, not only a test-sized substitute.
+// Empty rule collection keeps the exact-boundary positive control lightweight.
+const realCap=16*1024*1024;
+const realExact=makeHistoryScanner([],realCap);
+realExact.write(' '.repeat(realCap-1));
+realExact.write('\n');
+realExact.finish();
+rejectOverlong(makeHistoryScanner([],realCap),
+  'X'.repeat(realCap)+'\n','production-16mib-lf');
+rejectOverlong(makeHistoryScanner([],realCap),
+  'X'.repeat(realCap-1)+'\r\n','production-16mib-crlf');
 
 const boundaryProbe = makeHistoryScanner(patterns);
 boundaryProbe.write('tunnel' + '_' + 'f'.repeat(16));
