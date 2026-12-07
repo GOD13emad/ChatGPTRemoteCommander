@@ -50,7 +50,12 @@ test('one product version and original project authority survive source consolid
  // Do not demand superseded release authority text in the current policy.
  // The historical project Brain retains older staging provenance.
  assert.ok(policy.includes('INTEGRATION_CANDIDATE_NOT_FINAL'));
- assert.ok(policy.includes('0.12.0.98'));
+ const ownerVersion=pkg.version.replace('-dev.','.');
+ assert.ok(policy.includes('owner-facing `'+ownerVersion+'`'));
+ assert.ok(policy.includes('SemVer `'+pkg.version+'`'));
+ const train=file('docs/RELEASE_TRAIN_0.12.md');
+ assert.ok(train.includes('`'+ownerVersion+'`'));
+ assert.ok(train.includes('`'+pkg.version+'`'));
  assert.ok(policy.includes('v0.12.1'));
  assert.ok(policy.includes('README-only before acceptance of the personal Stable'));
  assert.ok(policy.includes(releaseRepo));
