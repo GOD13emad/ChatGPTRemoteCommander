@@ -46,6 +46,19 @@ test('historical Linux witness accepts exact signed-source jobs, not unrelated e
   assert.match(chunk, /gh attestation verify "\$old" --repo "\$repo" --source-digest "\$old_commit"/);
   assert.match(chunk, /--source-ref "\$old_ref" --signer-workflow/);
   assert.match(chunk, /--deny-self-hosted-runners/);
+  // Preserve the actual hosted old->candidate->old script and existing CI
+  // contract test. A workflow-only re-pin would silently break native QA.
+  const shell = readFileSync(new URL('./unified-native-upgrade-smoke.sh', import.meta.url), 'utf8');
+  const nativeTests = readFileSync(new URL('./universal-native-smoke.test.mjs', import.meta.url), 'utf8');
+  for (const source of [shell, nativeTests]) {
+    assert.ok(source.includes('e641dc9eb0a6ec2a35b61346b6627fbe3bd22ba7914517619460dcb42e7aa35e'));
+  }
+  assert.match(shell, /Remote-Commander-Unified-0\\.12\\.0-dev\\.12-Linux-amd64\\.deb/);
+  assert.match(shell, /OLD_SHA256=e641dc9e/);
+  assert.match(shell, /Version\\)" = '0\\.12\\.0~dev\\.12'/);
+  assert.doesNotMatch(shell, /dev\\.45-Linux-amd64/);
+  assert.ok(nativeTests.includes('45114621889'));
+
   const match = chunk.match(/jq -e --arg sha "\$old_commit" --arg ref "\$old_ref" \\\n\s+'([\s\S]*?)' >\/dev\/null/);
   assert.ok(match, 'actual jq expression in workflow');
   const expression = match[1];
