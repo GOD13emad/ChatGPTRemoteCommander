@@ -635,6 +635,89 @@ export class V2GrantRegistry {
         persistentUntilRevoked:true});
     }catch(error){try{this.db.exec('ROLLBACK');}catch{}throw error;}
   }
+  // Re-authorize ONLY a previously enrolled, entirely revoked persistent
+  // policy. The parent Worker must remain ACTIVE in the same live owner epoch.
+  // Never reuse a revoked parent or add/omit any tool from the old policy.
+  // This method is owner administration only, not available to MCP/Worker.
+  async restoreRevokedPersistentOwnerPair({
+    workerContext,scopes,expectedRevision,actor,reason
+  }={}){
+    const c=workerContextOf(workerContext);
+    const selected=ownerPolicyScopes(scopes);
+    if(!Number.isSafeInteger(expectedRevision)||expectedRevision<1
+      ||actor!==c.principalId||!safeId(actor)
+      ||typeof reason!=='string'||reason.trim().length<5
+      ||reason.length>400)
+      fail('V2_OWNER_PAIR_RESTORE_INVALID');
+    if(selected.some(x=>['v2_private_owner_bind','v2_workflow_step'].includes(x.tool)
+      ||(x.tool==='worker.register'&&
+        (x.target.kind!=='host-shell'||x.target.id!=='system-status'))))
+      fail('V2_OWNER_PAIR_RESERVED_SCOPE');
+    const exactRows=()=>{
+      const parent=this.db.prepare('SELECT * FROM v2_worker_grants WHERE '+
+        'host=? AND principal=? AND profile=? AND conversation=? AND worker_id=?')
+        .get(c.hostId,c.principalId,c.profileId,c.conversationId,c.workerId);
+      const now=this.now();
+      if(!Number.isSafeInteger(now)||now<0
+        ||now>=OWNER_PAIRED_PERSISTENT_EXPIRY_MS
+        ||parent?.status!=='ACTIVE'
+        ||Number(parent?.revision)!==expectedRevision
+        ||Number(parent?.expires_at_ms)!==OWNER_PAIRED_PERSISTENT_EXPIRY_MS
+        ||!workerExactMatches(parent,c))
+        fail('V2_OWNER_PAIR_RESTORE_EPOCH_CHANGED');
+      const rows=this.db.prepare('SELECT * FROM v2_worker_tool_grants WHERE '+
+        'host=? AND principal=? AND profile=? AND conversation=? '+
+        'AND worker_id=? AND operation_id=?')
+        .all(c.hostId,c.principalId,c.profileId,c.conversationId,c.workerId,
+          OWNER_POLICY_OPERATION_ID);
+      const expected=new Set(selected.map(x=>JSON.stringify(
+        [x.tool,x.target.kind,x.target.id])));
+      if(rows.length!==expected.size||rows.some(row=>{
+        const key=JSON.stringify([row.tool,row.kind,row.target]);
+        return !expected.delete(key)||row.status!=='REVOKED'
+          ||Number(row.expires_at_ms)!==OWNER_PAIRED_PERSISTENT_EXPIRY_MS
+          ||!workerExactMatches(row,c);
+      })||expected.size!==0)
+        fail('V2_OWNER_PAIR_RESTORE_SCOPE_CHANGED');
+      return rows;
+    };
+    exactRows();
+    if(await this.authorizeAdministration({
+      kind:'owner-paired-persistent-grant',action:'ACTIVE',
+      status:'ACTIVE',actor,workerContext:c,scopes:selected,
+      reason:reason.trim(),expiresAtMs:OWNER_PAIRED_PERSISTENT_EXPIRY_MS
+    })!==true)fail('V2_OWNER_PAIR_NATIVE_APPROVAL_REQUIRED');
+    this.db.exec('BEGIN IMMEDIATE');
+    try{
+      const rows=exactRows();
+      const now=this.now(),stamp=new Date(now).toISOString();
+      const update=this.db.prepare('UPDATE v2_worker_tool_grants SET '+
+        'status=?,revision=?,issued_at_ms=?,expires_at_ms=?,actor=?,updated_at=? '+
+        'WHERE host=? AND principal=? AND profile=? AND conversation=? '+
+        'AND worker_id=? AND operation_id=? AND kind=? AND target=? AND tool=? '+
+        'AND revision=? AND status=?');
+      const event=this.db.prepare('INSERT INTO v2_worker_tool_grant_events '+
+        '(host,principal,profile,conversation,operation_id,kind,target,tool,worker_id,'+
+        'binding_id,status,revision,issued_at_ms,expires_at_ms,actor,reason,occurred_at) '+
+        'VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
+      for(const row of rows){
+        const revision=Number(row.revision)+1;
+        const changed=update.run('ENABLED',revision,now,
+          OWNER_PAIRED_PERSISTENT_EXPIRY_MS,actor,stamp,c.hostId,c.principalId,
+          c.profileId,c.conversationId,c.workerId,OWNER_POLICY_OPERATION_ID,
+          row.kind,row.target,row.tool,Number(row.revision),'REVOKED');
+        if(changed.changes!==1)fail('V2_OWNER_PAIR_RESTORE_EPOCH_CHANGED');
+        event.run(c.hostId,c.principalId,c.profileId,c.conversationId,
+          OWNER_POLICY_OPERATION_ID,row.kind,row.target,row.tool,c.workerId,
+          c.bindingId,'ENABLED',revision,now,OWNER_PAIRED_PERSISTENT_EXPIRY_MS,
+          actor,reason.trim(),stamp);
+      }
+      this.db.exec('COMMIT');
+      return Object.freeze({status:'ACTIVE',revision:expectedRevision,
+        expiresAtMs:OWNER_PAIRED_PERSISTENT_EXPIRY_MS,
+        toolsApproved:selected.length,persistentUntilRevoked:true});
+    }catch(error){try{this.db.exec('ROLLBACK');}catch{}throw error;}
+  }
   // One native-owner consent authorizes a set of exact tools and targets
   // across independent operation IDs. No wildcard or MCP endpoint for this.
   async changeWorkerOperationPolicy({
@@ -682,9 +765,25 @@ export class V2GrantRegistry {
           &&current.binding_id!==c.bindingId
           &&Number(current.expires_at_ms)>now)
           fail('V2_WORKER_POLICY_ACTIVE_EPOCH_CONFLICT');
-        if(status==='REVOKED'&&(!current||current.status!=='ENABLED'
-          ||!workerExactMatches(current,c)))
-          fail('V2_WORKER_POLICY_NOT_ACTIVE');
+        if(status==='REVOKED'){
+          // A complete owner revoke must not fail open when the trusted
+          // catalog now includes an ungranted scope or a subset was already
+          // revoked. Never invent rows/events for a nonexistent grant.
+          if(!current){
+            changed.push(Object.freeze({tool:selection.tool,target:selection.target,
+              revision:0,unchanged:true,absent:true}));
+            continue;
+          }
+          // Revoke only the exact signed Worker identity; status and key
+          // drift must never be treated as an idempotent no-op.
+          if(!workerExactMatches(current,c)||!ALLOWED.has(current.status))
+            fail('V2_WORKER_POLICY_NOT_ACTIVE');
+          if(current.status==='REVOKED'){
+            changed.push(Object.freeze({tool:selection.tool,target:selection.target,
+              revision:Number(current.revision),unchanged:true}));
+            continue;
+          }
+        }
         if(status==='ENABLED'&&current?.status==='ENABLED'
           &&workerExactMatches(current,c)&&Number(current.expires_at_ms)===expiresAtMs){
           changed.push(Object.freeze({tool:selection.tool,target:selection.target,

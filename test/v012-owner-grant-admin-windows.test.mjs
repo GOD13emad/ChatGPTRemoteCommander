@@ -1,29 +1,22 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import {spawn} from 'node:child_process';
 import net from 'node:net';
 import path from 'node:path';
 import {randomBytes} from 'node:crypto';
-import {spawn} from 'node:child_process';
 import {ensureWindowsMonitorDirectories}
   from '../src/browser-companion-windows-private.mjs';
 import {resolveWindowsNativeOwnerRoamingDirectory}
   from '../src/native-owner-session-provider-windows.mjs';
 import {createV012OwnerGrantAdminWindows,WINDOWS_OWNER_ADMIN_DESCRIPTOR,
-  publishWindowsOwnerAdminDescriptorNoReplace}
+  readLiveV012OwnerAdminChannel,
+  publishWindowsOwnerAdminDescriptorNoReplace,
+  classifyWindowsOwnerChannelProbeError}
   from '../src/v012-owner-grant-admin-windows.mjs';
-import {WINDOWS_OWNER_ADMIN_GENERATION_DESCRIPTOR_PATTERN,
-  resolveUniqueLiveWindowsOwnerAdminChannel}
-  from '../src/v012-owner-grant-admin-channel-discovery-windows.mjs';
 
 const winTest=process.platform==='win32'?test:test.skip;
 const owner='a'.repeat(64);
-function generationFile(dir){
-  const files=fs.readdirSync(dir).filter(name=>
-    WINDOWS_OWNER_ADMIN_GENERATION_DESCRIPTOR_PATTERN.test(name));
-  assert.equal(files.length,1,'one current owner-channel descriptor per fixture');
-  return path.join(dir,files[0]);
-}
 async function privateFixtureRoot(t,prefix){
   if(!/^rc012-owner-admin-(?:fixture|deny|exclusive|unknown-revoke)-$/.test(prefix))
     throw Error('RC012_UNTRUSTED_TEST_FIXTURE_PREFIX');
@@ -34,6 +27,12 @@ async function privateFixtureRoot(t,prefix){
     throw Error('RC012_UNTRUSTED_TEST_FIXTURE_ROOT');
   t.after(()=>{try{fs.rmSync(root,{recursive:true,force:true});}catch{}});
   return root;
+}
+function generationFile(root){
+  const names=fs.readdirSync(root).filter(name=>
+    /^owner-admin-channel-[a-f0-9]{32}\.json$/.test(name));
+  assert.equal(names.length,1);
+  return path.join(root,names[0]);
 }
 async function fixture(t){
   const root=await privateFixtureRoot(t,'rc012-owner-admin-fixture-');
@@ -81,6 +80,14 @@ function request(channel,action,nonce,secret=channel.secret){
     client.once('error',reject);
   });
 }
+test('Windows owner channel uncertain pipe probe codes never become ABSENT',()=>{
+  for(const code of ['EACCES','EPERM','EBUSY','ETIMEDOUT','ECONNRESET',undefined]){
+    assert.equal(classifyWindowsOwnerChannelProbeError({code}),'UNCERTAIN');
+  }
+  for(const code of ['ENOENT','ECONNREFUSED']){
+    assert.equal(classifyWindowsOwnerChannelProbeError({code}),'ABSENT');
+  }
+});
 winTest('local Windows owner channel requires per-start proof and never auto-approves',async t=>{
   const fx=await fixture(t);
   assert.match(fx.channel.pipe,/^\\\\\.\\pipe\\rc012-owner-[a-f0-9]{32}$/);
@@ -138,7 +145,7 @@ winTest('owner switch prevents Windows local admin channel startup',async t=>{
   await assert.rejects(server.start(),
     /RC012_WINDOWS_ADMIN_OWNER_CHANGED/);
   assert.equal(fs.readdirSync(root).some(name=>
-    WINDOWS_OWNER_ADMIN_GENERATION_DESCRIPTOR_PATTERN.test(name)),false);
+    /^owner-admin-channel-[a-f0-9]{32}\.json$/.test(name)),false);
 });
 winTest('atomic owner descriptor publication refuses existing destination without clobber',async t=>{
   const root=await privateFixtureRoot(t,'rc012-owner-admin-fixture-');
@@ -187,7 +194,7 @@ winTest('two simultaneous publisher attempts never replace an existing generatio
   assert.equal(fs.statSync(loser).nlink,1,'failed publication cannot make aliases');
 });
 
-winTest('preexisting channel descriptor is never checked then truncated',async t=>{
+winTest('a stale legacy descriptor never blocks the new generation and is not overwritten',async t=>{
   const root=await privateFixtureRoot(t,'rc012-owner-admin-exclusive-');
   await ensureWindowsMonitorDirectories([root],{create:true});
   const file=path.join(root,WINDOWS_OWNER_ADMIN_DESCRIPTOR);
@@ -196,20 +203,62 @@ winTest('preexisting channel descriptor is never checked then truncated',async t
   const server=createV012OwnerGrantAdminWindows({
     directory:root,profileId:'chatgpt-remote-commander',
     expectedOwnerSidHash:owner,resolveOwnerSidHash:async()=>owner,
-    administration:{inspect:async()=>null,
+    administration:{inspect:async()=>({
+      nativeOwnerBound:true,workerActive:false,readOnlyCanaryAllowed:false}),
       approvePersistentOwnerPair:async()=>null,
       revokeOperationPolicy:async()=>null}
   });
-  const started=await server.start();
-  assert.equal(started.nativeConsentRequired,true,
-    'an old crash-left descriptor must not permanently block Core startup');
-  const current=generationFile(root);
-  assert.notEqual(current,file);
-  assert.equal(fs.readFileSync(file,'utf8'),previous,
-    'older generations must never be truncated or deleted');
-  await server.close();
-  assert.equal(fs.existsSync(current),false);
+  await server.start();
+  t.after(()=>server.close());
   assert.equal(fs.readFileSync(file,'utf8'),previous);
+  const live=await readLiveV012OwnerAdminChannel({
+    directory:root,profileId:'chatgpt-remote-commander'});
+  assert.equal((await request(live,'inspect',randomBytes(16).toString('hex'))).ok,true);
+});
+winTest('crash-orphaned generation permits next owner Core, without deleting old evidence',async t=>{
+  const first=await fixture(t);
+  const staleFile=first.file,staleBody=fs.readFileSync(staleFile,'utf8');
+  await first.server.close();
+  fs.writeFileSync(staleFile,staleBody,{flag:'wx'});
+  const second=createV012OwnerGrantAdminWindows({
+    directory:first.root,profileId:'chatgpt-remote-commander',
+    expectedOwnerSidHash:owner,resolveOwnerSidHash:async()=>owner,
+    administration:{inspect:async()=>({
+      nativeOwnerBound:true,workerActive:false,readOnlyCanaryAllowed:false}),
+      approvePersistentOwnerPair:async()=>null,
+      revokeOperationPolicy:async()=>null}
+  });
+  await second.start();
+  t.after(()=>second.close());
+  const live=await readLiveV012OwnerAdminChannel({
+    directory:first.root,profileId:'chatgpt-remote-commander'});
+  assert.notEqual(live.pipe,JSON.parse(staleBody).pipe);
+  assert.equal((await request(live,'inspect',randomBytes(16).toString('hex'))).ok,true);
+  assert.equal(fs.readFileSync(staleFile,'utf8'),staleBody);
+});
+winTest('empty descriptor from interrupted owner pin is inert',async t=>{
+  const first=await fixture(t);
+  const orphan=path.join(first.root,
+    'owner-admin-channel-'+randomBytes(16).toString('hex')+'.json');
+  fs.writeFileSync(orphan,'',{flag:'wx'});
+  const live=await readLiveV012OwnerAdminChannel({
+    directory:first.root,profileId:'chatgpt-remote-commander'});
+  assert.equal(live.pipe,first.channel.pipe);
+  assert.equal(fs.readFileSync(orphan,'utf8'),'');
+});
+winTest('two active owner Core generations are refused, not silently chosen',async t=>{
+  const first=await fixture(t);
+  const second=createV012OwnerGrantAdminWindows({
+    directory:first.root,profileId:'chatgpt-remote-commander',
+    expectedOwnerSidHash:owner,resolveOwnerSidHash:async()=>owner,
+    administration:{inspect:async()=>({}),approvePersistentOwnerPair:async()=>null,
+      revokeOperationPolicy:async()=>null}
+  });
+  await second.start();
+  t.after(()=>second.close());
+  await assert.rejects(readLiveV012OwnerAdminChannel({
+    directory:first.root,profileId:'chatgpt-remote-commander'}),
+    {code:'RC012_WINDOWS_ADMIN_CLIENT_MULTIPLE_LIVE_CHANNELS'});
 });
 
 winTest('revocation invalidates stale approval responses without regrant',async t=>{
@@ -350,70 +399,6 @@ winTest('reserves one final mutation ledger slot for native emergency revoke',as
   assert.equal(fx.observations.revoke,1);
 });
 
-winTest('Windows CLI discovery accepts only the unique live pinned channel',async t=>{
-  const fx=await fixture(t);
-  const selected=await resolveUniqueLiveWindowsOwnerAdminChannel({
-    directory:fx.root,profileId:'chatgpt-remote-commander'
-  });
-  assert.equal(selected.pipe,fx.channel.pipe);
-  assert.equal(selected.secret,fx.channel.secret);
-  assert.equal(fx.observations.approve,0,
-    'read-only pipe-liveness probing cannot run owner grant mutations');
-  await assert.rejects(resolveUniqueLiveWindowsOwnerAdminChannel({
-    directory:fx.root,profileId:'MMZ'
-  }),{code:'RC012_WINDOWS_ADMIN_CHANNEL_INVALID'});
-});
-
-winTest('Windows owner CLI fails closed when two live channel generations coexist',async t=>{
-  const fx=await fixture(t);
-  const other=createV012OwnerGrantAdminWindows({
-    directory:fx.root,profileId:'chatgpt-remote-commander',
-    expectedOwnerSidHash:owner,resolveOwnerSidHash:async()=>owner,
-    administration:{
-      inspect:async()=>({nativeOwnerBound:true,workerActive:false}),
-      approvePersistentOwnerPair:async()=>({approved:true}),
-      revokeOperationPolicy:async()=>({revoked:true})
-    }
-  });
-  await other.start();
-  t.after(()=>other.close());
-  await assert.rejects(resolveUniqueLiveWindowsOwnerAdminChannel({
-    directory:fx.root,profileId:'chatgpt-remote-commander'
-  }),{code:'RC012_WINDOWS_ADMIN_MULTIPLE_LIVE_CHANNELS'});
-  assert.equal(fx.observations.approve,0);
-});
-
-winTest('Windows channel recovers after stale former descriptor without deleting it',async t=>{
-  const fx=await fixture(t);
-  const legacy=path.join(fx.root,WINDOWS_OWNER_ADMIN_DESCRIPTOR);
-  fs.copyFileSync(fx.file,legacy,fs.constants.COPYFILE_EXCL);
-  const stale=fs.readFileSync(legacy);
-  await fx.server.close();
-  assert.equal(fs.existsSync(legacy),true);
-  const fresh=createV012OwnerGrantAdminWindows({
-    directory:fx.root,profileId:'chatgpt-remote-commander',
-    expectedOwnerSidHash:owner,resolveOwnerSidHash:async()=>owner,
-    administration:{
-      inspect:async()=>({nativeOwnerBound:true,workerActive:false}),
-      approvePersistentOwnerPair:async()=>({approved:true}),
-      revokeOperationPolicy:async()=>({revoked:true})
-    }
-  });
-  try{
-    await fresh.start();
-    const newChannel=await resolveUniqueLiveWindowsOwnerAdminChannel({
-      directory:fx.root,profileId:'chatgpt-remote-commander'
-    });
-    assert.notEqual(newChannel.pipe,fx.channel.pipe);
-    assert.deepEqual(fs.readFileSync(legacy),stale,
-      'stale owner descriptor is immutable and is never adopted as authority');
-  }finally{await fresh.close();}
-  assert.deepEqual(fs.readFileSync(legacy),stale);
-  await assert.rejects(resolveUniqueLiveWindowsOwnerAdminChannel({
-    directory:fx.root,profileId:'chatgpt-remote-commander'
-  }),{code:'RC012_WINDOWS_ADMIN_CLIENT_UNAVAILABLE'});
-});
-
 winTest('forced child Core termination leaves an inert descriptor; new owner channel recovers',async t=>{
   const root=await privateFixtureRoot(t,'rc012-owner-admin-fixture-');
   await ensureWindowsMonitorDirectories([root],{create:true});
@@ -474,7 +459,7 @@ winTest('forced child Core termination leaves an inert descriptor; new owner cha
     });
     try{
       await fresh.start();
-      const resolved=await resolveUniqueLiveWindowsOwnerAdminChannel({
+      const resolved=await readLiveV012OwnerAdminChannel({
         directory:root,profileId:'chatgpt-remote-commander'
       });
       assert.match(resolved.pipe,/^\\\\\.\\pipe\\rc012-owner-[a-f0-9]{32}$/);
@@ -494,7 +479,7 @@ winTest('an incomplete private staging file is never discoverable as an owner ch
     randomBytes(16).toString('hex')+'.tmp');
   fs.writeFileSync(incomplete,'',{flag:'wx'});
   assert.equal(fs.statSync(incomplete).size,0);
-  const resolved=await resolveUniqueLiveWindowsOwnerAdminChannel({
+  const resolved=await readLiveV012OwnerAdminChannel({
     directory:fx.root,profileId:'chatgpt-remote-commander'
   });
   assert.equal(resolved.pipe,fx.channel.pipe);

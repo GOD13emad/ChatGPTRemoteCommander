@@ -9,8 +9,8 @@ import {randomBytes} from 'node:crypto';
 import {createWindowsNativeOwnerSessionProvider,
   resolveWindowsNativeOwnerRoamingDirectory}
   from '../src/native-owner-session-provider-windows.mjs';
-import {resolveUniqueLiveWindowsOwnerAdminChannel}
-  from '../src/v012-owner-grant-admin-channel-discovery-windows.mjs';
+import {readLiveV012OwnerAdminChannel}
+  from '../src/v012-owner-grant-admin-windows.mjs';
 
 const fail=code=>{throw Object.assign(new Error(code),{code});};
 const ACTIONS=Object.freeze({
@@ -87,10 +87,7 @@ async function main(){
   const roaming=await resolveWindowsNativeOwnerRoamingDirectory();
   const dir=path.join(roaming,'ChatGPTRemoteCommander',
     'private-pair',selected,'production-security');
-  // No stale descriptor is ever rewritten, removed or chosen as authority.
-  // Native owner/ACL checks and the exactly-one-live-channel proof all remain
-  // mandatory before a fixed owner-local action enters the IPC channel.
-  const channel=await resolveUniqueLiveWindowsOwnerAdminChannel({
+  const channel=await readLiveV012OwnerAdminChannel({
     directory:dir,profileId:profile
   });
   const response=await responseFromPipe(channel.pipe,Object.freeze({
