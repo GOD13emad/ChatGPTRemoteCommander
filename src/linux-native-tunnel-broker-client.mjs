@@ -143,8 +143,9 @@ export async function createLinuxSignedBrokerTransport({
     ||typeof resolveOwnerSidHash!=='function'||typeof now!=='function')
     fail('RC012_NATIVE_WITNESS_CONFIG_INVALID');
   const uid=process.getuid();
-  const trustedKey=privateOwnerPath(publicKeyPath,uid,'file',8192)
-    .toString('utf8');
+  const trustedKeyBytes=privateOwnerPath(publicKeyPath,uid,'file',8192);
+  const trustedKey=trustedKeyBytes.toString('utf8');
+  const trustedSignerSha=digest(trustedKeyBytes);
   const trustedPin=digest(privateOwnerPath(pinFile,uid,'file',4096));
   const expected=Object.freeze({
     hostId,profileId,ownerSidHash:expectedOwnerSidHash,
@@ -153,6 +154,10 @@ export async function createLinuxSignedBrokerTransport({
   });
   async function fetchWitness(){
     privateOwnerPath(socketPath,uid,'socket');
+    // An in-process cached PEM is not durable signer authority. Owner-local
+    // signer rotation or trust replacement must invalidate every old client.
+    if(digest(privateOwnerPath(publicKeyPath,uid,'file',8192))!==trustedSignerSha)
+      fail('RC012_NATIVE_WITNESS_SIGNER_CHANGED');
     if(digest(privateOwnerPath(pinFile,uid,'file',4096))!==trustedPin)
       fail('RC012_NATIVE_WITNESS_PIN_CHANGED');
     const ownerBefore=await resolveOwnerSidHash();
@@ -170,6 +175,10 @@ export async function createLinuxSignedBrokerTransport({
         });
         if(await resolveOwnerSidHash()!==ownerBefore)
           fail('RC012_NATIVE_WITNESS_OWNER_CHANGED');
+        // Catch rotation while the asynchronous nonce-bound proof was
+        // in flight, not merely before the request.
+        if(digest(privateOwnerPath(publicKeyPath,uid,'file',8192))!==trustedSignerSha)
+          fail('RC012_NATIVE_WITNESS_SIGNER_CHANGED');
         return claims;
       }catch(error){
         if(!isTransientNativeWitnessFailure(error)
@@ -193,7 +202,7 @@ export async function createLinuxSignedBrokerTransport({
   const expectedTunnelIdHash=digest(JSON.stringify([
     'commander.linux-owner-pair.tunnel.v2',hostId,profileId,
     expectedOwnerSidHash,expectedClientLeafDerSha256,
-    expectedExecutableSha256,trustedPin,digest(trustedKey)
+    expectedExecutableSha256,trustedPin,trustedSignerSha
   ]));
   await fetchWitness(); // require a live signed native process at bootstrap
   // The owner Witness admits one challenge at a time. Preserve a separate

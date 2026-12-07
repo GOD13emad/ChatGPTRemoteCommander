@@ -183,7 +183,8 @@ test('pinned native Witness serializes independent fresh challenges and fails cl
   const pinSha256=createHash('sha256').update(fs.readFileSync(pinFile))
     .digest('hex');
   let busy=false,denied=false,collisions=0,successes=0,
-    oneTimeBusy=false,oneTimeExpired=false,oneTimeBadSignature=false,nonces=[];
+    oneTimeBusy=false,oneTimeExpired=false,oneTimeBadSignature=false,
+    rotateSignerDuringProof=false,nonces=[];
   const server=http.createServer(async(req,res)=>{
     if(req.method!=='POST'||req.url!=='/attest'){
       res.writeHead(403);res.end();return;
@@ -224,6 +225,12 @@ test('pinned native Witness serializes independent fresh challenges and fails cl
         proof={...proof,signature:Buffer.alloc(64,99).toString('base64')};
       }
       successes++;
+      if(rotateSignerDuringProof){
+        rotateSignerDuringProof=false;
+        fs.writeFileSync(publicKeyPath,
+          generateKeyPairSync('ed25519').publicKey.export({format:'pem',type:'spki'}),
+          {mode:0o600});
+      }
       res.writeHead(200,{'content-type':'application/json'});
       res.end(JSON.stringify(proof));
     }catch{
@@ -287,6 +294,26 @@ test('pinned native Witness serializes independent fresh challenges and fails cl
     pinFile,socketPath,publicKeyPath,resolveOwnerSidHash:async()=>owner
   });
   assert.equal(restarted.expectedTunnelIdHash,stable);
+  // A preexisting Broker must not keep accepting its cached signer after
+  // an owner-local trust-key rotation without a coordinated restart.
+  const originalSigner=fs.readFileSync(publicKeyPath);
+  const rotatedSigner=generateKeyPairSync('ed25519').publicKey
+    .export({format:'pem',type:'spki'});
+  fs.writeFileSync(publicKeyPath,rotatedSigner,{mode:0o600});
+  const proofCount=nonces.length;
+  await assert.rejects(client.resolveTransportIdentity(),
+    /RC012_NATIVE_WITNESS_SIGNER_CHANGED/);
+  assert.equal(nonces.length,proofCount,
+    'rotated trust root must be rejected before issuing another proof');
+  fs.writeFileSync(publicKeyPath,originalSigner,{mode:0o600});
+  assert.equal((await client.resolveTransportIdentity()).authenticated,true);
+  // A signer rotation *during* proof must be caught after signature
+  // verification; bootstrap-only checks would accept the old signer.
+  rotateSignerDuringProof=true;
+  await assert.rejects(client.resolveTransportIdentity(),
+    /RC012_NATIVE_WITNESS_SIGNER_CHANGED/);
+  fs.writeFileSync(publicKeyPath,originalSigner,{mode:0o600});
+  assert.equal((await client.resolveTransportIdentity()).authenticated,true);
   owner='f'.repeat(64);
   await assert.rejects(client.resolveTransportIdentity(),
     /RC012_NATIVE_WITNESS_OWNER_CHANGED/);
