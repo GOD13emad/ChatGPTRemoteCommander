@@ -260,3 +260,35 @@ test('native retry fields never read inherited getter identities',()=>{
   }finally{delete Object.prototype[field];}
  }
 });
+
+
+test('native owner expiry rejects NaN and Infinity for read and mutation plans',()=>{
+ for(const bad of [NaN,Infinity,-Infinity]){
+  for(const [tool,args] of [
+   ['system_status',{}],
+   ['run_shell',{requestId:'expiry-1',command:'echo safe'}]
+  ]){
+   assert.throws(()=>route({nativeRoute:native,
+    ownerContext:{...owner,expiresAtMs:bad},tool,arguments:args}),
+    {code:'RC012_PRODUCTION_ROUTE_NATIVE_OWNER_REQUIRED'},tool+':'+String(bad));
+  }
+ }
+});
+test('verifier refuses absent, coerced or non-finite owner expiry without changing valid replay',()=>{
+ const verify=createV012OwnerProductionRouteVerifier({
+  catalog,isMutation:tool=>tool==='run_shell'
+ });
+ const pairs=[
+  ['system_status',{}],
+  ['run_shell',{requestId:'expiry-2',command:'echo safe'}]
+ ];
+ for(const [tool,args] of pairs){
+  const valid=route({nativeRoute:native,ownerContext:owner,tool,arguments:args});
+  assert.equal(verify({route:valid,nativeRoute:native,ownerContext:owner,tool,arguments:args}),true);
+  for(const bad of [undefined,null,NaN,Infinity,-Infinity,'never',true]){
+   assert.equal(verify({route:valid,nativeRoute:native,
+    ownerContext:{...owner,expiresAtMs:bad},tool,arguments:args}),false,
+   tool+':'+String(bad));
+  }
+ }
+});
