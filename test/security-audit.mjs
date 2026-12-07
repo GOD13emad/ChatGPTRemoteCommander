@@ -147,12 +147,11 @@ if(secretPatternMatches('Tunnel identifier',tunnelPattern,knownSyntheticTunnelLa
 
 // Scan complete Git history without buffering the entire potentially multi-GB patch.
 // Lines are bounded; anything above the bound fails closed instead of being skipped.
-function makeHistoryScanner(rules) {
+function makeHistoryScanner(rules, limit = 16 * 1024 * 1024) {
   const hits = new Set();
   let pending = '', preceding = '';
   let currentCommit=null, currentFile=null;
   let parentPem = null, currentPem = null;
-  const limit = 16 * 1024 * 1024;
   function advancePem(state, content) {
     const header=content.match(/^-----BEGIN (RSA |EC |OPENSSH |DSA |ENCRYPTED )?PRIVATE KEY-----$/i);
     if(header){state.active={label:header[1]??'',bodyChars:0};return;}
@@ -203,14 +202,21 @@ function makeHistoryScanner(rules) {
   }
   return {
     write(text) {
-      pending += text;
-      for (;;) {
-        const at = pending.indexOf('\n');
-        if (at < 0) break;
-        scanLine(pending.slice(0, at + 1));
-        pending = pending.slice(at + 1);
+      // Check the full line length before constructing or scanning its text.
+      // This also bounds temporary accumulation when one Git chunk is huge.
+      let offset = 0;
+      while (offset < text.length) {
+        const lf = text.indexOf('\n', offset);
+        const end = lf < 0 ? text.length : lf + 1;
+        if (pending.length + end - offset > limit)
+          throw new Error('SECURITY_AUDIT_HISTORY_LINE_TOO_LONG');
+        pending += text.slice(offset, end);
+        if (lf >= 0) {
+          scanLine(pending);
+          pending = '';
+        }
+        offset = end;
       }
-      if (pending.length > limit) throw new Error('SECURITY_AUDIT_HISTORY_LINE_TOO_LONG');
     },
     finish() {
       if (pending) { scanLine(pending); pending = ''; }
@@ -239,6 +245,33 @@ for(const side of ['+','-']){
   if(!probe.finish().has('Private key block'))
     throw new Error('SECURITY_AUDIT_HISTORY_PEM_POSITIVE_CONTROL_FAILED:'+side);
 }
+// Small-limit regression exercises the same production scanner without allocating
+// 16 MiB fixtures. LF and CRLF bytes count toward the complete line limit.
+for (const eol of ['\\n','\\r\\n','']) {
+  const marker = eol.replace('\\n','\n').replace('\\r','\r');
+  const scanner = makeHistoryScanner(patterns, 64);
+  let rejected = false;
+  try { scanner.write('X'.repeat(65) + marker); }
+  catch (error) {
+    if (error?.message !== 'SECURITY_AUDIT_HISTORY_LINE_TOO_LONG') throw error;
+    rejected = true;
+  }
+  if (!rejected) throw new Error('SECURITY_AUDIT_HISTORY_OVERLONG_ACCEPTED');
+}
+const lineAtLimit = makeHistoryScanner(patterns, 64);
+lineAtLimit.write('X'.repeat(63));
+lineAtLimit.write('\n');
+lineAtLimit.finish();
+const splitOverlong = makeHistoryScanner(patterns, 64);
+splitOverlong.write('X'.repeat(32));
+let splitRejected = false;
+try { splitOverlong.write('X'.repeat(33) + '\n'); }
+catch (error) {
+  if (error?.message !== 'SECURITY_AUDIT_HISTORY_LINE_TOO_LONG') throw error;
+  splitRejected = true;
+}
+if (!splitRejected) throw new Error('SECURITY_AUDIT_HISTORY_SPLIT_OVERLONG_ACCEPTED');
+
 const boundaryProbe = makeHistoryScanner(patterns);
 boundaryProbe.write('tunnel' + '_' + 'f'.repeat(16));
 boundaryProbe.write('f'.repeat(16)+'\nBearer \n');
