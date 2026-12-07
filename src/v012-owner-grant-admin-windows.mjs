@@ -66,6 +66,7 @@ const ACTIONS=new Set(['inspect','approve_persistent_owner_pair',
 export const WINDOWS_OWNER_ADMIN_DESCRIPTOR='owner-admin-channel.json';
 export const WINDOWS_OWNER_ADMIN_DESCRIPTOR_PREFIX='owner-admin-channel-';
 const GENERATED_DESCRIPTOR=/^owner-admin-channel-[a-f0-9]{32}\.json$/;
+const STAGED_DESCRIPTOR=/^\.owner-admin-channel-stage-[a-f0-9]{32}\.tmp$/;
 
 // Windows File.Move (via the fixed native Windows PowerShell executable) is
 // one OS-level rename which refuses a preexisting destination. This replaces
@@ -83,10 +84,11 @@ const PUBLISH_NO_REPLACE_SCRIPT=[
 
 export async function publishWindowsOwnerAdminDescriptorNoReplace(provisional,descriptor){
   if(process.platform!=='win32'||typeof provisional!=='string'
-    ||typeof descriptor!=='string'||!path.win32.isAbsolute(provisional)
-    ||!path.win32.isAbsolute(descriptor)
-    ||path.dirname(provisional)!==path.dirname(descriptor)
-    ||provisional===descriptor)
+    ||typeof descriptor!=='string'
+    ||!path.win32.isAbsolute(provisional)||!path.win32.isAbsolute(descriptor)
+    ||path.win32.dirname(provisional)!==path.win32.dirname(descriptor)
+    ||!STAGED_DESCRIPTOR.test(path.win32.basename(provisional))
+    ||!GENERATED_DESCRIPTOR.test(path.win32.basename(descriptor)))
     fail('RC012_WINDOWS_ADMIN_NEW_DESCRIPTOR_SCOPE_INVALID');
   const before=fs.lstatSync(provisional,{bigint:true});
   if(!before.isFile()||before.isSymbolicLink()||before.nlink!==1n)
@@ -121,6 +123,10 @@ function privateFile(file){
 // Read-only native owner discovery shared by the Windows CLI and regression
 // tests. No caller-chosen grant, Worker ID or tool target reaches this path.
 // Legacy fixed-file descriptors remain readable during in-place upgrades.
+export function classifyWindowsOwnerChannelProbeError(error){
+  if(error?.code==='ENOENT'||error?.code==='ECONNREFUSED')return 'ABSENT';
+  return 'UNCERTAIN';
+}
 function probeLiveChannel(pipe,{timeoutMs=1200}={}){
   return new Promise(resolve=>{
     let done=false;
@@ -129,9 +135,9 @@ function probeLiveChannel(pipe,{timeoutMs=1200}={}){
       if(done)return;
       done=true;socket.destroy();resolve(value);
     };
-    socket.once('connect',()=>finish(true));
-    socket.once('error',()=>finish(false));
-    socket.setTimeout(timeoutMs,()=>finish(false));
+    socket.once('connect',()=>finish('LIVE'));
+    socket.once('error',error=>finish(classifyWindowsOwnerChannelProbeError(error)));
+    socket.setTimeout(timeoutMs,()=>finish('UNCERTAIN'));
   });
 }
 export async function readLiveV012OwnerAdminChannel({directory,profileId}={}){
@@ -167,7 +173,10 @@ export async function readLiveV012OwnerAdminChannel({directory,profileId}={}){
       ||!/^\\\\\.\\pipe\\rc012-owner-[a-f0-9]{32}$/.test(channel.pipe)
       ||typeof channel.secret!=='string'||!HEX64.test(channel.secret))
       continue;
-    if(await probeLiveChannel(channel.pipe)){
+    const liveState=await probeLiveChannel(channel.pipe);
+    if(liveState==='UNCERTAIN')
+      fail('RC012_WINDOWS_ADMIN_CHANNEL_OWNERSHIP_UNCERTAIN');
+    if(liveState==='LIVE'){
       // Verify native SID/DACL only for reachable current generations.
       // Aborted startups may leave an empty Administrators-owned file and
       // must not prevent the next legitimate owner session from starting.
@@ -225,7 +234,6 @@ export function createV012OwnerGrantAdminWindows({
   // generation is overwritten or unlinked, even if it is still active.
   const descriptor=path.join(directory,WINDOWS_OWNER_ADMIN_DESCRIPTOR_PREFIX+
     randomBytes(16).toString('hex')+'.json');
-  // Private unfinished stage is excluded from discovery; never unlink stale generations.
   const provisional=path.join(directory,'.owner-admin-channel-stage-'+
     randomBytes(16).toString('hex')+'.tmp');
   let server=null,secret=null,started=false,closed=false;
@@ -379,12 +387,12 @@ export function createV012OwnerGrantAdminWindows({
           }),{encoding:'utf8'});
           fs.fsyncSync(descriptorFd);
         }finally{fs.closeSync(descriptorFd);}
+        // Never expose an incomplete/Administrators-owned generation to clients.
+        // Existing generation names stay immutable even under competing writers.
         privateFile(provisional);
         await ensureWindowsMonitorDirectories([directory],{
           create:false,ownerFiles:[provisional]
         });
-        // Publish only the already verified bytes and owner through a single
-        // Windows no-replace move; other generations remain untouched.
         await publishWindowsOwnerAdminDescriptorNoReplace(provisional,descriptor);
         privateFile(descriptor);
         await ensureWindowsMonitorDirectories([directory],{
