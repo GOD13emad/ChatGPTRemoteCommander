@@ -150,6 +150,9 @@ jobs:
       # Keep the independent SHA, signed source/ref, native package identity,
       # non-self-hosted signer and real old<new versions fail-closed.
       # QA retention is still 7 days: missing artifact is a hard failure.
+      - name: Reject invalid historical Linux witness job metadata (NoPromote)
+        if: runner.os == 'Linux'
+        run: node --test test/unified-historical-linux-witness-gate.test.mjs
       - name: Fetch exact attested historical Linux DEB (NoPromote)
         if: runner.os == 'Linux'
         shell: bash
