@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {normalizeV2Route,assertV2CallerBinding} from '../src/v2-routing-contract.mjs';
 import {createV012OwnerProductionOperationRoute,createV012OwnerProductionRouteVerifier} from '../src/v012-production-operation-route.mjs';
 const native=Object.freeze({
  hostId:'host1',profileId:'owner',principalId:'principal',conversationId:'pair-a',
@@ -291,4 +292,51 @@ test('verifier refuses absent, coerced or non-finite owner expiry without changi
    tool+':'+String(bad));
   }
  }
+});
+
+
+const v2Base={
+ hostId:'host1',principalId:'principal',profileId:'owner',conversationId:'pair-a',
+ operationId:'op-11111111111111111111111111111111',
+ target:{kind:'desktop-seat',id:'current-owner'}
+};
+const v2Observed={hostId:'host1',principalId:'principal',profileId:'owner',conversationId:'pair-a'};
+test('V2 route record rejects root own accessor without invoking getter',()=>{
+ const route={...v2Base};let calls=0;
+ Object.defineProperty(route,'hostId',{enumerable:true,get(){calls++;return 'host1';}});
+ assert.throws(()=>normalizeV2Route(route),{code:'V2_ROUTE_RECORD_REQUIRED'});
+ assert.equal(calls,0,'root getter executed');
+});
+test('V2 route record rejects nested target getter without invocation',()=>{
+ const route={...v2Base,target:{...v2Base.target}};let calls=0;
+ Object.defineProperty(route.target,'kind',{enumerable:true,get(){calls++;return 'desktop-seat';}});
+ assert.throws(()=>normalizeV2Route(route),{code:'V2_ROUTE_RECORD_REQUIRED'});
+ assert.equal(calls,0,'target getter executed');
+});
+test('V2 route record rejects root and nested proxies without triggering traps',()=>{
+ let trapCalls=0;
+ const tracked=(o)=>new Proxy(o,{
+  get(t,k,r){trapCalls++;return Reflect.get(t,k,r);},
+  ownKeys(t){trapCalls++;return Reflect.ownKeys(t);},
+  getPrototypeOf(t){trapCalls++;return Reflect.getPrototypeOf(t);}
+ });
+ assert.throws(()=>normalizeV2Route(tracked({...v2Base})),{code:'V2_ROUTE_RECORD_REQUIRED'});
+ assert.equal(trapCalls,0,'root Proxy traps executed');
+ assert.throws(()=>normalizeV2Route({...v2Base,target:tracked({...v2Base.target})}),
+  {code:'V2_ROUTE_RECORD_REQUIRED'});
+ assert.equal(trapCalls,0,'nested Proxy traps executed');
+});
+test('V2 observed caller record rejects getter without side effects',()=>{
+ const obs={...v2Observed};let calls=0;
+ Object.defineProperty(obs,'principalId',{enumerable:true,get(){calls++;return 'principal';}});
+ assert.throws(()=>assertV2CallerBinding(v2Base,obs),{code:'V2_ROUTE_RECORD_REQUIRED'});
+ assert.equal(calls,0,'observed getter executed');
+});
+test('V2 route still accepts plain, frozen and null-prototype own-data records',()=>{
+ assert.equal(normalizeV2Route(v2Base).hostId,'host1');
+ assert.equal(assertV2CallerBinding(v2Base,v2Observed).target.id,'current-owner');
+ const root=Object.assign(Object.create(null),v2Base);
+ root.target=Object.assign(Object.create(null),v2Base.target);
+ assert.equal(normalizeV2Route(root).operationId,v2Base.operationId);
+ assert.equal(normalizeV2Route(Object.freeze({...v2Base})).hostId,'host1');
 });
