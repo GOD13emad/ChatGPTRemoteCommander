@@ -138,13 +138,18 @@ jobs:
       - name: Actual native first install and exact uninstall via ONE coordinator on disposable OS (NoPromote)
         shell: bash
         run: node test/universal-native-coordinator-hosted.mjs --run --expected-commit "${{ github.event.pull_request.head.sha || github.sha }}"
-      # The native Core and merged candidate now correctly share one version.
-      # A real upgrade must start from different, independently attested bytes.
-      # Source-pinned dev.45 rollback baseline from the successful 2026-11-28
-      # workflow_dispatch. The current historic dev.12 artifact expired under
-      # GitHub's seven-day QA retention; a different-hash cache cannot replace it.
-      # This is still a TEMPORARY QA baseline: expiry must remain a hard failure,
-      # and signed installed rollback requires its own owner acceptance.
+      # Requalify the independently signed dev.12 Linux rollback source. The
+      # dev.45 run had a FAILED Ubuntu job because its older dev.12 run's
+      # artifact expired. The fresh dev.12 workflow_dispatch attempt #2
+      # re-produced exact old-source Linux/Windows packages, byte-level parity
+      # and Sigstore provenance successfully. Its separate Windows-only NSIS
+      # old-asset rollback still fails due the earlier expired dev.8 artifact.
+      # For this Linux witness, require every relevant producer/signer job to
+      # succeed, and permit ONLY that separately documented Windows failure;
+      # never claim that the historical overall workflow passed.
+      # Keep the independent SHA, signed source/ref, native package identity,
+      # non-self-hosted signer and real old<new versions fail-closed.
+      # QA retention is still 7 days: missing artifact is a hard failure.
       - name: Fetch exact attested historical Linux DEB (NoPromote)
         if: runner.os == 'Linux'
         shell: bash
@@ -153,30 +158,39 @@ jobs:
         run: |
           set -euo pipefail
           repo=GOD13emad/ChatGPTRemoteCommander
-          old_commit=d9a847da34c1488959182676d386e20b308cc15a
-          old_ref=refs/heads/fix/rc012-https-private-tunnel-supervisor-20261128
-          old_hash=64d8ad49a49fff9e78c18a910becba7ceaf4d279fe81851a12ca8a48704171b2
-          run=46139963234
-          gh run view "$run" --repo "$repo" --json headSha,headBranch,conclusion,event | \
+          old_commit=6d67dfd107d6b434e2b81186a583463036649d40
+          old_ref=refs/heads/review/emad-rc012-dev12-source-pinned-20261123
+          old_hash=e641dc9eb0a6ec2a35b61346b6627fbe3bd22ba7914517619460dcb42e7aa35e
+          run=45114621889
+          gh run view "$run" --repo "$repo" --json headSha,headBranch,event,jobs | \
             jq -e --arg sha "$old_commit" --arg ref "$old_ref" \
-            '.headSha==$sha and ("refs/heads/"+.headBranch)==$ref and .conclusion=="success" and .event=="workflow_dispatch"' >/dev/null
+              '.headSha == $sha
+               and ("refs/heads/" + .headBranch) == $ref
+               and .event == "workflow_dispatch"
+               and (.jobs | type == "array")
+               and ([.jobs[] | select(.name == "ubuntu-latest — source-pinned installer" and .conclusion == "success")] | length) == 1
+               and ([.jobs[] | select(.name == "windows-latest — source-pinned installer" and .conclusion == "success")] | length) == 1
+               and ([.jobs[] | select(.name == "Windows + Linux - same Core source, zero live deployment" and .conclusion == "success")] | length) == 1
+               and ([.jobs[] | select(.name == "Source-pinned native QA provenance (NoPromote)" and .conclusion == "success")] | length) == 1
+               and ([.jobs[] | select(.name == "Windows NSIS old-to-candidate-to-old rollback (NoPromote)" and (.conclusion == "success" or .conclusion == "failure"))] | length) == 1
+               and all(.jobs[]; .conclusion == "success" or (.name == "Windows NSIS old-to-candidate-to-old rollback (NoPromote)" and .conclusion == "failure"))' >/dev/null
           dest="$GITHUB_WORKSPACE/dist/qa-historical"
           test ! -e "$dest" && test ! -L "$dest"
           mkdir -m 700 "$dest"
           gh run download "$run" --repo "$repo" --name rc-unified-linux-deb-qa --dir "$dest"
-          old="$dest/Remote-Commander-Unified-0.12.0-dev.45-Linux-amd64.deb"
+          old="$dest/Remote-Commander-Unified-0.12.0-dev.12-Linux-amd64.deb"
           test -f "$old" && test ! -L "$old"
           printf '%s  %s\n' "$old_hash" "$old" | sha256sum -c -
           gh attestation verify "$old" --repo "$repo" --source-digest "$old_commit" \
             --source-ref "$old_ref" --signer-workflow "$repo/.github/workflows/unified-installer-pilot.yml" \
             --deny-self-hosted-runners
           test "$(dpkg-deb --field "$old" Package)" = chatgpt-remote-commander
-          test "$(dpkg-deb --field "$old" Version)" = '0.12.0~dev.45'
+          test "$(dpkg-deb --field "$old" Version)" = '0.12.0~dev.12'
           test "$(dpkg-deb --field "$old" Architecture)" = amd64
           candidate="$(node -p "require('./package.json').version.replace('-dev.','~dev.')")"
-          dpkg --compare-versions "$candidate" gt '0.12.0~dev.45'
+          dpkg --compare-versions "$candidate" gt '0.12.0~dev.12'
           echo RC012_HISTORICAL_DEB_NEWER_CANDIDATE_ASSERTED
-          echo RC012_HISTORICAL_DEB_ATTESTED_PASS
+          echo RC012_HISTORICAL_DEB_ALT_ATTESTED_PASS
       - name: One common native install/upgrade/rollback lifecycle on both hosted OSes (NoPromote)
         shell: bash
         run: node tools/universal-install/native-smoke.mjs --run --expected-commit "${{ github.event.pull_request.head.sha || github.sha }}"
