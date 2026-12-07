@@ -108,7 +108,15 @@ export function createV012OwnerGrantAdminWindows({
     ||typeof administration?.approvePersistentOwnerPair!=='function'
     ||typeof administration?.revokeOperationPolicy!=='function')
     fail('RC012_WINDOWS_ADMIN_BOOTSTRAP_INVALID');
-  const descriptor=path.join(directory,WINDOWS_OWNER_ADMIN_DESCRIPTOR);
+  // Per-start filename prevents a crash-left descriptor from permanently
+  // blocking the new Core. Never overwrite or unlink an older generation.
+  const descriptor=path.join(directory,'owner-admin-channel-'+
+    randomBytes(16).toString('hex')+'.json');
+  // A crash during owner-DACL pinning or the first fsync may leave an empty
+  // file. The provisional name is deliberately excluded from CLI discovery.
+  // Publish only the fully written/verified descriptor within the same dir.
+  const provisional=path.join(directory,'.owner-admin-channel-stage-'+
+    randomBytes(16).toString('hex')+'.tmp');
   let server=null,secret=null,started=false,closed=false;
   let active=null,policyEpoch=0;
   // Mutating nonces must never be evicted to make room for read-only traffic.
@@ -250,16 +258,26 @@ export function createV012OwnerGrantAdminWindows({
         });
         // The parent directory is owner-private; never publish the per-start
         // secret into logs or an environment variable or an MCP response.
-        const descriptorFd=fs.openSync(descriptor,
+        const descriptorFd=fs.openSync(provisional,
           fs.constants.O_WRONLY|fs.constants.O_CREAT|fs.constants.O_EXCL
           |(fs.constants.O_NOFOLLOW??0),0o600);
         try{
-          await pinNewDescriptorOwner(descriptor,descriptorFd);
+          await pinNewDescriptorOwner(provisional,descriptorFd);
           fs.writeFileSync(descriptorFd,JSON.stringify({
             schema:1,profileId,pipe,secret:secret.toString('hex')
           }),{encoding:'utf8'});
           fs.fsyncSync(descriptorFd);
         }finally{fs.closeSync(descriptorFd);}
+        privateFile(provisional);
+        await ensureWindowsMonitorDirectories([directory],{
+          create:false,ownerFiles:[provisional]
+        });
+        // No discovered pathname exists until all owner/byte checks pass.
+        // On interruption the private provisional file remains intentionally
+        // inert; never remove a possibly substituted pathname on recovery.
+        if(fs.existsSync(descriptor))
+          fail('RC012_WINDOWS_ADMIN_NEW_DESCRIPTOR_COLLISION');
+        fs.renameSync(provisional,descriptor);
         privateFile(descriptor);
         await ensureWindowsMonitorDirectories([directory],{
           create:false,ownerFiles:[descriptor]
