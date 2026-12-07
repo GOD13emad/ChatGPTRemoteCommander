@@ -348,6 +348,91 @@ test('revoked persistent scope restores only after new owner consent, never by r
  }finally{f.registry.close();f.cleanup();}
 });
 
+
+test('full owner revoke tolerates a previously revoked row and disables signed renewal',async()=>{
+ const f=pairedOwnerFixture();
+ const fixed={tool:'worker.register',target:{kind:'host-shell',id:'system-status'}};
+ const granted=[...scopes,fixed];
+ try{
+  await persistent(f,{scopes:granted});
+  assert.equal(f.registry.isWorkerAllowed(route('r1','worker.register',fixed.target),id,'worker.register'),true);
+  const revoke=(list)=>f.registry.changeWorkerOperationPolicy({
+    workerContext:id,scopes:list,status:'REVOKED',actor:'owner',
+    reason:'Owner revoked the entire persisted tool scope',expiresAtMs:null
+  });
+  await revoke([scopes[0]]);
+  const prior=f.registry.workerToolGrantEvents(route('owner-policy-scope-v1'),id,'system_status').length;
+  const changed=await revoke(granted);
+  const skipped=changed.find(x=>x.tool==='system_status');
+  assert.equal(skipped?.unchanged,true);
+  assert.equal(f.registry.workerToolGrantEvents(route('owner-policy-scope-v1'),id,'system_status').length,prior);
+  for(const entry of granted){
+   assert.equal(f.registry.isWorkerAllowed(route('denied',entry.tool,entry.target),id,entry.tool),false,entry.tool);
+  }
+  const auditBefore=granted.map(x=>f.registry.workerToolGrantEvents(
+    route('owner-policy-scope-v1',x.tool,x.target),id,x.tool).length);
+  const repeated=await revoke(granted);
+  assert.equal(repeated.every(x=>x.unchanged===true),true);
+  assert.deepEqual(granted.map(x=>f.registry.workerToolGrantEvents(
+    route('owner-policy-scope-v1',x.tool,x.target),id,x.tool).length),auditBefore);
+ }finally{f.registry.close();f.cleanup();}
+});
+
+test('owner full revoke skips only absent trusted catalog scopes, never preserves active renewal',async()=>{
+ const f=pairedOwnerFixture();
+ const fixed={tool:'worker.register',target:{kind:'host-shell',id:'system-status'}};
+ const granted=[...scopes,fixed];
+ const added={tool:'read_text',target:{kind:'host-shell',id:'core-direct'}};
+ try{
+  await persistent(f,{scopes:granted});
+  const changed=await f.registry.changeWorkerOperationPolicy({
+    workerContext:id,scopes:[...granted,added],status:'REVOKED',actor:'owner',
+    reason:'Owner revoked all current and historical trusted tools',expiresAtMs:null
+  });
+  const skipped=changed.find(x=>x.tool==='read_text');
+  assert.equal(skipped?.unchanged,true);
+  assert.equal(skipped?.absent,true);
+  assert.equal(skipped?.revision,0);
+  assert.equal(f.registry.readWorkerToolGrant(route('owner-policy-scope-v1'),id,'read_text'),null);
+  for(const entry of [...granted,added]){
+   assert.equal(f.registry.isWorkerAllowed(route('after-revoke',entry.tool,entry.target),id,entry.tool),false,entry.tool);
+  }
+  await assert.rejects(f.registry.restoreRevokedPersistentOwnerPair({
+    workerContext:id,scopes:[...granted,added],expectedRevision:1,actor:'owner',
+    reason:'Expanded scopes must not inherit previous owner consent'
+  }),{code:'V2_OWNER_PAIR_RESTORE_SCOPE_CHANGED'});
+ }finally{f.registry.close();f.cleanup();}
+});
+
+test('revocation still refuses a row with an untrusted owner-binding identity',async()=>{
+ const f=pairedOwnerFixture();
+ try{
+  await persistent(f);
+  f.registry.db.prepare('UPDATE v2_worker_tool_grants SET binding_id=? WHERE tool=?')
+    .run('b'.repeat(64),'system_status');
+  await assert.rejects(f.registry.changeWorkerOperationPolicy({
+    workerContext:id,scopes,status:'REVOKED',actor:'owner',
+    reason:'Cannot skip mismatched identity while revoking',expiresAtMs:null
+  }),{code:'V2_WORKER_POLICY_ACTIVE_EPOCH_CONFLICT'});
+  assert.equal(f.registry.isWorkerAllowed(route('prior-valid'),id,'run_shell'),true);
+  // A pre-revoked row from a different owner epoch must NOT be treated
+  // as an idempotent no-op during a later full revocation.
+  f.registry.db.prepare('UPDATE v2_worker_tool_grants SET binding_id=? WHERE tool=?')
+    .run(id.bindingId,'system_status');
+  await f.registry.changeWorkerOperationPolicy({
+    workerContext:id,scopes:[scopes[0]],status:'REVOKED',actor:'owner',
+    reason:'Revoke the first policy row',expiresAtMs:null
+  });
+  f.registry.db.prepare('UPDATE v2_worker_tool_grants SET binding_id=? WHERE tool=?')
+    .run('b'.repeat(64),'system_status');
+  await assert.rejects(f.registry.changeWorkerOperationPolicy({
+    workerContext:id,scopes,status:'REVOKED',actor:'owner',
+    reason:'Reject a revoked row from a different owner epoch',expiresAtMs:null
+  }),{code:'V2_WORKER_POLICY_NOT_ACTIVE'});
+  assert.equal(f.registry.isWorkerAllowed(route('still-valid'),id,'run_shell'),true);
+ }finally{f.registry.close();f.cleanup();}
+});
+
 test('generic owner-policy ENABLED cannot mint internal signed Worker registration',async()=>{
  const f=pairedOwnerFixture();
  try{

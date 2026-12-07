@@ -765,9 +765,25 @@ export class V2GrantRegistry {
           &&current.binding_id!==c.bindingId
           &&Number(current.expires_at_ms)>now)
           fail('V2_WORKER_POLICY_ACTIVE_EPOCH_CONFLICT');
-        if(status==='REVOKED'&&(!current||current.status!=='ENABLED'
-          ||!workerExactMatches(current,c)))
-          fail('V2_WORKER_POLICY_NOT_ACTIVE');
+        if(status==='REVOKED'){
+          // A complete owner revoke must not fail open when the trusted
+          // catalog now includes an ungranted scope or a subset was already
+          // revoked. Never invent rows/events for a nonexistent grant.
+          if(!current){
+            changed.push(Object.freeze({tool:selection.tool,target:selection.target,
+              revision:0,unchanged:true,absent:true}));
+            continue;
+          }
+          // Revoke only the exact signed Worker identity; status and key
+          // drift must never be treated as an idempotent no-op.
+          if(!workerExactMatches(current,c)||!ALLOWED.has(current.status))
+            fail('V2_WORKER_POLICY_NOT_ACTIVE');
+          if(current.status==='REVOKED'){
+            changed.push(Object.freeze({tool:selection.tool,target:selection.target,
+              revision:Number(current.revision),unchanged:true}));
+            continue;
+          }
+        }
         if(status==='ENABLED'&&current?.status==='ENABLED'
           &&workerExactMatches(current,c)&&Number(current.expires_at_ms)===expiresAtMs){
           changed.push(Object.freeze({tool:selection.tool,target:selection.target,
