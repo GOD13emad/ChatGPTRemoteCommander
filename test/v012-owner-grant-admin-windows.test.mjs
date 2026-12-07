@@ -9,7 +9,7 @@ import {ensureWindowsMonitorDirectories}
 import {resolveWindowsNativeOwnerRoamingDirectory}
   from '../src/native-owner-session-provider-windows.mjs';
 import {createV012OwnerGrantAdminWindows,WINDOWS_OWNER_ADMIN_DESCRIPTOR,
-  readLiveV012OwnerAdminChannel}
+  readLiveV012OwnerAdminChannel,publishWindowsOwnerAdminDescriptorNoReplace}
   from '../src/v012-owner-grant-admin-windows.mjs';
 
 const winTest=process.platform==='win32'?test:test.skip;
@@ -136,6 +136,53 @@ winTest('owner switch prevents Windows local admin channel startup',async t=>{
   assert.equal(fs.readdirSync(root).some(name=>
     /^owner-admin-channel-[a-f0-9]{32}\.json$/.test(name)),false);
 });
+winTest('atomic owner descriptor publication refuses existing destination without clobber',async t=>{
+  const root=await privateFixtureRoot(t,'rc012-owner-admin-fixture-');
+  await ensureWindowsMonitorDirectories([root],{create:true});
+  const provisional=path.join(root,'.owner-admin-channel-stage-'+
+    randomBytes(16).toString('hex')+'.tmp');
+  const descriptor=path.join(root,'owner-admin-channel-'+
+    randomBytes(16).toString('hex')+'.json');
+  fs.writeFileSync(provisional,'new-verified-payload',{flag:'wx',mode:0o600});
+  fs.writeFileSync(descriptor,'existing-other-owner-generation',{flag:'wx',mode:0o600});
+  await assert.rejects(publishWindowsOwnerAdminDescriptorNoReplace(
+    provisional,descriptor),{code:'RC012_WINDOWS_ADMIN_NEW_DESCRIPTOR_PUBLISH_FAILED'});
+  assert.equal(fs.readFileSync(descriptor,'utf8'),'existing-other-owner-generation');
+  assert.equal(fs.readFileSync(provisional,'utf8'),'new-verified-payload');
+  assert.equal(fs.statSync(provisional).nlink,1,'failed publication cannot link files');
+  fs.unlinkSync(descriptor);
+  await publishWindowsOwnerAdminDescriptorNoReplace(provisional,descriptor);
+  assert.equal(fs.readFileSync(descriptor,'utf8'),'new-verified-payload');
+  assert.equal(fs.statSync(descriptor).nlink,1,
+    'successfully published descriptor must have exactly one link');
+  assert.equal(fs.existsSync(provisional),false,'private staging name must vanish');
+});
+
+winTest('two simultaneous publisher attempts never replace an existing generation',async t=>{
+  const root=await privateFixtureRoot(t,'rc012-owner-admin-fixture-');
+  await ensureWindowsMonitorDirectories([root],{create:true});
+  const a=path.join(root,'.owner-admin-channel-stage-'+randomBytes(16).toString('hex')+'.tmp');
+  const b=path.join(root,'.owner-admin-channel-stage-'+randomBytes(16).toString('hex')+'.tmp');
+  const dst=path.join(root,'owner-admin-channel-'+randomBytes(16).toString('hex')+'.json');
+  fs.writeFileSync(a,'publisher-a',{flag:'wx',mode:0o600});
+  fs.writeFileSync(b,'publisher-b',{flag:'wx',mode:0o600});
+  const results=await Promise.allSettled([
+    publishWindowsOwnerAdminDescriptorNoReplace(a,dst),
+    publishWindowsOwnerAdminDescriptorNoReplace(b,dst)
+  ]);
+  assert.equal(results.filter(x=>x.status==='fulfilled').length,1);
+  assert.equal(results.filter(x=>x.status==='rejected').length,1);
+  assert.equal(results.find(x=>x.status==='rejected').reason.code,
+    'RC012_WINDOWS_ADMIN_NEW_DESCRIPTOR_PUBLISH_FAILED');
+  const winner=results[0].status==='fulfilled'?a:b;
+  const loser=winner===a?b:a;
+  assert.equal(fs.readFileSync(dst,'utf8'),winner===a?'publisher-a':'publisher-b');
+  assert.equal(fs.existsSync(winner),false);
+  assert.equal(fs.readFileSync(loser,'utf8'),winner===a?'publisher-b':'publisher-a');
+  assert.equal(fs.statSync(dst).nlink,1,'no discoverable two-link descriptor');
+  assert.equal(fs.statSync(loser).nlink,1,'failed publication cannot make aliases');
+});
+
 winTest('a stale legacy descriptor never blocks the new generation and is not overwritten',async t=>{
   const root=await privateFixtureRoot(t,'rc012-owner-admin-exclusive-');
   await ensureWindowsMonitorDirectories([root],{create:true});
