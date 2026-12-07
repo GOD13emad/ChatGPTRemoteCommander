@@ -827,10 +827,15 @@ test('offline one-Tunnel owner inspection never emits profile contents or writes
 test('Linux encrypted backup guard independently decrypts an exact owner-local receipt and rejects tampering',{
  skip:process.platform!=='linux'
 },t=>{
+ // The 24.04 CI job runs this alongside native packaging. Bound the OS
+ // version probe generously so CPU pressure cannot look like absent crypto.
+ // A missing/unresponsive binary still fails closed, never skips admission.
  const proc=spawnSync('/usr/bin/systemd-creds',['--version'],{
-  encoding:'utf8',timeout:2000
+  encoding:'utf8',timeout:12000
  });
- assert.equal(proc.status,0,'systemd-creds is required for native encrypted owner backups');
+ const cause=proc.error?.code??(proc.signal?'SIGNAL_'+proc.signal:'EXIT_'+String(proc.status));
+ assert.equal(proc.status,0,
+  'systemd-creds is required for native encrypted owner backups; version probe '+cause);
  const version=Number(/^systemd (\d+)/m.exec(proc.stdout)?.[1]);
  assert.ok(Number.isSafeInteger(version),'cannot determine native systemd version');
  // Official systemd --user encrypted credentials only exist from v256.
