@@ -2,6 +2,7 @@
 // Authorization remains exclusively with the native J01/Worker authority.
 // This module does NOT deploy a production bootstrap or trust caller identity.
 import {createHash,randomBytes} from 'node:crypto';
+import {types as utilTypes} from 'node:util';
 import {normalizeV2Route} from './v2-routing-contract.mjs';
 
 const TOKEN=/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
@@ -32,7 +33,7 @@ function canonicalNativeArguments(value){
   if(v===null)return 'null';
   if(typeof v==='string'||typeof v==='boolean')return JSON.stringify(v);
   if(typeof v==='number'&&Number.isFinite(v))return JSON.stringify(v);
-  if(!v||typeof v!=='object'||seen.has(v))
+  if(!v||typeof v!=='object'||utilTypes.isProxy(v)||seen.has(v))
    fail('RC012_PRODUCTION_MUTATION_ARGUMENTS_UNTRUSTED');
   seen.add(v);
   if(Array.isArray(v)){
@@ -66,41 +67,49 @@ function canonicalNativeArguments(value){
  return serialized;
 }
 function mutationIdentity(tool,args){
+ // Canonicalize first: reject accessors and Proxies before reading native keys.
+ const argsHash=createHash('sha256')
+   .update(canonicalNativeArguments(args)).digest('hex');
+ // Native replay fields must be OWN DATA, not inherited getters or prototypes.
+ // Canonicalization above has already rejected own accessor descriptors.
+ const own=key=>Object.getOwnPropertyDescriptor(args,key)?.value;
  const declared=Object.getOwnPropertyDescriptor(args,'requestId');
  let key=null;
  if(tool==='delivery_claim'||tool==='delivery_ack'){
-  if(!OPAQUE_UUID.test(args.deliveryId)
-    ||typeof args.correlationId!=='string'||!TOKEN.test(args.correlationId)
-    ||typeof args.attemptId!=='string'||!TOKEN.test(args.attemptId))
+  const deliveryId=own('deliveryId');
+  const correlationId=own('correlationId');
+  const attemptId=own('attemptId');
+  if(!OPAQUE_UUID.test(deliveryId)
+    ||typeof correlationId!=='string'||!TOKEN.test(correlationId)
+    ||typeof attemptId!=='string'||!TOKEN.test(attemptId))
    fail('RC012_PRODUCTION_MUTATION_ID_REQUIRED');
-  key='delivery:'+args.deliveryId+':'+args.correlationId+':'+args.attemptId;
+  key='delivery:'+deliveryId+':'+correlationId+':'+attemptId;
  }else if(tool==='operation_cancel'){
-  if(!OPAQUE_UUID.test(args.operationId))
+  const operationId=own('operationId');
+  if(!OPAQUE_UUID.test(operationId))
    fail('RC012_PRODUCTION_MUTATION_ID_REQUIRED');
-  key='cancel:'+args.operationId;
+  key='cancel:'+operationId;
  }else if(tool==='workflow_create'){
-  if(typeof args.id!=='string'||!WORKFLOW_ID.test(args.id))
+  const id=own('id');
+  if(typeof id!=='string'||!WORKFLOW_ID.test(id))
    fail('RC012_PRODUCTION_MUTATION_ID_REQUIRED');
-  key='create:'+args.id;
+  key='create:'+id;
  }else if(tool.startsWith('workflow_')&&tool!=='workflow_run_resolve'
    &&Object.hasOwn(args,'expectedRevision')){
-  if(typeof args.id!=='string'||!WORKFLOW_ID.test(args.id)
-    ||!Number.isSafeInteger(args.expectedRevision)
-    ||args.expectedRevision<1||args.expectedRevision>10000)
+  const id=own('id'),expectedRevision=own('expectedRevision');
+  if(typeof id!=='string'||!WORKFLOW_ID.test(id)
+    ||!Number.isSafeInteger(expectedRevision)
+    ||expectedRevision<1||expectedRevision>10000)
    fail('RC012_PRODUCTION_MUTATION_ID_REQUIRED');
-  key='cas:'+args.id+':'+args.expectedRevision;
+  key='cas:'+id+':'+expectedRevision;
  }
  if(key!==null){
   if(declared)fail('RC012_PRODUCTION_MUTATION_NATIVE_KEY_REQUIRED');
-  const argsHash=createHash('sha256')
-    .update(canonicalNativeArguments(args)).digest('hex');
   return {version:2,id:key,argsHash};
  }
  if(!declared||!Object.hasOwn(declared,'value')
    ||typeof declared.value!=='string'||!TOKEN.test(declared.value))
   fail('RC012_PRODUCTION_MUTATION_ID_REQUIRED');
- const argsHash=createHash('sha256')
-   .update(canonicalNativeArguments(args)).digest('hex');
  return {version:1,id:declared.value,argsHash};
 }
 
@@ -127,6 +136,7 @@ export function createV012OwnerProductionOperationRoute({
     ||typeof ownerContext.bindingId!=='string'
     ||!/^[a-f0-9]{32,64}$/.test(ownerContext.bindingId)
     ||typeof ownerContext.expiresAtMs!=='number'
+    ||!Number.isFinite(ownerContext.expiresAtMs)
     ||ownerContext.expiresAtMs<=Date.now())
     fail('RC012_PRODUCTION_ROUTE_NATIVE_OWNER_REQUIRED');
   if(typeof tool!=='string'||!tools.has(tool))
@@ -178,6 +188,8 @@ export function createV012OwnerProductionRouteVerifier({
   try{
    if(typeof tool!=='string'||!known.has(tool)
      ||!ownerContext||ownerContext.source!=='native-owner-attested'
+     ||typeof ownerContext.expiresAtMs!=='number'
+     ||!Number.isFinite(ownerContext.expiresAtMs)
      ||ownerContext.expiresAtMs<=Date.now())return false;
    const r=normalizeV2Route(route),n=normalizeV2Route(nativeRoute);
    if(r.hostId!==n.hostId||r.profileId!==n.profileId
