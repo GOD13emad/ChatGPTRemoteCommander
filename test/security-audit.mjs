@@ -149,7 +149,7 @@ if(secretPatternMatches('Tunnel identifier',tunnelPattern,knownSyntheticTunnelLa
 // Lines are bounded; anything above the bound fails closed instead of being skipped.
 function makeHistoryScanner(rules, limit = 16 * 1024 * 1024) {
   const hits = new Set();
-  let pending = '', preceding = '';
+  let pending = '', pendingBytes = 0, preceding = '';
   let currentCommit=null, currentFile=null;
   let parentPem = null, currentPem = null;
   function advancePem(state, content) {
@@ -208,18 +208,24 @@ function makeHistoryScanner(rules, limit = 16 * 1024 * 1024) {
       while (offset < text.length) {
         const lf = text.indexOf('\n', offset);
         const end = lf < 0 ? text.length : lf + 1;
-        if (pending.length + end - offset > limit)
+        const piece = text.slice(offset, end);
+        // Buffer.byteLength counts encoded UTF-8 bytes, unlike JS string.length
+        // (UTF-16 code units). Keep the limit bounded across arbitrary chunks.
+        const pieceBytes = Buffer.byteLength(piece, 'utf8');
+        if (pendingBytes + pieceBytes > limit)
           throw new Error('SECURITY_AUDIT_HISTORY_LINE_TOO_LONG');
-        pending += text.slice(offset, end);
+        pending += piece;
+        pendingBytes += pieceBytes;
         if (lf >= 0) {
           scanLine(pending);
           pending = '';
+          pendingBytes = 0;
         }
         offset = end;
       }
     },
     finish() {
-      if (pending) { scanLine(pending); pending = ''; }
+      if (pending) { scanLine(pending); pending = ''; pendingBytes = 0; }
       return hits;
     }
   };
@@ -295,6 +301,29 @@ rejectOverlong(makeHistoryScanner([],realCap),
   'X'.repeat(realCap)+'\n','production-16mib-lf');
 rejectOverlong(makeHistoryScanner([],realCap),
   'X'.repeat(realCap-1)+'\r\n','production-16mib-crlf');
+
+// An attacker's Git diff may contain non-ASCII text. Limit is encoded bytes,
+// not UTF-16 code units. The pre-fix scanner wrongly accepted 65 UTF-8 bytes
+// of two-byte text under a 64-byte limit (baseline RED verified).
+const utf8Exact=makeHistoryScanner([],64);
+utf8Exact.write('é'.repeat(31)+'\r\n'); // 62 + CRLF = exactly 64 bytes.
+utf8Exact.finish();
+rejectOverlong(makeHistoryScanner([],64),
+  'é'.repeat(32)+'\n','utf8-two-byte-over');
+const utf8Split=makeHistoryScanner([],64);
+utf8Split.write('é'.repeat(16)); // 32 encoded bytes.
+rejectOverlong(utf8Split,
+  'é'.repeat(16)+'\n','utf8-two-byte-split-over');
+const utf8FourExact=makeHistoryScanner([],64);
+utf8FourExact.write('😀'.repeat(15)+'\n'); // 60 + LF = 61 bytes.
+utf8FourExact.finish();
+rejectOverlong(makeHistoryScanner([],64),
+  '😀'.repeat(16)+'\n','utf8-four-byte-over');
+const realUtf8Exact=makeHistoryScanner([],realCap);
+realUtf8Exact.write('é'.repeat(realCap/2-1)+'\r\n');
+realUtf8Exact.finish();
+rejectOverlong(makeHistoryScanner([],realCap),
+  'é'.repeat(realCap/2)+'\n','production-16mib-utf8');
 
 const boundaryProbe = makeHistoryScanner(patterns);
 boundaryProbe.write('tunnel' + '_' + 'f'.repeat(16));
