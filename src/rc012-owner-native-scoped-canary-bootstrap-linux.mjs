@@ -35,6 +35,14 @@ import {createV012OwnerProductionOperationRoute,
 const ID=/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const HEX=/^[a-f0-9]{64}$/;
 const fail=code=>{throw Object.assign(new Error(code),{code});};
+// Only explicitly read-only installed tools bypass operation retry identity.
+// Unknown/missing annotations fail conservatively; the installed catalog
+// separately denies tools absent from its allowlist.
+export function isLinuxOwnerProductionMutation(catalog,tool){
+  if(!Array.isArray(catalog)||typeof tool!=='string')return true;
+  return catalog.find(item=>item?.name===tool)
+    ?.annotations?.readOnlyHint!==true;
+}
 const ident=x=>typeof x==='string'&&ID.test(x)&&x!=='.'&&x!=='..';
 const sha=x=>typeof x==='string'&&HEX.test(x);
 function privateDir(dir,uid){
@@ -126,9 +134,7 @@ export async function createPinnedOwnerPrivatePairBootstrap({
     typeof item?.name==='string'
     &&item.name!=='worker.register'
     &&/^[a-z][a-z0-9_]{0,79}$/.test(item.name)):[];
-  const isMutation=tool=>!(/^(operation_|delivery_|workflow_)/.test(tool))
-    &&productionCatalog.find(item=>item.name===tool)
-      ?.annotations?.readOnlyHint===false;
+  const isMutation=tool=>isLinuxOwnerProductionMutation(productionCatalog,tool);
   const plan=production?createV012OwnerProductionOperationRoute({
     catalog:productionCatalog,isMutation
   }):null;
