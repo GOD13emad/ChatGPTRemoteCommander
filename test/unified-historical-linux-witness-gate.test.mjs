@@ -20,9 +20,13 @@ function fixture() {
     headSha: SHA,
     headBranch: REF.slice('refs/heads/'.length),
     event: 'workflow_dispatch',
+    attempt: 2,
     conclusion: 'failure',
     jobs: Object.values(NAMES).map(name => ({
       name, conclusion: name === NAMES.rollback ? 'failure' : 'success',
+      steps: name === NAMES.rollback
+        ? [{ name: 'Fetch old exact-source built NSIS from previous qualified run', conclusion: 'failure' }]
+        : [],
     })),
   };
 }
@@ -38,6 +42,7 @@ test('historical Linux witness accepts exact signed-source jobs, not unrelated e
   assert.match(chunk, /old_commit=6d67dfd107d6b434e2b81186a583463036649d40/);
   assert.match(chunk, /old_hash=e641dc9eb0a6ec2a35b61346b6627fbe3bd22ba7914517619460dcb42e7aa35e/);
   assert.match(chunk, /run=45114621889/);
+  assert.match(chunk, /--json headSha,headBranch,event,attempt,jobs/);
   assert.match(chunk, /gh attestation verify "\$old" --repo "\$repo" --source-digest "\$old_commit"/);
   assert.match(chunk, /--source-ref "\$old_ref" --signer-workflow/);
   assert.match(chunk, /--deny-self-hosted-runners/);
@@ -58,6 +63,11 @@ test('historical Linux witness accepts exact signed-source jobs, not unrelated e
   assert.equal(accepted({ ...valid, headSha: '0'.repeat(40) }), false);
   assert.equal(accepted({ ...valid, headBranch: 'untrusted' }), false);
   assert.equal(accepted({ ...valid, event: 'pull_request' }), false);
+  assert.equal(accepted({ ...valid, attempt: 1 }), false, 'no stale attempt accepted');
+  assert.equal(accepted({ ...valid, attempt: 3 }), false, 'no new unreviewed rerun accepted');
+  assert.equal(accepted({ ...valid, jobs: valid.jobs.map(j => j.name === NAMES.rollback ? { ...j, steps: [] } : j) }), false, 'missing failure identity rejected');
+  assert.equal(accepted({ ...valid, jobs: valid.jobs.map(j => j.name === NAMES.rollback ? { ...j, steps: [{ name: 'Unexpected NSIS security regression', conclusion: 'failure' }] } : j) }), false, 'unrelated Windows failure rejected');
+  assert.equal(accepted({ ...valid, jobs: valid.jobs.map(j => j.name === NAMES.rollback ? { ...j, steps: [...j.steps, { name: 'Another failing step', conclusion: 'failure' }] } : j) }), false, 'multiple Windows failures rejected');
   assert.equal(accepted({ ...valid, jobs: valid.jobs.filter(j => j.name !== NAMES.provenance) }), false);
   assert.equal(accepted({ ...valid, jobs: valid.jobs.filter(j => j.name !== NAMES.parity) }), false);
   assert.equal(accepted({ ...valid, jobs: valid.jobs.filter(j => j.name !== NAMES.rollback) }), false);
