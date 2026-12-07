@@ -6,8 +6,8 @@
 
 | Purpose | Current / next |
 |---|---|
-| Owner-facing development label | `0.12.0.99`; next `0.12.0.99` |
-| npm/Electron/Plugin SemVer | `0.12.0-dev.99`; next `0.12.0-dev.99` |
+| Owner-facing development label | `0.12.0.99`; next `0.12.0.100` |
+| npm/Electron/Plugin SemVer | `0.12.0-dev.99`; next `0.12.0-dev.100` |
 | First Stable release | `v0.12.1` in personal first |
 | Future release train | `0.12.x` → `0.13.x` → qualified updates → `1.0.0` |
 
