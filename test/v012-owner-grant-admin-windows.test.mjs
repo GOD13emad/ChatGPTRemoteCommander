@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import {randomBytes} from 'node:crypto';
+import {spawn} from 'node:child_process';
 import {ensureWindowsMonitorDirectories}
   from '../src/browser-companion-windows-private.mjs';
 import {resolveWindowsNativeOwnerRoamingDirectory}
@@ -357,6 +358,94 @@ winTest('bounded mutation ledger denies new mutations without replaying evicted 
   assert.equal(fx.observations.approve,31);
 });
 
+
+winTest('forced child Core termination leaves an inert descriptor; new owner channel recovers',async t=>{
+  const root=await privateFixtureRoot(t,'rc012-owner-admin-fixture-');
+  await ensureWindowsMonitorDirectories([root],{create:true});
+  const script=path.join(root,'disposable-child-core.mjs');
+  const sourceURL=new URL('../src/v012-owner-grant-admin-windows.mjs',import.meta.url).href;
+  const code=[
+    'import {createV012OwnerGrantAdminWindows} from '+JSON.stringify(sourceURL)+';',
+    'const owner='+JSON.stringify(owner)+';',
+    'const server=createV012OwnerGrantAdminWindows({',
+    'directory:'+JSON.stringify(root)+',profileId:"chatgpt-remote-commander",',
+    'expectedOwnerSidHash:owner,resolveOwnerSidHash:async()=>owner,',
+    'administration:{inspect:async()=>({nativeOwnerBound:true,workerActive:false}),',
+    'approvePersistentOwnerPair:async()=>({approved:true}),',
+    'revokeOperationPolicy:async()=>({revoked:true})}});',
+    'await server.start();',
+    'console.log("RC012_QA_CHILD_OWNER_CHANNEL_READY");'
+  ].join('\n');
+  fs.writeFileSync(script,code,{mode:0o600});
+  const child=spawn(process.execPath,[script],{
+    cwd:root,windowsHide:true,stdio:['ignore','pipe','pipe']
+  });
+  t.after(()=>{try{child.kill('SIGKILL');}catch{}});
+  let errorTail='';
+  child.stderr.on('data',bytes=>{
+    errorTail=(errorTail+bytes.toString('utf8')).slice(-700);
+  });
+  try{
+    await new Promise((resolve,reject)=>{
+      let output='',settled=false;
+      const timer=setTimeout(()=>finish(Error('CHILD_OWNER_STARTUP_TIMEOUT')),20000);
+      function finish(error){
+        if(settled)return;
+        settled=true;clearTimeout(timer);
+        if(error)reject(error);else resolve();
+      }
+      child.stdout.on('data',bytes=>{
+        output+=bytes.toString('utf8');
+        if(output.includes('RC012_QA_CHILD_OWNER_CHANNEL_READY'))finish();
+        if(output.length>1000)finish(Error('CHILD_OWNER_STARTUP_OUTPUT_UNBOUNDED'));
+      });
+      child.once('error',finish);
+      child.once('exit',()=>finish(Error('CHILD_OWNER_EXITED_BEFORE_READY:'+errorTail)));
+    });
+    const former=generationFile(root);
+    const original=fs.readFileSync(former);
+    assert.ok(child.kill('SIGKILL'),'only spawned isolated child is terminated');
+    await new Promise(resolve=>child.once('exit',resolve));
+    assert.deepEqual(fs.readFileSync(former),original,
+      'force-terminated child leaves its descriptor; no clean shutdown');
+    const fresh=createV012OwnerGrantAdminWindows({
+      directory:root,profileId:'chatgpt-remote-commander',
+      expectedOwnerSidHash:owner,resolveOwnerSidHash:async()=>owner,
+      administration:{
+        inspect:async()=>({nativeOwnerBound:true,workerActive:false}),
+        approvePersistentOwnerPair:async()=>({approved:true}),
+        revokeOperationPolicy:async()=>({revoked:true})
+      }
+    });
+    try{
+      await fresh.start();
+      const resolved=await readLiveV012OwnerAdminChannel({
+        directory:root,profileId:'chatgpt-remote-commander'
+      });
+      assert.match(resolved.pipe,/^\\\\\.\\pipe\\rc012-owner-[a-f0-9]{32}$/);
+      assert.deepEqual(fs.readFileSync(former),original,
+        'stale crash artifact must never be edited');
+      const status=await request(resolved,'inspect',randomBytes(16).toString('hex'));
+      assert.equal(status.nativeOwnerBound,true);
+      assert.equal(status.workerActive,false);
+    }finally{await fresh.close();}
+  }finally{if(child.exitCode===null){child.kill('SIGKILL');}}
+});
+
+
+
+winTest('an incomplete private staging file is never discoverable as an owner channel',async t=>{
+  const fx=await fixture(t);
+  const incomplete=path.join(fx.root,'.owner-admin-channel-stage-'+
+    randomBytes(16).toString('hex')+'.tmp');
+  fs.writeFileSync(incomplete,'',{flag:'wx'});
+  assert.equal(fs.statSync(incomplete).size,0);
+  const resolved=await readLiveV012OwnerAdminChannel({
+    directory:fx.root,profileId:'chatgpt-remote-commander'
+  });
+  assert.equal(resolved.pipe,fx.channel.pipe);
+  assert.equal(fx.observations.approve,0);
+});
 
 winTest('reserves one final mutation ledger slot for native emergency revoke',async t=>{
   const fx=await fixture(t);
