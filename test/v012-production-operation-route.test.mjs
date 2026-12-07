@@ -232,3 +232,31 @@ test('mutation argument Proxies are denied without invoking JavaScript traps',()
   {code:'RC012_PRODUCTION_MUTATION_ARGUMENTS_UNTRUSTED'});
  assert.equal(trapCalls,0,'root Proxy traps executed');
 });
+
+test('native retry fields never read inherited getter identities',()=>{
+ const uuid='11111111-2222-3333-4444-555555555555';
+ const checks=[
+  ['delivery_claim',{correlationId:'corr',attemptId:'try1'},'deliveryId',uuid],
+  ['delivery_claim',{deliveryId:uuid,attemptId:'try1'},'correlationId','corr'],
+  ['delivery_claim',{deliveryId:uuid,correlationId:'corr'},'attemptId','try1'],
+  ['operation_cancel',{},'operationId',uuid],
+  ['workflow_create',{goal:'safe'},'id','demo'],
+  ['workflow_note',{expectedRevision:2,kind:'fact',text:'safe'},'id','demo']
+ ];
+ const all=[...catalog,
+  ...[...new Set(checks.map(([name])=>name))].map(name=>({name}))];
+ const make=createV012OwnerProductionOperationRoute({catalog:all,isMutation:()=>true});
+ for(const [tool,args,field,safe] of checks){
+  assert.equal(Object.getOwnPropertyDescriptor(Object.prototype,field),undefined);
+  let getterCalls=0;
+  Object.defineProperty(Object.prototype,field,{
+   configurable:true,get(){getterCalls++;return safe;}
+  });
+  try{
+   assert.throws(()=>make({nativeRoute:native,ownerContext:owner,
+     tool,arguments:args}),{code:'RC012_PRODUCTION_MUTATION_ID_REQUIRED'},
+    tool+':'+field);
+   assert.equal(getterCalls,0,tool+':'+field+' inherited getter executed');
+  }finally{delete Object.prototype[field];}
+ }
+});
