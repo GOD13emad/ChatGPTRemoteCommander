@@ -9,7 +9,7 @@ import {ensureWindowsMonitorDirectories}
 import {resolveWindowsNativeOwnerRoamingDirectory}
   from '../src/native-owner-session-provider-windows.mjs';
 import {createV012OwnerGrantAdminWindows,WINDOWS_OWNER_ADMIN_DESCRIPTOR,
-  readLiveV012OwnerAdminChannel}
+  readLiveV012OwnerAdminChannel,publishWindowsOwnerAdminDescriptorNoReplace}
   from '../src/v012-owner-grant-admin-windows.mjs';
 
 const winTest=process.platform==='win32'?test:test.skip;
@@ -136,6 +136,60 @@ winTest('owner switch prevents Windows local admin channel startup',async t=>{
   assert.equal(fs.readdirSync(root).some(name=>
     /^owner-admin-channel-[a-f0-9]{32}\.json$/.test(name)),false);
 });
+winTest('atomically publish owner descriptor without replacing another generation',async t=>{
+  const root=await privateFixtureRoot(t,'rc012-owner-admin-fixture-');
+  await ensureWindowsMonitorDirectories([root],{create:true});
+  const provisional=path.join(root,'.owner-admin-channel-stage-'+
+    randomBytes(16).toString('hex')+'.tmp');
+  const descriptor=path.join(root,'owner-admin-channel-'+
+    randomBytes(16).toString('hex')+'.json');
+  fs.writeFileSync(provisional,'new-verified-payload',{flag:'wx',mode:0o600});
+  fs.writeFileSync(descriptor,'existing-other-owner-generation',{flag:'wx',mode:0o600});
+  await assert.rejects(publishWindowsOwnerAdminDescriptorNoReplace(
+    provisional,descriptor),{code:'RC012_WINDOWS_ADMIN_NEW_DESCRIPTOR_PUBLISH_FAILED'});
+  assert.equal(fs.readFileSync(descriptor,'utf8'),'existing-other-owner-generation');
+  assert.equal(fs.readFileSync(provisional,'utf8'),'new-verified-payload');
+  fs.unlinkSync(descriptor);
+  await publishWindowsOwnerAdminDescriptorNoReplace(provisional,descriptor);
+  assert.equal(fs.readFileSync(descriptor,'utf8'),'new-verified-payload');
+  assert.equal(fs.statSync(descriptor).nlink,1);
+  assert.equal(fs.existsSync(provisional),false);
+});
+winTest('racing descriptor publishers preserve the winner and leave no two-link window',async t=>{
+  const root=await privateFixtureRoot(t,'rc012-owner-admin-fixture-');
+  await ensureWindowsMonitorDirectories([root],{create:true});
+  const a=path.join(root,'.owner-admin-channel-stage-'+randomBytes(16).toString('hex')+'.tmp');
+  const b=path.join(root,'.owner-admin-channel-stage-'+randomBytes(16).toString('hex')+'.tmp');
+  const dest=path.join(root,'owner-admin-channel-'+randomBytes(16).toString('hex')+'.json');
+  fs.writeFileSync(a,'publisher-a',{flag:'wx',mode:0o600});
+  fs.writeFileSync(b,'publisher-b',{flag:'wx',mode:0o600});
+  const result=await Promise.allSettled([
+    publishWindowsOwnerAdminDescriptorNoReplace(a,dest),
+    publishWindowsOwnerAdminDescriptorNoReplace(b,dest)
+  ]);
+  assert.equal(result.filter(x=>x.status==='fulfilled').length,1);
+  assert.equal(result.filter(x=>x.status==='rejected').length,1);
+  assert.equal(result.find(x=>x.status==='rejected').reason.code,
+    'RC012_WINDOWS_ADMIN_NEW_DESCRIPTOR_PUBLISH_FAILED');
+  const winner=result[0].status==='fulfilled'?a:b;
+  const loser=winner===a?b:a;
+  assert.equal(fs.readFileSync(dest,'utf8'),winner===a?'publisher-a':'publisher-b');
+  assert.equal(fs.existsSync(winner),false);
+  assert.equal(fs.readFileSync(loser,'utf8'),winner===a?'publisher-b':'publisher-a');
+  assert.equal(fs.statSync(dest).nlink,1);
+  assert.equal(fs.statSync(loser).nlink,1);
+});
+winTest('incomplete owner descriptor stage is never discoverable to local CLI',async t=>{
+  const root=await privateFixtureRoot(t,'rc012-owner-admin-fixture-');
+  await ensureWindowsMonitorDirectories([root],{create:true});
+  const stage=path.join(root,'.owner-admin-channel-stage-'+randomBytes(16).toString('hex')+'.tmp');
+  fs.writeFileSync(stage,'',{flag:'wx',mode:0o600});
+  await assert.rejects(readLiveV012OwnerAdminChannel({
+    directory:root,profileId:'chatgpt-remote-commander'
+  }),{code:'RC012_WINDOWS_ADMIN_CLIENT_CHANNEL_ABSENT'});
+  assert.equal(fs.readFileSync(stage,'utf8'),'');
+});
+
 winTest('a stale legacy descriptor never blocks the new generation and is not overwritten',async t=>{
   const root=await privateFixtureRoot(t,'rc012-owner-admin-exclusive-');
   await ensureWindowsMonitorDirectories([root],{create:true});

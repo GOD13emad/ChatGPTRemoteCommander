@@ -66,6 +66,48 @@ const ACTIONS=new Set(['inspect','approve_persistent_owner_pair',
 export const WINDOWS_OWNER_ADMIN_DESCRIPTOR='owner-admin-channel.json';
 export const WINDOWS_OWNER_ADMIN_DESCRIPTOR_PREFIX='owner-admin-channel-';
 const GENERATED_DESCRIPTOR=/^owner-admin-channel-[a-f0-9]{32}\.json$/;
+const STAGED_DESCRIPTOR=/^\.owner-admin-channel-stage-[a-f0-9]{32}\.tmp$/;
+// The final filename only appears after an owner-pinned, fully flushed payload
+// is published. Windows [IO.File]::Move refuses an existing destination and is
+// one namespace operation: no observable intermediate nlink=2 descriptor.
+const PUBLISH_NO_REPLACE_SCRIPT=[
+  "$ErrorActionPreference='Stop'",
+  "$source=$env:RC012_ADMIN_STAGED_PATH",
+  "$destination=$env:RC012_ADMIN_FINAL_PATH",
+  "[IO.File]::Move($source,$destination)",
+  "[Console]::Out.Write('RC012_ADMIN_DESCRIPTOR_ATOMIC_MOVED')"
+].join('\n');
+
+export async function publishWindowsOwnerAdminDescriptorNoReplace(provisional,descriptor){
+  if(process.platform!=='win32'||typeof provisional!=='string'
+    ||typeof descriptor!=='string'
+    ||!path.win32.isAbsolute(provisional)||!path.win32.isAbsolute(descriptor)
+    ||path.win32.dirname(provisional)!==path.win32.dirname(descriptor)
+    ||!STAGED_DESCRIPTOR.test(path.win32.basename(provisional))
+    ||!GENERATED_DESCRIPTOR.test(path.win32.basename(descriptor)))
+    fail('RC012_WINDOWS_ADMIN_NEW_DESCRIPTOR_SCOPE_INVALID');
+  const before=fs.lstatSync(provisional,{bigint:true});
+  if(!before.isFile()||before.isSymbolicLink()||before.nlink!==1n)
+    fail('RC012_WINDOWS_ADMIN_NEW_DESCRIPTOR_UNSAFE');
+  await new Promise((resolve,reject)=>execFile(
+    'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
+    ['-NoLogo','-NoProfile','-NonInteractive','-Command',PUBLISH_NO_REPLACE_SCRIPT],
+    {windowsHide:true,timeout:15000,maxBuffer:2048,
+      env:{...process.env,RC012_ADMIN_STAGED_PATH:provisional,
+        RC012_ADMIN_FINAL_PATH:descriptor}},
+    (error,stdout,stderr)=>{
+      if(error||stderr.trim()||stdout!=='RC012_ADMIN_DESCRIPTOR_ATOMIC_MOVED')
+        reject(Object.assign(Error('RC012_WINDOWS_ADMIN_NEW_DESCRIPTOR_PUBLISH_FAILED'),
+          {code:'RC012_WINDOWS_ADMIN_NEW_DESCRIPTOR_PUBLISH_FAILED'}));
+      else resolve();
+    }
+  ));
+  const after=fs.lstatSync(descriptor,{bigint:true});
+  if(!after.isFile()||after.isSymbolicLink()||after.nlink!==1n
+    ||after.dev!==before.dev||after.ino!==before.ino
+    ||fs.existsSync(provisional))
+    fail('RC012_WINDOWS_ADMIN_NEW_DESCRIPTOR_CHANGED');
+}
 
 function privateFile(file){
   const stat=fs.lstatSync(file,{bigint:true});
@@ -180,6 +222,8 @@ export function createV012OwnerGrantAdminWindows({
   // generation is overwritten or unlinked, even if it is still active.
   const descriptor=path.join(directory,WINDOWS_OWNER_ADMIN_DESCRIPTOR_PREFIX+
     randomBytes(16).toString('hex')+'.json');
+  const provisional=path.join(directory,'.owner-admin-channel-stage-'+
+    randomBytes(16).toString('hex')+'.tmp');
   let server=null,secret=null,started=false,closed=false;
   let active=null,policyEpoch=0;
   // Mutating nonces must never be evicted to make room for read-only traffic.
@@ -321,16 +365,23 @@ export function createV012OwnerGrantAdminWindows({
         });
         // The parent directory is owner-private; never publish the per-start
         // secret into logs or an environment variable or an MCP response.
-        const descriptorFd=fs.openSync(descriptor,
+        const descriptorFd=fs.openSync(provisional,
           fs.constants.O_WRONLY|fs.constants.O_CREAT|fs.constants.O_EXCL
           |(fs.constants.O_NOFOLLOW??0),0o600);
         try{
-          await pinNewDescriptorOwner(descriptor,descriptorFd);
+          await pinNewDescriptorOwner(provisional,descriptorFd);
           fs.writeFileSync(descriptorFd,JSON.stringify({
             schema:1,profileId,pipe,secret:secret.toString('hex')
           }),{encoding:'utf8'});
           fs.fsyncSync(descriptorFd);
         }finally{fs.closeSync(descriptorFd);}
+        privateFile(provisional);
+        await ensureWindowsMonitorDirectories([directory],{
+          create:false,ownerFiles:[provisional]
+        });
+        // A crash before publication leaves only an undiscoverable stage file.
+        // Never overwrite another descriptor or silently clean up unknown files.
+        await publishWindowsOwnerAdminDescriptorNoReplace(provisional,descriptor);
         privateFile(descriptor);
         await ensureWindowsMonitorDirectories([directory],{
           create:false,ownerFiles:[descriptor]
