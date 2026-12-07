@@ -185,8 +185,17 @@ export async function createLinuxSignedBrokerTransport({
     }
     fail('RC012_NATIVE_WITNESS_TIMEOUT');
   }
-  const first=await fetchWitness();
-  const expectedTunnelIdHash=first.tunnelIdHash;
+  // The signed witness's tunnelIdHash intentionally identifies a PROCESS
+  // INSTANCE (PID/start/client instance), not an enrolled owner pair. It
+  // changes on ordinary Tunnel restart and must never be used as the durable
+  // SQLite Worker/owner policy key. Derive a separate non-bearer pair label
+  // from the exact pinned local owner, client certificate and signer source.
+  const expectedTunnelIdHash=digest(JSON.stringify([
+    'commander.linux-owner-pair.tunnel.v2',hostId,profileId,
+    expectedOwnerSidHash,expectedClientLeafDerSha256,
+    expectedExecutableSha256,trustedPin,digest(trustedKey)
+  ]));
+  await fetchWitness(); // require a live signed native process at bootstrap
   // The owner Witness admits one challenge at a time. Preserve a separate
   // fresh signed nonce and full proof verification for EVERY invocation.
   let witnessTail=Promise.resolve();
@@ -197,7 +206,11 @@ export async function createLinuxSignedBrokerTransport({
   };
   async function resolveTransportIdentity(){
     const current=await nextWitness();
-    if(current.tunnelIdHash!==expectedTunnelIdHash)
+    // Every request still verifies a fresh nonce, signature, PID-bound
+    // process/health and exact owner/cert/pin. The transient signed instance
+    // hash may change AFTER a legitimate restart without changing this
+    // persistent owner-approved pair identity.
+    if(typeof current.tunnelIdHash!=='string'||!HASH.test(current.tunnelIdHash))
       fail('RC012_NATIVE_WITNESS_TUNNEL_INSTANCE_CHANGED');
     return Object.freeze({
       source:'native-tunnel-attestor',
