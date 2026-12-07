@@ -255,6 +255,12 @@ test('historical Windows rollback fetch and attestation share the actual public 
   'a3440414849c474b981d45cc4aa1fb33cf984ebc0a3cfb5ce4ec53e2f550ffaa',
   'gh attestation verify $old --repo $oldRepo --source-ref $oldRef --source-digest $oldCommit --signer-workflow "$oldRepo/.github/workflows/unified-installer-pilot.yml" --deny-self-hosted-runners'
  ])assert.ok(job.includes(literal),literal);
+ const metadata=job.indexOf('gh api "repos/$oldRepo/actions/runs/$run/attempts/$attempt"');
+ assert.ok(metadata>0,'must retain exact old source and job metadata');
+ for(const guard of ['[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)','$OutputEncoding=[Text.UTF8Encoding]::new($false)']){
+   const at=job.indexOf(guard);
+   assert.ok(at>0&&at<metadata,'native UTF-8 must precede strict Unicode job matching: '+guard);
+ }
  assert.ok(!job.includes('--repo $env:GITHUB_REPOSITORY'));
 });
 
