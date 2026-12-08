@@ -141,6 +141,12 @@ async function closeBrowser({preserveProfile=false}={}){
   killOwnedProfileProcesses(b.profileDir);
   await sleep(100);
  }
+ if(b.temp?.policy==='PRIVATE_SHORT_TEMP'){
+  if((b.child&&b.child.exitCode==null&&b.child.signalCode==null)||
+      findProcessesUsingBrowserProfile(b.profileDir).length)
+   throw fail('BROWSER_PRIVATE_TEMP_CLEANUP_UNCONFIRMED');
+  b.temp.release();
+ }
  if(!preserveProfile&&b.isolated&&b.profileDir){
   let removed=false;
   for(let i=0;i<10;i++){
@@ -159,12 +165,6 @@ async function closeBrowser({preserveProfile=false}={}){
    }
   }
   if(!removed&&fs.existsSync(b.profileDir))throw fail('BROWSER_PROFILE_CLEANUP_FAILED');
- }
- if(b.temp?.policy==='PRIVATE_SHORT_TEMP'){
-  if((b.child&&b.child.exitCode==null&&b.child.signalCode==null)||
-      findProcessesUsingBrowserProfile(b.profileDir).length)
-   throw fail('BROWSER_PRIVATE_TEMP_CLEANUP_UNCONFIRMED');
-  b.temp.release();
  }
  if(browser===b)browser=null;
  })().finally(()=>{closingPromise=null;});
@@ -199,7 +199,7 @@ async function startBrowser(req){
  const args=['--remote-debugging-port=0','--user-data-dir='+profileDir,'--no-first-run','--no-default-browser-check','--disable-sync','--window-size=1280,900'];
  if(headless)args.unshift('--headless=new');
  args.push('about:blank');
- const temp=prepareOwnedChromiumTemp({isolated:req.isolated===true,headless});
+ const temp=prepareOwnedChromiumTemp({isolated:req.isolated===true,headless,profileDir});
  let child;
  try{child=spawn(executable,args,{stdio:['ignore','ignore','ignore'],windowsHide:headless,shell:false,env:temp.env});}
  catch{temp.release();throw fail('BROWSER_LAUNCH_FAILED');}

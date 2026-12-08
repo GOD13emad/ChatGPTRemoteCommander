@@ -74,3 +74,59 @@ test('persistent profile cannot receive an isolated lease marker', async t=>{
   assert.equal(writeBrowserLeaseMarker({profileDir:persistent,isolated:false,expiresAt:9000}),null);
   assert.equal(fs.existsSync(path.join(persistent,'.remote-commander-lease.json')),false);
 });
+
+test('existing isolated lease reaper recovers only its bound private Chromium temp',{skip:process.platform!=='linux'},async t=>{
+ const {prepareOwnedChromiumTemp}=await import('../src/browser-linux-temp.mjs');
+ const root=await mkdtemp(path.join(os.tmpdir(),'rc-temp-reap-'));
+ const profile=iso(root);fs.mkdirSync(profile,{mode:0o700});
+ const other=fs.mkdtempSync('/tmp/rcb-');
+ const r=prepareOwnedChromiumTemp({profileDir:profile,isolated:true,headless:true,tmpdir:'/long/'.repeat(20)});
+ t.after(()=>{r.release();fs.rmSync(other,{recursive:true,force:true});fs.rmSync(root,{recursive:true,force:true});});
+ fs.writeFileSync(other+'/sentinel','keep');
+ writeBrowserLeaseMarker({profileDir:profile,isolated:true,createdAt:1000,expiresAt:9000,ownerPid:123});
+ const live=reapOrphanedIsolatedBrowserProfiles({instanceRoot:root,now:5000,processAlive:()=>true});
+ assert.equal(live.skippedActive,1);assert.equal(fs.existsSync(r.env.TMPDIR),true);
+ const dead=reapOrphanedIsolatedBrowserProfiles({instanceRoot:root,now:5000,processAlive:()=>false});
+ assert.equal(dead.reaped,1);assert.equal(fs.existsSync(r.env.TMPDIR),false);
+ assert.equal(fs.existsSync(profile),false);assert.equal(fs.readFileSync(other+'/sentinel','utf8'),'keep');
+});
+
+test('reaper preserves profile record and replacement directory on private temp identity mismatch',{skip:process.platform!=='linux'},async t=>{
+ const {prepareOwnedChromiumTemp}=await import('../src/browser-linux-temp.mjs');
+ const root=await mkdtemp(path.join(os.tmpdir(),'rc-temp-reap-mismatch-'));
+ const profile=iso(root);fs.mkdirSync(profile,{mode:0o700});
+ const r=prepareOwnedChromiumTemp({profileDir:profile,isolated:true,headless:true,tmpdir:'/long/'.repeat(20)});
+ const dir=r.env.TMPDIR,held=dir+'-held';
+ fs.renameSync(dir,held);fs.mkdirSync(dir,{mode:0o700});fs.writeFileSync(dir+'/sentinel','keep');
+ t.after(()=>{if(fs.existsSync(held)){fs.rmSync(dir,{recursive:true,force:true});fs.renameSync(held,dir);}r.release();fs.rmSync(root,{recursive:true,force:true});});
+ writeBrowserLeaseMarker({profileDir:profile,isolated:true,createdAt:1000,expiresAt:9000,ownerPid:123});
+ const result=reapOrphanedIsolatedBrowserProfiles({instanceRoot:root,now:5000,processAlive:()=>false});
+ assert.equal(result.reaped,0);assert.equal(fs.existsSync(profile),true);
+ assert.equal(result.profiles[0].status,'DEFER_PRIVATE_TEMP_CLEANUP');
+ assert.equal(fs.readFileSync(dir+'/sentinel','utf8'),'keep');
+ fs.unlinkSync(dir+'/sentinel');fs.rmdirSync(dir);fs.renameSync(held,dir);
+ const recovered=reapOrphanedIsolatedBrowserProfiles({instanceRoot:root,now:5000,processAlive:()=>false});
+ assert.equal(recovered.reaped,1);assert.equal(fs.existsSync(dir),false);
+});
+
+test('private temp recovery rejects a forged one-sided record and symlink without deleting another directory',{skip:process.platform!=='linux'},async t=>{
+ const {prepareOwnedChromiumTemp,recoverOwnedChromiumTemp}=await import('../src/browser-linux-temp.mjs');
+ const root=await mkdtemp(path.join(os.tmpdir(),'rc-temp-reap-record-'));
+ const profile=iso(root);fs.mkdirSync(profile,{mode:0o700});
+ const other=fs.mkdtempSync('/tmp/rcb-');
+ const r=prepareOwnedChromiumTemp({profileDir:profile,isolated:true,headless:true,tmpdir:'/long/'.repeat(20)});
+ const name='.remote-commander-private-temp.json';
+ const file=path.join(profile,name),data=fs.readFileSync(file,'utf8');
+ t.after(()=>{if(fs.existsSync(profile)&&fs.existsSync(r.env.TMPDIR)){fs.rmSync(file,{force:true});fs.writeFileSync(file,data,{mode:0o600});}r.release();fs.rmSync(other,{recursive:true,force:true});fs.rmSync(root,{recursive:true,force:true});});
+ fs.writeFileSync(other+'/sentinel','keep');
+ const st=fs.lstatSync(other,{bigint:true}),forged={...JSON.parse(data),temp:other,tempIdentity:{dev:String(st.dev),ino:String(st.ino)}};
+ fs.writeFileSync(file,JSON.stringify(forged));
+ assert.throws(()=>recoverOwnedChromiumTemp(profile),/BROWSER_PRIVATE_TEMP_RECORD_INVALID/);
+ assert.throws(()=>r.release(),/BROWSER_PRIVATE_TEMP_RECORD_INVALID/);
+ assert.equal(fs.readFileSync(other+'/sentinel','utf8'),'keep');
+ fs.unlinkSync(file);fs.symlinkSync(path.join(r.env.TMPDIR,name),file);
+ assert.throws(()=>recoverOwnedChromiumTemp(profile),e=>e.code==='ELOOP');
+ assert.equal(fs.existsSync(r.env.TMPDIR),true);
+ fs.unlinkSync(file);fs.writeFileSync(file,data,{mode:0o600});
+ r.release();assert.equal(fs.existsSync(r.env.TMPDIR),false);
+});
