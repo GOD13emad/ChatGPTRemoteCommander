@@ -147,12 +147,11 @@ if(secretPatternMatches('Tunnel identifier',tunnelPattern,knownSyntheticTunnelLa
 
 // Scan complete Git history without buffering the entire potentially multi-GB patch.
 // Lines are bounded; anything above the bound fails closed instead of being skipped.
-function makeHistoryScanner(rules) {
+function makeHistoryScanner(rules, limit = 16 * 1024 * 1024) {
   const hits = new Set();
-  let pending = '', preceding = '';
+  let pending = '', pendingBytes = 0, preceding = '';
   let currentCommit=null, currentFile=null;
   let parentPem = null, currentPem = null;
-  const limit = 16 * 1024 * 1024;
   function advancePem(state, content) {
     const header=content.match(/^-----BEGIN (RSA |EC |OPENSSH |DSA |ENCRYPTED )?PRIVATE KEY-----$/i);
     if(header){state.active={label:header[1]??'',bodyChars:0};return;}
@@ -203,17 +202,30 @@ function makeHistoryScanner(rules) {
   }
   return {
     write(text) {
-      pending += text;
-      for (;;) {
-        const at = pending.indexOf('\n');
-        if (at < 0) break;
-        scanLine(pending.slice(0, at + 1));
-        pending = pending.slice(at + 1);
+      // Check the full line length before constructing or scanning its text.
+      // This also bounds temporary accumulation when one Git chunk is huge.
+      let offset = 0;
+      while (offset < text.length) {
+        const lf = text.indexOf('\n', offset);
+        const end = lf < 0 ? text.length : lf + 1;
+        const piece = text.slice(offset, end);
+        // Buffer.byteLength counts encoded UTF-8 bytes, unlike JS string.length
+        // (UTF-16 code units). Keep the limit bounded across arbitrary chunks.
+        const pieceBytes = Buffer.byteLength(piece, 'utf8');
+        if (pendingBytes + pieceBytes > limit)
+          throw new Error('SECURITY_AUDIT_HISTORY_LINE_TOO_LONG');
+        pending += piece;
+        pendingBytes += pieceBytes;
+        if (lf >= 0) {
+          scanLine(pending);
+          pending = '';
+          pendingBytes = 0;
+        }
+        offset = end;
       }
-      if (pending.length > limit) throw new Error('SECURITY_AUDIT_HISTORY_LINE_TOO_LONG');
     },
     finish() {
-      if (pending) { scanLine(pending); pending = ''; }
+      if (pending) { scanLine(pending); pending = ''; pendingBytes = 0; }
       return hits;
     }
   };
@@ -239,6 +251,80 @@ for(const side of ['+','-']){
   if(!probe.finish().has('Private key block'))
     throw new Error('SECURITY_AUDIT_HISTORY_PEM_POSITIVE_CONTROL_FAILED:'+side);
 }
+// Production uses the 16 MiB limit. Cover both full terminated lines and
+// partial chunks, with LF/CRLF counting toward the limit before regex scanning.
+// Fixtures contain no credential bytes; failed probes never print their input.
+function rejectOverlong(scanner,value,label){
+  let rejected=false;
+  try {scanner.write(value);}
+  catch(error){
+    if(error?.message!=='SECURITY_AUDIT_HISTORY_LINE_TOO_LONG')throw error;
+    rejected=true;
+  }
+  if(!rejected)throw new Error('SECURITY_AUDIT_HISTORY_OVERLONG_ACCEPTED:'+label);
+}
+for(const ending of ['\n','\r\n','']){
+  const exact=makeHistoryScanner(patterns,64);
+  exact.write(' '.repeat(64-ending.length)+ending);
+  exact.finish();
+  rejectOverlong(makeHistoryScanner(patterns,64),
+    'X'.repeat(65-ending.length)+ending,
+    ending==='\r\n'?'crlf':'lf');
+}
+const noNewlineAtLimit=makeHistoryScanner(patterns,64);
+noNewlineAtLimit.write(' '.repeat(64));
+noNewlineAtLimit.finish();
+rejectOverlong(makeHistoryScanner(patterns,64),'X'.repeat(65),'unterminated');
+
+const splitAtLimit=makeHistoryScanner(patterns,64);
+splitAtLimit.write(' '.repeat(31));
+splitAtLimit.write(' '.repeat(32)+'\n');
+splitAtLimit.finish();
+const splitOverlong=makeHistoryScanner(patterns,64);
+splitOverlong.write('X'.repeat(32));
+rejectOverlong(splitOverlong,'X'.repeat(33)+'\n','split-chunk');
+
+const bearerAtEnd='Bearer '+'A'.repeat(25)+'\n';
+const historicalRegexNearLimit=makeHistoryScanner(patterns,64);
+historicalRegexNearLimit.write(' '.repeat(64-bearerAtEnd.length)+bearerAtEnd);
+if(!historicalRegexNearLimit.finish().has('Bearer token literal'))
+  throw new Error('SECURITY_AUDIT_HISTORY_BOUNDARY_TOKEN_MISSED');
+
+// Exercise the actual production 16 MiB cap, not only a test-sized substitute.
+// Empty rule collection keeps the exact-boundary positive control lightweight.
+const realCap=16*1024*1024;
+const realExact=makeHistoryScanner([],realCap);
+realExact.write(' '.repeat(realCap-1));
+realExact.write('\n');
+realExact.finish();
+rejectOverlong(makeHistoryScanner([],realCap),
+  'X'.repeat(realCap)+'\n','production-16mib-lf');
+rejectOverlong(makeHistoryScanner([],realCap),
+  'X'.repeat(realCap-1)+'\r\n','production-16mib-crlf');
+
+// An attacker's Git diff may contain non-ASCII text. Limit is encoded bytes,
+// not UTF-16 code units. The pre-fix scanner wrongly accepted 65 UTF-8 bytes
+// of two-byte text under a 64-byte limit (baseline RED verified).
+const utf8Exact=makeHistoryScanner([],64);
+utf8Exact.write('é'.repeat(31)+'\r\n'); // 62 + CRLF = exactly 64 bytes.
+utf8Exact.finish();
+rejectOverlong(makeHistoryScanner([],64),
+  'é'.repeat(32)+'\n','utf8-two-byte-over');
+const utf8Split=makeHistoryScanner([],64);
+utf8Split.write('é'.repeat(16)); // 32 encoded bytes.
+rejectOverlong(utf8Split,
+  'é'.repeat(16)+'\n','utf8-two-byte-split-over');
+const utf8FourExact=makeHistoryScanner([],64);
+utf8FourExact.write('😀'.repeat(15)+'\n'); // 60 + LF = 61 bytes.
+utf8FourExact.finish();
+rejectOverlong(makeHistoryScanner([],64),
+  '😀'.repeat(16)+'\n','utf8-four-byte-over');
+const realUtf8Exact=makeHistoryScanner([],realCap);
+realUtf8Exact.write('é'.repeat(realCap/2-1)+'\r\n');
+realUtf8Exact.finish();
+rejectOverlong(makeHistoryScanner([],realCap),
+  'é'.repeat(realCap/2)+'\n','production-16mib-utf8');
+
 const boundaryProbe = makeHistoryScanner(patterns);
 boundaryProbe.write('tunnel' + '_' + 'f'.repeat(16));
 boundaryProbe.write('f'.repeat(16)+'\nBearer \n');

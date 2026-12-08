@@ -73,8 +73,13 @@ function parseFile(bytes,modules){
  const lines=s.split('\n');
  const scope=lines.filter(l=>l.startsWith('Environment=RC012_OWNER_BOOTSTRAP_SCOPE='));
  const boot=lines.filter(l=>l.startsWith('Environment=REMOTE_COMMANDER_PRIVATE_BOOTSTRAP_MODULE='));
- if(scope.length!==1||boot.length!==1)
+ const selected=lines.filter(l=>l.startsWith('Environment=RC012_OWNER_TUNNEL_PROFILE='));
+ if(scope.length!==1||boot.length!==1||selected.length!==1)
   fail('RC012_SYSTEMD_DROPIN_SCHEMA_INVALID');
+ const tunnelProfile=selected[0].slice('Environment=RC012_OWNER_TUNNEL_PROFILE='.length);
+ if(!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(tunnelProfile)
+   ||['.','..'].includes(tunnelProfile))
+  fail('RC012_SYSTEMD_TUNNEL_SELECTOR_UNTRUSTED');
  const state=scope[0].slice('Environment=RC012_OWNER_BOOTSTRAP_SCOPE='.length);
  const module=boot[0].slice('Environment=REMOTE_COMMANDER_PRIVATE_BOOTSTRAP_MODULE='.length);
  if(![CANARY,PROD].includes(state)||!MOD.test(module)
@@ -82,7 +87,7 @@ function parseFile(bytes,modules){
   fail('RC012_SYSTEMD_BOOTSTRAP_POLICY_INVALID');
  // The two module/scope lines are unique. Production may also add only the
  // exact pinned Witness BindsTo dependency; rollback restores the baseline.
- return {state,scopeLine:scope[0],moduleLine:boot[0]};
+ return {state,scopeLine:scope[0],moduleLine:boot[0],tunnelProfile};
 }
 // A production Core must never remain active after its pinned Witness stops.
 // The owner-approved transaction owns this one standard systemd dependency;
@@ -202,7 +207,7 @@ export function createNativeLinuxProductionService({
     mainPid:pid,legacyPid:Number(match[1]),
     installedModule:observed.moduleLine.slice(
       'Environment=REMOTE_COMMANDER_PRIVATE_BOOTSTRAP_MODULE='.length),
-    unit,ownerUid:uid});
+    unit,ownerUid:uid,tunnelProfile:observed.tunnelProfile});
  }
  function transition(plan,action){
   const from=action==='activate'?CANARY:PROD;

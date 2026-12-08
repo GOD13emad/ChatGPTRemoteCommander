@@ -249,12 +249,27 @@ test('native service status is inspection-only; cannot embed an owner approval o
   assert.equal(result.code,'UNIVERSAL_NATIVE_CLI_ARGUMENTS_INVALID');
  }
  if(process.platform==='win32'){
-  const r=run(['--activation-service-status']);
-  assert.equal(r.status,2);
-  const result=JSON.parse(r.stderr);
-  assert.equal(result.code,'RC012_NATIVE_WINDOWS_PRODUCTION_SERVICE_NOT_QUALIFIED');
-  assert.equal(result.liveCoreChanged,false);
- }
+    const r=run(['--activation-service-status']);
+    // Windows now supports bounded owner Task inspection, never grant.
+    if(r.status===0){
+      const result=JSON.parse(r.stdout);
+      assert.equal(result.schema,'rc012-native-production-service-status-v1');
+      assert.equal(result.platform,'windows');
+      assert.equal(result.productionServiceEffectAuthorized,false);
+      assert.equal(result.workerGrantIssued,false);
+      assert.equal(result.mainMcpCutover,false);
+      assert.equal(result.changesApplied,false);
+      assert.equal(typeof result.taskRegistered,'boolean');
+    }else{
+      assert.equal(r.status,2);
+      const line=r.stderr.split(/\r?\n/).findLast(s=>
+        s.startsWith('{"status":"UNIVERSAL_NATIVE_DENIED"'));
+      assert.ok(line,'Windows must return structured denial');
+      const result=JSON.parse(line);
+      assert.match(result.code,/^(?:RC012_WINDOWS_OWNER_TASK_|RC012_NATIVE_WINDOWS_PRODUCTION_SERVICE_NOT_QUALIFIED)/);
+      assert.equal(result.liveCoreChanged,false);
+    }
+  }
 });
 
 test('read-only activation Witness status rejects invalid arguments and foreign paths',()=>{
@@ -270,9 +285,15 @@ test('read-only activation Witness status rejects invalid arguments and foreign 
   }
   const r=run(['--activation-witness-status','test']);
   assert.equal(r.status,2);
-  const result=JSON.parse(r.stderr);
+  // New Windows observer fails closed for non-enrolled profile; platform
+  // warnings may prefix a well-formed last-line denial on hosted Node.
+  const line=r.stderr.split(/\r?\n/).findLast(s=>
+    s.startsWith('{"status":"UNIVERSAL_NATIVE_DENIED"'));
+  assert.ok(line,'Witness must fail closed with one native denial record');
+  const result=JSON.parse(line);
   assert.match(result.code,process.platform==='linux'
-    ?/^RC012_(?:OWNER_WITNESS|NATIVE_WITNESS|OWNER_PAIR|SELECTED_OWNER_TUNNEL)_/:/^RC012_NATIVE_WINDOWS_WITNESS_STATUS_NOT_QUALIFIED$/);
+    ?/^RC012_(?:OWNER_WITNESS|NATIVE_WITNESS|OWNER_PAIR|SELECTED_OWNER_TUNNEL)_/
+    :/^RC012_WINDOWS_NO_GRANT_PROFILE_NOT_ENROLLED$/);
   assert.equal(result.liveCoreChanged,false);
 });
 

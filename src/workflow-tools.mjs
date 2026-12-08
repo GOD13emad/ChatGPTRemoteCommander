@@ -95,7 +95,7 @@ export const WORKFLOW_TOOL_DEFINITIONS = [
   definition('workflow_revise', 'Revise goal and/or acceptance criteria from a newer user instruction with expectedRevision conflict protection.', obj({
     ...update, goal:text(8000), acceptance:{type:'array',minItems:1,maxItems:50,items:text(2000)}, reason:text(1000)
   }, ['id','expectedRevision','reason']), write),
-  definition('workflow_scheduler_tick', 'Run one bounded crash-recovery/reconciliation cycle. It never executes a blind mutation.', obj({}), write),
+  definition('workflow_scheduler_tick', 'Run one bounded crash-recovery/reconciliation cycle. It never executes a blind mutation.', obj({requestId:correlationId}), write),
   definition('workflow_export', 'Export one workflow, integrity chain, execution profile and evidence refs; never credentials.', obj(base, ['id']), ro)
 ];
 
@@ -108,7 +108,7 @@ export const PROJECT_ENGINE_TOOL_DEFINITIONS = [
   definition('workflow_run_resolve','Record an explicit response to an open project input request and queue the same run. Preserves scope, checks and consumed budgets. Configured automatic scheduling may subsequently execute it. Never submit credentials.',obj({
     runId:id,requestId:text(64),expectedRevision:rev,response:text(2000)
   },['runId','requestId','expectedRevision','response']),{...action,idempotentHint:true}),
-  definition('workflow_run_tick','Execute at most one bounded planner/tool step, or independently verify and finalize an enrolled project.',obj({runId:id}),action)
+  definition('workflow_run_tick','Execute at most one bounded planner/tool step, or independently verify and finalize an enrolled project.',obj({runId:id,requestId:correlationId}),action)
 ];
 
 const SAFE_KNOWN = new Set(FULL_WORKFLOW_EXECUTION_TOOLS);

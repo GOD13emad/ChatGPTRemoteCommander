@@ -477,6 +477,9 @@ jobs:
           $oldRepo='GOD13emad/ChatGPTRemoteCommander'
           $oldRef='refs/heads/fix/rc012-personal-node26-canary-20261201'
           $oldCommit='17b586c0930b0051de14444696fd4de29e87ef7c'
+          # Preserve the exact Unicode job names on Windows OEM consoles (e.g. CP720).
+          [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
+          $OutputEncoding=[Text.UTF8Encoding]::new($false)
           $record=gh api "repos/$oldRepo/actions/runs/$run/attempts/$attempt" | ConvertFrom-Json
           if($LASTEXITCODE -ne 0 -or $record.head_sha -cne $oldCommit -or
              ('refs/heads/'+$record.head_branch) -cne $oldRef -or
