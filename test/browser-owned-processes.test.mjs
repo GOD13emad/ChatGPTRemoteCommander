@@ -77,3 +77,37 @@ test('DevTools handoff never accepts malformed port, and dead launcher fails wit
   );
  }finally{await rm(root,{recursive:true,force:true});}
 });
+
+test('DevTools distinguishes signal-terminated launcher from live timeout without losing handoff grace',async()=>{
+ const {mkdtemp,writeFile,rm}=await import('node:fs/promises');
+ const root=await mkdtemp(path.join(os.tmpdir(),'rc-browser-signal-'));
+ const file=path.join(root,'DevToolsActivePort');
+ try{
+  await assert.rejects(waitForBrowserDevToolsPort(file,{exitCode:null,signalCode:'SIGABRT'},
+   {waitMs:250,exitGraceMs:30,pollMs:5}),/BROWSER_LAUNCH_FAILED/);
+  const handed=waitForBrowserDevToolsPort(file,{exitCode:null,signalCode:'SIGTERM'},
+   {waitMs:350,exitGraceMs:250,pollMs:5});
+  await sleep(20);
+  await writeFile(file,'2439\n/devtools/browser/test-owned\n','utf8');
+  assert.equal(await handed,2439);
+ }finally{await rm(root,{recursive:true,force:true});}
+});
+
+test('real signal-exited child is classified as launch failure',{skip:process.platform==='win32'},async()=>{
+ const {mkdtemp,rm}=await import('node:fs/promises');
+ const root=await mkdtemp(path.join(os.tmpdir(),'rc-browser-signal-child-'));
+ const child=spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'ignore',shell:false});
+ try{
+  await once(child,'spawn');
+  const done=once(child,'exit');
+  child.kill('SIGTERM');
+  await done;
+  assert.equal(child.exitCode,null);
+  assert.equal(child.signalCode,'SIGTERM');
+  await assert.rejects(waitForBrowserDevToolsPort(path.join(root,'DevToolsActivePort'),child,
+   {waitMs:200,exitGraceMs:25,pollMs:5}),/BROWSER_LAUNCH_FAILED/);
+ }finally{
+  if(child.exitCode===null&&child.signalCode===null){try{child.kill('SIGKILL');}catch{}}
+  await rm(root,{recursive:true,force:true});
+ }
+});

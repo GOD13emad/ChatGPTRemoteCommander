@@ -75,6 +75,23 @@ winTest('restores ONLY a pinned existing Windows grant with two live trust reads
     keyId:key.keyId
   }));
 });
+winTest('slow DPAPI proof cannot expire a freshly reacquired short Tunnel witness',async()=>{
+  let clock=stamp;
+  const fx=fixture({
+    now:()=>clock,
+    getKey:async()=>{
+      // Simulate native DPAPI/WTS delay exceeding an earlier Tunnel TTL.
+      clock+=200;
+      return {...key,attestedAtMs:clock-100,expiresAtMs:clock+10000};
+    },
+    getTransport:async()=>({
+      ...transport,lastPollAtMs:clock-50,expiresAtMs:clock+100
+    })
+  });
+  assert.deepEqual(await fx.resolver(request),persistent);
+  assert.equal(fx.probes.length,2);
+  assert.equal(clock,stamp+400);
+});
 winTest('missing or newly revoked durable grant cannot be restored',async()=>{
   assert.equal(await fixture({grant:null}).resolver(request),null);
   const {resolver,probes}=fixture({readGrant:n=>n===1?persistent:null});
