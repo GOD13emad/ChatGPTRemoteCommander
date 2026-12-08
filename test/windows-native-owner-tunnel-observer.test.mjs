@@ -111,37 +111,57 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 const sourceDir=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../src');
-winTest('Windows PowerShell process observer rejects every non-loopback listener on the health port',()=>{
+winTest('native Win32 owner SID and IPv4+IPv6 listener proof denies all competing addresses and PIDs',()=>{
  const helperPath=path.resolve(sourceDir,'..','tools','inspect-owner-tunnel-process-windows.ps1');
+ const helper=fs.readFileSync(helperPath,'utf8');
+ const embedded=helper.match(/\$nativeCode=@'\r?\n([\s\S]*?)\r?\n'@/);
+ assert.ok(embedded,'native Win32 source must be embedded in the installed helper');
  const command=[
   "$ErrorActionPreference='Stop'",
-  `$helper=${JSON.stringify(helperPath)}`,
-  "$script:OwnerSid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value",
-  "function Get-CimInstance { [CmdletBinding()] param([string]$ClassName,[string]$Filter) [pscustomobject]@{ProcessId=123;CommandLine='tunnel-client.exe run --profile synthetic-profile';ExecutablePath='C:\\fake\\tunnel-client.exe';CreationDate=[datetime]::UtcNow} }",
-  "function Invoke-CimMethod { [CmdletBinding()] param($InputObject,[string]$MethodName) [pscustomobject]@{ReturnValue=0;Sid=$script:OwnerSid} }",
-  "function Get-NetTCPConnection { [CmdletBinding()] param([string]$State,[int]$LocalPort) return $script:FakeListeners }",
-  "function Get-Item { [CmdletBinding()] param([string]$LiteralPath) [pscustomobject]@{PSIsContainer=$false;Attributes=[IO.FileAttributes]::Normal;FullName=$LiteralPath} }",
-  "function Get-FileHash { [CmdletBinding()] param([string]$LiteralPath,[string]$Algorithm) [pscustomobject]@{Hash=('a'*64)} }",
-  "$script:FakeListeners=@([pscustomobject]@{LocalAddress='127.0.0.1';OwningProcess=123})",
-  "$good=. $helper -Profile 'synthetic-profile' -HealthPort 48335",
-  "$record=$good | ConvertFrom-Json",
-  "if($record.listenerAddresses.Count -ne 1 -or $record.listenerAddresses[0] -ne '127.0.0.1'){throw 'LOOPBACK_ACCEPTANCE_FAILED'}",
-  "foreach($address in @('0.0.0.0','::')) {",
-  " $script:FakeListeners=@([pscustomobject]@{LocalAddress='127.0.0.1';OwningProcess=123},[pscustomobject]@{LocalAddress=$address;OwningProcess=123})",
-  " $denied=$false",
-  " try { $null=. $helper -Profile 'synthetic-profile' -HealthPort 48335 } catch { $denied=$_.Exception.Message -like '*RC012_WINDOWS_TUNNEL_HEALTH_SOCKET_NOT_PINN*' }",
-  " if(-not $denied){throw 'WILDCARD_LISTENER_ACCEPTED'}",
-  " $script:FakeListeners=@([pscustomobject]@{LocalAddress=$address;OwningProcess=123})",
-  " $denied=$false",
-  " try { $null=. $helper -Profile 'synthetic-profile' -HealthPort 48335 } catch { $denied=$_.Exception.Message -like '*RC012_WINDOWS_TUNNEL_HEALTH_SOCKET_NOT_PINN*' }",
-  " if(-not $denied){throw 'WILDCARD_ONLY_LISTENER_ACCEPTED'}",
+  "$nativeCode=@'",
+  embedded[1],
+  "'@",
+  "Add-Type -TypeDefinition $nativeCode -ErrorAction Stop",
+  "$me=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value",
+  "if([Rc012OwnerTunnelSnapshotWin32]::UserSid([int]$PID) -cne $me){throw 'NATIVE_OWNER_SID_MISMATCH'}",
+  "$wrongSidDenied=$false",
+  "try{$null=[Rc012OwnerTunnelSnapshotWin32]::UserSid(0)}catch{$wrongSidDenied=$true}",
+  "if(-not $wrongSidDenied){throw 'INVALID_PID_ACCEPTED'}",
+  "$id=[string]$PID",
+  "$ok='2|127.0.0.1|'+$id",
+  "if(-not [Rc012OwnerTunnelSnapshotWin32]::ExactlyOneOwnerLoopbackListener([string[]]@($ok),[int]$PID)){throw 'EXACT_LISTENER_REFUSED'}",
+  "foreach($bad in @(('2|0.0.0.0|'+$id),('23|::|'+$id),('23|::1|'+$id),'2|127.0.0.1|999999')){",
+  " if([Rc012OwnerTunnelSnapshotWin32]::ExactlyOneOwnerLoopbackListener([string[]]@($bad),[int]$PID)){throw 'WILDCARD_OR_WRONG_PID_ACCEPTED'}",
   "}",
-  "Write-Output 'WINDOWS_LOOPBACK_LISTENER_SCOPE_PASS'"
+  "if([Rc012OwnerTunnelSnapshotWin32]::ExactlyOneOwnerLoopbackListener([string[]]@($ok,('23|::|'+$id)),[int]$PID)){throw 'EXTRA_LISTENER_ACCEPTED'}",
+  "if([Rc012OwnerTunnelSnapshotWin32]::ExactlyOneOwnerLoopbackListener([string[]]@(),[int]$PID)){throw 'MISSING_LISTENER_ACCEPTED'}",
+  "$loop=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0)",
+  "$loop.Start()",
+  "try{",
+  " $rows=@([Rc012OwnerTunnelSnapshotWin32]::ListenerRows([int]$loop.LocalEndpoint.Port))",
+  " if(-not [Rc012OwnerTunnelSnapshotWin32]::ExactlyOneOwnerLoopbackListener([string[]]$rows,[int]$PID)){throw 'REAL_LOOPBACK_NOT_PINNED'}",
+  "}finally{$loop.Stop()}",
+  "$wild=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Any,0)",
+  "$wild.Start()",
+  "try{",
+  " $rows=@([Rc012OwnerTunnelSnapshotWin32]::ListenerRows([int]$wild.LocalEndpoint.Port))",
+  " if([Rc012OwnerTunnelSnapshotWin32]::ExactlyOneOwnerLoopbackListener([string[]]$rows,[int]$PID)){throw 'REAL_WILDCARD_ACCEPTED'}",
+  "}finally{$wild.Stop()}",
+  "if([Net.Sockets.Socket]::OSSupportsIPv6){",
+  " $v6=[Net.Sockets.TcpListener]::new([Net.IPAddress]::IPv6Any,0)",
+  " $v6.Server.DualMode=$false",
+  " $v6.Start()",
+  " try{",
+  "  $rows=@([Rc012OwnerTunnelSnapshotWin32]::ListenerRows([int]$v6.LocalEndpoint.Port))",
+  "  if([Rc012OwnerTunnelSnapshotWin32]::ExactlyOneOwnerLoopbackListener([string[]]$rows,[int]$PID)){throw 'REAL_IPV6_ACCEPTED'}",
+  " }finally{$v6.Stop()}",
+  "}",
+  "Write-Output 'RC012_NATIVE_SID_IPV4_IPV6_FAILCLOSED_PASS'"
  ].join("\n");
  const output=execFileSync('C:\\Program Files\\PowerShell\\7\\pwsh.exe',
   ['-NoLogo','-NoProfile','-NonInteractive','-Command',command],
   {encoding:'utf8',timeout:15000,windowsHide:true,maxBuffer:4096});
- assert.match(output,/WINDOWS_LOOPBACK_LISTENER_SCOPE_PASS/);
+ assert.match(output,/RC012_NATIVE_SID_IPV4_IPV6_FAILCLOSED_PASS/);
 });
 test('native observer on slow owner hosts preserves bounded PowerShell timeout contract',()=>{
  const files={observer:fs.readFileSync(path.join(sourceDir,'windows-native-owner-tunnel-observer.mjs'),'utf8'),bootstrap:fs.readFileSync(path.join(sourceDir,'rc012-owner-enrolled-no-grant-bootstrap-windows.mjs'),'utf8')};
@@ -149,8 +169,12 @@ test('native observer on slow owner hosts preserves bounded PowerShell timeout c
  assert.match(files.bootstrap,/createWindowsNativeOwnerSessionProvider\(\{snapshotTimeoutMs:10000\}\)/);
  assert.match(files.observer,/if\(before\.pid!==after\.pid\|\|before\.startedAtMs!==after\.startedAtMs\)/);
  const helper=fs.readFileSync(path.resolve(sourceDir,'..','tools','inspect-owner-tunnel-process-windows.ps1'),'utf8');
- assert.ok(helper.includes('Get-NetTCPConnection -State Listen -LocalPort $HealthPort -ErrorAction Stop'));
- assert.ok(helper.includes('if($tcp.Count -ne 1)'));
- assert.ok(helper.includes('listenerAddresses=@($listenerAddresses)'));
- assert.equal(helper.includes("Where-Object {$_.LocalAddress -eq '127.0.0.1'}"),false);
+ assert.match(helper,/GetExtendedTcpTable/);
+ assert.match(helper,/OpenProcessToken/);
+ assert.match(helper,/GetTokenInformation/);
+ assert.match(helper,/ListenerRows\(\$HealthPort\)/);
+ assert.match(helper,/ExactlyOneOwnerLoopbackListener/);
+ assert.match(helper,/listenerAddresses=@\('127\.0\.0\.1'\)/);
+ assert.equal(helper.includes('Get-NetTCPConnection'),false);
+ assert.equal(helper.includes('Invoke-CimMethod'),false);
 });
