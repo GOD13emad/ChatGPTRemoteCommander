@@ -187,7 +187,8 @@ export function createBrowserController({invoke=defaultInvoke,closeInvoke=defaul
       executable:cfg.executable,foreground:false,createdAtEpochMs:createdAt,expiresAtEpochMs:expiresAt};
     uncertain=false;chatMutationUncertain=false;expiryRequested=false;arm(ttl);
     return {ok:true,lease:session.id,ttlSeconds:ttl,profile,mode,background:true,headless:true,
-      userDesktopTouched:false,savedPasswordStoreAccess:false,browserProduct:native.browserProduct??null,backend:native.backend??'browser-headless'};
+      userDesktopTouched:false,savedPasswordStoreAccess:false,browserProduct:native.browserProduct??null,backend:native.backend??'browser-headless',
+      ...(['INHERITED','PRIVATE_SHORT_TEMP'].includes(native.nativeTempPolicy)?{nativeTempPolicy:native.nativeTempPolicy}:{})};
    }
    owns(input.lease);
    if(session.cleanupPending&&name!=='browser_session_end')throw browserError('BROWSER_SESSION_END_UNCONFIRMED');

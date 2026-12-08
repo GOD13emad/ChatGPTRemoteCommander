@@ -4,7 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { terminateProcessesUsingBrowserProfile, waitForBrowserDevToolsPort } from '../src/browser-owned-processes.mjs';
+import { terminateProcessesUsingBrowserProfile, findProcessesUsingBrowserProfile, waitForBrowserDevToolsPort } from '../src/browser-owned-processes.mjs';
+import { prepareOwnedChromiumTemp } from '../src/browser-linux-temp.mjs';
 import { createInterface } from 'node:readline';
 import { BrowserChatTargetObserver } from '../src/browser-native-chat-observer.mjs';
 import { uploadStagedFileCdp, downloadSameOriginCdp } from './browser-transfer-native.mjs';
@@ -91,7 +92,7 @@ class Cdp {
  }
  close(){try{this.ws?.close();}catch{}this.ws=null;}
 }
-let browser=null;
+let browser=null,closingPromise=null;
 async function portAlive(port){
  if(!Number.isInteger(port)||port<1||port>65535)return false;
  try{const c=new AbortController();const t=setTimeout(()=>c.abort(),350);const r=await fetch('http://127.0.0.1:'+port+'/json/version',{signal:c.signal});clearTimeout(t);return r.ok;}catch{return false;}
@@ -116,19 +117,24 @@ async function ready(timeoutMs){
 }
 function killOwnedProfileProcesses(profileDir){return terminateProcessesUsingBrowserProfile(profileDir);}
 async function closeBrowser({preserveProfile=false}={}){
- const b=browser;browser=null;if(!b)return;
+ if(closingPromise)return closingPromise;
+ const b=browser;if(!b)return;
+ // Keep the native ownership record until cleanup completes. An unsuccessful
+ // release must not make a subsequent end acknowledge an absent browser.
+ b.cleanupPending=true;
+ closingPromise=(async()=>{
  try{await b.cdp?.send('Browser.close',{},undefined,2000);}catch{}
  try{b.cdp?.close();}catch{}
- if(b.child&&b.child.exitCode===null){
+ if(b.child&&b.child.exitCode==null&&b.child.signalCode==null){
   await Promise.race([new Promise(resolve=>b.child.once('close',resolve)),sleep(2500)]);
-  if(b.child.exitCode===null){
+  if(b.child.exitCode==null&&b.child.signalCode==null){
    try{
     if(process.platform==='win32'){
      const killer=spawn('taskkill.exe',['/PID',String(b.child.pid),'/T','/F'],{stdio:'ignore',windowsHide:true,shell:false});
      await Promise.race([new Promise(resolve=>killer.once('close',resolve)),sleep(1500)]);
     }else b.child.kill('SIGKILL');
    }catch{try{b.child.kill('SIGKILL');}catch{}}
-   if(b.child.exitCode===null)await Promise.race([new Promise(resolve=>b.child.once('close',resolve)),sleep(1500)]);
+   if(b.child.exitCode==null&&b.child.signalCode==null)await Promise.race([new Promise(resolve=>b.child.once('close',resolve)),sleep(1500)]);
   }
  }
  if(!preserveProfile&&b.profileDir){
@@ -154,6 +160,15 @@ async function closeBrowser({preserveProfile=false}={}){
   }
   if(!removed&&fs.existsSync(b.profileDir))throw fail('BROWSER_PROFILE_CLEANUP_FAILED');
  }
+ if(b.temp?.policy==='PRIVATE_SHORT_TEMP'){
+  if((b.child&&b.child.exitCode==null&&b.child.signalCode==null)||
+      findProcessesUsingBrowserProfile(b.profileDir).length)
+   throw fail('BROWSER_PRIVATE_TEMP_CLEANUP_UNCONFIRMED');
+  b.temp.release();
+ }
+ if(browser===b)browser=null;
+ })().finally(()=>{closingPromise=null;});
+ return closingPromise;
 }
 async function startBrowserForRelaunch(prior,headless){
  let lastError=null,cleaned=false;
@@ -184,8 +199,11 @@ async function startBrowser(req){
  const args=['--remote-debugging-port=0','--user-data-dir='+profileDir,'--no-first-run','--no-default-browser-check','--disable-sync','--window-size=1280,900'];
  if(headless)args.unshift('--headless=new');
  args.push('about:blank');
- let child;try{child=spawn(executable,args,{stdio:['ignore','ignore','ignore'],windowsHide:headless,shell:false});}catch{throw fail('BROWSER_LAUNCH_FAILED');}
- browser={child,cdp:null,sessionId:null,targetId:null,profileDir,isolated:req.isolated===true,executable,product:null,port:null,headless,managedTabs:new Map()};
+ const temp=prepareOwnedChromiumTemp({isolated:req.isolated===true,headless});
+ let child;
+ try{child=spawn(executable,args,{stdio:['ignore','ignore','ignore'],windowsHide:headless,shell:false,env:temp.env});}
+ catch{temp.release();throw fail('BROWSER_LAUNCH_FAILED');}
+ browser={child,cdp:null,sessionId:null,targetId:null,profileDir,isolated:req.isolated===true,executable,product:null,port:null,headless,temp,managedTabs:new Map()};
  try{
   const port=await waitForPortFile(portFile,child);browser.port=port;
   let version;try{version=await (await fetch('http://127.0.0.1:'+port+'/json/version')).json();}catch{throw fail('BROWSER_DEVTOOLS_UNAVAILABLE');}
@@ -214,7 +232,7 @@ async function startBrowser(req){
   await cdp.send('Runtime.enable',{},browser.sessionId);
   await cdp.send('Network.enable',{},browser.sessionId);
   return {ok:true,background:headless,headless,foreground:!headless,userDesktopTouched:!headless,
-    profileMode:browser.isolated?'isolated':'persistent',browserProduct:browser.product,executable};
+    profileMode:browser.isolated?'isolated':'persistent',browserProduct:browser.product,executable,nativeTempPolicy:temp.policy};
  }catch(e){await closeBrowser({preserveProfile:req.preserveProfileOnFailure===true});throw e;}
 }
 async function snapshot(req){
@@ -237,6 +255,8 @@ async function snapshot(req){
  return {...value,url:pageUrl.url,urlQueryRedacted:pageUrl.queryRedacted,urlFragmentRedacted:pageUrl.fragmentRedacted,urlSchemeRedacted:pageUrl.schemeRedacted,elements,background:true,passwordValuesReturned:false,cookiesReturned:false,savedPasswordStoreAccess:false,foregroundFallbackSuggested:!!suggestedForegroundReason,suggestedForegroundReason};
 }
 async function handle(req){
+ if(browser?.cleanupPending&&req.action!=='status'&&req.action!=='end')
+   throw fail('BROWSER_SESSION_END_UNCONFIRMED');
  switch(req.action){
   case 'status':{
    const executable=detectBrowser(req.executable);
