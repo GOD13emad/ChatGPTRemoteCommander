@@ -193,6 +193,31 @@ function Test-RcPrimaryTunnelTrustedHealthSample($Response) {
   return (Test-RcPrimaryTunnelTransientCondition ([string]$Response.status) ([string]$details.failure_category) ([int]$http))
 }
 
+# Each observed transient outage belongs to one exact OS process
+# generation. Same-PID reuse and missing CMI evidence reset the age.
+function Update-RcPrimaryTunnelProcessGeneration([hashtable]$Generation,[hashtable]$Since,[string]$Profile,$Process) {
+  if($Profile -cne 'chatgpt-remote-commander'){return}
+  $value=''
+  try {
+    if($Process -and $Process.ProcessId -and $Process.CreationDate){
+      $pidValue=[int]$Process.ProcessId
+      $born=[datetime]$Process.CreationDate
+      if($pidValue -gt 0 -and $born.Year -ge 2000){
+        $value=([string]$pidValue)+'|'+([string]$born.ToUniversalTime().Ticks)
+      }
+    }
+  } catch { $value='' }
+  if(-not $value){
+    [void]$Generation.Remove($Profile)
+    [void]$Since.Remove($Profile)
+    return
+  }
+  if([string]$Generation[$Profile] -cne $value){
+    [void]$Since.Remove($Profile)
+    $Generation[$Profile]=$value
+  }
+}
+
 # A new transient outage requires consecutive trusted local health samples.
 # Every 403 (including unsupported_country_region_territory) resets the age.
 function Record-RcPrimaryTunnelTransientObservation([hashtable]$Since,[string]$Profile,$Response,[DateTimeOffset]$Now) {
