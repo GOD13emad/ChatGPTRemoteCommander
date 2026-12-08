@@ -1,0 +1,187 @@
+// Exact-HEAD proposed Windows read-only canary adaptation: scoped pure policy regressions.
+// No owner GUI, OS task mutation, Tunnel credentials, Worker grant or live service effects.
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  planWindowsNativeCanaryProfile
+} from '../tools/universal-install/native-owner-canary-profile-windows.mjs';
+import {
+  WINDOWS_OWNER_TASK_NAME, WINDOWS_TASK_SNAPSHOT_SCHEMA,
+  windowsOwnerCanaryTaskDefinition,createNativeWindowsOwnerService
+} from '../tools/universal-install/native-production-windows.mjs';
+import {
+  inspectNativeActivationReadiness
+} from '../tools/universal-install/native-activation-readiness.mjs';
+
+const home='C:\\Users\\Owner';
+const ps='C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe';
+const roaming='C:\\Users\\Owner\\AppData\\Roaming';
+const head='a'.repeat(40);
+const sourceConfig=()=>({
+  host:'127.0.0.1',autoUpdate:{enabled:true},
+  powerMode:{enabled:false},allowedRoots:['C:\\Users\\Owner\\projects']
+});
+const plan=opts=>planWindowsNativeCanaryProfile({
+  platform:'win32',roaming,sourceConfig:sourceConfig(),sourceHead:head,
+  hostId:'Owner-PC',corePort:53201,httpsPort:53202,...opts
+});
+const task=()=>windowsOwnerCanaryTaskDefinition({
+  platform:'win32',home,powershell:ps
+});
+const taskSnapshot=()=> {
+  const d=task();
+  return {
+    schema:WINDOWS_TASK_SNAPSHOT_SCHEMA,exists:true,
+    taskName:WINDOWS_OWNER_TASK_NAME,taskPath:'\\',
+    state:'Running',principalSidMatches:true,
+    logonType:'Interactive',runLevel:'Limited',actionCount:1,
+    execute:d.execute,arguments:d.arguments,workingDirectory:d.workingDirectory,
+    triggerCount:1,logonTriggerOwnerMatches:true,enabled:true,
+    multipleInstances:'IgnoreNew'
+  };
+};
+const service=(observation)=>createNativeWindowsOwnerService({
+  platform:'win32',home,powershell:ps,queryTask:()=>observation
+});
+test('Windows native profile always disables effects and pins one owner account',()=>{
+  const p=plan();
+  const c=JSON.parse(p.bytes);
+  assert.equal(p.schema,'rc012-win-owner-canary-profile-plan-v1');
+  assert.equal(c.host,'127.0.0.1');
+  assert.equal(c.port,53201);
+  assert.equal(c.instance.profile,'default');
+  assert.deepEqual(c.allowedRoots,[p.dir]);
+  assert.equal(c.nativeOwnerService.tunnelProfile,'chatgpt-remote-commander');
+  assert.equal(c.nativeOwnerService.httpsPort,53202);
+  assert.equal(c.nativeOwnerService.sourceHead,head);
+  assert.equal(c.powerMode.enabled,false);
+  assert.equal(c.powerMode.fullFilesystem,false);
+  assert.equal(c.powerMode.allowShell,false);
+  assert.equal(c.powerMode.allowProcessControl,false);
+  assert.equal(c.powerMode.allowPermanentDelete,false);
+  assert.equal(c.autoUpdate.enabled,false);
+  assert.equal(c.requireTrustedIngress,true);
+  assert.equal(c.browserCompanionMonitor.enabled,false);
+  assert.equal(c.durableWorkflows.enabled,false);
+  assert.equal(p.workerGrantIssued,false);
+  assert.equal(p.ownerConsentGranted,false);
+  assert.equal(p.nativeTaskRegistered,false);
+  assert.equal(p.mainChatCutover,false);
+});
+test('Windows canary refuses untrusted source inputs or privileged templates',()=>{
+  for(const [name,opts] of [
+    ['non-Windows',{platform:'linux'}],
+    ['relative owner path',{roaming:'relative\\path'}],
+    ['unclean owner path',{roaming:'C:\\Users\\Owner\\..\\Other'}],
+    ['wrong HEAD',{sourceHead:'a'.repeat(39)}],
+    ['wildcard host',{sourceConfig:{...sourceConfig(),host:'0.0.0.0'}}],
+    ['privileged source',{sourceConfig:{...sourceConfig(),powerMode:{enabled:true}}}],
+    ['pre-disabled updater',{sourceConfig:{...sourceConfig(),autoUpdate:{enabled:false}}}],
+    ['collision',{httpsPort:53201}],
+    ['privileged port',{corePort:443}],
+    ['invalid host',{hostId:'Owner PC'}]
+  ]){
+    assert.throws(()=>plan(opts),{code:/^RC012_WIN_CANARY_/},name);
+  }
+});
+test('native owner task remains limited, interactive, source pinned and without grant',()=>{
+  const d=task();
+  assert.equal(d.taskName,WINDOWS_OWNER_TASK_NAME);
+  assert.equal(d.logonType,'Interactive');
+  assert.equal(d.runLevel,'Limited');
+  assert.equal(d.multipleInstances,'IgnoreNew');
+  assert.equal(d.taskRegistrationAuthorized,false);
+  assert.equal(d.workerGrantIssued,false);
+  assert.equal(d.mainMcpCutover,false);
+  assert.equal(d.liveCoreChanged,false);
+  assert.ok(d.arguments.includes('native-owner-service-launcher-windows.ps1'));
+  assert.match(d.arguments,/\-Mode Canary/);
+  assert.equal(d.execute,ps);
+});
+test('foreign or ambiguous owner Task Scheduler observations are denied',()=>{
+  for(const [name,delta] of [
+    ['wrong principal',{principalSidMatches:false}],
+    ['wrong logon token',{logonType:'Password'}],
+    ['elevated run level',{runLevel:'Highest'}],
+    ['second action',{actionCount:2}],
+    ['wrong binary',{execute:'C:\\Users\\Owner\\untrusted.exe'}],
+    ['wrong arguments',{arguments:'-Command invoke-untrusted'}],
+    ['wrong root',{workingDirectory:'C:\\Temp'}],
+    ['two triggers',{triggerCount:2}],
+    ['other owner trigger',{logonTriggerOwnerMatches:false}],
+    ['task disabled',{enabled:false}],
+    ['parallel processes',{multipleInstances:'Parallel'}],
+    ['unknown task state',{state:'Unknown'}]
+  ]){
+    const value={...taskSnapshot(),...delta};
+    assert.throws(()=>service(value).read(),{
+      code:'RC012_WINDOWS_OWNER_TASK_IDENTITY_NOT_QUALIFIED'
+    },name);
+  }
+});
+test('registered task is only a read-only observation, never runtime acceptance',()=>{
+  const s=service(taskSnapshot()).read();
+  assert.equal(s.scope,'REGISTERED_READ_ONLY_CANARY');
+  assert.equal(s.taskRegistered,true);
+  assert.equal(s.ownerBound,true);
+  assert.equal(s.schedulerRunning,true);
+  assert.equal(s.runtimeVerified,false);
+  assert.equal(s.effectAuthorized,false);
+  assert.equal(s.changesApplied,false);
+});
+test('unregistered task remains non-operational',()=>{
+  assert.deepEqual(service({
+    schema:WINDOWS_TASK_SNAPSHOT_SCHEMA,exists:false
+  }).read(),{
+    scope:'NOT_INSTALLED',taskRegistered:false,ownerBound:false,
+    runtimeVerified:false,effectAuthorized:false,changesApplied:false
+  });
+});
+test('Windows native readiness cannot turn task registration into production access',async()=>{
+  let witnessCalled=false;
+  const r=await inspectNativeActivationReadiness({
+    platform:'windows',
+    packageFactory:()=>({snapshot:async()=>({
+      registeredInstallCount:1,integrityVerified:true,
+      version:'0.12.0-dev.101',runtime:{fingerprint:'b'.repeat(64)}
+    })}),
+    windowsServiceFactory:()=>service(taskSnapshot()),
+    witnessProbe:async()=>{witnessCalled=true;throw Error('UNQUALIFIED');}
+  });
+  assert.equal(r.packageState,'INSTALLED');
+  assert.equal(r.packageIntegrityVerified,true);
+  assert.equal(r.serviceState,'REGISTERED_READ_ONLY_CANARY');
+  assert.equal(r.windowsOwnerTaskRegistered,true);
+  assert.equal(r.nativeCandidateServiceObserved,false);
+  assert.equal(r.legacyCoreProtected,false);
+  assert.equal(r.witnessState,'NOT_YET_QUALIFIED');
+  assert.equal(witnessCalled,false);
+  assert.equal(r.productionActivationAuthorized,false);
+  assert.equal(r.ownerConsentGranted,false);
+  assert.equal(r.signedWorkerGrantVerified,false);
+  assert.equal(r.mainChatCutoverVerified,false);
+  assert.equal(r.changesApplied,false);
+  assert.ok(r.blockers.includes('ownerCandidateServiceRequired'));
+  assert.ok(r.blockers.includes('signedWorkerGrantRequired'));
+});
+test('Windows readiness refuses forged runtime proof and unsupported OS',async()=>{
+  const r=await inspectNativeActivationReadiness({
+    platform:'windows',
+    packageFactory:()=>({snapshot:async()=>({
+      registeredInstallCount:1,integrityVerified:true,
+      version:'0.12.0-dev.101',runtime:{fingerprint:'b'.repeat(64)}
+    })}),
+    windowsServiceFactory:()=>({read:()=>({
+      scope:'REGISTERED_READ_ONLY_CANARY',
+      taskRegistered:true,ownerBound:true,runtimeVerified:true,
+      changesApplied:false
+    })})
+  });
+  assert.equal(r.nativeCandidateServiceObserved,false);
+  assert.equal(r.windowsOwnerTaskRegistered,false);
+  assert.equal(r.serviceState,'UNKNOWN');
+  assert.equal(r.productionActivationAuthorized,false);
+  await assert.rejects(inspectNativeActivationReadiness({platform:'other'}),{
+    code:'RC012_READINESS_UNSUPPORTED_PLATFORM'
+  });
+});
