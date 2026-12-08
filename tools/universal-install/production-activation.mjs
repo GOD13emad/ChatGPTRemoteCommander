@@ -133,12 +133,17 @@ export async function executeProductionActivation({
   if(typeof authorize!=='function'||!journal
     ||['claim','write','close'].some(k=>typeof journal[k]!=='function'))
     FAIL('RC012_ACTIVATION_OWNER_JOURNAL_REQUIRED');
+  if(baseline.platform==='linux'&&
+    (typeof adapter.captureActivationBaseline!=='function'||
+      (action==='rollback'&&typeof journal.readActivationBaseline!=='function')))
+    FAIL('RC012_ACTIVATION_BASELINE_IO_REQUIRED');
   const approval=await authorize(plan);
   if(approval?.kind!=='native-owner-production-approval'
     ||approval.transactionId!==plan.transactionId||approval.approved!==true)
     FAIL('RC012_ACTIVATION_EXACT_NATIVE_OWNER_CONSENT_REQUIRED');
   await journal.claim(plan.transactionId);
   let effectEntered=false;
+  let scopedPlan=plan;
   try{
     const current=snapshot(await adapter.inspect());
     if(!unchangedCore(baseline,current)
@@ -148,19 +153,40 @@ export async function executeProductionActivation({
         action,version:baseline.packageVersion,reason:'PRE_EFFECT_SNAPSHOT_REJECTED'});
       FAIL('RC012_ACTIVATION_PRE_EFFECT_STATE_CHANGED');
     }
-    await journal.write('INTENT_COMMITTED',{action,version:baseline.packageVersion});
+    if(baseline.platform==='linux'){
+      let pinned;
+      try{
+        pinned=action==='rollback'
+          ?await journal.readActivationBaseline({packageVersion:baseline.packageVersion})
+          :await adapter.captureActivationBaseline();
+        if(typeof pinned!=='string'||!HEX.test(pinned))
+          FAIL('RC012_ACTIVATION_BASELINE_EVIDENCE_REQUIRED');
+      }catch{
+        await journal.write('PRE_EFFECT_ABORTED',{action,
+          version:baseline.packageVersion,reason:'PRE_EFFECT_SNAPSHOT_REJECTED'});
+        FAIL('RC012_ACTIVATION_BASELINE_EVIDENCE_REQUIRED');
+      }
+      scopedPlan=Object.freeze({...plan,baselineServiceSha256:pinned});
+    }
+    await journal.write('INTENT_COMMITTED',{action,
+      version:baseline.packageVersion,
+      ...(baseline.platform==='linux'&&action==='activate'
+        ?{transactionId:plan.transactionId,
+          baselineServiceSha256:scopedPlan.baselineServiceSha256}:{})});
     effectEntered=true;
-    if(action==='rollback')await adapter.restore(plan);
-    else await adapter.activate(plan);
-    const after=snapshot(await adapter.inspect());
-    if(!unchangedCore(baseline,after)
-      ||(action==='rollback'&&ROLLBACK_CHECKS.some(k=>after[k]!==true))
-      ||after.bootstrapScope!==plan.desiredBootstrapScope
-      ||(action==='activate'&&planProductionActivation(
-        {...after,bootstrapScope:'OWNER_PINNED_READ_ONLY_CANARY'},
-        {action:'activate',channel}).status!=='READY')
-      ||action==='activate'&&await adapter.verify(plan)!==true
-      ||action==='rollback'&&await adapter.verifyRestored(plan)!==true)
+    if(action==='rollback')await adapter.restore(scopedPlan);
+    else await adapter.activate(scopedPlan);
+    const matches=after=>unchangedCore(baseline,after)
+      &&after.bootstrapScope===plan.desiredBootstrapScope
+      &&(action==='rollback'
+        ?ROLLBACK_CHECKS.every(k=>after[k]===true)
+        :planProductionActivation(
+          {...after,bootstrapScope:'OWNER_PINNED_READ_ONLY_CANARY'},
+          {action:'activate',channel}).status==='READY');
+    if(!matches(snapshot(await adapter.inspect()))
+      ||(action==='activate'?await adapter.verify(plan):await adapter.verifyRestored(plan))!==true
+      // An async native verifier is not a lease on the observed state.
+      ||!matches(snapshot(await adapter.inspect())))
       FAIL('RC012_ACTIVATION_POST_EFFECT_VERIFICATION_FAILED');
     await journal.write(action==='rollback'?'ROLLBACK_VERIFIED':'VERIFIED',{
       action,version:baseline.packageVersion});
@@ -174,11 +200,13 @@ export async function executeProductionActivation({
       // In the same owner-approved transaction restore only the candidate
       // service. NEVER restore by overwriting a Tunnel or another profile.
       try{
-        await adapter.restore(plan);
-        const restored=snapshot(await adapter.inspect());
-        if(!unchangedCore(baseline,restored)
-          ||restored.bootstrapScope!==baseline.bootstrapScope
-          ||await adapter.verifyRestored(plan)!==true)
+        await adapter.restore(scopedPlan);
+        const restoredMatches=restored=>unchangedCore(baseline,restored)
+          &&restored.bootstrapScope===baseline.bootstrapScope
+          &&ROLLBACK_CHECKS.every(k=>restored[k]===true);
+        if(!restoredMatches(snapshot(await adapter.inspect()))
+          ||await adapter.verifyRestored(plan)!==true
+          ||!restoredMatches(snapshot(await adapter.inspect())))
           FAIL('RC012_ACTIVATION_ROLLBACK_NOT_VERIFIED');
         await journal.write('ROLLBACK_VERIFIED',{
           action,version:baseline.packageVersion});

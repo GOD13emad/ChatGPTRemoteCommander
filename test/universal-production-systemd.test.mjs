@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
-import {randomUUID} from 'node:crypto';
+import {randomUUID,createHash} from 'node:crypto';
 import {createNativeLinuxProductionService} from '../tools/universal-install/native-production-systemd.mjs';
 const CAN='OWNER_PINNED_READ_ONLY_CANARY',PROD='OWNER_PINNED_OPERATIONS_V1';
 const canary='/usr/lib/chatgpt-remote-commander/app/src/rc012-owner-native-scoped-canary-bootstrap-linux.mjs';
@@ -62,7 +62,9 @@ function fixture(){
   throw Error('unexpected systemctl command '+args.join(' '));
  };
  const adapter=createNativeLinuxProductionService({home,run,uid:process.getuid()});
- return {adapter,run,home,dir,file,baseline,calls,
+ const plan=Object.freeze({...activePlan,
+  baselineServiceSha256:createHash('sha256').update(baseline).digest('hex')});
+ return {adapter,plan,run,home,dir,file,baseline,calls,
   setRestartFail:v=>{restartFails=v;},
   setExtraDropIns:paths=>{extraDropins=paths;},
   setWitnessRuntimeMismatch:v=>{wrongWitnessRuntime=v;},
@@ -78,7 +80,7 @@ for(const label of ['isolated','same-factory']){
    assert.equal(before.installedModule,canary);
    assert.equal(before.mainPid,501);
    assert.equal(before.legacyPid,42);
-   const updated=f.adapter.activate(activePlan);
+   const updated=f.adapter.activate(f.plan);
    assert.equal(updated.scope,PROD);
    assert.equal(updated.legacyPidUnchanged,true);
    assert.equal(f.adapter.verify(),true);
@@ -94,7 +96,7 @@ for(const label of ['isolated','same-factory']){
    const backup=f.file+'.rc012-baseline';
    assert.equal(fs.readFileSync(backup,'utf8'),f.baseline);
    assert.equal(fs.statSync(backup).mode&0o077,0);
-   assert.equal(f.adapter.restore(activePlan).scope,CAN);
+   assert.equal(f.adapter.restore(f.plan).scope,CAN);
    assert.equal(f.adapter.verifyRestored(),true);
    assert.equal(fs.readFileSync(f.file,'utf8'),f.baseline);
    assert.deepEqual(f.calls.filter(x=>x.includes('restart')), [
@@ -105,13 +107,13 @@ for(const label of ['isolated','same-factory']){
 testLinux('service adapter never accepts manifest-supplied owner consent or cutover',()=>{
  const f=fixture();try{
   for(const broken of [
-   {...activePlan,status:'BLOCKED'},
-   {...activePlan,transactionId:'bad'},
-   {...activePlan,mainMcpCutover:true},
-   {...activePlan,originalTunnelChangeAllowed:true},
-   {...activePlan,baselineBootstrapScope:PROD},
-   {...activePlan,action:'rollback'},
-   {...activePlan,packageEffect:true}
+   {...f.plan,status:'BLOCKED'},
+   {...f.plan,transactionId:'bad'},
+   {...f.plan,mainMcpCutover:true},
+   {...f.plan,originalTunnelChangeAllowed:true},
+   {...f.plan,baselineBootstrapScope:PROD},
+   {...f.plan,action:'rollback'},
+   {...f.plan,packageEffect:true}
   ])assert.throws(()=>f.adapter.activate(broken),{code:'RC012_SYSTEMD_TRANSACTION_NOT_ACCEPTED'});
   assert.equal(fs.readFileSync(f.file,'utf8'),f.baseline);
   assert.equal(f.calls.filter(x=>x.includes('restart')).length,0);
@@ -136,17 +138,17 @@ testLinux('symlink, non-owner writeable, duplicate scope and unknown module are 
 testLinux('concurrent file drift before effect is denied without stopping legacy or restarting candidate',()=>{
  const f=fixture();try{
   f.changeOnRead();
-  assert.throws(()=>f.adapter.activate(activePlan),{code:'RC012_SYSTEMD_DROPIN_CHANGED'});
+  assert.throws(()=>f.adapter.activate(f.plan),{code:'RC012_SYSTEMD_DROPIN_CHANGED'});
   assert.equal(f.calls.filter(x=>x.includes('restart')).length,0);
  }finally{f.cleanup();}
 });
 testLinux('service restart error is retained for shared transaction rollback (no false PASS)',()=>{
  const f=fixture();try{
   f.setRestartFail(true);
-  assert.throws(()=>f.adapter.activate(activePlan),{code:'USER_SERVICE_RESTART_FAILED'});
+  assert.throws(()=>f.adapter.activate(f.plan),{code:'USER_SERVICE_RESTART_FAILED'});
   assert.throws(()=>f.adapter.read(),{code:'RC012_SYSTEMD_UNIT_NOT_READY'});
   f.setRestartFail(false);
-  assert.equal(f.adapter.restore(activePlan).scope,CAN);
+  assert.equal(f.adapter.restore(f.plan).scope,CAN);
   assert.equal(fs.readFileSync(f.file,'utf8'),f.baseline);
  }finally{f.cleanup();}
 });
@@ -165,7 +167,7 @@ testLinux('production refuses missing or foreign owner-pinned Witness dependency
    fs.writeFileSync(f.file,broken,{mode:0o600});
    const adapter=createNativeLinuxProductionService({home:f.home,
      uid:process.getuid(),run:f.run});
-   assert.throws(()=>adapter.activate(activePlan),
+   assert.throws(()=>adapter.activate(f.plan),
      {code:'RC012_SYSTEMD_WITNESS_DEPENDENCY_UNTRUSTED'});
    assert.equal(fs.readFileSync(f.file,'utf8'),broken);
    assert.equal(fs.existsSync(f.file+'.rc012-baseline'),false);
@@ -178,21 +180,23 @@ testLinux('owner-baseline with already pinned Witness remains single-bound and r
   const original=f.baseline.replace('[Service]',
     'BindsTo=rc012-native-witness-default.service\n[Service]');
   fs.writeFileSync(f.file,original,{mode:0o600});
-  assert.equal(f.adapter.activate(activePlan).scope,PROD);
+  const adjustedPlan={...f.plan,
+   baselineServiceSha256:createHash('sha256').update(original).digest('hex')};
+  assert.equal(f.adapter.activate(adjustedPlan).scope,PROD);
   const text=fs.readFileSync(f.file,'utf8');
   assert.equal(text.split('BindsTo=rc012-native-witness-default.service').length,2);
-  assert.equal(f.adapter.restore(activePlan).scope,CAN);
+  assert.equal(f.adapter.restore(adjustedPlan).scope,CAN);
   assert.equal(fs.readFileSync(f.file,'utf8'),original);
  }finally{f.cleanup();}
 });
 testLinux('production rejects systemd runtime missing BindsTo and allows exact rollback',()=>{
  const f=fixture();try{
   f.setWitnessRuntimeMismatch(true);
-  assert.throws(()=>f.adapter.activate(activePlan),
+  assert.throws(()=>f.adapter.activate(f.plan),
    {code:'RC012_SYSTEMD_WITNESS_NOT_BOUND'});
   assert.equal(f.adapter.read().scope,PROD);
   f.setWitnessRuntimeMismatch(false);
-  assert.equal(f.adapter.restore(activePlan).scope,CAN);
+  assert.equal(f.adapter.restore(f.plan).scope,CAN);
   assert.equal(fs.readFileSync(f.file,'utf8'),f.baseline);
   assert.equal(f.adapter.verifyRestored(),true);
  }finally{f.cleanup();}
@@ -200,7 +204,7 @@ testLinux('production rejects systemd runtime missing BindsTo and allows exact r
 testLinux('backup disagreement blocks mutation',()=>{
  const f=fixture();try{
   fs.writeFileSync(f.file+'.rc012-baseline',f.baseline.replace('test-fixed-canary','unexpected-other-writer'),{mode:0o600});
-  assert.throws(()=>f.adapter.activate(activePlan),{code:'RC012_SYSTEMD_BASELINE_BACKUP_CONFLICT'});
+  assert.throws(()=>f.adapter.activate(f.plan),{code:'RC012_SYSTEMD_BASELINE_BACKUP_CONFLICT'});
   assert.equal(f.adapter.read().scope,CAN);
   assert.equal(f.calls.filter(x=>x.includes('restart')).length,0);
  }finally{f.cleanup();}
@@ -221,7 +225,7 @@ testLinux('external drop-in mutation after initial read fails closed',()=>{
   f.adapter.read();
   fs.appendFileSync(f.file,'# external edit after owner consent\n');
   assert.throws(()=>f.adapter.read(),{code:'RC012_SYSTEMD_DROPIN_OUT_OF_BAND_CHANGED'});
-  assert.throws(()=>f.adapter.activate(activePlan),
+  assert.throws(()=>f.adapter.activate(f.plan),
     {code:'RC012_SYSTEMD_DROPIN_OUT_OF_BAND_CHANGED'});
   assert.equal(f.calls.filter(x=>x.includes('restart')).length,0);
  }finally{f.cleanup();}
@@ -231,7 +235,7 @@ testLinux('native adapter rejects backup symlink before any action',()=>{
   const other=path.join(f.dir,'fake-owner-secret');
   fs.writeFileSync(other,f.baseline,{mode:0o600});
   fs.symlinkSync(other,f.file+'.rc012-baseline');
-  assert.throws(()=>f.adapter.activate(activePlan),{code:'RC012_SYSTEMD_SYMLINK_DENIED'});
+  assert.throws(()=>f.adapter.activate(f.plan),{code:'RC012_SYSTEMD_SYMLINK_DENIED'});
   assert.equal(fs.readFileSync(f.file,'utf8'),f.baseline);
  }finally{f.cleanup();}
 });
@@ -256,7 +260,7 @@ testLinux('failed temporary write removes staged file and preserves service byte
       {code:'TEST_INJECTED_STAGING_IO_FAILURE'});
    return write(fd,bytes,...rest);
   };
-  assert.throws(()=>f.adapter.activate(activePlan),
+  assert.throws(()=>f.adapter.activate(f.plan),
     {code:'TEST_INJECTED_STAGING_IO_FAILURE'});
  }finally{fs.writeFileSync=write;}
  try{
@@ -267,11 +271,11 @@ testLinux('failed temporary write removes staged file and preserves service byte
 });
 testLinux('separate recovered adapter restores the single retained baseline without stale memory',()=>{
  const f=fixture();try{
-  f.adapter.activate(activePlan);
+  f.adapter.activate(f.plan);
   assert.equal(f.adapter.verify(),true);
   const recovered=createNativeLinuxProductionService({home:f.home,uid:process.getuid(),run:f.run});
   assert.equal(recovered.read().scope,PROD);
-  assert.equal(recovered.restore(activePlan).scope,CAN);
+  assert.equal(recovered.restore(f.plan).scope,CAN);
   assert.equal(fs.readFileSync(f.file,'utf8'),f.baseline);
   assert.equal(fs.statSync(f.file).mode&0o077,0);
   assert.equal(recovered.verifyRestored(),true);
@@ -378,8 +382,8 @@ testLinux('known owner-only systemd sidecars coexist with fixed activation and r
     {mode:0o600});
   f.setExtraDropIns([runtime,pilot]);
   assert.equal(f.adapter.read().scope,CAN);
-  assert.equal(f.adapter.activate(activePlan).scope,PROD);
-  assert.equal(f.adapter.restore(activePlan).scope,CAN);
+  assert.equal(f.adapter.activate(f.plan).scope,PROD);
+  assert.equal(f.adapter.restore(f.plan).scope,CAN);
   assert.equal(f.adapter.read().scope,CAN);
  }finally{f.cleanup();}
 });
@@ -410,24 +414,24 @@ testLinux('foreign, modified or aliased service drop-in blocks production with n
 
 testLinux('rollback refuses a modified retained baseline before any service effect',()=>{
  const f=fixture();try{
-  f.adapter.activate(activePlan);
+  f.adapter.activate(f.plan);
   const productionBytes=fs.readFileSync(f.file);
   const backup=f.file+'.rc012-baseline';
   fs.writeFileSync(backup,f.baseline.replace('test-fixed-canary','different-owner-pin'));
   const calls=f.calls.filter(x=>x.includes('restart')).length;
   const recovered=createNativeLinuxProductionService({home:f.home,uid:process.getuid(),run:f.run});
-  assert.throws(()=>recovered.restore(activePlan),{code:'RC012_SYSTEMD_BASELINE_BACKUP_CONFLICT'});
+  assert.throws(()=>recovered.restore(f.plan),{code:'RC012_SYSTEMD_BASELINE_BACKUP_CONFLICT'});
   assert.deepEqual(fs.readFileSync(f.file),productionBytes);
   assert.equal(f.calls.filter(x=>x.includes('restart')).length,calls);
  }finally{f.cleanup();}
 });
 testLinux('rollback refuses a hard-linked retained baseline before any service effect',()=>{
  const f=fixture();try{
-  f.adapter.activate(activePlan);
+  f.adapter.activate(f.plan);
   const productionBytes=fs.readFileSync(f.file);
   fs.linkSync(f.file+'.rc012-baseline',path.join(f.dir,'backup-alias'));
   const calls=f.calls.filter(x=>x.includes('restart')).length;
-  assert.throws(()=>f.adapter.restore(activePlan),{code:'RC012_SYSTEMD_BASELINE_BACKUP_CONFLICT'});
+  assert.throws(()=>f.adapter.restore(f.plan),{code:'RC012_SYSTEMD_BASELINE_BACKUP_CONFLICT'});
   assert.deepEqual(fs.readFileSync(f.file),productionBytes);
   assert.equal(f.calls.filter(x=>x.includes('restart')).length,calls);
  }finally{f.cleanup();}
@@ -438,8 +442,38 @@ testLinux('pre-existing staging pathname is preserved on exclusive-open collisio
   const temp=path.join(f.dir,'.rc012-staging-'+activePlan.transactionId.slice(0,32));
   const other=Buffer.from('unrelated retained staging evidence');
   fs.writeFileSync(temp,other,{flag:'wx',mode:0o600});
-  assert.throws(()=>f.adapter.activate(activePlan),{code:'EEXIST'});
+  assert.throws(()=>f.adapter.activate(f.plan),{code:'EEXIST'});
   assert.deepEqual(fs.readFileSync(temp),other);
+  assert.equal(fs.readFileSync(f.file,'utf8'),f.baseline);
+  assert.equal(f.calls.filter(x=>x.includes('restart')).length,0);
+ }finally{f.cleanup();}
+});
+
+testLinux('forward-equivalent owner backup substitution is refused by committed baseline digest',()=>{
+ const f=fixture();try{
+  const approved=f.plan;
+  assert.equal(f.adapter.captureActivationBaseline(),approved.baselineServiceSha256);
+  f.adapter.activate(approved);
+  const before=fs.readFileSync(f.file);
+  const replacement=f.baseline.replace('[Service]',
+    'BindsTo=rc012-native-witness-default.service\n[Service]');
+  assert.notEqual(createHash('sha256').update(replacement).digest('hex'),
+    approved.baselineServiceSha256);
+  fs.writeFileSync(f.file+'.rc012-baseline',replacement,{mode:0o600});
+  const restartCount=f.calls.filter(x=>x.includes('restart')).length;
+  assert.throws(()=>f.adapter.restore(approved),
+    {code:'RC012_SYSTEMD_BASELINE_BACKUP_CONFLICT'});
+  assert.deepEqual(fs.readFileSync(f.file),before);
+  assert.equal(f.calls.filter(x=>x.includes('restart')).length,restartCount);
+ }finally{f.cleanup();}
+});
+testLinux('effect adapter rejects absent or wrong activation digest',()=>{
+ const f=fixture();try{
+  assert.throws(()=>f.adapter.activate(activePlan),
+    {code:'RC012_SYSTEMD_TRANSACTION_NOT_ACCEPTED'});
+  assert.throws(()=>f.adapter.activate({...f.plan,
+    baselineServiceSha256:'0'.repeat(64)}),
+    {code:'RC012_SYSTEMD_BASELINE_BACKUP_CONFLICT'});
   assert.equal(fs.readFileSync(f.file,'utf8'),f.baseline);
   assert.equal(f.calls.filter(x=>x.includes('restart')).length,0);
  }finally{f.cleanup();}
