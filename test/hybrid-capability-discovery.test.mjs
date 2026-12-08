@@ -342,3 +342,24 @@ test('native observe lacking target-token SID or preserved desktop state never i
    assert.equal(outcome.status,'BLOCKED',JSON.stringify(sample));
  }
 });
+
+test('owned browser discovery never hides cleanup, uncertainty, busy or disabled behind idle memory',()=>{
+ const idle={ok:true,enabled:true,available:false,active:false,source:'CONTROLLER_MEMORY'};
+ for(const patch of [{uncertain:true},{sessionResetRequired:true},{cleanupPending:true},{enabled:false,cleanupPending:true}]){
+  const r=classifyOwnedBrowserStatus({...idle,...patch});
+  assert.equal(r.status,'BROWSER_OUTCOME_RECONCILIATION_REQUIRED',JSON.stringify(patch));assert.equal(r.ready,false);
+ }
+ assert.equal(classifyOwnedBrowserStatus({...idle,enabled:false}).status,'BROWSER_HELPER_UNAVAILABLE');
+ assert.equal(classifyOwnedBrowserStatus({...idle,busy:true}).status,'BROWSER_OPERATION_IN_PROGRESS');
+ assert.equal(classifyOwnedBrowserStatus({...idle,busy:true,cleanupPending:true}).status,'BROWSER_OUTCOME_RECONCILIATION_REQUIRED');
+ assert.equal(classifyOwnedBrowserStatus({...idle,ok:false,cleanupPending:true}).status,'BROWSER_HELPER_UNAVAILABLE');
+ assert.equal(classifyOwnedBrowserStatus({...idle,available:true,active:true,leased:true,backgroundOnly:true,userDesktopTouched:false,busy:true}).status,'BROWSER_OPERATION_IN_PROGRESS');
+});
+test('hybrid discovery preserves browser busy and reconciliation diagnostics without granting authority',async()=>{
+ for(const patch of [{busy:true},{cleanupPending:true}]){
+  const status=classifyOwnedBrowserStatus({source:'CONTROLLER_MEMORY',ok:true,enabled:true,active:false,...patch});
+  const d=await discoverHybridCapabilities({platform:'linux',ownerSession:true,installed:{ownedBrowser:true},verify:async()=>status,nowMs:now});
+  assert.equal(d.capabilities.commanderOwnedBrowser,false);
+  assert.equal(d.evidence['commander-owned-browser'].status,patch.busy?'BROWSER_OPERATION_IN_PROGRESS':'BROWSER_OUTCOME_RECONCILIATION_REQUIRED');
+ }
+});
