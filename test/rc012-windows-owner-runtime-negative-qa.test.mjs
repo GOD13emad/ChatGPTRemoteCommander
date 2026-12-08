@@ -52,6 +52,19 @@ test('Ready task is registered, never live owner runtime', () => {
   assert.equal(got.runtimeVerified,false);
 });
 
+test('disabled owner Task is an inert candidate and never implies runtime', () => {
+  const got=read({...snapshot(),state:'Disabled',enabled:false});
+  assert.equal(got.scope,'REGISTERED_DISABLED_INERT');
+  assert.equal(got.taskRegistered,true);
+  assert.equal(got.ownerBound,true);
+  assert.equal(got.schedulerRunning,false);
+  assert.equal(got.runtimeVerified,false);
+  assert.equal(got.effectAuthorized,false);
+  assert.equal(got.changesApplied,false);
+  assert.throws(()=>read({...snapshot(),state:'Disabled',enabled:true}),
+    {code:'RC012_WINDOWS_OWNER_TASK_IDENTITY_NOT_QUALIFIED'});
+});
+
 test('absent native task never implies owner admission', () => {
   const got=read({schema:WINDOWS_TASK_SNAPSHOT_SCHEMA,exists:false});
   assert.equal(got.scope,'NOT_INSTALLED');
@@ -71,7 +84,7 @@ const bad=[
   ['multiple-triggers',{triggerCount:2}],
   ['elevated-task',{runLevel:'Highest'}],
   ['password-logon',{logonType:'Password'}],
-  ['disabled-task',{enabled:false}],
+  ['disabled-task-state-conflict',{enabled:false}],
   ['duplicate-instance-policy',{multipleInstances:'Parallel'}],
   ['untrusted-task-state',{state:'Unknown'}]
 ];
@@ -124,6 +137,36 @@ test('readiness cannot promote Windows task or spoofed witness into production',
   assert.equal(r.changesApplied,false);
   assert.equal(witnessCalled,false);
   assert.ok(r.blockers.includes('nativeOwnerConsentRequired'));
+});
+
+test('disabled candidate never starts by mutable name or spoofed localhost health',async()=>{
+  const script=readFileSync(new URL('../tools/universal-install/native-owner-service-register-windows.ps1',import.meta.url),'utf8').replace(/\r\n/g,'\n');
+  assert.match(script,/New-ScheduledTaskSettingsSet -Disable -DisallowDemandStart /);
+  assert.match(script,/\[bool\]\$t\.Settings\.Enabled -ne \$false/);
+  assert.match(script,/\[bool\]\$t\.Settings\.AllowDemandStart -ne \$false/);
+  assert.match(script,/\[string\]\$t\.State -ne 'Disabled'/);
+  assert.doesNotMatch(script,/\bStart-ScheduledTask\b/);
+  assert.doesNotMatch(script,/Invoke-RestMethod/);
+  assert.match(script,/REGISTERED_DISABLED_NO_START_PASS/);
+  let witnessCalled=false;
+  const r=await inspectNativeActivationReadiness({
+    platform:'windows',
+    packageFactory:()=>({snapshot:async()=>({
+      registeredInstallCount:1,integrityVerified:true,
+      version:'0.12.0-dev.101',runtime:{fingerprint:'a'.repeat(64)}
+    })}),
+    windowsServiceFactory:()=>({read:()=>read({...snapshot(),state:'Disabled',enabled:false})}),
+    witnessProbe:async()=>{witnessCalled=true;return {authenticated:true,healthzStatus:200,readyzStatus:200};}
+  });
+  assert.equal(witnessCalled,false);
+  assert.equal(r.serviceState,'REGISTERED_DISABLED_INERT');
+  assert.equal(r.windowsOwnerTaskRegistered,true);
+  assert.equal(r.nativeCandidateServiceObserved,false);
+  assert.equal(r.nativeHealthObserved,false);
+  assert.equal(r.productionActivationAuthorized,false);
+  assert.equal(r.ownerConsentGranted,false);
+  assert.equal(r.signedWorkerGrantVerified,false);
+  assert.equal(r.changesApplied,false);
 });
 
 test('task registration failures never perform name-addressed destructive cleanup',()=>{

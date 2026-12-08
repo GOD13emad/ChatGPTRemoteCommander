@@ -142,8 +142,17 @@ export function createNativeWindowsOwnerService({
       !samePath(s.execute,definition.execute)||
       !samePath(s.workingDirectory,definition.workingDirectory)||
       s.triggerCount!==1||s.logonTriggerOwnerMatches!==true||
-      s.enabled!==true||s.multipleInstances!=='IgnoreNew')
+      !((s.enabled===true&&s.state!=='Disabled')||
+        (s.enabled===false&&s.state==='Disabled'))||
+      s.multipleInstances!=='IgnoreNew')
       FAIL('RC012_WINDOWS_OWNER_TASK_IDENTITY_NOT_QUALIFIED');
+    if(s.state==='Disabled'){
+      // A deliberately disabled candidate is observable but cannot start at
+      // logon or satisfy owner-runtime and production activation admission.
+      return Object.freeze({scope:'REGISTERED_DISABLED_INERT',
+        taskRegistered:true,ownerBound:true,schedulerRunning:false,
+        runtimeVerified:false,effectAuthorized:false,changesApplied:false});
+    }
     // TaskScheduler state says nothing about native Witness, actual PID,
     // owner approval or signed Worker; those require independent receipts.
     return Object.freeze({

@@ -61,6 +61,13 @@ export async function inspectNativeActivationReadiness({
       if(task?.scope==='NOT_INSTALLED'&&task.taskRegistered===false){
         serviceState='NOT_INSTALLED';
         serviceReason='RC012_WINDOWS_OWNER_TASK_NOT_REGISTERED';
+      }else if(task?.scope==='REGISTERED_DISABLED_INERT'
+        &&task.taskRegistered===true&&task.ownerBound===true
+        &&task.schedulerRunning===false
+        &&task.runtimeVerified===false&&task.changesApplied===false){
+        serviceState='REGISTERED_DISABLED_INERT';
+        serviceReason='RC012_WINDOWS_OWNER_TASK_DISABLED_PENDING_TRUSTED_ACTIVATION';
+        windowsOwnerTaskRegistered=true;
       }else if(task?.scope==='REGISTERED_READ_ONLY_CANARY'
         &&task.taskRegistered===true&&task.ownerBound===true
         &&task.runtimeVerified===false&&task.changesApplied===false){
