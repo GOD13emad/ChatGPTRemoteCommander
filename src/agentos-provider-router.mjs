@@ -25,17 +25,21 @@ export function chooseAgentOSProvider(input={}){
  if(!TARGETS.has(target)||!OS.has(platform))throw Error('AGENTOS_INPUT_INVALID');
  if(typeof capabilities!=='object'||!capabilities||Array.isArray(capabilities)
     ||typeof grants!=='object'||!grants||Array.isArray(grants))throw Error('AGENTOS_INPUT_INVALID');
+ if(typeof application!=='object'||!application||Array.isArray(application))
+  throw Error('AGENTOS_INPUT_INVALID');
  const planner=b(capabilities.codexAuthenticated)&&b(capabilities.codexAppServer)
    ? 'codex-app-server' : 'commander-workflow';
  const family=application.browserFamily??'unknown';
  if(!['unknown','firefox','brave','chrome','edge','chromium','vivaldi','opera','safari','other'].includes(family))
   throw Error('AGENTOS_BROWSER_FAMILY_INVALID');
  const dedicatedChatGPT=application.purpose==='chatgpt-connection';
+ // A new isolated browser is a distinct target, never a substitute for an existing owner session.
+ const explicitlyOwnedBrowser=dedicatedChatGPT||application.purpose==='general-browser';
  const chromiumFamily=['chrome','edge','brave','chromium','vivaldi','opera'].includes(family);
  const nativeBrowser=()=>b(ownerSession)&&b(grants.nativeBrowserUI)
   ?(platform==='win32'&&b(capabilities.windowsUIA)?'windows-uia-native'
    :platform==='linux'&&b(capabilities.linuxATSPI)?'linux-atspi-native':null):null;
- const directCdp=chromiumFamily&&application.profileKind!=='default'
+ const directCdp=chromiumFamily&&['custom','temporary'].includes(application.profileKind)
   &&b(grants.browserProfileAttach)&&b(capabilities.chromeDevtoolsExistingAuthorized);
  // Alternative provider names are planning candidates, never authorization to replay an effect.
  // Every transition requires a fresh observation and normal Commander policy re-admission.
@@ -52,7 +56,7 @@ export function chooseAgentOSProvider(input={}){
    add('cua-last-resort',b(grants.visualFallback)&&b(capabilities.cuaVerifiedOwnerTarget));
   }else if(target==='new-browser'){
    add('chrome-devtools-mcp',b(capabilities.chromeDevtoolsOwned));
-   add('commander-owned-browser',dedicatedChatGPT&&b(capabilities.commanderOwnedBrowser));
+   add('commander-owned-browser',explicitlyOwnedBrowser&&b(capabilities.commanderOwnedBrowser));
   }else if(target==='new-app'||target==='existing-app'){
    if(platform==='win32')add('windows-uia-native',b(capabilities.windowsUIA)&&b(ownerSession));
    add('cua-last-resort',b(capabilities.cuaVerifiedOwnerTarget)&&b(grants.visualFallback));
@@ -92,9 +96,11 @@ export function chooseAgentOSProvider(input={}){
   }
   if(b(capabilities.playwrightOwned))return withPlanner(selected('playwright-mcp','OWNED_ISOLATED_DOM','Isolated browser DOM'));
   if(b(capabilities.chromeDevtoolsOwned))return withPlanner(selected('chrome-devtools-mcp','OWNED_ISOLATED_CDP','Isolated Chromium CDP'));
-  if(dedicatedChatGPT&&b(capabilities.commanderOwnedBrowser))
-   return withPlanner(selected('commander-owned-browser','CHATGPT_CONNECTION_ONLY','Dedicated ChatGPT-only Commander browser'));
-  return withPlanner(denied('OWNED_BROWSER_UNAVAILABLE','Use a verified isolated route; Commander browser only for ChatGPT connection'));
+  if(explicitlyOwnedBrowser&&b(capabilities.commanderOwnedBrowser))
+   return withPlanner(dedicatedChatGPT
+    ? selected('commander-owned-browser','CHATGPT_CONNECTION_ONLY','Dedicated ChatGPT-only Commander browser')
+    : selected('commander-owned-browser','OWNED_ISOLATED_BROWSER','Verified isolated Commander browser for explicit general web tasks'));
+  return withPlanner(denied('OWNED_BROWSER_UNAVAILABLE','Use a verified isolated route for the requested new browser purpose'));
  }
  if(platform==='win32'){
   if(b(application.nativeAPI)&&b(capabilities.ufo2AppAgent)&&b(grants.nativeApplication))

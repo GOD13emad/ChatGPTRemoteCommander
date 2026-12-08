@@ -22,6 +22,7 @@ import { createOwnerGuiReadOnlyProxy } from './gui-owner-delegation.mjs';
 import { createOwnerWorkspaceReadOnlyProxy } from './owner-workspace-delegation.mjs';
 import { createOwnerWorkspaceProxy } from './owner-workspace-proxy.mjs';
 import { executeWorkspaceTool, assertWorkspaceToolPolicy, workspaceToolDefinitions } from './workspace-tools.mjs';
+import { attachWorkspaceRouteIntent } from './workspace-routing.mjs';
 import { exposedGuiTools, assertLegacyGuiPermitted } from './gui-target-only-policy.mjs';
 import { executeBrowserTool, browserToolDefinitions, reapBrowserOrphans } from './browser-tools.mjs';
 import { lockStats } from './locks.mjs';
@@ -813,9 +814,10 @@ async function executeToolEffect(name, args, delegationContext = {}) {
         const delegated=legacyWorkspaceProxy
           ? await legacyWorkspaceProxy.execute(name,args,delegationContext)
           : {handled:false};
-        const result=delegated.handled
+        const providerResult=delegated.handled
           ? delegated.value
           : await executeWorkspaceTool(scopedCtx,name,args);
+        const result=attachWorkspaceRouteIntent(name,args,providerResult,scopedCtx.config);
         await audit(ctx,{action:name,ok:result?.ok!==false,workspace:true,
           delegatedOwnerWorkspace:delegated.handled});
         return result;
