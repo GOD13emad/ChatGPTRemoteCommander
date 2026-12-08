@@ -50,10 +50,7 @@ function verifyRoot(){
 }
 function removeExactTemp(dir,identity){
  let current;
- try{current=privateDirectory(dir);}catch(e){
-  if(e.code==='ENOENT')fail('BROWSER_PRIVATE_TEMP_CLEANUP_UNCONFIRMED');
-  throw e;
- }
+ try{current=privateDirectory(dir);}catch(e){if(e.code==='ENOENT')fail('BROWSER_PRIVATE_TEMP_CLEANUP_UNCONFIRMED');throw e;}
  if(!sameIdentity(current,identity))fail('BROWSER_PRIVATE_TEMP_IDENTITY_CHANGED');
  fs.rmSync(dir,{recursive:true,force:true,maxRetries:2,retryDelay:50});
 }
@@ -79,23 +76,15 @@ export function recoverOwnedChromiumTemp(profileDir,{expectedRecord}={}){
   fail('BROWSER_PRIVATE_TEMP_CLEANUP_UNCONFIRMED');
  let identity;
  try{identity=privateDirectory(record.temp);}
- catch(e){
-  // The profile still has an unresolved record. A missing pathname can
-  // mean a rename, or interruption after deletion but before record removal.
-  // Neither is a confirmed cleanup receipt; retain the profile record.
-  if(e.code==='ENOENT')fail('BROWSER_PRIVATE_TEMP_CLEANUP_UNCONFIRMED');
-  throw e;
- }
- if(identity){
-  if(!sameIdentity(identity,record.tempIdentity??{}))fail('BROWSER_PRIVATE_TEMP_IDENTITY_CHANGED');
-  const proof=readRecord(path.join(record.temp,RECORD));
-  if(!proof||JSON.stringify(proof)!==JSON.stringify(record))
-   fail('BROWSER_PRIVATE_TEMP_RECORD_INVALID');
-  removeExactTemp(record.temp,record.tempIdentity);
- }
+ catch(e){if(e.code==='ENOENT')fail('BROWSER_PRIVATE_TEMP_CLEANUP_UNCONFIRMED');throw e;}
+ if(!sameIdentity(identity,record.tempIdentity??{}))fail('BROWSER_PRIVATE_TEMP_IDENTITY_CHANGED');
+ const proof=readRecord(path.join(record.temp,RECORD));
+ if(!proof||JSON.stringify(proof)!==JSON.stringify(record))
+  fail('BROWSER_PRIVATE_TEMP_RECORD_INVALID');
+ removeExactTemp(record.temp,record.tempIdentity);
  fs.unlinkSync(file);
  syncDirectory(profile);
- return {status:identity?'REMOVED':'ALREADY_ABSENT'};
+ return {status:'REMOVED'};
 }
 
 export function prepareOwnedChromiumTemp({platform=process.platform,isolated,headless,
@@ -122,10 +111,7 @@ export function prepareOwnedChromiumTemp({platform=process.platform,isolated,hea
   if(released)return;
   if(profile){
    const result=recoverOwnedChromiumTemp(profile,{expectedRecord:record});
-   if(result.status==='NO_RECORD'){
-    try{fs.lstatSync(dir);fail('BROWSER_PRIVATE_TEMP_RECORD_INVALID');}
-    catch(e){if(e.code!=='ENOENT')throw e;}
-   }
+   if(result.status!=='REMOVED')fail('BROWSER_PRIVATE_TEMP_RECORD_INVALID');
   }else removeExactTemp(dir,identity);
   released=true;
  };

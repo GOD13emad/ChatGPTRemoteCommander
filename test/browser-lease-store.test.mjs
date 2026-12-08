@@ -81,7 +81,7 @@ test('existing isolated lease reaper recovers only its bound private Chromium te
  const profile=iso(root);fs.mkdirSync(profile,{mode:0o700});
  const other=fs.mkdtempSync('/tmp/rcb-');
  const r=prepareOwnedChromiumTemp({profileDir:profile,isolated:true,headless:true,tmpdir:'/long/'.repeat(20)});
- t.after(()=>{r.release();fs.rmSync(other,{recursive:true,force:true});fs.rmSync(root,{recursive:true,force:true});});
+ t.after(()=>{if(fs.existsSync(r.env.TMPDIR))r.release();fs.rmSync(other,{recursive:true,force:true});fs.rmSync(root,{recursive:true,force:true});});
  fs.writeFileSync(other+'/sentinel','keep');
  writeBrowserLeaseMarker({profileDir:profile,isolated:true,createdAt:1000,expiresAt:9000,ownerPid:123});
  const live=reapOrphanedIsolatedBrowserProfiles({instanceRoot:root,now:5000,processAlive:()=>true});
@@ -98,7 +98,7 @@ test('reaper preserves profile record and replacement directory on private temp 
  const r=prepareOwnedChromiumTemp({profileDir:profile,isolated:true,headless:true,tmpdir:'/long/'.repeat(20)});
  const dir=r.env.TMPDIR,held=dir+'-held';
  fs.renameSync(dir,held);fs.mkdirSync(dir,{mode:0o700});fs.writeFileSync(dir+'/sentinel','keep');
- t.after(()=>{if(fs.existsSync(held)){fs.rmSync(dir,{recursive:true,force:true});fs.renameSync(held,dir);}r.release();fs.rmSync(root,{recursive:true,force:true});});
+ t.after(()=>{if(fs.existsSync(held)){fs.rmSync(dir,{recursive:true,force:true});fs.renameSync(held,dir);}if(fs.existsSync(dir))r.release();fs.rmSync(root,{recursive:true,force:true});});
  writeBrowserLeaseMarker({profileDir:profile,isolated:true,createdAt:1000,expiresAt:9000,ownerPid:123});
  const result=reapOrphanedIsolatedBrowserProfiles({instanceRoot:root,now:5000,processAlive:()=>false});
  assert.equal(result.reaped,0);assert.equal(fs.existsSync(profile),true);
@@ -131,6 +131,36 @@ test('private temp recovery rejects a forged one-sided record and symlink withou
  r.release();assert.equal(fs.existsSync(r.env.TMPDIR),false);
 });
 
+test('missing bound temp path is not a deletion receipt and retains profile recovery record',{skip:process.platform!=='linux'},async t=>{
+ const {prepareOwnedChromiumTemp,recoverOwnedChromiumTemp}=await import('../src/browser-linux-temp.mjs');
+ const root=await mkdtemp(path.join(os.tmpdir(),'rc-temp-reap-renamed-'));
+ const profile=iso(root);fs.mkdirSync(profile,{mode:0o700});
+ const r=prepareOwnedChromiumTemp({profileDir:profile,isolated:true,headless:true,tmpdir:'/long/'.repeat(20)});
+ const dir=r.env.TMPDIR,held=dir+'-held',file=path.join(profile,'.remote-commander-private-temp.json');
+ const original=fs.readFileSync(file,'utf8'),identity=fs.lstatSync(dir,{bigint:true});
+ try{
+  fs.writeFileSync(dir+'/sentinel','keep');
+  fs.renameSync(dir,held);
+  assert.throws(()=>r.release(),/BROWSER_PRIVATE_TEMP_CLEANUP_UNCONFIRMED/);
+  assert.throws(()=>recoverOwnedChromiumTemp(profile),/BROWSER_PRIVATE_TEMP_CLEANUP_UNCONFIRMED/);
+  assert.equal(fs.readFileSync(file,'utf8'),original);
+  assert.equal(fs.readFileSync(held+'/sentinel','utf8'),'keep');
+  fs.unlinkSync(file);
+  assert.throws(()=>r.release(),/BROWSER_PRIVATE_TEMP_RECORD_INVALID/);
+  fs.writeFileSync(file,original,{mode:0o600});
+  fs.renameSync(held,dir);r.release();r.release();
+  assert.equal(fs.existsSync(dir),false);
+ }finally{
+  if(fs.existsSync(held))fs.renameSync(held,dir);
+  if(fs.existsSync(dir)){
+   const current=fs.lstatSync(dir,{bigint:true});
+   assert.equal(current.dev,identity.dev);assert.equal(current.ino,identity.ino);
+   fs.rmSync(dir,{recursive:true});
+  }
+  fs.rmSync(root,{recursive:true,force:true});
+ }
+});
+
 test('bound private temp pathname loss retains recovery record and fences reaper',{skip:process.platform!=='linux'},async()=>{
  const {prepareOwnedChromiumTemp,recoverOwnedChromiumTemp}=await import('../src/browser-linux-temp.mjs');
  const root=await mkdtemp(path.join(os.tmpdir(),'rc-temp-reap-missing-'));
@@ -154,7 +184,8 @@ test('bound private temp pathname loss retains recovery record and fences reaper
   assert.equal(recovered.reaped,1);
   assert.equal(fs.existsSync(dir),false);
   assert.equal(fs.existsSync(profile),false);
-  r.release();
+  // A stale local handle cannot independently attest the reaper's completed cleanup.
+  assert.throws(()=>r.release(),/BROWSER_PRIVATE_TEMP_RECORD_INVALID/);
  }finally{
   for(const name of [held,dir]){
    if(!fs.existsSync(name))continue;
