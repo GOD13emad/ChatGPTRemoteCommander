@@ -126,10 +126,9 @@ export async function stageWindowsNativeCanaryProfile({
   await ensurePrivate([plan.dir],{create:true});
   // Private Windows ACL on the directory must exist BEFORE creating a file.
   await ensurePrivate([plan.dir],{create:false});
-  let created=false;
   try{
+    // Atomic O_EXCL stage. No existing profile is ever replaced.
     const handle=await fs.open(plan.configPath,'wx',0o600);
-    created=true;
     try{await handle.writeFile(plan.bytes,'utf8');await handle.sync();}
     finally{await handle.close();}
     await ensurePrivate([plan.dir],{create:false,
@@ -148,15 +147,11 @@ export async function stageWindowsNativeCanaryProfile({
       protectedCoreStarted:false,workerGrantIssued:false,
       mainChatCutover:false});
   }catch(e){
-    if(created){
-      // Never delete content modified by another writer since our creation.
-      try{
-        const st=await fs.lstat(plan.configPath);
-        if(st.isFile()&&!st.isSymbolicLink()&&st.nlink===1
-          &&hash(await fs.readFile(plan.configPath))===plan.sha256)
-          await fs.unlink(plan.configPath);
-      }catch{ /* record primary failure; unknown cleanup is not PASS */ }
-    }
+    // Filesystem admission/readback is asynchronous. Once the new private
+    // profile is opened, another same-owner process can replace its pathname
+    // between lstat/hash and unlink. Never perform pathname-based cleanup on
+    // uncertain failure: leave the inert candidate for owner reconciliation.
+    // This may intentionally block blind retries until native inspection.
     throw e;
   }
 }
