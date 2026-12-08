@@ -40,11 +40,21 @@ $good=@{
 if((Test-RcPrimaryTunnelTransientRecovery @good) -ne $true){throw 'VALID_PRIMARY_CANDIDATE_REJECTED'}
 $validSample=[pscustomobject]@{status='degraded';details=[pscustomobject]@{failure_category='network_error';http_status=0}}
 if(-not(Test-RcPrimaryTunnelTrustedHealthSample $validSample)){throw 'VALID_TRANSIENT_HEALTH_REJECTED'}
+foreach($valid in @(
+ [pscustomobject]@{status='degraded';details=[pscustomobject]@{failure_category='network_error';http_status=0;error_code='ECONNRESET'}},
+ [pscustomobject]@{status='degraded';details=[pscustomobject]@{failure_category='http_error';http_status=503;error_code='upstream_unavailable'}}
+)){
+ if(-not(Test-RcPrimaryTunnelTrustedHealthSample $valid)){throw 'VALID_CODED_TRANSIENT_REJECTED'}
+}
 foreach($badDetails in @(
  [pscustomobject]@{failure_category='network_error'},
  [pscustomobject]@{failure_category='network_error';http_status=$null},
  [pscustomobject]@{failure_category='network_error';http_status='0'},
  [pscustomobject]@{failure_category='network_error';http_status=0.0},
+ [pscustomobject]@{failure_category='network_error';http_status=0;error_code='unsupported_country_region_territory'},
+ [pscustomobject]@{failure_category='network_error';http_status=0;error_code='REGION_NOT_SUPPORTED'},
+ [pscustomobject]@{failure_category='http_error';http_status=503;error_code='policy_denied'},
+ [pscustomobject]@{failure_category='network_error';http_status=0;error_code=@{code='unsupported_country_region_territory'}},
  [pscustomobject]@{failure_category='http_error';http_status=403}
 )){
  if(Test-RcPrimaryTunnelTrustedHealthSample ([pscustomobject]@{status='degraded';details=$badDetails})){throw 'UNTRUSTED_HEALTH_SAMPLE_RESTART_ALLOWED'}
