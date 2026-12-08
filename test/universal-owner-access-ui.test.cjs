@@ -8,7 +8,7 @@ const {createOwnerAccessBridge}=require('../packaging/unified/owner-access-bridg
 const SCRIPT='tools/v012-owner-grant-admin-cli-windows.mjs';
 const good=JSON.stringify({result:'RC012_WINDOWS_ADMIN_STATUS_PASS',
  nativeOwnerBound:true,workerActive:false,canaryAllowed:false})+'\n';
-function fixture(responses,{packaged=true,valid=true,mixedEnv=false}={}){
+function fixture(responses,{packaged=true,valid=true,mixedEnv=false,extraEnv={}}={}){
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-owner-ui-'));
  const file=path.join(root,...SCRIPT.split('/'));
  fs.mkdirSync(path.dirname(file),{recursive:true});
@@ -29,7 +29,7 @@ function fixture(responses,{packaged=true,valid=true,mixedEnv=false}={}){
     NODE_TLS_REJECT_UNAUTHORIZED:'0',APPDATA:'C:\\Users\\owner\\AppData\\Roaming',
     ...(mixedEnv?{'Node_Options':'--require attacker',
       'node_path':'C:\\hostile','electron_run_as_node':'0',
-      'NODE_V8_COVERAGE':'C:\\hostile','Node_Debug':'foo'}:{})}});
+      'NODE_V8_COVERAGE':'C:\\hostile','Node_Debug':'foo'}:{}),...extraEnv}});
  return {root,access,observed,cleanup:()=>fs.rmSync(root,{recursive:true,force:true})};
 }
 test('missing installed owner authority never invokes a process',async()=>{
@@ -137,5 +137,18 @@ test('inherited mixed-case Node and Electron injection knobs cannot reach the ow
    ['ELECTRON_RUN_AS_NODE']);
   assert.equal(e.ELECTRON_RUN_AS_NODE,'1');
   assert.equal(e.APPDATA,'C:\\Users\\owner\\AppData\\Roaming');
+ }finally{f.cleanup();}
+});
+
+test('owner CLI environment preserves safe values but rejects reserved key aliases',async()=>{
+ const extraEnv=JSON.parse('{"__proto__":"bad","Constructor":"bad","__PROTO__":"bad","constructor":"bad","ELECTRON_RUN_AS_NODE":"0","RC_QA_SAFE":"kept"}');
+ const f=fixture([{value:good}],{mixedEnv:true,extraEnv});try{
+  await f.access.status();
+  const e=f.observed[0].options.env;
+  assert.equal(Object.getPrototypeOf(e),null);
+  for(const k of Object.keys(e)) assert.ok(!/^(?:__proto__|constructor)$/i.test(k));
+  assert.equal(e.RC_QA_SAFE,'kept');
+  assert.equal(e.ELECTRON_RUN_AS_NODE,'1');
+  assert.deepEqual(Object.keys(e).filter(x=>/^(?:NODE_|ELECTRON_)/i.test(x)),['ELECTRON_RUN_AS_NODE']);
  }finally{f.cleanup();}
 });
