@@ -178,11 +178,26 @@ function Test-RcPrimaryTunnelTransientCondition([string]$Status,[string]$Failure
   return ($FailureCategory -ceq 'http_error' -and $HttpStatus -in @(502,503,504))
 }
 
+# Guard the actual JSON health envelope BEFORE converting its status code.
+# PowerShell converts null/missing http_status to integer 0; that must never
+# be accepted as evidence authorizing a process restart.
+function Test-RcPrimaryTunnelTrustedHealthSample($Response) {
+  if($null -eq $Response -or $Response -isnot [pscustomobject] -or $null -eq $Response.PSObject.Properties['status']){return $false}
+  $details=$Response.details
+  if($null -eq $details -or $details -isnot [pscustomobject]){return $false}
+  foreach($field in @('failure_category','http_status')){
+    if($null -eq $details.PSObject.Properties[$field]){return $false}
+  }
+  $http=$details.http_status
+  if($http -isnot [int] -and $http -isnot [long]){return $false}
+  return (Test-RcPrimaryTunnelTransientCondition ([string]$Response.status) ([string]$details.failure_category) ([int]$http))
+}
+
 # A new transient outage requires consecutive trusted local health samples.
 # Every 403 (including unsupported_country_region_territory) resets the age.
 function Record-RcPrimaryTunnelTransientObservation([hashtable]$Since,[string]$Profile,$Response,[DateTimeOffset]$Now) {
   if($Profile -ceq 'chatgpt-remote-commander' -and $Response -and
-     (Test-RcPrimaryTunnelTransientCondition ([string]$Response.status) ([string]$Response.details.failure_category) ([int]$Response.details.http_status))){
+     (Test-RcPrimaryTunnelTrustedHealthSample $Response)){
     if(-not $Since.ContainsKey($Profile)){$Since[$Profile]=$Now}
   }else{[void]$Since.Remove($Profile)}
 }
@@ -221,7 +236,7 @@ function Invoke-RcPrimaryTunnelTransientRecovery {
     [void]$Since.Remove($Item.Profile)
     return $false
   }
-  if(-not(Test-RcPrimaryTunnelTransientCondition ([string]$fresh.status) ([string]$fresh.details.failure_category) ([int]$fresh.details.http_status))){
+  if(-not(Test-RcPrimaryTunnelTrustedHealthSample $fresh)){
     [void]$Since.Remove($Item.Profile)
     return $false
   }
