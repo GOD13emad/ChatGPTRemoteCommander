@@ -182,7 +182,7 @@ const linuxOwnerRecoveryTests = [
   'profile-specific owner recovery capsules never share a Tunnel or private TLS pair'
 ];
 const slowWindowsGatewayTests = [
-  'v0.12 protected Core composition uses J01 and signed worker before real readText',
+  'v0.12 protected Core composition denies owner J01 and Worker without protected consent',
   'real full-catalog 0.12 owner-local protected boot stays fail-closed without native grants'
 ];
 const gatewayPatterns = slowWindowsGatewayTests.map(name => name.replaceAll('.', '[.]'));

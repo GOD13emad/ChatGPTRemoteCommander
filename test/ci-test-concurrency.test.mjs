@@ -891,7 +891,7 @@ test('V012 source regression retains every pinned test exactly once with bounded
     'Windows host TLS/Gateway fixtures must retain a separate process per file');
   const gateway=read('test/v2-private-tunnel-https-gateway.test.mjs');
   for(const name of [
-    'v0.12 protected Core composition uses J01 and signed worker before real readText',
+    'v0.12 protected Core composition denies owner J01 and Worker without protected consent',
     'real full-catalog 0.12 owner-local protected boot stays fail-closed without native grants'
   ]){
     assert.equal(gateway.split("test('"+name+"'").length,2,'exactly one pinned top-level fixture: '+name);
