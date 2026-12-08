@@ -432,7 +432,9 @@ function Test-Installation {
     if ($LASTEXITCODE -ne 0) {
       throw 'npm run test:qualification failed'
     }
-    & npm.cmd run audit
+    $auditCommit=(& git.exe -C $InstallDir rev-parse HEAD).Trim()
+    if($LASTEXITCODE -ne 0 -or $auditCommit -notmatch '^[0-9a-f]{40}$'){throw 'AUDIT_STAGE_COMMIT_INVALID'}
+    & npm.cmd run audit:staged -- $auditCommit
     if ($LASTEXITCODE -ne 0) {
       throw 'security audit failed'
     }

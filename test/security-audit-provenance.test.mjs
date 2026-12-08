@@ -99,7 +99,8 @@ test('real local Git fixtures distinguish complete, shallow and partial history'
   }
 });
 
-test('Linux source qualification hydrates shallow candidates without activating an installation',
+
+test('Linux installer and updater preserve exact shallow candidate provenance without live activation',
   {skip:process.platform!=='linux'},()=>{
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc-history-callers-'));
   const env={...process.env,GIT_TERMINAL_PROMPT:'0',GIT_NO_LAZY_FETCH:'1'};
@@ -110,7 +111,9 @@ test('Linux source qualification hydrates shallow candidates without activating 
     assert.ok(j>i);return source.slice(i,j);
   };
   const install=extract(read('install.sh'),'install_source() {','node_version_patched() {');
-  const prepare=extract(read('auto-update-linux.sh'),'prepare_stage_history(){','active_config(){');
+  const updater=read('auto-update-linux.sh');
+  assert.match(updater,/run_gate "\$STAGE_DIR" audit npm run audit:staged -- "\$COMMIT"/);
+  assert.doesNotMatch(updater,/prepare_stage_history\(\)/);
   function run(program,args,cwd,expected=0){
     const r=spawnSync(program,args,{cwd,env,encoding:'utf8',timeout:30000,windowsHide:true});
     assert.ifError(r.error);assert.equal(r.status,expected,program+' fixture: '+r.stderr.slice(-500));
@@ -119,7 +122,8 @@ test('Linux source qualification hydrates shallow candidates without activating 
   const git=(cwd,args)=>run('git',args,cwd);
   const check=(repo,sha)=>{
     assert.equal(git(repo,['rev-parse','HEAD']),sha);
-    assert.doesNotThrow(()=>assertCompleteAuditHistory(args=>git(repo,args)));
+    assert.equal(git(repo,['rev-parse','--is-shallow-repository']),'true');
+    assert.throws(()=>assertCompleteAuditHistory(args=>git(repo,args)),/SECURITY_AUDIT_SHALLOW_HISTORY/);
   };
   try{
     const origin=path.join(root,'origin');fs.mkdirSync(origin);git(origin,['init','-q']);
@@ -130,21 +134,61 @@ test('Linux source qualification hydrates shallow candidates without activating 
         '-c','core.hooksPath='+path.join(root,'absent-hooks'),'commit','-qm','fixture '+n]);
     }
     const sha=git(origin,['rev-parse','HEAD']),url=pathToFileURL(origin).href;
-    const fresh=path.join(root,'fresh'),existing=path.join(root,'existing'),candidate=path.join(root,'candidate');
-    const callInstall=target=>run('bash',['-c','set -euo pipefail\n'+install+
+    const fresh=path.join(root,'fresh'),existing=path.join(root,'existing'),candidate=path.join(root,'candidate'),nested=path.join(root,'nested'),shallowDonor=path.join(root,'shallow-donor');
+    const callInstall=(target,remoteUrl=url)=>run('bash',['-c','set -euo pipefail\n'+install+
       '\nINSTALL_DIR="$1"; REPO_URL="$2"; SOURCE_REF=HEAD; EXPECTED_COMMIT="$3"; install_source',
-      'fixture',target,url,sha],root);
+      'fixture',target,remoteUrl,sha],root);
     callInstall(fresh);check(fresh,sha);
     for(const dir of [existing,candidate])git(root,['clone','-q','--no-local','--depth=1',url,dir]);
     callInstall(existing);check(existing,sha);
-    const callPrepare=(source,expected,status=0)=>run('bash',['-c','set -euo pipefail\n'+prepare+
-      '\nREPO_URL="$2"; prepare_stage_history "$1" "$3"','fixture',candidate,source,expected],root,status);
-    callPrepare(url,'0'.repeat(40),1);
-    callPrepare(url+'-wrong',sha,1);
-    assert.equal(git(candidate,['rev-parse','--is-shallow-repository']),'true');
-    assert.equal(git(candidate,['rev-parse','HEAD']),sha);
-    callPrepare(url,sha);check(candidate,sha);
-    // A fully hydrated candidate does not need another fetch from its origin.
-    fs.renameSync(origin,origin+'-offline');callPrepare(url,sha);check(candidate,sha);
+    git(root,['clone','-q','--no-local','--depth=1',url,shallowDonor]);
+    callInstall(nested,pathToFileURL(shallowDonor).href);check(nested,sha);
+    check(candidate,sha);
+    // Explicit owner-independent, offline stage HEAD remains immutable.
+    fs.renameSync(origin,origin+'-offline');
+    check(candidate,sha);
+  }finally{fs.rmSync(root,{recursive:true,force:true});assert.equal(fs.existsSync(root),false);}
+});
+
+test('pinned staged audit accepts a shallow immutable source but never claims historical acceptance',()=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc-audit-staged-'));
+  const env={...process.env,GIT_NO_LAZY_FETCH:'1',GIT_TERMINAL_PROMPT:'0'};
+  function git(cwd,args){
+    const r=spawnSync('git',['-C',cwd,...args],{encoding:'utf8',env,timeout:15000});
+    assert.ifError(r.error);assert.equal(r.status,0,r.stderr.slice(-300));return r.stdout.trim();
+  }
+  function audit(cwd,...args){
+    return spawnSync(process.execPath,['test/security-audit.mjs',...args],{cwd,env,encoding:'utf8',timeout:15000});
+  }
+  try{
+    const origin=path.join(root,'origin');fs.mkdirSync(origin);
+    fs.mkdirSync(path.join(origin,'test'));fs.mkdirSync(path.join(origin,'tools'));
+    const repo=path.resolve(import.meta.dirname,'..');
+    for(const file of ['test/security-audit.mjs','tools/security-audit-history.mjs']){
+      fs.copyFileSync(path.join(repo,file),path.join(origin,file));
+    }
+    fs.writeFileSync(path.join(origin,'.gitignore'),
+      'config.local.json\n.env\nconnections.local.json\ncredentials/\ndownloads/\n');
+    git(origin,['init','-q']);git(origin,['add','.']);
+    git(origin,['-c','user.name=RC QA','-c','user.email=rc-qa@invalid.example',
+      '-c','commit.gpgsign=false','commit','-qm','staged fixture']);
+    const sha=git(origin,['rev-parse','HEAD']);
+    const staged=path.join(root,'staged');
+    git(root,['clone','-q','--no-local','--depth=1',pathToFileURL(origin).href,staged]);
+    const full=audit(staged);
+    assert.notEqual(full.status,0);
+    assert.match(full.stderr,/SECURITY_AUDIT_SHALLOW_HISTORY/);
+    const pinned=audit(staged,'--staged-current-only',sha);
+    assert.equal(pinned.status,0,pinned.stderr);
+    assert.match(pinned.stdout,/SECURITY_AUDIT_STAGED_CURRENT_PASS/);
+    assert.match(pinned.stdout,/SECURITY_AUDIT_HISTORY_NOT_RUN/);
+    assert.doesNotMatch(pinned.stdout,/^SECURITY_AUDIT_PASS$/m);
+    const different=audit(staged,'--staged-current-only','f'.repeat(40));
+    assert.notEqual(different.status,0);
+    assert.match(different.stderr,/SECURITY_AUDIT_PINNED_HEAD_MISMATCH/);
+    fs.appendFileSync(path.join(staged,'test/security-audit.mjs'),'\n// modified fixture');
+    const dirty=audit(staged,'--staged-current-only',sha);
+    assert.notEqual(dirty.status,0);
+    assert.match(dirty.stderr,/SECURITY_AUDIT_STAGED_SOURCE_DIRTY/);
   }finally{fs.rmSync(root,{recursive:true,force:true});assert.equal(fs.existsSync(root),false);}
 });

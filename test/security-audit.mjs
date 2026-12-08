@@ -16,9 +16,23 @@ function git(args, options = {}) {
   return result.stdout;
 }
 
-// Refuse incomplete history before the expensive scanner or any implicit fetch.
-assertCompleteAuditHistory(git);
-console.log('SECURITY_AUDIT_HISTORY_READY');
+// A pinned offline/staged checkout has no complete historical DAG by design.
+ // Never silently equate its current-tree scan to full source-history acceptance.
+const supplied=process.argv.slice(2);
+const stagedCurrentOnly=supplied.length===2 && supplied[0]==='--staged-current-only'
+  && /^[a-f0-9]{40}$/.test(supplied[1]);
+if(supplied.length!==0&&!stagedCurrentOnly)throw Error('SECURITY_AUDIT_SCOPE_INVALID');
+if(stagedCurrentOnly){
+  const actual=git(['rev-parse','HEAD']).trim();
+  if(actual!==supplied[1])throw Error('SECURITY_AUDIT_PINNED_HEAD_MISMATCH');
+  const changed=git(['status','--porcelain','--untracked-files=no']);
+  if(changed.trim())throw Error('SECURITY_AUDIT_STAGED_SOURCE_DIRTY');
+  console.log('SECURITY_AUDIT_HISTORY_NOT_RUN');
+}else{
+  // Fail closed on shallow or promisor-incomplete source in authoritative CI.
+  assertCompleteAuditHistory(git);
+  console.log('SECURITY_AUDIT_HISTORY_READY');
+}
 
 const patterns = [
   // Match a standalone key prefix, never the trailing "sk-" inside identifiers
@@ -415,12 +429,14 @@ for (const expectedIgnored of ['config.local.json', '.env', 'connections.local.j
   if (ignored.status !== 0) findings.push({ scope: 'CURRENT', type: 'Expected ignore missing', location: expectedIgnored });
 }
 
-const historyScan = await scanCompleteHistory();
-for (const type of historyScan.hits) {
-  findings.push({ scope: 'HISTORY', type, location: 'git log --all -p' });
+if(!stagedCurrentOnly){
+  const historyScan=await scanCompleteHistory();
+  for(const type of historyScan.hits){
+    findings.push({scope:'HISTORY',type,location:'git log --all -p'});
+  }
+  console.log('SECURITY_AUDIT_HISTORY_BYTES '+historyScan.bytes);
 }
-console.log('SECURITY_AUDIT_HISTORY_BYTES ' + historyScan.bytes);
-const emails = [...new Set(git(['log', '--all', '--format=%ae%n%ce']).split(/\r?\n/).filter(Boolean))].sort();
+const emails = stagedCurrentOnly?[]:[...new Set(git(['log', '--all', '--format=%ae%n%ce']).split(/\r?\n/).filter(Boolean))].sort();
 if (emails.length) {
   console.log('COMMIT_EMAILS (public metadata, not credentials):');
   for (const email of emails) console.log(`  ${email}`);
@@ -431,5 +447,10 @@ if (findings.length) {
   for (const finding of findings) console.error(JSON.stringify(finding));
   process.exit(1);
 }
-console.log('SECURITY_AUDIT_PASS');
-console.log('No secret-key, tunnel-id, private-key, bearer-token, GitHub-token, tracked local-config, or developer-path finding detected.');
+if(stagedCurrentOnly){
+  console.log('SECURITY_AUDIT_STAGED_CURRENT_PASS');
+  console.log('HISTORY_NOT_RUN: qualified full-history scan belongs to exact-source producer CI; this receipt is current-tree only.');
+}else{
+  console.log('SECURITY_AUDIT_PASS');
+  console.log('No secret-key, tunnel-id, private-key, bearer-token, GitHub-token, tracked local-config, or developer-path finding detected.');
+}

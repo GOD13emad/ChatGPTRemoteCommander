@@ -1492,7 +1492,7 @@ try{
   try{
     Run-Gate $stage.Dir 'check' @('run','check:qualification')
     Run-Gate $stage.Dir 'test' @('run','test:qualification')
-    Run-Gate $stage.Dir 'audit' @('run','audit')
+    Run-Gate $stage.Dir 'audit' @('run','audit:staged','--',$stage.Commit)
     Ensure-ProjectProvider (Get-PrimaryConfig)
     if($primaryConfig.powerMode.enabled-eq $true -and $primaryConfig.powerMode.guiControl.enabled-eq $true){
       # Unattended updates must not steal desktop focus. Full interactive GUI E2E

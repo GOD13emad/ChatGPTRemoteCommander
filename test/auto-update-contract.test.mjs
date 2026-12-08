@@ -630,7 +630,7 @@ test('Linux updater is candidate-first, hardware-gated, routed and rollback-awar
     'stage_release',
     'run_gate "$STAGE_DIR" check npm run check:qualification',
     'run_gate "$STAGE_DIR" test npm run test:qualification',
-    'run_gate "$STAGE_DIR" audit npm run audit',
+    'run_gate "$STAGE_DIR" audit npm run audit:staged -- "$COMMIT"',
     'copy-workflow-store.mjs',
     'workflow-shadow',
     'hardware-selftest.mjs',
@@ -1371,7 +1371,7 @@ test('Linux tunnel-client is required before release promotion and profile enrol
   const maintenanceStage=updater.indexOf('prepare_staged_tunnel_client "$STAGE_DIR"',sameCommit);
   const maintenanceControl=updater.indexOf('CONTROL="$(git -C "$INSTALL_DIR" rev-parse HEAD',sameCommit);
   const stage=updater.lastIndexOf('prepare_staged_tunnel_client "$STAGE_DIR"');
-  const audit=updater.indexOf('run_gate "$STAGE_DIR" audit npm run audit');
+  const audit=updater.indexOf('run_gate "$STAGE_DIR" audit npm run audit:staged -- "$COMMIT"');
   const candidateStart=updater.indexOf('PORT="$(node "$STAGE_DIR/tools/find-free-port.mjs"');
   assert.ok(updater.includes('prepare_staged_tunnel_client(){'),'pinned stage preflight function must exist');
   assert.ok(updater.includes('TUNNEL_STAGE_VERIFIED'),'stage requires verified version and upstream commit');
