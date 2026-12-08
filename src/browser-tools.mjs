@@ -291,9 +291,14 @@ export function createBrowserController({invoke=defaultInvoke,closeInvoke=defaul
  const readinessSnapshot=(ctx)=>{
    const cfg=ctx?.config?.powerMode?.browserControl??{};
    const enabled=ctx?.config?.powerMode?.enabled===true&&cfg.enabled===true;
-   const leased=!!session&&session.expires>now()&&!expiryRequested;
+   // Inspect only: do not invoke current(), which can schedule native cleanup.
+   const observedAt=now();
+   const leased=!!session&&session.expires>observedAt&&!expiryRequested;
+   const cleanupPending=expiryRequested||session?.cleanupPending===true||
+     (!!session&&session.expires<=observedAt);
    return Object.freeze({ok:true,source:'CONTROLLER_MEMORY',enabled,
-     available:enabled&&leased&&!session.cleanupPending,active:leased,leased,
+     available:enabled&&leased&&!cleanupPending&&!uncertain&&!chatMutationUncertain&&!busy,
+     active:leased,leased,busy,cleanupPending,
      backgroundOnly:!leased||session.foreground!==true,
      userDesktopTouched:leased&&session.foreground===true,
      uncertain,sessionResetRequired:chatMutationUncertain});

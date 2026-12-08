@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {createBrowserController,createBrowserBackendRouter} from '../src/browser-tools.mjs';
 import {readBrowserLeaseMarker} from '../src/browser-lease-store.mjs';
+import {classifyOwnedBrowserStatus} from '../src/hybrid-capability-discovery.mjs';
 
 function fixture(t){
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc-end-confirmation-'));
@@ -28,7 +29,7 @@ function fixture(t){
  return {ctl,ctx,calls,responses,get profile(){return profile;},
   begin:()=>ctl.execute(ctx,'browser_session_begin',{mode:'isolated',ttlSeconds:30}),
   end:lease=>ctl.execute(ctx,'browser_session_end',{lease}),
-  expire:()=>{clock=30001;timer();}};
+  advancePastExpiry:()=>{clock=30001;},expire:()=>{clock=30001;timer();}};
 }
 
 for(const response of [new Error('BROWSER_HELPER_TIMEOUT'),{ok:true,closed:false},{ok:false,closed:true},{closed:true}]){
@@ -118,4 +119,31 @@ test('composed controller keeps Firefox routing and owned lease until cleanup co
  assert.deepEqual(await ctl.execute(ctx,'browser_session_end',{lease}),{ok:true,closed:true});
  assert.equal(readBrowserLeaseMarker(profile),null);
  assert.deepEqual(calls,['firefox:start','firefox:end','chromium:status','firefox:end']);
+});
+
+test('read-only readiness distinguishes expired lease awaiting timer and unconfirmed native cleanup from idle',async t=>{
+ const f=fixture(t);await f.begin();
+ f.advancePastExpiry();
+ const before=f.ctl.readinessSnapshot(f.ctx);
+ assert.equal(before.cleanupPending,true);
+ assert.equal(before.leased,false);
+ assert.equal(classifyOwnedBrowserStatus(before).status,'BROWSER_OUTCOME_RECONCILIATION_REQUIRED');
+ assert.deepEqual(f.calls,['start'],'readiness never invokes native cleanup');
+ let finish;f.responses.push(()=>new Promise(resolve=>{finish=resolve;}));
+ f.expire();await new Promise(r=>setImmediate(r));
+ const during=f.ctl.readinessSnapshot(f.ctx);
+ assert.equal(during.cleanupPending,true);assert.equal(during.busy,true);
+ assert.equal(classifyOwnedBrowserStatus(during).status,'BROWSER_OUTCOME_RECONCILIATION_REQUIRED');
+ finish({ok:true,closed:false});await new Promise(r=>setImmediate(r));
+ const failed=f.ctl.readinessSnapshot(f.ctx);
+ assert.equal(failed.uncertain,true);assert.equal(failed.cleanupPending,true);
+ assert.equal(classifyOwnedBrowserStatus(failed).status,'BROWSER_OUTCOME_RECONCILIATION_REQUIRED');
+ assert.ok(readBrowserLeaseMarker(f.profile));
+ assert.deepEqual(f.calls,['start','end']);
+ await assert.rejects(f.begin(),/BROWSER_SESSION_END_UNCONFIRMED/);
+ const cleared=f.ctl.readinessSnapshot(f.ctx);
+ assert.equal(cleared.cleanupPending,false);assert.equal(cleared.uncertain,false);
+ assert.equal(classifyOwnedBrowserStatus(cleared).status,'BROWSER_NO_ACTIVE_OWNER_LEASE');
+ assert.equal(readBrowserLeaseMarker(f.profile),null);
+ assert.deepEqual(f.calls,['start','end','end']);
 });
