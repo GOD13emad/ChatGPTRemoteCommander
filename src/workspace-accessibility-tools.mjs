@@ -57,7 +57,16 @@ export async function nativeAtspi(request,{timeoutMs=7000}={}){
 export function createWorkspaceAccessibilityTools({gui,transport=nativeAtspi,sessions=new Map(),now=()=>Date.now()}){
  if(typeof gui!=='function'||typeof transport!=='function'||!(sessions instanceof Map))error('BACKEND_INVALID');
  const clock=()=>now();
- const prune=()=>{for(const [lease,s] of sessions)if(clock()>s.expiresAt)sessions.delete(lease)};
+ const live=(s,t)=>Number.isSafeInteger(t)&&Number.isSafeInteger(s?.createdAt)&&
+  t>=s.createdAt&&t<s.expiresAt;
+ const prune=()=>{const t=clock();for(const [lease,s] of sessions)if(!live(s,t))sessions.delete(lease)};
+ const requireCurrent=(a,s)=>{
+  if(sessions.get(a.lease)!==s||!live(s,clock())){
+   if(sessions.get(a.lease)===s)sessions.delete(a.lease);
+   s.elements.clear();
+   error('LEASE_UNBOUND');
+  }
+ };
  const session=(a,takeover=false)=>{
   identity(a);prune();
   const s=sessions.get(a.lease);
@@ -84,6 +93,9 @@ export function createWorkspaceAccessibilityTools({gui,transport=nativeAtspi,ses
    identity(args);prune();if(sessions.size>=12)error('LEASE_CAPACITY');
    if(args.mode==='takeover'&&(!args.explicitUserAuthorization||args.explicitUserAuthorization.length<8))error('AUTHORIZATION_REQUIRED');
    await guiReady();
+   // Lease time starts before the native admission, not after slow GUI verification.
+   const createdAt=clock();
+   if(!Number.isSafeInteger(createdAt)||createdAt<0)error('LEASE_UNBOUND');
    const begin=await gui('gui_session_begin',{mode:args.mode,ttlSeconds:50,...(args.mode==='takeover'?{explicitUserAuthorization:args.explicitUserAuthorization}:{})});
    if(!begin?.lease||begin.mode!==args.mode)error('LEASE_NOT_GRANTED');
    try{
@@ -94,18 +106,28 @@ export function createWorkspaceAccessibilityTools({gui,transport=nativeAtspi,ses
     w.title=matches[0].title??matches[0].Title;
     if(!titleMatch(w.title,w.title))error('WINDOW_TITLE_UNVERIFIED');
     if(args.mode==='takeover'&&matches[0].focused!==true&&matches[0].Focused!==true)error('FOCUS_NOT_CONFIRMED');
-    sessions.set(begin.lease,{...w,mode:args.mode,expiresAt:clock()+45000,elements:new Map()});
+    const state={...w,mode:args.mode,createdAt,expiresAt:createdAt+45000,elements:new Map(),busy:false};
+    if(!live(state,clock())||sessions.has(begin.lease))error('LEASE_UNBOUND');
+    sessions.set(begin.lease,state);
     return {ok:true,lease:begin.lease,mode:args.mode,processId:w.pid,handle:w.handle,semanticOnly:true,monitorCoordinatesUsed:false};
    }catch(e){await gui('gui_session_end',{lease:begin.lease});throw e}
   }
   if(name==='workspace_accessibility_end'){
    prune();const s=sessions.get(args.lease);if(!s)error('LEASE_UNBOUND');
-   sessions.delete(args.lease);return gui('gui_session_end',{lease:args.lease});
+   sessions.delete(args.lease);s.elements.clear();
+   return gui('gui_session_end',{lease:args.lease});
   }
   const s=session(args,name==='workspace_accessibility_type'||name==='workspace_accessibility_invoke');
+  if(s.busy)error('LEASE_BUSY');
+  s.busy=true;
+  try{
+  // Refresh attempts invalidate old tokens before any asynchronous observation.
+  if(name==='workspace_accessibility_snapshot')s.elements.clear();
   await exact(s,args.lease,name==='workspace_accessibility_type'||name==='workspace_accessibility_invoke');
+  requireCurrent(args,s);
   if(name==='workspace_accessibility_snapshot'){
    const result=await through(s,args,'snapshot');
+   requireCurrent(args,s);
    if(!Array.isArray(result.controls)||result.controls.length>80)error('SNAPSHOT_INVALID');
    s.elements.clear();
    const controls=result.controls.map(c=>{
@@ -118,15 +140,20 @@ export function createWorkspaceAccessibilityTools({gui,transport=nativeAtspi,ses
   }
   if(name!=='workspace_accessibility_type'&&name!=='workspace_accessibility_invoke')error('UNKNOWN_TOOL');
   const element=s.elements.get(args.elementId);
-  if(!element||clock()-element.issuedAt>20000)error('ELEMENT_STALE_OR_UNBOUND');
+  const t=clock();
+  if(!element||!Number.isSafeInteger(t)||t<element.issuedAt||t-element.issuedAt>20000)
+   error('ELEMENT_STALE_OR_UNBOUND');
   if(name==='workspace_accessibility_type'&&element.editable!==true)error('ELEMENT_NOT_EDITABLE');
   if(name==='workspace_accessibility_invoke'&&!['click','press'].includes(element.action))error('ELEMENT_NOT_INVOKABLE');
-  // Single-use element: no duplicate delivery after an ambiguous/timeout result.
-  s.elements.delete(args.elementId);
+  // Every dispatched effect may change the tree, including ambiguous/timeout
+  // outcomes. Consume the entire snapshot before dispatch; require fresh observation.
+  requireCurrent(args,s);
+  s.elements.clear();
   const result=await through(s,args,name==='workspace_accessibility_type'?'type':'invoke',
    {path:element.path,expectedRole:element.role,expectedName:element.name,
     ...(name==='workspace_accessibility_type'?{text:args.text}:{})});
   if(result.ok!==true)error('NATIVE_NOT_CONFIRMED');
   return {ok:true,effect:result.effect,semanticOnly:true,ownerPid:s.pid,monitorCoordinatesUsed:false};
+  }finally{s.busy=false;}
  }};
 }
