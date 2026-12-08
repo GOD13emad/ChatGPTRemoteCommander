@@ -157,3 +157,30 @@ test('private temp release refuses a replaced path without deleting it',{skip:pr
  }
  assert.equal(fs.existsSync(dir),false);
 });
+
+test('unverified disappearance of owned temp path retains cleanup obligation',{skip:process.platform!=='linux'},()=>{
+ const r=prepareOwnedChromiumTemp({platform:'linux',isolated:true,headless:true,
+  tmpdir:'/long/'.repeat(20),env:{}});
+ const dir=r.env.TMPDIR,held=dir+'-held';
+ const identity=fs.lstatSync(dir);
+ try{
+  fs.writeFileSync(dir+'/synthetic-marker','inert');
+  fs.renameSync(dir,held);
+  assert.throws(()=>r.release(),/BROWSER_PRIVATE_TEMP_CLEANUP_UNCONFIRMED/);
+  assert.equal(fs.readFileSync(held+'/synthetic-marker','utf8'),'inert');
+  assert.throws(()=>r.release(),/BROWSER_PRIVATE_TEMP_CLEANUP_UNCONFIRMED/);
+  fs.renameSync(held,dir);
+  r.release();
+  assert.equal(fs.existsSync(dir),false);
+  r.release();
+ }finally{
+  // Remove only the original synthetic fixture, never an unrelated path.
+  for(const name of [held,dir]){
+   if(!fs.existsSync(name))continue;
+   const current=fs.lstatSync(name);
+   if(current.dev!==identity.dev||current.ino!==identity.ino)throw Error('FIXTURE_IDENTITY_CHANGED');
+   fs.rmSync(name,{recursive:true});
+  }
+ }
+});
+
