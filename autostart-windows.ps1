@@ -168,13 +168,42 @@ function Test-TunnelReady([int]$Port) {
     return $false
   }
 }
-$script:TunnelControlPlaneNextCheck = @{}; $script:TunnelControlPlaneLastState = @{}; $script:PrimaryTunnelTransientSince = @{}; $script:PrimaryTunnelTransientAttempted = @{}
-function Observe-TunnelControlPlane([string]$Profile,[int]$Port) {
-  if($Port -le 0){[void]$script:PrimaryTunnelTransientSince.Remove($Profile);return}; $now=[DateTimeOffset]::UtcNow; $next=$script:TunnelControlPlaneNextCheck[$Profile]
+$script:TunnelControlPlaneNextCheck = @{}; $script:TunnelControlPlaneLastState = @{}; $script:PrimaryTunnelTransientSince = @{}; $script:PrimaryTunnelTransientAttempted = @{}; $script:PrimaryTunnelTransientGeneration = @{}
+function Observe-TunnelControlPlane([string]$Profile,[int]$Port,$Process=$null) {
+  if($Port -le 0){
+    [void]$script:PrimaryTunnelTransientSince.Remove($Profile)
+    [void]$script:PrimaryTunnelTransientGeneration.Remove($Profile)
+    return
+  }
+  # The observed outage age is valid only for the SAME exact OS process
+  # generation. A fresh PID or reused PID with a new CreationDate starts anew.
+  if($Profile -ceq 'chatgpt-remote-commander'){
+    $generation=''
+    try {
+      if($Process -and $Process.ProcessId -and $Process.CreationDate){
+        $pidValue=[int]$Process.ProcessId
+        $born=[datetime]$Process.CreationDate
+        if($pidValue -gt 0 -and $born.Year -ge 2000){
+          $generation=([string]$pidValue)+'|'+([string]$born.ToUniversalTime().Ticks)
+        }
+      }
+    } catch { $generation='' }
+    if(-not $generation){
+      [void]$script:PrimaryTunnelTransientGeneration.Remove($Profile)
+      [void]$script:PrimaryTunnelTransientSince.Remove($Profile)
+    } elseif([string]$script:PrimaryTunnelTransientGeneration[$Profile] -cne $generation){
+      [void]$script:PrimaryTunnelTransientSince.Remove($Profile)
+      $script:PrimaryTunnelTransientGeneration[$Profile]=$generation
+    }
+  }
+  $now=[DateTimeOffset]::UtcNow; $next=$script:TunnelControlPlaneNextCheck[$Profile]
   if($next -and $now -lt [DateTimeOffset]$next){return}
   $script:TunnelControlPlaneNextCheck[$Profile]=$now.AddSeconds(30)
   try{$r=Invoke-RestMethod "http://127.0.0.1:$Port/health/control-plane" -TimeoutSec 2 -ErrorAction Stop}catch{[void]$script:PrimaryTunnelTransientSince.Remove($Profile);return}
-  Record-RcPrimaryTunnelTransientObservation $script:PrimaryTunnelTransientSince $Profile $r $now
+  if($Profile -cne 'chatgpt-remote-commander' -or
+     $script:PrimaryTunnelTransientGeneration.ContainsKey($Profile)){
+    Record-RcPrimaryTunnelTransientObservation $script:PrimaryTunnelTransientSince $Profile $r $now
+  }
   $previous=[string]$script:TunnelControlPlaneLastState[$Profile]
   if([string]$r.status -eq 'degraded') {
     $category=[string]$r.details.failure_category; if($category -notin @('http_error','network_error','timeout','auth_error','transport_error')){$category='other'}
@@ -317,7 +346,7 @@ try {
           [void]$missingLogged.Remove($item.Profile)
           $process = Get-TunnelProcess $item.Profile $exe
           $ready = Test-TunnelReady $item.HealthPort
-          Observe-TunnelControlPlane $item.Profile $item.HealthPort
+          Observe-TunnelControlPlane $item.Profile $item.HealthPort $process
           if (-not $process -and $ready) {
             if (-not $ownerUnknownLogged.ContainsKey($item.Profile)) {
               Write-SupervisorLog "TUNNEL_OWNER_UNVERIFIED profile=$($item.Profile) port=$($item.HealthPort); skipping competing launch"
