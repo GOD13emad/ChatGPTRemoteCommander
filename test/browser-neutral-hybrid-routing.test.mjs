@@ -29,11 +29,17 @@ test('UIA precedes scoped CUA for Windows Firefox',()=>{
  const x=plan({platform:'win32',application:{browserFamily:'firefox'},capabilities:{windowsUIA:true,cuaVerifiedOwnerTarget:true},grants:{nativeBrowserUI:true,visualFallback:true}});
  assert.equal(x.provider,'windows-uia-native');assert.deepEqual(x.fallbackProviders,['cua-last-resort']);
 });
-test('Dedicated Commander browser is only for ChatGPT connection',()=>{
+test('Verified Commander browser is isolated and only selected for explicit new browser purposes',()=>{
  const c={commanderOwnedBrowser:true};
  assert.equal(plan({target:'new-browser',capabilities:c}).code,'OWNED_BROWSER_UNAVAILABLE');
- assert.equal(plan({target:'new-browser',application:{purpose:'general-browser'},capabilities:c}).code,'OWNED_BROWSER_UNAVAILABLE');
- assert.equal(plan({target:'new-browser',application:{purpose:'chatgpt-connection'},capabilities:c}).provider,'commander-owned-browser');
+ assert.equal(plan({target:'new-browser',application:{purpose:'project'},capabilities:c}).code,'OWNED_BROWSER_UNAVAILABLE');
+ const general=plan({target:'new-browser',application:{purpose:'general-browser'},capabilities:c});
+ assert.equal(general.provider,'commander-owned-browser');
+ assert.equal(general.mode,'OWNED_ISOLATED_BROWSER');
+ const dedicated=plan({target:'new-browser',application:{purpose:'chatgpt-connection'},capabilities:c});
+ assert.equal(dedicated.provider,'commander-owned-browser');assert.equal(dedicated.mode,'CHATGPT_CONNECTION_ONLY');
+ const existing=plan({target:'existing-browser',application:{purpose:'general-browser'},capabilities:c});
+ assert.equal(existing.status,'BLOCKED');assert.deepEqual(existing.fallbackProviders,[]);
 });
 test('No credential copy, unowned or unconsented access',()=>{
  assert.equal(plan({ownerSession:false,capabilities:{linuxATSPI:true},grants:{nativeBrowserUI:true}}).code,'OWNER_SESSION_REQUIRED');
