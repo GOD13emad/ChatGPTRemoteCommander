@@ -272,3 +272,41 @@ for(const platform of ['linux','windows']){
   assert.deepEqual(f.calls,['claim','PRE_EFFECT_ABORTED','close']);
  });
 }
+
+for(const platform of ['linux','windows']){
+ test(`${platform}: final observation rejects publication drift during native verify`,async()=>{
+  const f=fixture(platform);
+  f.adapter.verify=async()=>{
+   f.set({publicationState:'PUBLISHED_UNACCEPTED',releasePublishedAndAccepted:false});
+   return true;
+  };
+  await assert.rejects(executeProductionActivation({action:'activate',...f}),
+   {code:'RC012_ACTIVATION_POST_EFFECT_VERIFICATION_FAILED'});
+  assert.equal(f.calls.includes('VERIFIED'),false);
+  assert.equal(f.calls.includes('ROLLBACK_VERIFIED'),true);
+ });
+ test(`${platform}: final observation rejects legacy loss during explicit rollback verify`,async()=>{
+  const f=fixture(platform);
+  f.set({bootstrapScope:'OWNER_PINNED_OPERATIONS_V1'});
+  f.adapter.verifyRestored=async()=>{
+   f.set({originalLegacyServiceActive:false});
+   return true;
+  };
+  await assert.rejects(executeProductionActivation({action:'rollback',...f}),
+   {code:'RC012_ACTIVATION_POST_EFFECT_VERIFICATION_FAILED'});
+  assert.equal(f.calls.includes('ROLLBACK_VERIFIED'),false);
+  assert.equal(f.calls.at(-1),'LOCK_RETAINED');
+ });
+ test(`${platform}: automatic rescue cannot claim rollback after legacy loss during verify`,async()=>{
+  const f=fixture(platform);
+  f.adapter.verify=async()=>false;
+  f.adapter.verifyRestored=async()=>{
+   f.set({originalLegacyServiceActive:false});
+   return true;
+  };
+  await assert.rejects(executeProductionActivation({action:'activate',...f}),
+   {code:'RC012_ACTIVATION_EFFECT_UNCERTAIN_LOCK_RETAINED'});
+  assert.equal(f.calls.includes('ROLLBACK_VERIFIED'),false);
+  assert.equal(f.calls.at(-1),'LOCK_RETAINED');
+ });
+}

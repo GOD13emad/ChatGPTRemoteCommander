@@ -152,15 +152,17 @@ export async function executeProductionActivation({
     effectEntered=true;
     if(action==='rollback')await adapter.restore(plan);
     else await adapter.activate(plan);
-    const after=snapshot(await adapter.inspect());
-    if(!unchangedCore(baseline,after)
-      ||(action==='rollback'&&ROLLBACK_CHECKS.some(k=>after[k]!==true))
-      ||after.bootstrapScope!==plan.desiredBootstrapScope
-      ||(action==='activate'&&planProductionActivation(
-        {...after,bootstrapScope:'OWNER_PINNED_READ_ONLY_CANARY'},
-        {action:'activate',channel}).status!=='READY')
-      ||action==='activate'&&await adapter.verify(plan)!==true
-      ||action==='rollback'&&await adapter.verifyRestored(plan)!==true)
+    const matches=after=>unchangedCore(baseline,after)
+      &&after.bootstrapScope===plan.desiredBootstrapScope
+      &&(action==='rollback'
+        ?ROLLBACK_CHECKS.every(k=>after[k]===true)
+        :planProductionActivation(
+          {...after,bootstrapScope:'OWNER_PINNED_READ_ONLY_CANARY'},
+          {action:'activate',channel}).status==='READY');
+    if(!matches(snapshot(await adapter.inspect()))
+      ||(action==='activate'?await adapter.verify(plan):await adapter.verifyRestored(plan))!==true
+      // An async native verifier is not a lease on the observed state.
+      ||!matches(snapshot(await adapter.inspect())))
       FAIL('RC012_ACTIVATION_POST_EFFECT_VERIFICATION_FAILED');
     await journal.write(action==='rollback'?'ROLLBACK_VERIFIED':'VERIFIED',{
       action,version:baseline.packageVersion});
@@ -175,10 +177,12 @@ export async function executeProductionActivation({
       // service. NEVER restore by overwriting a Tunnel or another profile.
       try{
         await adapter.restore(plan);
-        const restored=snapshot(await adapter.inspect());
-        if(!unchangedCore(baseline,restored)
-          ||restored.bootstrapScope!==baseline.bootstrapScope
-          ||await adapter.verifyRestored(plan)!==true)
+        const restoredMatches=restored=>unchangedCore(baseline,restored)
+          &&restored.bootstrapScope===baseline.bootstrapScope
+          &&ROLLBACK_CHECKS.every(k=>restored[k]===true);
+        if(!restoredMatches(snapshot(await adapter.inspect()))
+          ||await adapter.verifyRestored(plan)!==true
+          ||!restoredMatches(snapshot(await adapter.inspect())))
           FAIL('RC012_ACTIVATION_ROLLBACK_NOT_VERIFIED');
         await journal.write('ROLLBACK_VERIFIED',{
           action,version:baseline.packageVersion});
