@@ -305,3 +305,16 @@ test('existing Chromium CDP requires explicitly classified non-default profile, 
  assert.ok(!fallback.fallbackProviders.includes('chrome-devtools-mcp'));
 });
 
+
+test('invalid application payloads use the stable AgentOS input error',()=>{
+ const input={platform:'win32',ownerSession:true,target:'new-browser',
+  capabilities:{commanderOwnedBrowser:true}};
+ for(const application of [null,false,true,0,1,'chrome',[],[{}],()=>{}]){
+  assert.throws(()=>chooseAgentOSProvider({...input,application}),
+   {message:'AGENTOS_INPUT_INVALID'});
+ }
+ // Omitted application remains a valid empty object; it never grants a browser.
+ const without=chooseAgentOSProvider(input);
+ assert.equal(without.status,'BLOCKED');
+ assert.equal(without.code,'OWNED_BROWSER_UNAVAILABLE');
+});
