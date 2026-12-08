@@ -3,16 +3,22 @@ import { spawn, spawnSync } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
 import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
-import {isVerifiedSyntheticNotionBearer} from '../tools/security-audit-history.mjs';
+import {assertCompleteAuditHistory,isVerifiedSyntheticNotionBearer} from '../tools/security-audit-history.mjs';
 
 const repoRoot = resolve(fileURLToPath(new URL('../', import.meta.url)));
+// History acquisition and the credential audit are distinct qualification stages.
+const auditGitEnv = {...process.env,GIT_NO_LAZY_FETCH:'1'};
 function git(args, options = {}) {
   const result = spawnSync('git', ['-c',`safe.directory=${repoRoot}`,'-C',repoRoot,...args], {
-    cwd:repoRoot, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, ...options
+    cwd:repoRoot, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, ...options, env:auditGitEnv
   });
   if (result.status !== 0) throw new Error(result.stderr || `git ${args.join(' ')} failed`);
   return result.stdout;
 }
+
+// Refuse incomplete history before the expensive scanner or any implicit fetch.
+assertCompleteAuditHistory(git);
+console.log('SECURITY_AUDIT_HISTORY_READY');
 
 const patterns = [
   // Match a standalone key prefix, never the trailing "sk-" inside identifiers
@@ -359,7 +365,7 @@ if(provenanceProbe(knownNotionCommit,knownNotionFile,notionSynthetic)
   throw new Error('SECURITY_AUDIT_STREAM_PROVENANCE_REGRESSION');
 async function scanCompleteHistory() {
   const args = ['-c',`safe.directory=${repoRoot}`,'-C',repoRoot,'log', '--all', '-p', '--no-color', '--no-ext-diff'];
-  const child = spawn('git', args, { cwd:repoRoot, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn('git', args, { cwd:repoRoot, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env:auditGitEnv });
   const closed = new Promise((resolve, reject) => {
     child.once('error', reject);
     child.once('close', (code, signal) => resolve({ code, signal }));

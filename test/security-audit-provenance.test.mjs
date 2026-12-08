@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {historyMatchProvenance,isVerifiedSyntheticNotionBearer} from '../tools/security-audit-history.mjs';
+import {assertCompleteAuditHistory,historyMatchProvenance,isVerifiedSyntheticNotionBearer} from '../tools/security-audit-history.mjs';
 
 const commit='7b28ae4ffbfc3094c70647fd1ad8c4c491ba7bf5';
 const earlierFixtureCommit='7602330376070ca3681838e49bf7f932179a04d9';
@@ -33,4 +33,24 @@ test('historical provenance never promotes a commit-message match to a changed f
 test('reject malformed provenance offsets',()=>{
   assert.throws(()=>historyMatchProvenance('',-1),/HISTORY_PROVENANCE_INPUT_INVALID/);
   assert.throws(()=>historyMatchProvenance('',5),/HISTORY_PROVENANCE_INPUT_INVALID/);
+});
+
+test('full-history preflight refuses shallow or incomplete history before scanning',()=>{
+  const answers=(...values)=>()=>values.shift();
+  assert.doesNotThrow(()=>assertCompleteAuditHistory(answers('false\n','')));
+  assert.throws(()=>assertCompleteAuditHistory(answers('true\n')),/SECURITY_AUDIT_SHALLOW_HISTORY/);
+  assert.throws(()=>assertCompleteAuditHistory(answers('false\n','?'+'a'.repeat(40)+'\n?'+'b'.repeat(64)+'\n')),
+    /SECURITY_AUDIT_HISTORY_INCOMPLETE missing=2/);
+  assert.throws(()=>assertCompleteAuditHistory(answers('false\n','unexpected output\n')),
+    /SECURITY_AUDIT_HISTORY_PROBE_INVALID/);
+  assert.throws(()=>assertCompleteAuditHistory(answers('unexpected\n')),/SECURITY_AUDIT_HISTORY_PROBE_INVALID/);
+  assert.throws(()=>assertCompleteAuditHistory(()=>{throw Error('GIT_PROBE_FAILED');}),/GIT_PROBE_FAILED/);
+});
+test('full-history preflight uses one read-only inventory and never requests remote objects',()=>{
+  const calls=[];
+  assertCompleteAuditHistory(args=>{calls.push(args);return calls.length===1?'false\r\n':'';});
+  assert.deepEqual(calls,[
+    ['rev-parse','--is-shallow-repository'],
+    ['rev-list','--objects','--quiet','--missing=print','--all']
+  ]);
 });
