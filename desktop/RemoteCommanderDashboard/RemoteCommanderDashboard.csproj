@@ -13,9 +13,9 @@
     <Product>Remote Commander by TandemVector Labs</Product>
     <Description>Unsigned Windows preview distributed by the Remote Commander project. Publisher identity not Authenticode verified.</Description>
     <RootNamespace>RemoteCommander</RootNamespace>
-    <Version>0.12.0-dev.99</Version>
-    <FileVersion>0.12.0.99</FileVersion>
-    <AssemblyVersion>0.12.0.99</AssemblyVersion>
+    <Version>0.12.0-dev.102</Version>
+    <FileVersion>0.12.0.102</FileVersion>
+    <AssemblyVersion>0.12.0.102</AssemblyVersion>
   </PropertyGroup>
   <ItemGroup>
     <EmbeddedResource Include="../../installer/products.json" LogicalName="RemoteCommander.OptionalProducts" />

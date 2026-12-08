@@ -173,7 +173,9 @@ function freePort(){
     });
   });
 }
-async function healthCheck(port,timeout=10000){
+// A cold sandboxed Windows runner can start the restricted Core after 10s.
+// Keep the readiness gate bounded and require a real loopback HTTP 200.
+async function healthCheck(port,timeout=20000){
   const started=Date.now();
   while(Date.now()-started<timeout){
     if(!child)throw Error('UNIFIED_PREVIEW_PROCESS_EXITED');
