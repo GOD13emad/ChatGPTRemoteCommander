@@ -55,3 +55,102 @@ foreach($marker in @(
  if(-not $body.Contains($marker)){throw ('MISSING_SAFE_RECOVERY_GUARD_'+$marker)}
 }
 Write-Output ("PASS total="+(1+$cases.Count)+" parse=0 restricted_to_primary=true once_per_supervisor=true")
+
+# Effect-path qualification: extract ONLY the guarded if statement by AST.
+# All OS/process/network operations are mocked inside a controlled runspace;
+# no real tunnel is stopped and no credential is decrypted by this test.
+$outer=@($ast.FindAll({
+ param($n)
+ $n -is [System.Management.Automation.Language.IfStatementAst] -and
+ $n.Extent.Text.TrimStart().StartsWith("if("+ '$item.Profile -ceq')
+},$true) | Where-Object {$_.Extent.Text.Contains('TUNNEL_PRIMARY_403_RECOVERY_ONCE')})
+if($outer.Count -ne 1){throw 'EXACT_PRIMARY_RECOVERY_EFFECT_BRANCH_NOT_FOUND'}
+$effect=[scriptblock]::Create('for($iteration=0;$iteration -lt 1;$iteration++){'+
+ $outer[0].Extent.Text+'}')
+function Invoke-MockedRecoveryCase {
+ param(
+  [string]$Profile='chatgpt-remote-commander',
+  [bool]$WrapperGood=$true,[bool]$ListenerGood=$true,
+  [bool]$CredentialGood=$true,[bool]$PidGood=$true,
+  [string]$FreshStatus='degraded',[int]$FreshHttp=403,
+  [double]$AgeSeconds=181,[bool]$AlreadyAttempted=$false
+ )
+ $Root='C:\OwnerApp'
+ $NodePath='C:\Program Files\nodejs\node.exe'
+ $CredentialScope='CurrentUser'
+ $exe='C:\OwnerApp\tools\tunnel-client.exe'
+ $item=[pscustomobject]@{Profile=$Profile;HealthPort=47832;
+  Credential='C:\OwnerApp\private-credential'}
+ $process=[pscustomobject]@{ProcessId=70101;ParentProcessId=70202;
+  CreationDate=[datetime]'2026-12-08T10:00:00Z';
+  ExecutablePath=$exe}
+ $ready=$true
+ $script:PrimaryTunnel403Since=@{
+  $Profile=[DateTimeOffset]::UtcNow.AddSeconds(-$AgeSeconds)
+ }
+ $script:PrimaryTunnelSelfHealAttempted=@{}
+ if($AlreadyAttempted){
+  $script:PrimaryTunnelSelfHealAttempted[$Profile]=$true
+ }
+ $script:MockStopped=[Collections.Generic.List[int]]::new()
+ $script:MockLog=[Collections.Generic.List[string]]::new()
+ function Get-TunnelProcess {
+  param($Profile,$Exe)
+  if($PidGood){return $process}
+  return [pscustomobject]@{ProcessId=99999;ParentProcessId=70202;
+   CreationDate=$process.CreationDate;ExecutablePath=$exe}
+ }
+ function Invoke-RestMethod {
+  [CmdletBinding()]param([string]$Uri,[int]$TimeoutSec)
+  return [pscustomobject]@{status=$FreshStatus;
+   details=[pscustomobject]@{failure_category='http_error';http_status=$FreshHttp}}
+ }
+ function Get-NetTCPConnection {
+  [CmdletBinding()]param([int]$LocalPort,[string]$State)
+  $owner=if($ListenerGood){70101}else{99999}
+  return [pscustomobject]@{LocalAddress='127.0.0.1';OwningProcess=$owner}
+ }
+ function Get-CimInstance {
+  [CmdletBinding()]param([string]$ClassName,[string]$Filter)
+  $path=if($WrapperGood){'C:\Program Files\nodejs\node.exe'}
+    else{'C:\Untrusted\node.exe'}
+  return [pscustomobject]@{
+   Name='node.exe';ExecutablePath=$path;
+   CommandLine='C:\Program Files\nodejs\node.exe "C:\OwnerApp\tools\tunnel-log-runner.mjs" --profile chatgpt-remote-commander'
+  }
+ }
+ function Test-RcCredential {param($Path,$Scope);return $CredentialGood}
+ function Write-SupervisorLog {param($Message);$script:MockLog.Add([string]$Message)}
+ function Stop-Process {
+  [CmdletBinding()]param([int]$Id,[switch]$Force)
+  if(-not $Force){throw 'MOCK_STOP_MUST_BE_FORCED'}
+  $script:MockStopped.Add($Id)
+ }
+ & $effect
+ $first=$script:MockStopped.Count
+ & $effect
+ $second=$script:MockStopped.Count
+ return [pscustomobject]@{First=$first;Second=$second;
+  LogCount=$script:MockLog.Count;
+  StoppedId=if($first){$script:MockStopped[0]}else{$null}}
+}
+$expected=Invoke-MockedRecoveryCase
+if($expected.First -ne 1 -or $expected.Second -ne 1 -or
+   $expected.StoppedId -ne 70101 -or $expected.LogCount -ne 1){
+ throw 'MOCKED_PRIMARY_RECOVERY_NOT_EXACTLY_ONCE'
+}
+$blocked=@(
+ @{WrapperGood=$false},@{ListenerGood=$false},
+ @{CredentialGood=$false},@{PidGood=$false},
+ @{Profile='MMZ'},@{Profile='saeed-emad'},
+ @{FreshStatus='ok'},@{FreshHttp=503},
+ @{AgeSeconds=10},@{AlreadyAttempted=$true}
+)
+foreach($case in $blocked){
+ $out=Invoke-MockedRecoveryCase @case
+ if($out.First -ne 0 -or $out.Second -ne 0 -or $out.LogCount -ne 0){
+  throw ('MOCKED_RECOVERY_WRONG_SCOPE_'+($case|ConvertTo-Json -Compress))
+ }
+}
+Write-Output ("PASS integration="+(1+$blocked.Count)+
+ " synthetic-process-only=true foreign-profiles-preserved=true")
