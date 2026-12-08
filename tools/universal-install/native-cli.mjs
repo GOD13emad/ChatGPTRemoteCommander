@@ -32,6 +32,7 @@ const NATIVE_APPROVALS=Object.freeze({
 const READ_ONLY_QUERIES=Object.freeze({
   '--activation-witness-status':'activationWitness',
   '--activation-service-status':'activationService',
+  '--activation-readiness':'activationReadiness',
   '--publication-status':'publicationStatus',
   '--dependency-verify-node-vendor':'dependencyVendor',
   '--dependency-verify-staged':'dependencyStaged',
@@ -242,22 +243,43 @@ export async function nativeCli(argv=process.argv.slice(2)){
   // override Windows Task Scheduler until that installed OS adapter is proven.
   if(readOnly==='activationWitness'){
     if(argv.length!==2)fail('UNIVERSAL_NATIVE_CLI_ARGUMENTS_INVALID');
-    if(process.platform!=='linux')
-      fail('RC012_NATIVE_WINDOWS_WITNESS_STATUS_NOT_QUALIFIED');
-    const {observeLinuxActivationWitness}=await import('./native-activation-witness.mjs');
-    return observeLinuxActivationWitness({profile:argv[1]});
+    if(process.platform==='linux'){
+      const {observeLinuxActivationWitness}=await import('./native-activation-witness.mjs');
+      return observeLinuxActivationWitness({profile:argv[1]});
+    }
+    if(process.platform==='win32'){
+      const {observeWindowsActivationWitness}=await import('./native-activation-witness-windows.mjs');
+      return observeWindowsActivationWitness({profile:argv[1]});
+    }
+    fail('RC012_ACTIVATION_WITNESS_PLATFORM_UNSUPPORTED');
   }
   if(readOnly==='activationService'){
     if(argv.length!==1)fail('UNIVERSAL_NATIVE_CLI_ARGUMENTS_INVALID');
-    if(process.platform!=='linux')
-      fail('RC012_NATIVE_WINDOWS_PRODUCTION_SERVICE_NOT_QUALIFIED');
-    const {createNativeLinuxProductionService}=await import('./native-production-systemd.mjs');
-    const s=createNativeLinuxProductionService().read();
-    return {schema:'rc012-native-production-service-status-v1',
-      platform:'linux',scope:s.scope,installedModule:s.installedModule,
-      nativeCandidateServiceObserved:true,legacyServiceObserved:true,
-      productionServiceEffectAuthorized:false,workerGrantIssued:false,
-      mainMcpCutover:false,changesApplied:false};
+    if(process.platform==='linux'){
+      const {createNativeLinuxProductionService}=await import('./native-production-systemd.mjs');
+      const s=createNativeLinuxProductionService().read();
+      return {schema:'rc012-native-production-service-status-v1',
+        platform:'linux',scope:s.scope,installedModule:s.installedModule,
+        nativeCandidateServiceObserved:true,legacyServiceObserved:true,
+        productionServiceEffectAuthorized:false,workerGrantIssued:false,
+        mainMcpCutover:false,changesApplied:false};
+    }
+    if(process.platform==='win32'){
+      const {createNativeWindowsOwnerService}=await import('./native-production-windows.mjs');
+      const s=createNativeWindowsOwnerService().read();
+      return {schema:'rc012-native-production-service-status-v1',
+        platform:'windows',scope:s.scope,taskRegistered:s.taskRegistered,
+        ownerBound:s.ownerBound,nativeCandidateServiceObserved:false,
+        legacyServiceObserved:false,legacyObservationQualified:false,
+        productionServiceEffectAuthorized:false,workerGrantIssued:false,
+        mainMcpCutover:false,changesApplied:false};
+    }
+    fail('RC012_ACTIVATION_SERVICE_PLATFORM_UNSUPPORTED');
+  }
+  if(readOnly==='activationReadiness'){
+    if(argv.length!==1)fail('UNIVERSAL_NATIVE_CLI_ARGUMENTS_INVALID');
+    const {inspectNativeActivationReadiness}=await import('./native-activation-readiness.mjs');
+    return inspectNativeActivationReadiness();
   }
   // Trusted owner GH CLI, explicit immutable repository ID and tag; read-only.
   // A publication observation is NOT a grant, install, approval or cutover.

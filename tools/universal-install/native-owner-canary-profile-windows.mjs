@@ -1,0 +1,162 @@
+// One owner-local, nonoperational Windows Native Canary profile.
+// Strictly stages a read-only owner-pinned candidate for a future signed
+// installed package. Does not grant J01/Worker, register a Task or switch Core.
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import os from 'node:os';
+import net from 'node:net';
+import {createHash} from 'node:crypto';
+import {execFileSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
+import {resolveWindowsNativeOwnerRoamingDirectory}
+  from '../../src/native-owner-session-provider-windows.mjs';
+import {ensureWindowsMonitorDirectories}
+  from '../../src/browser-companion-windows-private.mjs';
+import {readBoundHostConfiguration}
+  from '../../src/file-write-guard.mjs';
+import {observeWindowsActivationWitness}
+  from './native-activation-witness-windows.mjs';
+
+const fail=code=>{throw Object.assign(Error(code),{code});};
+const HEAD=/^[a-f0-9]{40}$/;
+const HOST=/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
+const port=p=>Number.isSafeInteger(p)&&p>=49152&&p<=65535;
+const hash=x=>createHash('sha256').update(x).digest('hex');
+const isPlain=x=>x!==null&&typeof x==='object'&&!Array.isArray(x)
+  &&Object.getPrototypeOf(x)===Object.prototype;
+
+/** Pure canonical proposal; no credentials, arbitrary roots or task effects. */
+export function planWindowsNativeCanaryProfile({
+  platform=process.platform,roaming,sourceConfig,sourceHead,hostId,
+  corePort,httpsPort
+}={}){
+  if(platform!=='win32'||typeof roaming!=='string'
+    ||!/^[A-Za-z]:[\\/]/.test(roaming)
+    ||path.win32.normalize(roaming)!==roaming
+    ||roaming.includes('\0'))
+    fail('RC012_WIN_CANARY_OWNER_ROOT_UNTRUSTED');
+  if(!HEAD.test(sourceHead??'')||!HOST.test(hostId??'')
+    ||!port(corePort)||!port(httpsPort)||corePort===httpsPort
+    ||!isPlain(sourceConfig)||sourceConfig.host!=='127.0.0.1'
+    ||sourceConfig.powerMode?.enabled!==false
+    ||sourceConfig.autoUpdate?.enabled!==true
+    ||!Array.isArray(sourceConfig.allowedRoots)
+    ||sourceConfig.allowedRoots.length<1)
+    fail('RC012_WIN_CANARY_PROFILE_INPUT_UNTRUSTED');
+  const ownerRoot=path.win32.join(roaming,'ChatGPTRemoteCommander');
+  const profilesRoot=path.win32.join(ownerRoot,'unified-profiles');
+  const dir=path.win32.join(profilesRoot,'default');
+  const configPath=path.win32.join(dir,'config.json');
+  const config=JSON.parse(JSON.stringify(sourceConfig));
+  config.host='127.0.0.1';
+  config.port=corePort;
+  config.deviceName=hostId;
+  config.instance={profile:'default',isolated:true};
+  config.allowedRoots=[dir];
+  config.requireTrustedIngress=true;
+  config.autoUpdate={...config.autoUpdate,enabled:false};
+  config.powerMode={...config.powerMode,enabled:false,
+    fullFilesystem:false,allowShell:false,allowProcessControl:false,
+    allowPermanentDelete:false};
+  config.browserCompanionMonitor={enabled:false};
+  config.durableWorkflows={enabled:false};
+  config.auditLog=path.win32.join(dir,'audit.jsonl');
+  config.runtimeState=path.win32.join(dir,'mcp-runtime.json');
+  config.nativeOwnerService={schema:'rc012-windows-owner-canary-v1',
+    tunnelProfile:'chatgpt-remote-commander',httpsPort,sourceHead};
+  const bytes=JSON.stringify(config,null,2)+'\n';
+  if(Buffer.byteLength(bytes,'utf8')>131072)
+    fail('RC012_WIN_CANARY_PROFILE_TOO_LARGE');
+  return Object.freeze({schema:'rc012-win-owner-canary-profile-plan-v1',
+    platform:'windows',sourceHead,ownerRoot,profilesRoot,dir,configPath,
+    bytes,sha256:hash(bytes),corePort,httpsPort,
+    ownerConsentGranted:false,workerGrantIssued:false,
+    nativeTaskRegistered:false,mainChatCutover:false});
+}
+async function available(portNumber){
+  await new Promise((resolve,reject)=>{
+    const server=net.createServer();
+    server.once('error',()=>reject(Object.assign(
+      Error('RC012_WIN_CANARY_PORT_NOT_AVAILABLE'),
+      {code:'RC012_WIN_CANARY_PORT_NOT_AVAILABLE'})));
+    server.listen({host:'127.0.0.1',port:portNumber,exclusive:true},
+      ()=>server.close(e=>e?reject(e):resolve()));
+  });
+}
+/** The native WTS, mTLS and PIN proof is read-only. Source and ancestry are
+ * checked again before an atomic no-overwrite owner-local profile write. */
+export async function stageWindowsNativeCanaryProfile({
+  corePort,httpsPort,sourceHead,sourceConfig,hostId=os.hostname(),
+  verifyWitness=observeWindowsActivationWitness,
+  readRoaming=resolveWindowsNativeOwnerRoamingDirectory,
+  ensurePrivate=ensureWindowsMonitorDirectories,
+  readBound=readBoundHostConfiguration,
+  checkPort=available
+}={}){
+  if(process.platform!=='win32')
+    fail('RC012_WIN_CANARY_PLATFORM_REQUIRED');
+  // This is a source-side provisioning step, not an installer effect or a
+  // public Core endpoint. Refuse fabricated source identity and dirty inputs.
+  const repo=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../..');
+  let head,template;
+  try{
+    head=execFileSync('git',['rev-parse','HEAD'],{
+      cwd:repo,encoding:'utf8',timeout:10000,
+      env:{...process.env,GIT_NO_LAZY_FETCH:'1'}
+    }).trim();
+    template=JSON.parse(await fs.readFile(path.join(repo,'config.json'),'utf8'));
+  }catch{fail('RC012_WIN_CANARY_SOURCE_NOT_VERIFIED');}
+  if(sourceHead!==head||!isPlain(sourceConfig)
+    ||JSON.stringify(sourceConfig)!==JSON.stringify(template))
+    fail('RC012_WIN_CANARY_SOURCE_NOT_VERIFIED');
+  const roaming=await readRoaming();
+  const plan=planWindowsNativeCanaryProfile({platform:process.platform,
+    roaming,sourceConfig,sourceHead,hostId,corePort,httpsPort});
+  // Refuse existing content: never silently adopt or overwrite another owner
+  // profile or an uncertain previous attempt.
+  try{await fs.lstat(plan.configPath);
+    fail('RC012_WIN_CANARY_PROFILE_ALREADY_EXISTS');
+  }catch(e){if(e.code!=='ENOENT')throw e;}
+  await ensurePrivate([plan.ownerRoot,plan.profilesRoot],{create:false});
+  const proof=await verifyWitness({profile:'chatgpt-remote-commander'});
+  if(proof?.authenticated!==true||proof?.controlPlanePollOk!==true
+    ||proof?.healthzStatus!==200||proof?.readyzStatus!==200)
+    fail('RC012_WIN_CANARY_TUNNEL_WITNESS_REQUIRED');
+  await checkPort(corePort);await checkPort(httpsPort);
+  await ensurePrivate([plan.dir],{create:true});
+  // Private Windows ACL on the directory must exist BEFORE creating a file.
+  await ensurePrivate([plan.dir],{create:false});
+  let created=false;
+  try{
+    const handle=await fs.open(plan.configPath,'wx',0o600);
+    created=true;
+    try{await handle.writeFile(plan.bytes,'utf8');await handle.sync();}
+    finally{await handle.close();}
+    await ensurePrivate([plan.dir],{create:false,
+      ownerFiles:[plan.configPath]});
+    const bound=await readBound({
+      explicitConfigPath:plan.configPath,
+      defaultConfigPath:path.resolve('config.json')
+    });
+    if(hash(bound.configRaw)!==plan.sha256||bound.configPath.toLowerCase()
+      !==plan.configPath.toLowerCase())
+      fail('RC012_WIN_CANARY_PROFILE_READBACK_DRIFT');
+    return Object.freeze({schema:'rc012-win-owner-canary-staging-receipt-v1',
+      profilePath:plan.configPath,sha256:plan.sha256,
+      sourceHead,corePort,httpsPort,
+      witnessAuthenticated:true,registeredTask:false,
+      protectedCoreStarted:false,workerGrantIssued:false,
+      mainChatCutover:false});
+  }catch(e){
+    if(created){
+      // Never delete content modified by another writer since our creation.
+      try{
+        const st=await fs.lstat(plan.configPath);
+        if(st.isFile()&&!st.isSymbolicLink()&&st.nlink===1
+          &&hash(await fs.readFile(plan.configPath))===plan.sha256)
+          await fs.unlink(plan.configPath);
+      }catch{ /* record primary failure; unknown cleanup is not PASS */ }
+    }
+    throw e;
+  }
+}
