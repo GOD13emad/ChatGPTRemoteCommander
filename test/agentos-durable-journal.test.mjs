@@ -21,7 +21,8 @@ function scenario(t,{focus='PRESERVED',throwAfterInvoke=false}={}){
  const controller=()=>createWorkspaceController({platform:'win32',ownerSession:async()=>true,
   journal,now:()=>1000,nativeCall:async (operation,args)=>{
    calls.push(operation);
-   if(operation==='Observe') return {ok:true,provider:'windows-uia-native',pid:target.pid,windowHandle:target.windowId,
+   if(operation==='Observe') return {ok:true,mode:'NATIVE_UIA_OBSERVE',application:target.application,
+     principalSid:'S-1-5-21-123-456-789-1001',provider:'windows-uia-native',pid:target.pid,windowHandle:target.windowId,
      elements:[{name:'Send',fingerprint:fp,enabled:true,invokeAvailable:true,valueAvailable:false,controlType:'ControlType.Button'},
       {name:'Message ChatGPT',fingerprint:'fedcba9876543210fedcba98',enabled:true,invokeAvailable:false,valueAvailable:true,valueProvider:'ValuePattern',controlType:'ControlType.Edit'}],
      foregroundStatus:'PRESERVED',foregroundTouched:false,physicalInputTouched:false};

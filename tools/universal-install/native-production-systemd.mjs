@@ -166,7 +166,7 @@ function exactUnit(raw,dropinPath,{allowStoppedCandidate=false,uid}={}){
 }
 function fixedPlan(plan,action,from,to){
  if(!plan||plan.action!==action||plan.platform!=='linux'||
-   !ID.test(plan.transactionId??'')||plan.baselineBootstrapScope!==from||
+   !ID.test(plan.transactionId??'')||!ID.test(plan.baselineServiceSha256??'')||plan.baselineBootstrapScope!==from||
    plan.desiredBootstrapScope!==to||plan.status!=='READY'||
    plan.mainMcpCutover!==false||plan.packageEffect!==false||
    plan.originalTunnelChangeAllowed!==false)
@@ -221,10 +221,20 @@ export function createNativeLinuxProductionService({
   if(sha(raw)!==before.sha256)fail('RC012_SYSTEMD_DROPIN_CHANGED');
   // Preflight the complete production unit BEFORE creating backup/staging files.
   const rendered=action==='activate'?render(raw,from,to,modules):null;
+  if(action==='activate'&&plan.baselineServiceSha256!==before.sha256)
+   fail('RC012_SYSTEMD_BASELINE_BACKUP_CONFLICT');
+  let rollbackTarget;
   if(action==='activate'){
    if(fs.existsSync(backup)){
     trustedTree(backup,uid);
-    if(!fs.readFileSync(backup).equals(raw))
+    const st=fs.lstatSync(backup,{bigint:true});
+    if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1n||
+       st.uid!==BigInt(uid)||(st.mode&0o077n)!==0n||
+       st.size<100n||st.size>8192n)
+      fail('RC012_SYSTEMD_BASELINE_BACKUP_CONFLICT');
+    const saved=readPinnedFileSync(backup,8192,st,
+      'RC012_SYSTEMD_BASELINE_BACKUP_CONFLICT');
+    if(!saved.equals(raw))
       fail('RC012_SYSTEMD_BASELINE_BACKUP_CONFLICT');
    }else{
     const fd=fs.openSync(backup,'wx',0o600);
@@ -234,25 +244,57 @@ export function createNativeLinuxProductionService({
     try{fs.fsyncSync(backupDir);}finally{fs.closeSync(backupDir);}
    }
   }else{
+   // Capture one owner-private regular baseline; never validate one read and
+   // restore a different read. Its forward transform must reproduce the
+   // currently observed production bytes before any write or restart.
    trustedTree(backup,uid);
-   const saved=fs.readFileSync(backup);
-   if(parseFile(saved,modules).state!==CANARY)
+   const st=fs.lstatSync(backup,{bigint:true});
+   if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1n||
+      st.uid!==BigInt(uid)||(st.mode&0o077n)!==0n||
+      st.size<100n||st.size>8192n)
     fail('RC012_SYSTEMD_BASELINE_BACKUP_CONFLICT');
-   // Restore EXACT preserved bytes, not a made-up reset template.
+   const saved=readPinnedFileSync(backup,8192,st,
+     'RC012_SYSTEMD_BASELINE_BACKUP_CONFLICT');
+   if(sha(saved)!==plan.baselineServiceSha256||
+      parseFile(saved,modules).state!==CANARY||
+      !render(saved,CANARY,PROD,modules).equals(raw))
+    fail('RC012_SYSTEMD_BASELINE_BACKUP_CONFLICT');
+   rollbackTarget=saved;
   }
-  const target=action==='activate'?rendered:fs.readFileSync(backup);
+  const target=action==='activate'?rendered:rollbackTarget;
   const dir=path.dirname(file);
   const temp=path.join(dir,'.rc012-staging-'+plan.transactionId.slice(0,32));
+  let staged=null;
   try{
    const fd=fs.openSync(temp,'wx',0o600);
-   try{fs.writeFileSync(fd,target);fs.fsyncSync(fd);}finally{fs.closeSync(fd);}
+   try{
+    staged=fs.fstatSync(fd,{bigint:true});
+    fs.writeFileSync(fd,target);fs.fsyncSync(fd);
+   }finally{fs.closeSync(fd);}
+   const live=fs.lstatSync(temp,{bigint:true});
+   if(!live.isFile()||live.isSymbolicLink()||live.nlink!==1n||
+      live.dev!==staged.dev||live.ino!==staged.ino)
+    fail('RC012_SYSTEMD_STAGING_IDENTITY_CHANGED');
    if(sha(fs.readFileSync(file))!==before.sha256)
     fail('RC012_SYSTEMD_PRE_RENAME_CHANGED');
    fs.renameSync(temp,file);
    observedDigest=sha(target);
    const dirfd=fs.openSync(dir,'r');
    try{fs.fsyncSync(dirfd);}finally{fs.closeSync(dirfd);}
-  }finally{if(fs.existsSync(temp))fs.unlinkSync(temp);}
+  }finally{
+   // An EEXIST collision or a replacement pathname is not our file to delete.
+   if(staged){
+    let live;
+    try{live=fs.lstatSync(temp,{bigint:true});}
+    catch(e){if(e.code!=='ENOENT')throw e;}
+    if(live){
+     if(!live.isFile()||live.isSymbolicLink()||live.nlink!==1n||
+        live.dev!==staged.dev||live.ino!==staged.ino)
+      fail('RC012_SYSTEMD_STAGING_IDENTITY_CHANGED');
+     fs.unlinkSync(temp);
+    }
+   }
+  }
   run('systemctl',['--user','daemon-reload']);
   run('systemctl',['--user','restart',unit]);
   const after=read();
@@ -263,6 +305,11 @@ export function createNativeLinuxProductionService({
     legacyPidUnchanged:true,originalLegacyContinues:true});
  }
  return Object.freeze({read,
+   captureActivationBaseline:()=>{
+    const before=read();
+    if(before.scope!==CANARY)fail('RC012_SYSTEMD_SCOPE_PRECONDITION_FAILED');
+    return before.sha256;
+   },
    activate:plan=>transition(plan,'activate'),
    restore:plan=>transition({...plan,action:'rollback',
       baselineBootstrapScope:PROD,desiredBootstrapScope:CANARY},'rollback'),

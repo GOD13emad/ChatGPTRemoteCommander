@@ -217,6 +217,8 @@ jobs:
         run: node --test test/verify-compiled-companion.test.mjs test/browser-companion-targets.test.mjs
       - name: Verify identical native transaction and OS adapter contracts
         run: node --test test/universal-native-transaction.test.mjs test/universal-native-os-adapters.test.mjs test/universal-native-manifest.test.mjs test/universal-native-cli-policy.test.mjs
+      - name: Qualify one-click native owner Control Center and journal-bound rollback without privileges
+        run: node --test test/universal-owner-access-ui.test.cjs test/universal-production-activation.test.mjs test/universal-production-systemd.test.mjs
       - name: Verify native owner/Worker denial and DPAPI custody on both OSes
         run: npm run test:v012-owner-worker-admission
       - name: Reject mutated native Core manifests and extraction paths (synthetic negatives)

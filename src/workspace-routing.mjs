@@ -1,5 +1,6 @@
 // Workspace routing: choose the least-interfering lawful control surface first.
 // A failed/uncertain target MUST NOT disable other windows or the physical desktop.
+import {deriveHybridRouteIntent} from './capability-profile.mjs';
 const OPTIONS=new Set(['existing-browser','new-browser','existing-app','new-app']);
 const DESKTOPS=new Set(['windows','x11','wayland','headless']);
 const no=(code,detail)=>({code,detail});
@@ -43,4 +44,23 @@ export function classifyWorkspaceOutcome({effect,refusedCode,hasFreshObservation
   if(effect==='confirmed'&&hasFreshObservation===true)
     return {status:'CONFIRMED',scope:'TARGET_ONLY',retry:'NOT_NEEDED'};
   return {status:'RECONCILE_TARGET',scope:'TARGET_ONLY',retry:'OBSERVE_AND_DECIDE_NO_BLIND_REPLAY'};
+}
+
+// Core attaches policy intent after local/delegated planning, using its current
+// effective configuration, never the caller or a delegated adapter's local config.
+// Preserve explicit target, readiness and fallback decisions; this cannot admit effects.
+export function attachWorkspaceRouteIntent(name,input,result,config){
+  if(name!=='workspace_plan'&&name!=='workspace_agentos_plan')return result;
+  if(!result||typeof result!=='object'||Array.isArray(result))
+    throw Error('WORKSPACE_PLAN_RESPONSE_INVALID');
+  const routeIntent=deriveHybridRouteIntent(config);
+  const preferredBrowserTarget=routeIntent.preferredBrowserRoute==='EXISTING_SAME_OWNER_VIA_BROKER'
+    ?'existing-browser':'new-browser';
+  const requestedTarget=input?.target??null;
+  const isBrowser=requestedTarget==='new-browser'||requestedTarget==='existing-browser';
+  return Object.freeze({...result,routeIntent,preferredBrowserTarget,requestedTarget,
+    targetMatchesPreference:isBrowser?requestedTarget===preferredBrowserTarget:null,
+    readOnlyPlan:true,requiresBrokerAdmission:true,executionAuthorized:false,
+    effectiveSessionReuseGrant:routeIntent.effectiveSessionReuseGrant,
+    effectiveWorkflowGrant:routeIntent.effectiveWorkflowGrant});
 }
