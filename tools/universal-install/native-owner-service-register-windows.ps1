@@ -139,7 +139,7 @@ $label=New-Object Windows.Forms.Label
 $label.SetBounds(18,16,790,265)
 $label.Font=New-Object Drawing.Font('Segoe UI',10)
 $label.Text=(@(
- 'Register and start ONE Native Owner read-only Canary Task?','',
+ 'Register ONE Native Owner read-only Canary Task for the next owner logon?','',
  "Task: $name",
  "Installed source: $($manifest.head)",
  'Action: Windows PowerShell 5.1 -> installed Core (Electron Node mode)',
@@ -174,7 +174,6 @@ if($null -ne (Get-ScheduledTask -TaskName $name -TaskPath $taskPath -ErrorAction
   Deny 'RC012_WIN_TASK_EFFECT_CONCURRENT_REGISTRATION'
 }
 $created=$false
-$verified=$false
 # A private attempt token is never a grant. It scopes any compensating task
 # cleanup to this one locally acknowledged registration.
 $attemptId=[guid]::NewGuid().ToString('N')
@@ -199,28 +198,12 @@ try{
      [string]$t.Settings.MultipleInstances -ne 'IgnoreNew'){
     Deny 'RC012_WIN_TASK_EFFECT_POSTREGISTER_UNQUALIFIED'
   }
-  Start-ScheduledTask -TaskName $name -TaskPath $taskPath -ErrorAction Stop
-  $deadline=[DateTime]::UtcNow.AddSeconds(88)
-  while([DateTime]::UtcNow -lt $deadline){
-    $task=Get-ScheduledTask -TaskName $name -TaskPath $taskPath -ErrorAction Stop
-    if([string]$task.State -eq 'Running'){
-      try{
-        $health=Invoke-RestMethod -Uri "http://127.0.0.1:$corePort/health" -TimeoutSec 2 -ErrorAction Stop
-        if($health.ok -eq $true -and
-           $health.protectedIngress.required -eq $true -and
-           $health.protectedIngress.wired -eq $true -and
-           $health.protectedIngress.ready -eq $false -and
-           $health.protectedIngress.code -eq 'V2_G1_J01_ACTION_ACCEPTANCE_PENDING' -and
-           $health.privilegedLegacyHttpQuarantined -eq $true){
-          $verified=$true
-          break
-        }
-      }catch{ }
-    }
-    Start-Sleep -Milliseconds 750
-  }
-  if(-not $verified){Deny 'RC012_WIN_TASK_EFFECT_LIVE_CANARY_NOT_VERIFIED'}
-  [Console]::WriteLine('RC012_WIN_OWNER_TASK_EFFECT_REGISTERED_LIVE_READONLY_CANARY_PASS')
+  # The registered Task is addressed only by name/path on Start-ScheduledTask,
+  # which cannot bind an execution to the descriptor/attempt verified above.
+  # A competing owner-local replacement can win before that name-based Start.
+  # Do not execute it or accept unrelated localhost /health as Task identity.
+  # Registration is only a pending candidate for later owner-login validation.
+  [Console]::WriteLine('RC012_WIN_OWNER_TASK_EFFECT_REGISTERED_INERT_PENDING_LOGIN')
   [Console]::WriteLine('RC012_WIN_OWNER_TASK_EFFECT_SOURCE_HEAD='+$manifest.head)
   [Console]::WriteLine('RC012_WIN_OWNER_TASK_EFFECT_PORTS='+$corePort+','+$httpsPort)
 }catch{

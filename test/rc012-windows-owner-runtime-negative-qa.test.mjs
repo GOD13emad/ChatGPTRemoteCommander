@@ -140,3 +140,10 @@ test('task registration failures never perform name-addressed destructive cleanu
   assert.doesNotMatch(cleanup,/\b(?:Stop|Unregister|Disable)-ScheduledTask\b/);
   assert.match(cleanup,/throw \$original/);
 });
+test('a registered task must not be name-started or declared live from localhost health alone',()=>{
+  const script=readFileSync(new URL('../tools/universal-install/native-owner-service-register-windows.ps1',import.meta.url),'utf8').replace(/\r\n/g,'\n');
+  assert.match(script,/RC012_WIN_OWNER_TASK_EFFECT_REGISTERED_INERT_PENDING_LOGIN/);
+  assert.doesNotMatch(script,/\bStart-ScheduledTask\s+-TaskName\s+\$name\b/);
+  assert.doesNotMatch(script,/RC012_WIN_OWNER_TASK_EFFECT_REGISTERED_LIVE_READONLY_CANARY_PASS/);
+  assert.doesNotMatch(script,/Invoke-RestMethod\s+-Uri\s+"http:\/\/127\.0\.0\.1:\$corePort\/health"/);
+});
