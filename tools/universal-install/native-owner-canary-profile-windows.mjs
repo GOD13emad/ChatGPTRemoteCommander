@@ -105,6 +105,13 @@ export async function stageWindowsNativeCanaryProfile({
       env:{...process.env,GIT_NO_LAZY_FETCH:'1'}
     }).trim();
     template=JSON.parse(await fs.readFile(path.join(repo,'config.json'),'utf8'));
+    // Bind local template bytes (after configured Git filters) to immutable HEAD.
+    // Equality with the caller-supplied JSON alone does not pin the source.
+    const gitOpts={cwd:repo,encoding:'utf8',timeout:10000,
+      env:{...process.env,GIT_NO_LAZY_FETCH:'1'}};
+    const committed=execFileSync('git',['rev-parse','HEAD:config.json'],gitOpts).trim();
+    const working=execFileSync('git',['hash-object','--path=config.json','config.json'],gitOpts).trim();
+    if(committed!==working)fail('RC012_WIN_CANARY_SOURCE_NOT_VERIFIED');
   }catch{fail('RC012_WIN_CANARY_SOURCE_NOT_VERIFIED');}
   if(sourceHead!==head||!isPlain(sourceConfig)
     ||JSON.stringify(sourceConfig)!==JSON.stringify(template))
