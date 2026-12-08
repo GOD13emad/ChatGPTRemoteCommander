@@ -1,6 +1,7 @@
 'use strict';
 const {app,BrowserWindow,ipcMain,session,shell}=require('electron');
 const {createCompanionBridge}=require('./browser-companion-bridge.cjs');
+const {createOwnerAccessBridge}=require('./owner-access-bridge.cjs');
 const {validateBundledCompanion}=require('./companion-integrity.cjs');
 const {discover,openExtensionManager}=require('./browser-companion-targets.cjs');
 const {spawn}=require('node:child_process');
@@ -15,7 +16,20 @@ const {readCatalog}=require('./workspace-catalog.cjs');
 
 let window=null, child=null, previewPort=null, starting=false, lastError=null;
 let chatWindow=null, chatStarting=null, chatExtensionId=null, chatExtensionError=null, companionPopup=null;
-let companionBridge=null;
+let companionBridge=null,ownerAccessBridge=null;
+function ownerAccess(){
+ if(!ownerAccessBridge)ownerAccessBridge=createOwnerAccessBridge({
+  platform:process.platform,packaged:app.isPackaged,
+  coreRoot:packagedCore(),validateCore
+ });
+ return ownerAccessBridge;
+}
+function assertOwnerAccessWindow(event){
+ if(!window||window.isDestroyed()||event.sender!==window.webContents||
+    event.senderFrame!==window.webContents.mainFrame||
+    window.webContents.getURL()!==pathToFileURL(path.join(__dirname,'index.html')).href)
+  throw Error('RC012_OWNER_ACCESS_NATIVE_WINDOW_REQUIRED');
+}
 const packagedCore=()=>path.join(app.isPackaged?process.resourcesPath:__dirname,
   app.isPackaged?'core':'.stage/core');
 
@@ -257,6 +271,15 @@ else{
   app.on('second-instance',()=>{if(window){if(window.isMinimized())window.restore();window.focus();}});
   app.whenReady().then(()=>{
     ipcMain.handle('commander:status',()=>status());
+    ipcMain.handle('commander:owner:status',event=>{
+      assertOwnerAccessWindow(event);return ownerAccess().status();
+    });
+    ipcMain.handle('commander:owner:enable',event=>{
+      assertOwnerAccessWindow(event);return ownerAccess().enable();
+    });
+    ipcMain.handle('commander:owner:revoke',event=>{
+      assertOwnerAccessWindow(event);return ownerAccess().revoke();
+    });
     ipcMain.handle('commander:migration:preflight',()=>migrationPreflight());
     ipcMain.handle('commander:preview:start',()=>startPreview());
     ipcMain.handle('commander:preview:stop',()=>stopPreview());

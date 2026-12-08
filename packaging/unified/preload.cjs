@@ -2,6 +2,9 @@
 const {contextBridge,ipcRenderer}=require('electron');
 contextBridge.exposeInMainWorld('commander',Object.freeze({
   status:()=>ipcRenderer.invoke('commander:status'),
+  ownerAccessStatus:()=>ipcRenderer.invoke('commander:owner:status'),
+  ownerAccessEnable:()=>ipcRenderer.invoke('commander:owner:enable'),
+  ownerAccessRevoke:()=>ipcRenderer.invoke('commander:owner:revoke'),
   preflight:()=>ipcRenderer.invoke('commander:migration:preflight'),
   startPreview:()=>ipcRenderer.invoke('commander:preview:start'),
   stopPreview:()=>ipcRenderer.invoke('commander:preview:stop'),
