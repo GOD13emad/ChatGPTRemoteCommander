@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import {readPinnedFileSync} from '../../src/pinned-file-read-sync.mjs';
 
 const id=/^[a-f0-9]{64}$/;
 const finiteString=s=>typeof s==='string'&&s.length<180
@@ -129,6 +130,58 @@ export function createNativeFileJournal({
       }finally{fs.closeSync(fd);}
       if(['VERIFIED','ROLLBACK_VERIFIED','NO_CHANGE_VERIFIED','PRE_EFFECT_ABORTED'].includes(stage))
         terminal=true;
+    },
+    async readActivationBaseline({packageVersion,activationTransactionId}={}){
+      // A previous verified activation is a rollback source, not a new
+      // permission grant. Only the exact owner-private, one-link journal is
+      // eligible; an incomplete or superseded activation is never replayed.
+      checkLock();
+      const reject=()=>fail('UNIVERSAL_NATIVE_JOURNAL_BASELINE_NOT_VERIFIED');
+      if(!finiteString(packageVersion)||!id.test(activationTransactionId??''))reject();
+      ownerRoot(root);
+      const events=path.join(root,'events.jsonl');
+      let st;
+      try{st=fs.lstatSync(events,{bigint:true});}catch{reject();}
+      if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1n||
+         (process.platform!=='win32'&&(st.uid!==BigInt(process.getuid())||
+         (st.mode&0o077n)!==0n))||st.size<2n||st.size>4194304n)reject();
+      let bytes;
+      try{bytes=readPinnedFileSync(events,4194304,st,
+        'UNIVERSAL_NATIVE_JOURNAL_BASELINE_NOT_VERIFIED');}catch{reject();}
+      const raw=bytes.toString('utf8');
+      if(!raw.endsWith('\n')||raw.includes('\r')||raw.includes('\0'))reject();
+      let active=null,pending=new Map();
+      for(const line of raw.slice(0,-1).split('\n')){
+        if(!line||line.length>4096)reject();
+        let event;
+        try{event=JSON.parse(line);}catch{reject();}
+        if(!event||typeof event!=='object'||Array.isArray(event)||
+          JSON.stringify(event)!==line||event.schema!=='rc-universal-native-event-v1'||
+          !id.test(event.txn??'')||typeof event.stage!=='string'||
+          !event.summary||typeof event.summary!=='object'||
+          Array.isArray(event.summary))reject();
+        const {stage,txn,summary}=event;
+        if(stage==='INTENT_COMMITTED'&&summary.action==='activate'){
+          if(pending.has(txn))reject();
+          pending.set(txn,{digest:summary.baselineServiceSha256,
+            version:summary.version,activationTransactionId:txn});
+          active=null; // newer unresolved activation invalidates earlier receipt
+        }else if(stage==='VERIFIED'&&summary.action==='activate'){
+          const intent=pending.get(txn);
+          if(!intent||!id.test(intent.digest??'')||
+            intent.version!==summary.version)reject();
+          active=intent;pending.delete(txn);
+        }else if(stage==='ROLLBACK_VERIFIED'&&
+          ['activate','rollback'].includes(summary.action)){
+          active=null;pending.delete(txn);
+        }else if(stage==='PRE_EFFECT_ABORTED'&&summary.action==='activate'){
+          pending.delete(txn);
+        }
+      }
+      if(pending.size||!active||active.version!==packageVersion||
+        active.activationTransactionId!==activationTransactionId||
+        !id.test(active.digest??''))reject();
+      return active.digest;
     },
     async close(){
       if(!lockHandle)return;

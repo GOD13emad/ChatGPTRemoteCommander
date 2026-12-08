@@ -166,7 +166,7 @@ function exactUnit(raw,dropinPath,{allowStoppedCandidate=false,uid}={}){
 }
 function fixedPlan(plan,action,from,to){
  if(!plan||plan.action!==action||plan.platform!=='linux'||
-   !ID.test(plan.transactionId??'')||plan.baselineBootstrapScope!==from||
+   !ID.test(plan.transactionId??'')||!ID.test(plan.baselineServiceSha256??'')||plan.baselineBootstrapScope!==from||
    plan.desiredBootstrapScope!==to||plan.status!=='READY'||
    plan.mainMcpCutover!==false||plan.packageEffect!==false||
    plan.originalTunnelChangeAllowed!==false)
@@ -221,6 +221,8 @@ export function createNativeLinuxProductionService({
   if(sha(raw)!==before.sha256)fail('RC012_SYSTEMD_DROPIN_CHANGED');
   // Preflight the complete production unit BEFORE creating backup/staging files.
   const rendered=action==='activate'?render(raw,from,to,modules):null;
+  if(action==='activate'&&plan.baselineServiceSha256!==before.sha256)
+   fail('RC012_SYSTEMD_BASELINE_BACKUP_CONFLICT');
   let rollbackTarget;
   if(action==='activate'){
    if(fs.existsSync(backup)){
@@ -229,7 +231,7 @@ export function createNativeLinuxProductionService({
     if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1n||
        st.uid!==BigInt(uid)||(st.mode&0o077n)!==0n||
        st.size<100n||st.size>8192n)
-     fail('RC012_SYSTEMD_BASELINE_BACKUP_CONFLICT');
+      fail('RC012_SYSTEMD_BASELINE_BACKUP_CONFLICT');
     const saved=readPinnedFileSync(backup,8192,st,
       'RC012_SYSTEMD_BASELINE_BACKUP_CONFLICT');
     if(!saved.equals(raw))
@@ -253,7 +255,8 @@ export function createNativeLinuxProductionService({
     fail('RC012_SYSTEMD_BASELINE_BACKUP_CONFLICT');
    const saved=readPinnedFileSync(backup,8192,st,
      'RC012_SYSTEMD_BASELINE_BACKUP_CONFLICT');
-   if(parseFile(saved,modules).state!==CANARY||
+   if(sha(saved)!==plan.baselineServiceSha256||
+      parseFile(saved,modules).state!==CANARY||
       !render(saved,CANARY,PROD,modules).equals(raw))
     fail('RC012_SYSTEMD_BASELINE_BACKUP_CONFLICT');
    rollbackTarget=saved;
@@ -302,6 +305,11 @@ export function createNativeLinuxProductionService({
     legacyPidUnchanged:true,originalLegacyContinues:true});
  }
  return Object.freeze({read,
+   captureActivationBaseline:()=>{
+    const before=read();
+    if(before.scope!==CANARY)fail('RC012_SYSTEMD_SCOPE_PRECONDITION_FAILED');
+    return before.sha256;
+   },
    activate:plan=>transition(plan,'activate'),
    restore:plan=>transition({...plan,action:'rollback',
       baselineBootstrapScope:PROD,desiredBootstrapScope:CANARY},'rollback'),

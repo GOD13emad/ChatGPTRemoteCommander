@@ -162,12 +162,25 @@ export function createBrowserController({invoke=defaultInvoke,closeInvoke=defaul
     const dir=mode==='isolated'
       ? path.join(root,instance,'isolated-'+Date.now().toString(36)+'-'+token().slice(0,12))
       : path.join(root,instance,safeSegment(profile));
-    const native=await invoke({action:'start',profileDir:dir,isolated:mode==='isolated',executable:cfg.executable});
-    const createdAt=wallNow(),expiresAt=createdAt+ttl*1000;
+    let native,createdAt,expiresAt;
     try{
+      native=await invoke({action:'start',profileDir:dir,isolated:mode==='isolated',executable:cfg.executable});
+      if(native?.ok!==true)throw browserError('BROWSER_SESSION_START_UNCONFIRMED');
+    }catch(error){
+      // A failed start may have created a native process. Keep backend affinity
+      // and the cleanup fence even though no lease was issued to the caller.
+      expiryRequested=true;expiredProfile=null;uncertain=true;chatMutationUncertain=true;
+      throw error;
+    }
+    try{
+      createdAt=wallNow();expiresAt=createdAt+ttl*1000;
       writeBrowserLeaseMarker({profileDir:dir,instance:ctx.config?.instance?.profile??'default',isolated:mode==='isolated',createdAt,expiresAt,ownerPid:process.pid});
     }catch{
-      try{await invoke({action:'end'});}catch{closeInvoke();}
+      // The helper has started but local lease persistence failed. Only a
+      // confirmed native end may clear ownership. The shared finally performs
+      // one cleanup attempt, and later requests reconcile before any new start.
+      expiryRequested=true;expiredProfile=mode==='isolated'?dir:null;
+      uncertain=true;chatMutationUncertain=true;
       throw browserError('BROWSER_LEASE_STATE_FAILED');
     }
     session={id:token(),expires:now()+ttl*1000,ttl,mode,profile,profileDir:dir,isolated:mode==='isolated',
