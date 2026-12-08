@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import {spawnSync} from 'node:child_process';
 import {boundedCommandTimeout} from '../src/command-timeout-limits.mjs';
 import {assessAccessStatus} from '../src/full-access-status.mjs';
 import {prepareShellCommand} from '../src/power-tools-v0.3.mjs';
@@ -129,4 +130,40 @@ test('legacy project-command route shares the fail-closed timeout policy',async(
   }
   assert.deepEqual(fs.readdirSync(root),[],'invalid inputs must not spawn or create audit artifacts');
  }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
+test('legacy Shell and project spawn errors release watchdog timers immediately',()=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc-spawn-no-bin-'));
+  const configScript=`import {assessAccessStatus} from ${JSON.stringify(new URL('../src/full-access-status.mjs',import.meta.url).href)};
+const config={capabilityProfile:{tier:'FULL_POWER',explicitlyAuthorized:true,disabledCapabilities:[]},
+ powerMode:{enabled:true,fullFilesystem:true,allowShell:true,allowProcessControl:true,maxCommandMs:9000,maxOutputBytes:4096,blockedShellPatterns:[]},
+ allowedPrograms:['node'],maxCommandMs:9000};
+const ctx={roots:[process.cwd()],config,accessStatus:assessAccessStatus(config,null,{platform:'linux',effectiveUid:1000}),auditLog:'./var/qa-audit.jsonl'};
+const origSet=globalThis.setTimeout,origClear=globalThis.clearTimeout;
+const created=[],cleared=new Set();
+globalThis.setTimeout=(fn,ms,...a)=>{const h=origSet(fn,ms,...a);created.push([h,ms]);return h};
+globalThis.clearTimeout=h=>{cleared.add(h);return origClear(h)};
+try {
+  try { await execute(ctx);throw Error('UNEXPECTED_EXECUTION_SUCCESS'); }
+  catch(e) { if(!/ENOENT/.test(String(e)))throw e; }
+  const leaked=created.filter(([h,ms])=>ms===9000&&!cleared.has(h));
+  if(created.length!==1||leaked.length!==0)throw Error('LEGACY_SPAWN_WATCHDOG_NOT_CLEARED '+leaked.length);
+  process.stdout.write('SPAWN_WATCHDOG_RECOVERED\\n');
+} finally {for(const [h] of created)origClear(h);globalThis.setTimeout=origSet;globalThis.clearTimeout=origClear;}
+`;
+  try{
+    for(const [moduleName,method,args] of [
+      ['power-tools.mjs','runShell',"{command:'Write-Output inert',cwd:process.cwd(),timeoutMs:9000}"],
+      ['tools.mjs','runProjectCommand',"{program:'node',args:['--version'],cwd:process.cwd(),timeoutMs:9000}"]
+    ]){
+      const code=`import {${method} as execute} from ${JSON.stringify(new URL('../src/'+moduleName,import.meta.url).href)};\n${configScript.replace('execute(ctx);','execute(ctx,'+args+');')}`;
+      const child=spawnSync(process.execPath,['--input-type=module','-e',code],{
+        cwd:process.cwd(),env:{...process.env,PATH:root,Path:root},
+        encoding:'utf8',timeout:12000,windowsHide:true
+      });
+      assert.ifError(child.error);
+      assert.equal(child.status,0,moduleName+': '+child.stderr);
+      assert.match(child.stdout,/SPAWN_WATCHDOG_RECOVERED/);
+    }
+  }finally{fs.rmSync(root,{recursive:true,force:true});}
 });

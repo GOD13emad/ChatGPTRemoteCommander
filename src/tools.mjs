@@ -128,11 +128,13 @@ export async function runProjectCommand(ctx, input) {
     timedOut = true;
     child.kill();
   }, timeoutMs);
-  const outcome = await new Promise((resolve, reject) => {
-    child.once('error', reject);
-    child.once('close', (code, signal) => resolve({ code, signal }));
-  });
-  clearTimeout(timer);
+  let outcome;
+  try {
+    outcome = await new Promise((resolve, reject) => {
+      child.once('error', reject);
+      child.once('close', (code, signal) => resolve({ code, signal }));
+    });
+  } finally { clearTimeout(timer); }
   const result = {
     program,
     args,
