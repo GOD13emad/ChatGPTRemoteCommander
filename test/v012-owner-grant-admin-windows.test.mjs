@@ -34,10 +34,10 @@ function generationFile(root){
   assert.equal(names.length,1);
   return path.join(root,names[0]);
 }
-async function fixture(t){
+async function fixture(t,{registration,withoutSigner=false,approval}={}){
   const root=await privateFixtureRoot(t,'rc012-owner-admin-fixture-');
   await ensureWindowsMonitorDirectories([root],{create:true});
-  const observations={inspect:0,approve:0,revoke:0};
+  const observations={inspect:0,approve:0,revoke:0,register:0};
   const server=createV012OwnerGrantAdminWindows({
     directory:root,profileId:'chatgpt-remote-commander',
     expectedOwnerSidHash:owner,resolveOwnerSidHash:async()=>owner,
@@ -49,8 +49,15 @@ async function fixture(t){
       },
       approvePersistentOwnerPair:async()=>{
         observations.approve++;
-        return {approved:true};
+        return approval?await approval(observations):{approved:true};
       },
+      ...(withoutSigner?{}:{
+        registerSignedWorker:async()=>{
+          observations.register++;
+          return registration?await registration(observations):
+            {registered:true,expiresAtMs:Date.now()+60000};
+        }
+      }),
       revokeOperationPolicy:async()=>{
         observations.revoke++;
         return {revoked:true};
@@ -106,10 +113,13 @@ winTest('local Windows owner channel requires per-start proof and never auto-app
   assert.equal(fx.observations.approve,0);
   const approved=await request(fx.channel,'approve_persistent_owner_pair',nonce);
   assert.equal(approved.approved,true);
+  assert.equal(approved.signedWorkerRegistered,true);
   assert.equal(fx.observations.approve,1);
+  assert.equal(fx.observations.register,1);
   const retry=await request(fx.channel,'approve_persistent_owner_pair',nonce);
   assert.deepEqual(retry,approved);
   assert.equal(fx.observations.approve,1);
+  assert.equal(fx.observations.register,1);
   const crossAction=await request(fx.channel,'inspect',nonce);
   assert.equal(crossAction.nativeOwnerBound,true);
   assert.equal(fx.observations.inspect,2);
@@ -328,6 +338,7 @@ winTest('unknown post-effect revoke invalidates prior approval cache',async t=>{
       approvePersistentOwnerPair:async()=>{
         approvals++;granted=true;return {approved:true};
       },
+      registerSignedWorker:async()=>({registered:true,expiresAtMs:Date.now()+60000}),
       revokeOperationPolicy:async()=>{
         revocations++;granted=false;
         throw Error('SYNTHETIC_REPLY_LOST_AFTER_COMMIT');
@@ -504,4 +515,48 @@ winTest('an incomplete private staging file is never discoverable as an owner ch
   });
   assert.equal(resolved.pipe,fx.channel.pipe);
   assert.equal(fx.observations.approve,0);
+});
+
+winTest('signed registration failure retains an unconfirmed approval receipt and revoke path',async t=>{
+  const fx=await fixture(t,{registration:async state=>
+    state.register===1?{registered:false}:{registered:true,expiresAtMs:Date.now()+60000}});
+  const a=randomBytes(16).toString('hex'),b=randomBytes(16).toString('hex');
+  const first=await request(fx.channel,'approve_persistent_owner_pair',a);
+  assert.deepEqual(first,{ok:false,code:'POLICY_APPROVED_WORKER_UNCONFIRMED'});
+  assert.equal(fx.observations.approve,1);
+  assert.equal(fx.observations.register,1);
+  assert.deepEqual(await request(fx.channel,'approve_persistent_owner_pair',a),first);
+  assert.equal(fx.observations.approve,1);
+  assert.equal(fx.observations.register,1);
+  const fresh=await request(fx.channel,'approve_persistent_owner_pair',b);
+  assert.deepEqual(fresh,{ok:true,approved:true,signedWorkerRegistered:true});
+  assert.equal(fx.observations.approve,2);
+  assert.equal(fx.observations.register,2);
+  assert.equal((await request(fx.channel,'revoke_operation_policy',randomBytes(16).toString('hex'))).revoked,true);
+  assert.deepEqual(await request(fx.channel,'approve_persistent_owner_pair',b),{ok:false,code:'STALE_RECEIPT'});
+});
+winTest('signed registration authority missing or policy denial never reports readiness',async t=>{
+  const missing=await fixture(t,{withoutSigner:true});
+  const denied=await request(missing.channel,'approve_persistent_owner_pair',randomBytes(16).toString('hex'));
+  assert.deepEqual(denied,{ok:false,code:'OWNER_DENIED'});
+  assert.equal(missing.observations.approve,0,'no policy effect without fixed signer');
+  assert.equal((await request(missing.channel,'revoke_operation_policy',randomBytes(16).toString('hex'))).revoked,true);
+  const policyDenied=await fixture(t,{approval:async()=>({approved:false})});
+  assert.deepEqual(await request(policyDenied.channel,'approve_persistent_owner_pair',randomBytes(16).toString('hex')),
+    {ok:false,code:'OWNER_DENIED'});
+  assert.equal(policyDenied.observations.register,0);
+});
+winTest('signed registration stale or thrown result is never a successful approval receipt',async t=>{
+  const fx=await fixture(t,{registration:async state=>{
+    if(state.register===1)return {registered:true,expiresAtMs:Date.now()-1};
+    throw Error('SYNTHETIC_SIGNING_FAILURE');
+  }});
+  for(let i=0;i<2;i++){
+    const nonce=randomBytes(16).toString('hex');
+    const result=await request(fx.channel,'approve_persistent_owner_pair',nonce);
+    assert.deepEqual(result,{ok:false,code:'POLICY_APPROVED_WORKER_UNCONFIRMED'});
+    assert.deepEqual(await request(fx.channel,'approve_persistent_owner_pair',nonce),result);
+  }
+  assert.equal(fx.observations.register,2);
+  assert.equal(fx.observations.approve,2);
 });
