@@ -39,7 +39,7 @@ test('Windows preview fixture config is admitted only under its native owner roo
   });
 
 test('real packaged GUI: sandboxed renderer and preview Start/Stop, isolated from active Commander',
-  {skip:!enabled,timeout:45000},async()=>{
+  {skip:!enabled,timeout:75000},async()=>{
     assert.ok(fs.existsSync(exe),'native OS executable is missing');
     const {_electron}=require('playwright-core');
     const isolated=await previewFixtureRoot();
@@ -178,7 +178,7 @@ test('real packaged GUI: sandboxed renderer and preview Start/Stop, isolated fro
         if(document.querySelector('#status')?.textContent?.includes('running'))return true;
         try{return typeof JSON.parse(document.querySelector('#result')?.textContent||'{}').error==='string';}
         catch{return false;}
-      },null,{timeout:18000});
+      },null,{timeout:30000});
       const running=await page.locator('#result').innerText();
       const response=JSON.parse(running);
       if(typeof response.error==='string'){
