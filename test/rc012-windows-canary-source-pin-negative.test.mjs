@@ -48,8 +48,8 @@ test('Windows Canary staging pins a tracked config template to Git HEAD before o
     const halt=async()=>{
       throw Object.assign(Error('RC012_QA_STOP_BEFORE_OWNER_ROOT'),{code:'RC012_QA_STOP_BEFORE_OWNER_ROOT'});
     };
-    const call=sourceConfig=>stageWindowsNativeCanaryProfile({
-      sourceHead,sourceConfig,corePort:60011,httpsPort:60012,readRoaming:halt
+    const call=(sourceConfig,overrides={})=>stageWindowsNativeCanaryProfile({
+      sourceHead,sourceConfig,corePort:60011,httpsPort:60012,readRoaming:halt,...overrides
     });
     // Valid clean source reaches only the injected pre-effect sentinel.
     await assert.rejects(call(base),{code:'RC012_QA_STOP_BEFORE_OWNER_ROOT'});
@@ -65,4 +65,27 @@ test('Windows Canary staging pins a tracked config template to Git HEAD before o
       await fs.writeFile(configPath,original);
     }
     assert.equal(runGit(temp,['status','--porcelain','--','config.json']),'');
+    await t.test('compare the actual captured template, not a subsequent path read',async st=>{
+      const realRead=fs.readFile;
+      const mock=st.mock.method(fs,'readFile',async (file,...args)=>{
+        if(path.resolve(String(file))===configPath){
+          const bytes=Buffer.from(JSON.stringify(changed,null,2)+'\n');
+          return args[0]==='utf8'?bytes.toString('utf8'):bytes;
+        }
+        return realRead(file,...args);
+      });
+      try{
+        await assert.rejects(call(changed),{code:'RC012_WIN_CANARY_SOURCE_NOT_VERIFIED'});
+      }finally{mock.mock.restore();}
+      assert.equal(runGit(temp,['status','--porcelain','--','config.json']),'');
+    });
+    await t.test('staging uses the committed copy after asynchronous caller drift',async ()=>{
+      const caller=structuredClone(base);
+      await assert.rejects(call(caller,{
+        readRoaming:async()=>{caller.host='not-the-pinned-host';return temp;},
+        ensurePrivate:async()=>{throw Object.assign(Error('RC012_QA_STOP_BEFORE_PRIVATE_EFFECT'),
+          {code:'RC012_QA_STOP_BEFORE_PRIVATE_EFFECT'});}
+      }),{code:'RC012_QA_STOP_BEFORE_PRIVATE_EFFECT'});
+      await assert.rejects(fs.lstat(path.join(temp,'ChatGPTRemoteCommander')),{code:'ENOENT'});
+    });
   });
