@@ -97,6 +97,29 @@ export function assertWindowsNoGrantOwnerPairScope({
   });
 }
 
+/** One shared exact Windows owner pair location for bootstrap and probes.
+ * A caller may SELECT only an already accepted literal profile. The native
+ * OS owner still proves the root, DACL, PIN and live process separately. */
+export function resolveWindowsEnrolledPairPaths({roaming,profile}={}){
+  if(typeof roaming!=='string'||!path.win32.isAbsolute(roaming)
+    ||!/^[A-Za-z]:[\\/]/.test(roaming)
+    ||path.win32.normalize(roaming)!==roaming
+    ||roaming.includes('\0')||roaming.length>4096)
+    fail('RC012_WINDOWS_NO_GRANT_OWNER_ROOT_REQUIRED');
+  const ownerRoot=path.win32.join(roaming,'ChatGPTRemoteCommander');
+  const pairRoot=path.win32.join(ownerRoot,'private-pair');
+  let leaf;
+  switch(profile){
+    case 'chatgpt-remote-commander':leaf='default';break;
+    case 'MMZ':leaf='MMZ';break;
+    case 'saeed-emad':leaf='saeed-emad';break;
+    default:fail('RC012_WINDOWS_NO_GRANT_PROFILE_NOT_ENROLLED');
+  }
+  return Object.freeze({
+    ownerRoot,pairRoot,pairDir:path.win32.join(pairRoot,leaf)
+  });
+}
+
 /** All operational callbacks deny, even after pair-session J01 approval. */
 export function createWindowsNoGrantSecurity({
   directory,sessionHandle,ownerRoute
@@ -137,7 +160,8 @@ export function createWindowsNoGrantSecurity({
 export async function inspectWindowsEnrolledOwnerPair({
   profileId,configSha256,trustedCoreHostId,trustedCoreBindAddress
 }={},requiredScope='OWNER_ENROLLED_NO_GRANT'){
-  if(!['OWNER_ENROLLED_NO_GRANT','OWNER_PINNED_OPERATIONS_V1'].includes(requiredScope))
+  if(!['OWNER_ENROLLED_NO_GRANT','OWNER_PINNED_READ_ONLY_CANARY',
+    'OWNER_PINNED_OPERATIONS_V1'].includes(requiredScope))
     fail('RC012_WINDOWS_NO_GRANT_BOOTSTRAP_SCOPE_INVALID');
   if(process.platform!=='win32'
     ||process.env.RC012_OWNER_BOOTSTRAP_SCOPE!==requiredScope
@@ -155,17 +179,9 @@ export async function inspectWindowsEnrolledOwnerPair({
   // Windows Known Folder is queried from the current token by the native
   // provider; inherited APPDATA/USERPROFILE environment is not trusted.
   const roaming=await resolveWindowsNativeOwnerRoamingDirectory();
-  const ownerRoot=path.join(roaming,'ChatGPTRemoteCommander');
-  const pairRoot=path.join(ownerRoot,'private-pair');
-  // These are literal, already owner-enrolled Windows Tunnel directories.
-  // Never splice an environment-selected string into a filesystem path.
-  let pairDir;
-  switch(requested){
-    case 'chatgpt-remote-commander':pairDir=path.join(pairRoot,'default');break;
-    case 'MMZ':pairDir=path.join(pairRoot,'MMZ');break;
-    case 'saeed-emad':pairDir=path.join(pairRoot,'saeed-emad');break;
-    default:fail('RC012_WINDOWS_NO_GRANT_PROFILE_NOT_ENROLLED');
-  }
+  const {ownerRoot,pairRoot,pairDir}=resolveWindowsEnrolledPairPaths({
+    roaming,profile:requested
+  });
   for(const d of [ownerRoot,pairRoot,pairDir])canonicalDirectory(d);
   // All ancestor roots and every trust input must have a private native
   // Windows DACL. A private leaf is insufficient when its parent is writable
@@ -258,9 +274,14 @@ export async function inspectWindowsEnrolledOwnerPair({
 
 // The original installed NO_GRANT behavior remains non-operational after
 // an owner pair consent. Only production uses the separately pinned mode.
-export async function createOwnerPrivatePairBootstrap(options={}){
-  const inspected=await inspectWindowsEnrolledOwnerPair(
-    options,'OWNER_ENROLLED_NO_GRANT');
+export async function createWindowsNonoperationalPrivatePairBootstrap(
+  options={},requiredScope='OWNER_ENROLLED_NO_GRANT'){
+  // Two explicit owner-installed source entries share ONE no-tool authority.
+  // Never reuse this function for production or implicit Worker enrollment.
+  if(!['OWNER_ENROLLED_NO_GRANT','OWNER_PINNED_READ_ONLY_CANARY']
+    .includes(requiredScope))
+    fail('RC012_WINDOWS_NO_GRANT_BOOTSTRAP_SCOPE_INVALID');
+  const inspected=await inspectWindowsEnrolledOwnerPair(options,requiredScope);
   const stateDir=path.join(inspected.native.pairDir,'no-grant-security');
   // Native ACL creation is permitted ONLY for the fixed local staging state.
   await ensureWindowsMonitorDirectories([stateDir],{create:true});
@@ -272,4 +293,8 @@ export async function createOwnerPrivatePairBootstrap(options={}){
       ownerRoute:inspected.native.ownerRoute
     })
   });
+}
+export async function createOwnerPrivatePairBootstrap(options={}){
+  return createWindowsNonoperationalPrivatePairBootstrap(
+    options,'OWNER_ENROLLED_NO_GRANT');
 }
