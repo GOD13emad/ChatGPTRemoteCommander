@@ -360,8 +360,7 @@ try {
               $fresh=Invoke-RestMethod ("http://127.0.0.1:{0}/health/control-plane" -f
                 $item.HealthPort) -TimeoutSec 2 -ErrorAction Stop
               $still=Get-TunnelProcess $item.Profile $exe
-              $pidBound=@(Get-NetTCPConnection -LocalPort $item.HealthPort -State Listen
-                -ErrorAction SilentlyContinue | Where-Object {
+              $pidBound=@(Get-NetTCPConnection -LocalPort $item.HealthPort -State Listen -ErrorAction SilentlyContinue | Where-Object {
                   $_.OwningProcess -eq $process.ProcessId -and
                   $_.LocalAddress -eq '127.0.0.1'
                 }).Count -eq 1
