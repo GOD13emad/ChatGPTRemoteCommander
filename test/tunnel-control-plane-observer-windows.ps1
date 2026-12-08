@@ -7,6 +7,7 @@ if($start -lt 0 -or $end -le $start){throw 'OBSERVER_SOURCE_NOT_FOUND'}
 $script:MockStatus='degraded'
 $script:MockCategory='http_error'
 $script:MockHttp=403
+$script:MockMissingHttp=$false
 $script:LogLines=[System.Collections.Generic.List[string]]::new()
 function Write-SupervisorLog([string]$Message) { $script:LogLines.Add($Message) }
 function Invoke-RestMethod {
@@ -14,10 +15,9 @@ function Invoke-RestMethod {
   param([string]$Uri,[int]$TimeoutSec)
   if($Uri -ne 'http://127.0.0.1:47832/health/control-plane'){throw 'UNEXPECTED_ENDPOINT'}
   if($script:MockStatus -eq 'unsupported'){throw 'HTTP_404'}
-  return [pscustomobject]@{
-    status=$script:MockStatus
-    details=[pscustomobject]@{failure_category=$script:MockCategory;http_status=$script:MockHttp;error_code=if($script:MockHttp -eq 403){'unsupported_country_region_territory'}else{''}}
-  }
+  $details=@{failure_category=$script:MockCategory;error_code=if($script:MockHttp -eq 403){'unsupported_country_region_territory'}else{''}}
+  if(-not $script:MockMissingHttp){$details.http_status=$script:MockHttp}
+  return [pscustomobject]@{status=$script:MockStatus;details=[pscustomobject]$details}
 }
 $runtimePath=Join-Path $PSScriptRoot '..\windows-supervisor-runtime.ps1'
 $runtimeTokens=$null;$runtimeErrors=$null
@@ -30,6 +30,14 @@ $conditionNodes=@($runtimeAst.FindAll({
 },$true))
 if($conditionNodes.Count -ne 1){throw 'OBSERVER_CONDITION_NOT_UNIQUE'}
 . ([scriptblock]::Create($conditionNodes[0].Extent.Text))
+$sampleNodes=@($runtimeAst.FindAll({
+ param($n)
+ $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+ $n.Name -ceq 'Test-RcPrimaryTunnelTrustedHealthSample'
+},$true))
+if($sampleNodes.Count -ne 1){throw 'TRUSTED_HEALTH_VALIDATOR_NOT_UNIQUE'}
+. ([scriptblock]::Create($sampleNodes[0].Extent.Text))
+
 $recorders=@($runtimeAst.FindAll({
  param($n)
  $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
@@ -67,6 +75,14 @@ $script:MockCategory='network_error';$script:MockHttp=0
 $script:TunnelControlPlaneNextCheck[$primary]=[DateTimeOffset]::MinValue
 Observe-TunnelControlPlane $primary 47832
 if(-not $script:PrimaryTunnelTransientSince.ContainsKey($primary)){throw 'PRIMARY_403_AGE_NOT_STARTED'}
+$script:MockMissingHttp=$true
+$script:TunnelControlPlaneNextCheck[$primary]=[DateTimeOffset]::MinValue
+Observe-TunnelControlPlane $primary 47832
+if($script:PrimaryTunnelTransientSince.ContainsKey($primary)){throw 'MISSING_HTTP_STATUS_AGED_FOR_RESTART'}
+$script:MockMissingHttp=$false
+$script:TunnelControlPlaneNextCheck[$primary]=[DateTimeOffset]::MinValue
+Observe-TunnelControlPlane $primary 47832
+if(-not $script:PrimaryTunnelTransientSince.ContainsKey($primary)){throw 'RESTORED_VALID_STATUS_NOT_AGED'}
 $script:MockStatus='unsupported'
 $script:TunnelControlPlaneNextCheck[$primary]=[DateTimeOffset]::MinValue
 Observe-TunnelControlPlane $primary 47832
