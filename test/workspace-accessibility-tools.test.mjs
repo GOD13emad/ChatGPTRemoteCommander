@@ -73,8 +73,9 @@ test('one-shot authorized semantic text + click with exact PID/HWND, no pointer'
  assert.equal(typed.ok,true);
  await assert.rejects(m.api.execute('workspace_accessibility_type',{...OWNER,lease:l.lease,
   elementId:controls[0].elementId,text:'DUPLICATE'}),/ELEMENT_STALE_OR_UNBOUND/);
+ const fresh=(await m.api.execute('workspace_accessibility_snapshot',{...OWNER,lease:l.lease})).controls;
  const clicked=await m.api.execute('workspace_accessibility_invoke',{...OWNER,lease:l.lease,
-  elementId:controls[1].elementId});
+  elementId:fresh[1].elementId});
  assert.equal(clicked.effect,'DISPATCHED');
  assert.equal(m.calls.some(c=>c.name.includes('mouse')||c.name.includes('gui_type_text')),false);
  await m.api.execute('workspace_accessibility_end',{lease:l.lease});
@@ -129,7 +130,24 @@ import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 test('native AT-SPI helper checks real UID, denies cross-user and missing process before GUI tree access',{skip:process.platform!=='linux'},()=>{
  const helper=fileURLToPath(new URL('../tools/owner-atspi-semantic.py',import.meta.url));
- const program="import ast,os,sys,types\nsrc=open(sys.argv[1],encoding='utf8').read()\nmodule=ast.parse(src)\nfn=next(n for n in module.body if isinstance(n,ast.FunctionDef) and n.name=='assert_owner_pid')\nscope={'os':os,'fail':lambda code: (_ for _ in ()).throw(ValueError(code))}\nexec(compile(ast.Module(body=[fn],type_ignores=[]),sys.argv[1],'exec'),scope)\nassert scope['assert_owner_pid'](os.getpid()) is None\nscope['os']=types.SimpleNamespace(geteuid=os.geteuid,stat=lambda _:types.SimpleNamespace(st_uid=os.geteuid()+1))\ntry: scope['assert_owner_pid'](os.getpid())\nexcept ValueError as e: assert str(e)=='OWNER_UID_MISMATCH'\nelse: raise AssertionError('CROSS_USER_NOT_REFUSED')\ndef gone(_): raise FileNotFoundError()\nscope['os']=types.SimpleNamespace(geteuid=os.geteuid,stat=gone)\ntry: scope['assert_owner_pid'](99999999)\nexcept ValueError as e: assert str(e)=='OWNER_PID_UNAVAILABLE'\nelse: raise AssertionError('MISSING_PROCESS_NOT_REFUSED')\nprint('AT_SPI_OWNER_UID_VALIDATION_PASS')";
+ const program=[
+  "import ast,os,sys,types",
+  "from unittest.mock import patch",
+  "src=open(sys.argv[1],encoding='utf8').read()",
+  "module=ast.parse(src)",
+  "fn=next(n for n in module.body if isinstance(n,ast.FunctionDef) and n.name=='assert_owner_pid')",
+  "scope={'os':os,'fail':lambda code: (_ for _ in ()).throw(ValueError(code))}",
+  "exec(compile(ast.Module(body=[fn],type_ignores=[]),sys.argv[1],'exec'),scope)",
+  "assert scope['assert_owner_pid'](os.getpid()) is None",
+  "with patch.object(os,'fstat',return_value=types.SimpleNamespace(st_uid=os.geteuid()+1)):",
+  "    try:scope['assert_owner_pid'](os.getpid())",
+  "    except ValueError as e:assert str(e)=='OWNER_UID_MISMATCH'",
+  "    else:raise AssertionError('CROSS_USER_NOT_REFUSED')",
+  "try:scope['assert_owner_pid'](2147483647)",
+  "except ValueError as e:assert str(e)=='OWNER_PID_UNAVAILABLE'",
+  "else:raise AssertionError('MISSING_PROCESS_NOT_REFUSED')",
+  "print('AT_SPI_OWNER_UID_VALIDATION_PASS')"
+ ].join('\n');
  const result=spawnSync('/usr/bin/python3',['-c',program,helper],{encoding:'utf8',timeout:5000});
  assert.equal(result.status,0,result.stderr||result.stdout);
  assert.match(result.stdout,/AT_SPI_OWNER_UID_VALIDATION_PASS/);
@@ -166,4 +184,66 @@ test('unrecognized same-session app cannot impersonate browser semantic route',a
  };
  const ctl=createWorkspaceAccessibilityTools({gui,transport:async()=>{throw Error('MUST_NOT_REACH_TRANSPORT')}});
  await assert.rejects(ctl.execute('workspace_accessibility_open',{processId:7711,handle:'5599',mode:'observe'}),/OWNER_BROWSER_UNVERIFIED/);
+});
+
+function controlledLease(){
+ const sessions=new Map(),calls=[];
+ let now=1000, failSnapshot=false, expireOnList=false, pauseAction=null;
+ const gui=async(name,args)=>{
+  if(name==='gui_status')return {ok:true,available:true};
+  if(name==='gui_session_begin')return {ok:true,lease:'controlled-lease',mode:args.mode};
+  if(name==='gui_list_windows'){
+   if(expireOnList)now+=46000;
+   return {ok:true,windows:[{...OWNER,title:'Synthetic owner window',wmClass:'firefox_firefox',focused:true}]};
+  }
+  if(name==='gui_session_end')return {ok:true};
+  throw Error('unexpected GUI');
+ };
+ const transport=async r=>{
+  calls.push(r.command);
+  if(r.command==='snapshot'){
+   if(failSnapshot)throw Error('synthetic refresh failure');
+   return {ok:true,controls:[{path:[0,1],role:'entry',name:'Search query',editable:true},
+    {path:[0,2],role:'button',name:'Search',action:'click'}]};
+  }
+  if(pauseAction)await pauseAction;
+  return {ok:true,effect:'DISPATCHED'};
+ };
+ const api=createWorkspaceAccessibilityTools({gui,transport,sessions,now:()=>now});
+ const open=()=>api.execute('workspace_accessibility_open',{...OWNER,mode:'takeover',explicitUserAuthorization:'Synthetic scoped test only'});
+ const snap=lease=>api.execute('workspace_accessibility_snapshot',{...OWNER,lease});
+ const invoke=(lease,elementId)=>api.execute('workspace_accessibility_invoke',{...OWNER,lease,elementId});
+ return {api,calls,open,snap,invoke,failRefresh:()=>failSnapshot=true,expireDuringList:()=>expireOnList=true,
+  reverseClock:()=>now=999,hold:promise=>pauseAction=promise};
+}
+
+test('failed AT-SPI refresh invalidates all prior action tokens',async()=>{
+ const m=controlledLease(),{lease}=await m.open();
+ const s=await m.snap(lease);m.failRefresh();
+ await assert.rejects(m.snap(lease),/synthetic refresh failure/);
+ await assert.rejects(m.invoke(lease,s.controls[1].elementId),/ELEMENT_STALE_OR_UNBOUND/);
+ assert.equal(m.calls.filter(x=>x==='invoke').length,0);
+});
+test('AT-SPI lease expiry during awaited GUI verification prevents dispatch',async()=>{
+ const m=controlledLease(),{lease}=await m.open();
+ const s=await m.snap(lease);m.expireDuringList();
+ await assert.rejects(m.invoke(lease,s.controls[1].elementId),/LEASE_UNBOUND/);
+ assert.equal(m.calls.filter(x=>x==='invoke').length,0);
+});
+test('AT-SPI lease cannot survive clock rollback',async()=>{
+ const m=controlledLease(),{lease}=await m.open();
+ const s=await m.snap(lease);m.reverseClock();
+ await assert.rejects(m.invoke(lease,s.controls[1].elementId),/LEASE_UNBOUND/);
+ assert.equal(m.calls.filter(x=>x==='invoke').length,0);
+});
+test('AT-SPI effect consumes snapshot and serializes overlapping calls',async()=>{
+ const m=controlledLease(),{lease}=await m.open();
+ const s=await m.snap(lease);
+ let release;const wait=new Promise(resolve=>release=resolve);m.hold(wait);
+ const first=m.invoke(lease,s.controls[1].elementId);
+ try{
+  await assert.rejects(m.snap(lease),/LEASE_BUSY/);
+ }finally{release();await first;}
+ await assert.rejects(m.invoke(lease,s.controls[0].elementId),/ELEMENT_STALE_OR_UNBOUND/);
+ assert.equal(m.calls.filter(x=>x==='invoke').length,1);
 });
