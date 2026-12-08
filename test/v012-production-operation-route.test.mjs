@@ -3,6 +3,57 @@ import assert from 'node:assert/strict';
 import {normalizeV2Route,assertV2CallerBinding} from '../src/v2-routing-contract.mjs';
 import {createV012OwnerProductionOperationRoute,createV012OwnerProductionRouteVerifier} from '../src/v012-production-operation-route.mjs';
 import {WORKFLOW_TOOL_DEFINITIONS,PROJECT_ENGINE_TOOL_DEFINITIONS} from '../src/workflow-tools.mjs';
+import {powerToolDefinitions} from '../src/power-tools-v0.3.mjs';
+
+test('native Core Power Mode mutation schemas advertise exact optional owner replay identity',()=>{
+  const writable=powerToolDefinitions.filter(entry=>
+    entry.annotations?.readOnlyHint!==true);
+  assert.ok(writable.length>=12,'must cover all Power mutations');
+  const expected={type:'string',minLength:1,maxLength:128,
+    pattern:'^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$'};
+  const names=new Set(writable.map(x=>x.name));
+  for(const name of ['run_shell','write_file','create_directory',
+    'copy_path','move_path','delete_path','start_terminal','send_terminal']){
+    assert.ok(names.has(name),'missing writable Power tool '+name);
+  }
+  for(const definition of powerToolDefinitions){
+    assert.equal(definition.inputSchema.additionalProperties,false);
+    if(definition.annotations?.readOnlyHint===true){
+      assert.equal(definition.inputSchema.properties.requestId,undefined,
+        'read-only schema must remain unchanged: '+definition.name);
+      continue;
+    }
+    assert.deepEqual(definition.inputSchema.properties.requestId,expected,
+      'Native route identity must be schema-advertised: '+definition.name);
+    assert.equal(definition.inputSchema.required?.includes('requestId')??false,false,
+      'legacy local callers must not gain a mandatory new field');
+  }
+  const routePower=createV012OwnerProductionOperationRoute({
+    catalog:powerToolDefinitions,isMutation:name=>names.has(name)
+  });
+  const verifier=createV012OwnerProductionRouteVerifier({
+    catalog:powerToolDefinitions,isMutation:name=>names.has(name)
+  });
+  for(const [tool,args] of [
+    ['run_shell',{command:'echo safe'}],
+    ['write_file',{path:'C:\\\\QA\\\\synthetic.txt',content:'synthetic'}],
+    ['create_directory',{path:'C:\\\\QA\\\\synthetic'}]
+  ]){
+    const original={...args,requestId:'owner-retry-001'};
+    const a=routePower({nativeRoute:native,ownerContext:owner,
+      tool,arguments:original});
+    const b=routePower({nativeRoute:native,ownerContext:owner,
+      tool,arguments:{...original}});
+    assert.equal(a.operationId,b.operationId,tool+' replay must be stable');
+    assert.equal(verifier({route:a,nativeRoute:native,ownerContext:owner,
+      tool,arguments:original}),true);
+    assert.equal(verifier({route:a,nativeRoute:native,ownerContext:owner,
+      tool,arguments:{...original,requestId:'owner-retry-002'}}),false);
+    assert.throws(()=>routePower({nativeRoute:native,ownerContext:owner,
+      tool,arguments:args}),{code:'RC012_PRODUCTION_MUTATION_ID_REQUIRED'});
+  }
+});
+
 const native=Object.freeze({
  hostId:'host1',profileId:'owner',principalId:'principal',conversationId:'pair-a',
  operationId:'owner-bind',target:{kind:'desktop-seat',id:'current-owner'}
