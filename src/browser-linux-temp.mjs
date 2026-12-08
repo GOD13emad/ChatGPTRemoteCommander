@@ -23,7 +23,12 @@ export function prepareOwnedChromiumTemp({platform=process.platform,isolated,hea
   if(released)return;
   let current;
   try{current=fs.lstatSync(dir);}
-  catch(e){if(e.code==='ENOENT'){released=true;return;}throw e;}
+  catch(e){
+   // A missing pathname is not evidence that the recorded directory was
+   // removed; it may have been renamed. Retain the cleanup obligation.
+   if(e.code==='ENOENT')throw Error('BROWSER_PRIVATE_TEMP_CLEANUP_UNCONFIRMED');
+   throw e;
+  }
   if(!current.isDirectory()||current.uid!==identity.uid||
      current.dev!==identity.dev||current.ino!==identity.ino)
    throw Error('BROWSER_PRIVATE_TEMP_IDENTITY_CHANGED');
