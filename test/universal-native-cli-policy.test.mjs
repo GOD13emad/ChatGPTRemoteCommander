@@ -250,10 +250,25 @@ test('native service status is inspection-only; cannot embed an owner approval o
  }
  if(process.platform==='win32'){
   const r=run(['--activation-service-status']);
-  assert.equal(r.status,2);
-  const result=JSON.parse(r.stderr);
-  assert.equal(result.code,'RC012_NATIVE_WINDOWS_PRODUCTION_SERVICE_NOT_QUALIFIED');
-  assert.equal(result.liveCoreChanged,false);
+  // A registered read-only Task can be OBSERVED, never promoted to a
+  // signed runtime, owner/Worker grant, or production effect.
+  if(r.status===0){
+    const result=JSON.parse(r.stdout);
+    assert.equal(result.schema,'rc012-native-production-service-status-v1');
+    assert.equal(result.platform,'windows');
+    assert.ok(['NOT_INSTALLED','REGISTERED_READ_ONLY_CANARY'].includes(result.scope));
+    assert.equal(result.taskRegistered,result.scope==='REGISTERED_READ_ONLY_CANARY');
+    assert.equal(result.nativeCandidateServiceObserved,false);
+    assert.equal(result.productionServiceEffectAuthorized,false);
+    assert.equal(result.workerGrantIssued,false);
+    assert.equal(result.mainMcpCutover,false);
+    assert.equal(result.changesApplied,false);
+  }else{
+    assert.equal(r.status,2);
+    const result=JSON.parse(r.stderr);
+    assert.match(result.code,/^RC012_WINDOWS_OWNER_TASK_/);
+    assert.equal(result.liveCoreChanged,false);
+  }
  }
 });
 
@@ -268,11 +283,16 @@ test('read-only activation Witness status rejects invalid arguments and foreign 
     assert.equal(r.status,2);
     assert.equal(JSON.parse(r.stderr).code,'UNIVERSAL_NATIVE_CLI_ARGUMENTS_INVALID');
   }
-  const r=run(['--activation-witness-status','test']);
+  // Node's runtime-level ExperimentalWarning on some hosted Windows builds
+  // is unrelated to the native structured denial. Suppress it only in this
+  // subprocess fixture; production CLI behaviour remains unchanged.
+  const r=run(['--activation-witness-status','test'],
+    {...process.env,NODE_NO_WARNINGS:'1'});
   assert.equal(r.status,2);
   const result=JSON.parse(r.stderr);
   assert.match(result.code,process.platform==='linux'
-    ?/^RC012_(?:OWNER_WITNESS|NATIVE_WITNESS|OWNER_PAIR|SELECTED_OWNER_TUNNEL)_/:/^RC012_NATIVE_WINDOWS_WITNESS_STATUS_NOT_QUALIFIED$/);
+    ?/^RC012_(?:OWNER_WITNESS|NATIVE_WITNESS|OWNER_PAIR|SELECTED_OWNER_TUNNEL)_/
+    :/^RC012_(?:WINDOWS_ACTIVATION_WITNESS|WINDOWS_NO_GRANT|WINDOWS_NATIVE_OBSERVER|WINDOWS_OWNER_TASK|NATIVE_WINDOWS_WITNESS_STATUS_NOT_QUALIFIED)/);
   assert.equal(result.liveCoreChanged,false);
 });
 
