@@ -147,7 +147,7 @@ $label.Text=(@(
  'Trigger: owner logon; one instance only',
  "Local-only ports: $corePort and $httpsPort",'',
  'NO Administrator; NO J01/Worker grant, Tunnel replacement or ChatGPT cutover.',
- 'On failed verification, the new Task is removed only if identity is unchanged.'
+ 'Failed verification preserves the Task for owner review; NEVER automatically deletes it.'
 ) -join [Environment]::NewLine)
 $form.Controls.Add($label)
 $yes=New-Object Windows.Forms.Button
@@ -225,36 +225,16 @@ try{
   [Console]::WriteLine('RC012_WIN_OWNER_TASK_EFFECT_PORTS='+$corePort+','+$httpsPort)
 }catch{
   $original=$_
-  # Ambiguous registration results have no locally proven ownership.
-  # Preserve the unknown task and require owner-native reconciliation.
+  # Windows ScheduledTasks stop/unregister operations address a task by
+  # name/path, not by an atomic per-attempt identity predicate. Even when
+  # Get-ScheduledTask matched the attempt description moments earlier,
+  # another task may replace it before Stop/Unregister. No destructive
+  # compensating action is safe under that TOCTOU boundary.
+  # Preserve the uncertain candidate for native owner reconciliation.
   if(-not $created){
     [Console]::Error.WriteLine('RC012_WIN_TASK_EFFECT_REGISTRATION_OUTCOME_UNKNOWN_LEFT_UNMODIFIED')
-    throw $original
+  }else{
+    [Console]::Error.WriteLine('RC012_WIN_TASK_EFFECT_POSTREGISTER_UNVERIFIED_LEFT_UNMODIFIED')
   }
-  # Even after local acknowledgment, cleanup requires this attempt's token
-  # and exact original principal/action identity.
-  try{
-    $existing=Get-ScheduledTask -TaskName $name -TaskPath $taskPath -ErrorAction SilentlyContinue
-    if($null -ne $existing){
-      if([string]$existing.Description -ceq $taskDescription -and
-         @($existing.Actions).Count -eq 1 -and
-         [string]$existing.Actions[0].Execute -ieq $ps -and
-         [string]$existing.Actions[0].Arguments -ceq $actionArgs -and
-         [string]$existing.Actions[0].WorkingDirectory -ieq $core -and
-         (SameOwner ([string]$existing.Principal.UserId)) -and
-         [string]$existing.Principal.LogonType -in @('Interactive','InteractiveToken') -and
-         [string]$existing.Principal.RunLevel -in @('Limited','LeastPrivilege') -and
-         @($existing.Triggers).Count -eq 1 -and
-         (SameOwner ([string]$existing.Triggers[0].UserId))){
-        if([string]$existing.State -eq 'Running'){
-          Stop-ScheduledTask -TaskName $name -TaskPath $taskPath -ErrorAction Stop
-        }
-        Unregister-ScheduledTask -TaskName $name -TaskPath $taskPath -Confirm:$false -ErrorAction Stop
-        if($null -eq (Get-ScheduledTask -TaskName $name -TaskPath $taskPath -ErrorAction SilentlyContinue)){
-          [Console]::Error.WriteLine('RC012_WIN_TASK_EFFECT_FAILED_AND_EXACT_TASK_REMOVED')
-        }else{[Console]::Error.WriteLine('RC012_WIN_TASK_EFFECT_CLEANUP_UNVERIFIED')}
-      }else{[Console]::Error.WriteLine('RC012_WIN_TASK_EFFECT_CHANGED_IDENTITY_LEFT_UNMODIFIED')}
-    }
-  }catch{[Console]::Error.WriteLine('RC012_WIN_TASK_EFFECT_CLEANUP_UNVERIFIED')}
   throw $original
 }
