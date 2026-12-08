@@ -560,3 +560,36 @@ winTest('signed registration stale or thrown result is never a successful approv
   assert.equal(fx.observations.register,2);
   assert.equal(fx.observations.approve,2);
 });
+
+winTest('expired signed registration receipt stays stale without repeating mutation',async t=>{
+  let expiresAtMs;
+  const fx=await fixture(t,{registration:async()=>{
+    expiresAtMs=Date.now()+60000;
+    return {registered:true,expiresAtMs};
+  }});
+  const nonce=randomBytes(16).toString('hex');
+  const first=await request(fx.channel,'approve_persistent_owner_pair',nonce);
+  assert.deepEqual(first,{ok:true,approved:true,signedWorkerRegistered:true});
+  assert.deepEqual(await request(fx.channel,'approve_persistent_owner_pair',nonce),first);
+  const clock=t.mock.method(Date,'now',()=>expiresAtMs);
+  try{
+    assert.deepEqual(await request(fx.channel,'approve_persistent_owner_pair',nonce),{ok:false,code:'STALE_RECEIPT'});
+  }finally{clock.mock.restore();}
+  assert.deepEqual(await request(fx.channel,'approve_persistent_owner_pair',nonce),{ok:false,code:'STALE_RECEIPT'});
+  assert.equal(fx.observations.approve,1);
+  assert.equal(fx.observations.register,1);
+  assert.equal((await request(fx.channel,'revoke_operation_policy',randomBytes(16).toString('hex'))).revoked,true);
+});
+winTest('clock rollback before signed receipt issuance fails closed',async t=>{
+  const fx=await fixture(t);
+  const nonce=randomBytes(16).toString('hex');
+  const before=Date.now();
+  assert.equal((await request(fx.channel,'approve_persistent_owner_pair',nonce)).signedWorkerRegistered,true);
+  const clock=t.mock.method(Date,'now',()=>before-1);
+  try{
+    assert.deepEqual(await request(fx.channel,'approve_persistent_owner_pair',nonce),{ok:false,code:'STALE_RECEIPT'});
+  }finally{clock.mock.restore();}
+  assert.deepEqual(await request(fx.channel,'approve_persistent_owner_pair',nonce),{ok:false,code:'STALE_RECEIPT'});
+  assert.equal(fx.observations.approve,1);
+  assert.equal(fx.observations.register,1);
+});
