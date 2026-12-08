@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import os from 'node:os';
 import path from 'node:path';
+import fs from 'node:fs';
+import {prepareOwnedChromiumTemp} from '../src/browser-linux-temp.mjs';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import {
@@ -109,5 +111,75 @@ test('real signal-exited child is classified as launch failure',{skip:process.pl
  }finally{
   if(child.exitCode===null&&child.signalCode===null){try{child.kill('SIGKILL');}catch{}}
   await rm(root,{recursive:true,force:true});
+ }
+});
+
+test('short, non-Linux, persistent and foreground launch keep inherited environment',()=>{
+ const env={TMPDIR:'/tmp',KEEP:'unchanged'};
+ for(const opts of [{},{platform:'win32',tmpdir:'/long/'.repeat(20)},
+  {isolated:false,tmpdir:'/long/'.repeat(20)},{headless:false,tmpdir:'/long/'.repeat(20)}]){
+  const r=prepareOwnedChromiumTemp({platform:'linux',isolated:true,headless:true,tmpdir:'/tmp',env,...opts});
+  assert.equal(r.env,env);assert.equal(r.policy,'INHERITED');r.release();
+ }
+});
+test('long Linux temp creates owned short private directory, does not mutate parent, releases only own directory',{skip:process.platform!=='linux'},()=>{
+ const env={TMPDIR:'/long/'.repeat(20),KEEP:'unchanged'};
+ const r=prepareOwnedChromiumTemp({platform:'linux',isolated:true,headless:true,tmpdir:env.TMPDIR,env});
+ try{
+  assert.equal(r.policy,'PRIVATE_SHORT_TEMP');
+  assert.match(r.env.TMPDIR,/^\/tmp\/rcb-[A-Za-z0-9]+$/);
+  assert.equal(r.env.KEEP,'unchanged');assert.notEqual(r.env,env);
+  assert.equal(env.TMPDIR,'/long/'.repeat(20));
+  const s=fs.lstatSync(r.env.TMPDIR);
+  assert.ok(s.isDirectory());assert.equal(s.mode&0o777,0o700);assert.equal(s.uid,process.getuid());
+  fs.writeFileSync(r.env.TMPDIR+'/synthetic','test');
+ }finally{r.release();}
+ assert.equal(fs.existsSync(r.env.TMPDIR),false);r.release();
+});
+test('long path threshold is measured in bytes, not JS characters',{skip:process.platform!=='linux'},()=>{
+ const env={TMPDIR:'/tmp/'+'é'.repeat(35)};
+ const r=prepareOwnedChromiumTemp({platform:'linux',isolated:true,headless:true,tmpdir:env.TMPDIR,env});
+ try{assert.equal(r.policy,'PRIVATE_SHORT_TEMP');}finally{r.release();}
+});
+test('private temp release refuses a replaced path without deleting it',{skip:process.platform!=='linux'},()=>{
+ const env={TMPDIR:'/long/'.repeat(20)};
+ const r=prepareOwnedChromiumTemp({platform:'linux',isolated:true,headless:true,tmpdir:env.TMPDIR,env});
+ const dir=r.env.TMPDIR,original=dir+'-held';
+ fs.renameSync(dir,original);
+ try{
+  fs.mkdirSync(dir,{mode:0o700});
+  fs.writeFileSync(dir+'/sentinel','keep');
+  assert.throws(()=>r.release(),/BROWSER_PRIVATE_TEMP_IDENTITY_CHANGED/);
+  assert.equal(fs.readFileSync(dir+'/sentinel','utf8'),'keep');
+ }finally{
+  fs.rmSync(dir,{recursive:true,force:true});
+  fs.renameSync(original,dir);r.release();
+ }
+ assert.equal(fs.existsSync(dir),false);
+});
+
+test('unverified disappearance of owned temp path retains cleanup obligation',{skip:process.platform!=='linux'},()=>{
+ const r=prepareOwnedChromiumTemp({platform:'linux',isolated:true,headless:true,
+  tmpdir:'/long/'.repeat(20),env:{}});
+ const dir=r.env.TMPDIR,held=dir+'-held';
+ const identity=fs.lstatSync(dir);
+ try{
+  fs.writeFileSync(dir+'/synthetic-marker','inert');
+  fs.renameSync(dir,held);
+  assert.throws(()=>r.release(),/BROWSER_PRIVATE_TEMP_CLEANUP_UNCONFIRMED/);
+  assert.equal(fs.readFileSync(held+'/synthetic-marker','utf8'),'inert');
+  assert.throws(()=>r.release(),/BROWSER_PRIVATE_TEMP_CLEANUP_UNCONFIRMED/);
+  fs.renameSync(held,dir);
+  r.release();
+  assert.equal(fs.existsSync(dir),false);
+  r.release();
+ }finally{
+  // Remove only the original synthetic fixture, never an unrelated path.
+  for(const name of [held,dir]){
+   if(!fs.existsSync(name))continue;
+   const current=fs.lstatSync(name);
+   if(current.dev!==identity.dev||current.ino!==identity.ino)throw Error('FIXTURE_IDENTITY_CHANGED');
+   fs.rmSync(name,{recursive:true});
+  }
  }
 });

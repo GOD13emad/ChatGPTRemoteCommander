@@ -43,13 +43,14 @@ function createOwnerAccessBridge({
   // case inherited Node/Electron key must not re-enable loader hooks or
   // override the explicit Electron-as-Node launch. Keep other owner OS
   // environment values unchanged and never accept renderer-supplied keys.
-  const env=Object.create(null);
+  const entries=new Map();
   for(const [name,value] of Object.entries(environment)){
-   if(/^(?:NODE_|ELECTRON_)/i.test(name)||name==='__proto__'||
-      name==='constructor')continue;
-   env[name]=value;
+   if(/^(?:NODE_|ELECTRON_)/i.test(name)||
+      /^(?:__proto__|constructor)$/i.test(name))continue;
+   entries.set(name,value);
   }
-  env.ELECTRON_RUN_AS_NODE='1';
+  entries.set('ELECTRON_RUN_AS_NODE','1');
+  const env=Object.setPrototypeOf(Object.fromEntries(entries),null);
   return new Promise((resolve,reject)=>{
    run(executable,[cli,action,CLIENT],{
     cwd:coreRoot,env,timeout:95000,maxBuffer:2048,

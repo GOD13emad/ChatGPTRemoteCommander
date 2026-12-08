@@ -269,6 +269,18 @@ export function createV012OwnerGrantAdminWindows({
         }
         cache.delete(cacheKey);
       }else{
+        // A positive signed registration receipt is time-bounded, not a live grant.
+        if(cached.registrationExpiresAtMs!==undefined){
+          const now=Date.now();
+          if(cached.stale||now<cached.issuedAtMs||now>=cached.registrationExpiresAtMs
+            ||performance.now()-cached.issuedMonotonicMs>=cached.registrationExpiresAtMs-cached.issuedAtMs){
+            // Preserve the nonce forever within this ledger; a clock correction
+            // must not resurrect stale success or repeat an owner mutation.
+            cache.set(cacheKey,Object.freeze({...cached,stale:true}));
+            socket.end('{"ok":false,"code":"STALE_RECEIPT"}\n');
+            return;
+          }
+        }
         socket.end(cached.response+'\n');
         return;
       }
@@ -288,19 +300,36 @@ export function createV012OwnerGrantAdminWindows({
       return;
     }
     active=(async()=>{
+      let policyApproved=false;
       try{
         await checkOwner();
         // Mutations may commit before they throw or lose their reply.
         // Invalidate prior cached receipts *before* entering the backend;
         // fail-closed invalidation is safer than stale approved=true.
         if(request.action!=='inspect')policyEpoch++;
+        const approving=request.action==='approve_persistent_owner_pair';
+        // Do not commit a new policy when the trusted Core did not supply its
+        // existing signed-registration authority. Inspection/revocation remain available.
+        if(approving&&typeof administration.registerSignedWorker!=='function')
+          fail('RC012_WINDOWS_ADMIN_SIGNED_REGISTRATION_REQUIRED');
         const result=request.action==='inspect'
           ?await administration.inspect()
           :request.action==='approve_persistent_owner_pair'
             ?await administration.approvePersistentOwnerPair()
             :await administration.revokeOperationPolicy();
+        let registration=null;
+        if(approving&&result?.approved===true){
+          policyApproved=true;
+          await checkOwner();
+          if(closed)fail('RC012_WINDOWS_ADMIN_CLOSED');
+          // This is the existing fixed, owner-approved controller operation.
+          // It verifies the current binding, grant and signed enrollment itself;
+          // no registration parameters or extra scopes come from the pipe.
+          registration=await administration.registerSignedWorker();
+        }
         await checkOwner();
         if(closed)fail('RC012_WINDOWS_ADMIN_CLOSED');
+        const issuedAtMs=Date.now(),issuedMonotonicMs=performance.now();
         const response=request.action==='inspect'
           ?JSON.stringify({ok:true,
               nativeOwnerBound:result?.nativeOwnerBound===true,
@@ -308,17 +337,25 @@ export function createV012OwnerGrantAdminWindows({
               readOnlyCanaryAllowed:result?.readOnlyCanaryAllowed===true})
           :request.action==='approve_persistent_owner_pair'
             &&result?.approved===true
-            ?'{"ok":true,"approved":true}'
+            &&registration?.registered===true
+            &&Number.isSafeInteger(registration.expiresAtMs)
+            &&registration.expiresAtMs>issuedAtMs
+            ?'{"ok":true,"approved":true,"signedWorkerRegistered":true}'
             :request.action==='revoke_operation_policy'
               &&result?.revoked===true
               ?'{"ok":true,"revoked":true}'
               :null;
         if(!response)fail('RC012_WINDOWS_ADMIN_ACTION_DENIED');
-        cache.set(cacheKey,Object.freeze({response,policyEpoch}));
+        cache.set(cacheKey,Object.freeze({response,policyEpoch,
+          ...(approving?{registrationExpiresAtMs:registration.expiresAtMs,issuedAtMs,issuedMonotonicMs}:{})}));
         if(!mutating)while(cache.size>8)cache.delete(cache.keys().next().value);
         socket.end(response+'\n');
       }catch{
-        const response='{"ok":false,"code":"OWNER_DENIED"}';
+        // A committed policy is not a successful Worker registration. Keep
+        // the nonce receipt and the existing explicit revocation path.
+        const response=policyApproved
+          ?'{"ok":false,"code":"POLICY_APPROVED_WORKER_UNCONFIRMED"}'
+          :'{"ok":false,"code":"OWNER_DENIED"}';
         cache.set(cacheKey,Object.freeze({response,policyEpoch}));
         if(!mutating)while(cache.size>8)cache.delete(cache.keys().next().value);
         socket.end(response+'\n');

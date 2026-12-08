@@ -107,50 +107,40 @@ test('Windows owner snapshot fail-closes on service, inactive, forged, unknown o
   })),/BOOTSTRAP_REQUIRED/);
 });
 
-test('Windows consent demands fresh typed challenge and rechecks WTS/SID',async()=>{
+test('Windows same-integrity typed challenge is never independent owner consent',async()=>{
   const calls=[];
-  const p=createWindowsNativeOwnerSessionProvider(opts(mock(args=>{
-    const code=args.at(args.indexOf('-Challenge')+1);
-    assert.match(code,/^[0-9]{8}$/);
-    assert.ok(args.includes('-ExpectedSession'));
-    assert.equal(args.at(args.indexOf('-ExpectedSession')+1),'2');
-    assert.equal(args.at(args.indexOf('-TitleBase64')+1),
-      Buffer.from('Confirm owner').toString('base64'));
-    assert.equal(args.at(args.indexOf('-MessageBase64')+1),
-      Buffer.from('Approve exact binding').toString('base64'));
-    return {approved:true};
-  },undefined,calls)));
+  const p=createWindowsNativeOwnerSessionProvider(opts(mock(
+    ()=>{throw Error('UNTRUSTED_DIALOG_MUST_NOT_RUN')},undefined,calls)));
   const before=await p.getOwnerSessionSnapshot();
-  assert.equal(await p.requestConsent(approveInput(before)),true);
+  assert.equal(await p.requestConsent(approveInput(before)),false);
   assert.deepEqual(calls.map(x=>x.args.at(x.args.indexOf('-Mode')+1)),
-    ['Snapshot','Snapshot','Consent','Snapshot']);
-  const dialog=calls.find(x=>x.args.includes('Consent'));
-  assert.equal(dialog.options.windowsHide,false,
-    'typed owner challenge must render visibly on the native WTS desktop');
-  assert.ok(calls.filter(x=>x.args.includes('Snapshot'))
-    .every(x=>x.options.windowsHide===true),
-    'non-interactive owner snapshots must stay hidden');
+    ['Snapshot','Snapshot'],'no visible or synthetic WinForms consent');
+  assert.ok(calls.every(x=>x.options.windowsHide===true));
   const n=calls.length;
   assert.equal(await p.requestConsent({...approveInput(before),
     expectedOwnerSidHash:'f'.repeat(64)}),false);
-  assert.equal(calls.length,n+1,'invalid owner must never open a consent dialog');
+  assert.equal(calls.length,n+1);
+  assert.ok(calls.every(x=>x.args.includes('Snapshot')));
 });
 
-test('Windows denies cancelled consent and a WTS/SID change after approval',async()=>{
-  const deny=createWindowsNativeOwnerSessionProvider(opts(mock(
-    ()=>({approved:false}))));
-  const before=await deny.getOwnerSessionSnapshot();
-  assert.equal(await deny.requestConsent(approveInput(before)),false);
-  let snapshots=0;
-  const switcher=createWindowsNativeOwnerSessionProvider(opts(mock(
-    ()=>({approved:true}),()=>{
-      snapshots++;return snapshot(snapshots>=3?{sessionId:3}:{});
-    })));
-  const first=await switcher.getOwnerSessionSnapshot();
-  assert.equal(await switcher.requestConsent(approveInput(first)),false);
+test('Windows denies forged GUI approval, changed WTS/SID and caller-controlled consent',async()=>{
+  const calls=[];
+  const p=createWindowsNativeOwnerSessionProvider(opts(mock(
+    ()=>({approved:true}),undefined,calls)));
+  const first=await p.getOwnerSessionSnapshot();
+  assert.equal(await p.requestConsent(approveInput(first)),false,
+    'an ordinary GUI approved=true reply is not owner authentication');
+  assert.equal(await p.requestConsent({...approveInput(first),
+    expectedOsSessionId:'windows-wts-9'}),false);
+  assert.equal(await p.requestConsent({...approveInput(first),
+    expectedOwnerSidHash:'9'.repeat(64)}),false);
+  assert.ok(calls.every(x=>x.args.includes('Snapshot')));
+  const changed=createWindowsNativeOwnerSessionProvider(opts(mock(
+    ()=>({approved:true}),()=>snapshot({sessionId:3}))));
+  assert.equal(await changed.requestConsent(approveInput(first)),false);
 });
 
-test('Windows owner-binding route and revocation reject cross-chat data',async()=>{
+test('Windows binding and revocation require protected approval, not WinForms',async()=>{
   const calls=[];
   const p=createWindowsNativeOwnerSessionProvider(opts(mock(
     ()=>({approved:true}),undefined,calls)));
@@ -164,17 +154,14 @@ test('Windows owner-binding route and revocation reject cross-chat data',async()
     sessionHandle:'chat-1',tokenSha256:'9'.repeat(64),route:route(),
     osSessionId:before.osSessionId,
     ownerSidHash:before.ownerSidHash,bindingId:BINDING
-  }),true);
-  const consent=calls.find(x=>x.args.includes('Consent'));
-  const message=Buffer.from(consent.args.at(
-    consent.args.indexOf('-MessageBase64')+1),'base64').toString();
-  assert.match(message,/chat-1/);
-  assert.doesNotMatch(message,/9{64}/);
+  }),false);
   assert.equal(await p.authorizeRevocation({
     sessionHandle:'chat-1',route:route(),
     osSessionId:before.osSessionId,ownerSidHash:before.ownerSidHash,
     bindingId:BINDING,adminProof:null
-  }),true);
+  }),false);
+  assert.ok(calls.every(x=>x.args.includes('Snapshot')),
+    'no ordinary WinForms consent is run for a grant or revocation');
 });
 
 test('Windows J01 native stack exists but never mints a grant or opens a listener',()=>{
@@ -240,7 +227,7 @@ test('Windows native owner PowerShell selector uses an absolute protected image 
   assert.throws(()=>selectWindowsNativeOwnerPowerShell({modern:'pwsh.exe',legacy}),/SELECTOR_INVALID/);
 });
 
-test('Windows pair bind and revoke dialogs stay short even for long trusted identities',async()=>{
+test('Windows long pair-scoped bind and revoke never display spoofable consent',async()=>{
   const calls=[];
   const p=createWindowsNativeOwnerSessionProvider(opts(mock(
     ()=>({approved:true}),undefined,calls)));
@@ -252,21 +239,10 @@ test('Windows pair bind and revoke dialogs stay short even for long trusted iden
     sessionHandle:pair,tokenSha256:'9'.repeat(64),route:r,
     osSessionId:before.osSessionId,ownerSidHash:before.ownerSidHash,
     bindingId:BINDING
-  }),true);
+  }),false);
   assert.equal(await p.authorizeRevocation({
     sessionHandle:pair,route:r,osSessionId:before.osSessionId,
     ownerSidHash:before.ownerSidHash,bindingId:BINDING,adminProof:null
-  }),true);
-  const messages=calls.filter(x=>x.args.includes('Consent')).map(x=>
-    Buffer.from(x.args.at(x.args.indexOf('-MessageBase64')+1),'base64').toString()
-  );
-  assert.equal(messages.length,2);
-  for(const message of messages){
-    assert.ok(message.length<600,`Windows approval overflow: ${message.length}`);
-    assert.ok(message.split('\n').length<=11);
-    assert.match(message,/Device: h{25}… #[a-f0-9]{8}/);
-    assert.doesNotMatch(message,/h{108}|o{105}|p{90}|b{64}|9{64}/);
-  }
-  assert.match(messages[0],/Individual chats are not independently verified/);
-  assert.match(messages[1],/Revocation is immediate/);
+  }),false);
+  assert.ok(calls.every(x=>x.args.includes('Snapshot')));
 });

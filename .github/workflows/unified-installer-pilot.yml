@@ -43,6 +43,10 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "22"
+      - name: Verify primary Tunnel 403 recovery (mocked; NoPromote)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./test/windows-primary-tunnel-control-plane-recovery.test.ps1 -Source ./autostart-windows.ps1
       - name: Assert exact proposed source commit (never PR merge ref)
         shell: bash
         run: |

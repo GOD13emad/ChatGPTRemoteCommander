@@ -52,7 +52,9 @@ function responseFromPipe(pipe,request){
       }
       if(!response||typeof response!=='object'||Array.isArray(response)
         ||response.ok!==true){
-        finish(Error('RC012_WINDOWS_ADMIN_OWNER_DENIED'));
+        finish(Error(response?.ok===false&&response?.code==='POLICY_APPROVED_WORKER_UNCONFIRMED'
+          ?'RC012_WINDOWS_ADMIN_CLI_POLICY_APPROVED_WORKER_UNCONFIRMED'
+          :'RC012_WINDOWS_ADMIN_OWNER_DENIED'));
         return;
       }
       finish(null,response);
@@ -109,6 +111,8 @@ async function main(){
   }else if(action==='approve_persistent_owner_pair'){
     if(response.approved!==true)
       fail('RC012_WINDOWS_ADMIN_CLI_APPROVAL_NOT_CONFIRMED');
+    if(response.signedWorkerRegistered!==true)
+      fail('RC012_WINDOWS_ADMIN_CLI_WORKER_REGISTRATION_NOT_CONFIRMED');
     console.log('RC012_WINDOWS_ADMIN_ONE_TIME_OWNER_POLICY_APPROVED');
   }else{
     if(response.revoked!==true)

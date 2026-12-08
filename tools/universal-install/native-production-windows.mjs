@@ -90,6 +90,7 @@ $data=[ordered]@{
  triggerCount=$triggers.Count
  logonTriggerOwnerMatches=[bool]($triggers.Count -eq 1 -and $matching.Count -eq 1)
  enabled=[bool]$task.Settings.Enabled
+ allowDemandStart=[bool]$task.Settings.AllowDemandStart
  multipleInstances=[string]$task.Settings.MultipleInstances
 }
 $data | ConvertTo-Json -Compress -Depth 3
@@ -130,7 +131,8 @@ export function createNativeWindowsOwnerService({
     const fields=['schema','exists','taskName','taskPath','state',
       'principalSidMatches','logonType','runLevel','actionCount',
       'execute','arguments','workingDirectory','triggerCount',
-      'logonTriggerOwnerMatches','enabled','multipleInstances'];
+      'logonTriggerOwnerMatches','enabled','allowDemandStart',
+      'multipleInstances'];
     if(Object.keys(s).length!==fields.length||
       fields.some(key=>!Object.hasOwn(s,key))||
       s.taskName!==WINDOWS_OWNER_TASK_NAME||
@@ -142,8 +144,19 @@ export function createNativeWindowsOwnerService({
       !samePath(s.execute,definition.execute)||
       !samePath(s.workingDirectory,definition.workingDirectory)||
       s.triggerCount!==1||s.logonTriggerOwnerMatches!==true||
-      s.enabled!==true||s.multipleInstances!=='IgnoreNew')
+      typeof s.allowDemandStart!=='boolean'||
+      !((s.enabled===true&&s.state!=='Disabled')||
+        (s.enabled===false&&s.state==='Disabled'&&
+          s.allowDemandStart===false))||
+      s.multipleInstances!=='IgnoreNew')
       FAIL('RC012_WINDOWS_OWNER_TASK_IDENTITY_NOT_QUALIFIED');
+    if(s.state==='Disabled'){
+      // A deliberately disabled candidate is observable but cannot start at
+      // logon or satisfy owner-runtime and production activation admission.
+      return Object.freeze({scope:'REGISTERED_DISABLED_INERT',
+        taskRegistered:true,ownerBound:true,schedulerRunning:false,
+        runtimeVerified:false,effectAuthorized:false,changesApplied:false});
+    }
     // TaskScheduler state says nothing about native Witness, actual PID,
     // owner approval or signed Worker; those require independent receipts.
     return Object.freeze({

@@ -1,5 +1,6 @@
 #requires -Version 5.1
-# Exact installed owner-local read-only Canary registration.
+# Source-only registration of a DISABLED owner-local Canary candidate.
+# Task activation requires separately qualified, identity-bound authority.
 # This is an OS effect after native owner approval, not a J01/Worker grant.
 [CmdletBinding()]
 param([ValidateSet('Inspect','Register')][string]$Mode='Inspect')
@@ -139,14 +140,15 @@ $label=New-Object Windows.Forms.Label
 $label.SetBounds(18,16,790,265)
 $label.Font=New-Object Drawing.Font('Segoe UI',10)
 $label.Text=(@(
- 'Register and start ONE Native Owner read-only Canary Task?','',
+ 'Register ONE DISABLED Native Owner Canary candidate (NO automatic start)?','',
  "Task: $name",
  "Installed source: $($manifest.head)",
  'Action: Windows PowerShell 5.1 -> installed Core (Electron Node mode)',
  'Owner: current Windows account, Interactive and Limited',
- 'Trigger: owner logon; one instance only',
+ 'Trigger: owner logon, DISABLED; demand start also disallowed',
  "Local-only ports: $corePort and $httpsPort",'',
  'NO Administrator; NO J01/Worker grant, Tunnel replacement or ChatGPT cutover.',
+ 'Registration does NOT start a Task, accept /health or authorize live runtime.',
  'Failed verification preserves the Task for owner review; NEVER automatically deletes it.'
 ) -join [Environment]::NewLine)
 $form.Controls.Add($label)
@@ -174,7 +176,6 @@ if($null -ne (Get-ScheduledTask -TaskName $name -TaskPath $taskPath -ErrorAction
   Deny 'RC012_WIN_TASK_EFFECT_CONCURRENT_REGISTRATION'
 }
 $created=$false
-$verified=$false
 # A private attempt token is never a grant. It scopes any compensating task
 # cleanup to this one locally acknowledged registration.
 $attemptId=[guid]::NewGuid().ToString('N')
@@ -183,7 +184,7 @@ try{
   $action=New-ScheduledTaskAction -Execute $ps -Argument $actionArgs -WorkingDirectory $core
   $principal=New-ScheduledTaskPrincipal -UserId $owner.Name -LogonType Interactive -RunLevel Limited
   $trigger=New-ScheduledTaskTrigger -AtLogOn -User $owner.Name
-  $settings=New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit ([TimeSpan]::Zero)
+  $settings=New-ScheduledTaskSettingsSet -Disable -DisallowDemandStart -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit ([TimeSpan]::Zero)
   [void](Register-ScheduledTask -TaskName $name -TaskPath $taskPath -Action $action -Principal $principal -Trigger $trigger -Settings $settings -Description $taskDescription -ErrorAction Stop)
   $created=$true
   $t=Get-ScheduledTask -TaskName $name -TaskPath $taskPath -ErrorAction Stop
@@ -196,31 +197,16 @@ try{
      [string]$t.Principal.LogonType -notin @('Interactive','InteractiveToken') -or
      [string]$t.Principal.RunLevel -notin @('Limited','LeastPrivilege') -or
      (@($t.Triggers).Count -ne 1 -or -not (SameOwner ([string]$t.Triggers[0].UserId))) -or
-     [string]$t.Settings.MultipleInstances -ne 'IgnoreNew'){
+     [string]$t.Settings.MultipleInstances -ne 'IgnoreNew' -or
+     [bool]$t.Settings.Enabled -ne $false -or
+     [bool]$t.Settings.AllowDemandStart -ne $false -or
+     [string]$t.State -ne 'Disabled'){
     Deny 'RC012_WIN_TASK_EFFECT_POSTREGISTER_UNQUALIFIED'
   }
-  Start-ScheduledTask -TaskName $name -TaskPath $taskPath -ErrorAction Stop
-  $deadline=[DateTime]::UtcNow.AddSeconds(88)
-  while([DateTime]::UtcNow -lt $deadline){
-    $task=Get-ScheduledTask -TaskName $name -TaskPath $taskPath -ErrorAction Stop
-    if([string]$task.State -eq 'Running'){
-      try{
-        $health=Invoke-RestMethod -Uri "http://127.0.0.1:$corePort/health" -TimeoutSec 2 -ErrorAction Stop
-        if($health.ok -eq $true -and
-           $health.protectedIngress.required -eq $true -and
-           $health.protectedIngress.wired -eq $true -and
-           $health.protectedIngress.ready -eq $false -and
-           $health.protectedIngress.code -eq 'V2_G1_J01_ACTION_ACCEPTANCE_PENDING' -and
-           $health.privilegedLegacyHttpQuarantined -eq $true){
-          $verified=$true
-          break
-        }
-      }catch{ }
-    }
-    Start-Sleep -Milliseconds 750
-  }
-  if(-not $verified){Deny 'RC012_WIN_TASK_EFFECT_LIVE_CANARY_NOT_VERIFIED'}
-  [Console]::WriteLine('RC012_WIN_OWNER_TASK_EFFECT_REGISTERED_LIVE_READONLY_CANARY_PASS')
+  # Never start by mutable TaskName/TaskPath: a concurrent replacement can
+  # occur after identity inspection. The disabled, non-demand-startable Task
+  # is an inert registration candidate only, not a Core/PID/health witness.
+  [Console]::WriteLine('RC012_WIN_OWNER_TASK_EFFECT_REGISTERED_DISABLED_NO_START_PASS')
   [Console]::WriteLine('RC012_WIN_OWNER_TASK_EFFECT_SOURCE_HEAD='+$manifest.head)
   [Console]::WriteLine('RC012_WIN_OWNER_TASK_EFFECT_PORTS='+$corePort+','+$httpsPort)
 }catch{

@@ -226,3 +226,46 @@ test('private CUA seat uses identical lifecycle label for observation and mutati
  assert.equal(calls[1].args.session,calls[0].args.session);
  assert.equal(calls[1].scope.workspaceSeat,'a');
 });
+
+test('CUA serializes same-target refreshes and preserves independent targets',async()=>{
+ let release,entered;
+ const gate=new Promise(r=>{release=r;}),started=new Promise(r=>{entered=r;});
+ let reads=0;
+ const ctl=createWorkspaceController({platform:'linux',ownerSession:async()=>true,now:()=>1000,
+  journal:createMemoryWorkspaceJournal(),callDriver:async(name,args)=>{
+    assert.equal(name,'get_window_state');
+    if(args.pid!==cuaTarget.pid)return cuaFrame({pid:args.pid,window_id:args.window_id});
+    if(++reads===1){entered();await gate;return cuaFrame();}
+    return cuaFrame({degraded:true});
+  }});
+ const first=ctl.execute('workspace_window_observe',cuaTarget);
+ await started;
+ try{
+  await assert.rejects(ctl.execute('workspace_window_observe',cuaTarget),/WORKSPACE_TARGET_BUSY/);
+  assert.equal(reads,1);
+  assert.equal((await ctl.execute('workspace_window_observe',{pid:77,windowId:88})).ok,true);
+ }finally{release();await first;}
+ assert.equal((await ctl.execute('workspace_window_observe',cuaTarget)).ok,false);
+ assert.equal(reads,2);
+});
+test('CUA refresh and effect share one target-local admission lock',async()=>{
+ let release,entered;
+ const gate=new Promise(r=>{release=r;}),started=new Promise(r=>{entered=r;});
+ let reads=0,effects=0;
+ const ctl=createWorkspaceController({platform:'linux',ownerSession:async()=>true,now:()=>1000,
+  journal:createMemoryWorkspaceJournal(),callDriver:async(name)=>{
+    if(name==='get_window_state'){reads++;return cuaFrame();}
+    if(name==='click'){effects++;entered();await gate;return {effect:'confirmed',verified:true};}
+    throw Error('unexpected driver');
+  }});
+ await ctl.execute('workspace_window_observe',cuaTarget);
+ const effect=ctl.execute('workspace_window_click',cuaClick());
+ await started;
+ try{
+  await assert.rejects(ctl.execute('workspace_window_observe',cuaTarget),/WORKSPACE_TARGET_BUSY/);
+  assert.equal(reads,1);
+ }finally{release();await effect;}
+ assert.equal(effects,1);
+ await assert.rejects(ctl.execute('workspace_window_click',cuaClick({requestId:'cua-lock-second-request'})),/WORKSPACE_FRESH_SNAPSHOT_REQUIRED/);
+ assert.equal((await ctl.execute('workspace_window_observe',cuaTarget)).ok,true);
+});

@@ -50,3 +50,13 @@ test('integration retains PR824 and PR825 mandated test entries',()=>{
  assert.match(pkg.scripts['test:timeout-bounds'],/test\/async-fixture-timer-bounds\.test\.mjs/,
   'PR824 async timer regression missing from timeout suite');
 });
+test('full-history audit has complete checkout and real Git fixture qualification on both platforms',()=>{
+ const checkout=text.indexOf('      - uses: actions/checkout@');
+ const full=text.indexOf('          fetch-depth: 0',checkout);
+ const setup=text.indexOf('      - uses: actions/setup-node@',checkout);
+ assert.ok(checkout>=0&&full>checkout&&full<setup);
+ const step='      - name: Verify full-history audit preflight on local Git fixtures\n'+
+   '        run: node --test test/security-audit-provenance.test.mjs';
+ assert.equal(text.split(step).length,2);
+ assert.ok(text.indexOf(step)<text.indexOf('      - run: npm run audit'));
+});

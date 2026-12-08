@@ -247,3 +247,119 @@ test('AT-SPI effect consumes snapshot and serializes overlapping calls',async()=
  await assert.rejects(m.invoke(lease,s.controls[0].elementId),/ELEMENT_STALE_OR_UNBOUND/);
  assert.equal(m.calls.filter(x=>x==='invoke').length,1);
 });
+
+function crossLeaseFixture(){
+ const sessions=new Map(),calls=[];let clock=1000,serial=0,pause=null,release=null,entered=null,endOk=true;
+ const gui=async(name,args)=>{
+  calls.push(name);
+  if(name==='gui_status')return {ok:true,available:true};
+  if(name==='gui_session_begin')return {ok:true,lease:'cross-lease-'+(++serial),mode:args.mode};
+  if(name==='gui_list_windows')return {ok:true,windows:[{...OWNER,title:'Synthetic owner window',wmClass:'firefox',focused:true}]};
+  if(name==='gui_session_end')return {ok:endOk};
+  throw Error('unexpected GUI');
+ };
+ const transport=async request=>{
+  calls.push(request.command);
+  if(request.command==='snapshot')return {ok:true,controls:[{path:[0,1],role:'button',name:'Search',action:'click'}]};
+  if(request.command==='invoke'){
+   entered();await pause;return {ok:true,effect:'DISPATCHED'};
+  }
+  throw Error('unexpected transport');
+ };
+ const adapter=()=>createWorkspaceAccessibilityTools({gui,transport,sessions,now:()=>clock});
+ const open=api=>api.execute('workspace_accessibility_open',{...OWNER,mode:'takeover',explicitUserAuthorization:'Synthetic scoped test only'});
+ const snap=(api,lease)=>api.execute('workspace_accessibility_snapshot',{...OWNER,lease});
+ const hold=()=>{pause=new Promise(r=>release=r);return new Promise(r=>entered=r);};
+ return {adapter,open,snap,calls,hold,release:()=>release(),expire:()=>clock+=46000,setEndOk:x=>endOk=x};
+}
+test('AT-SPI end and replacement lease refuse while shared-target effect is in flight',async()=>{
+ const m=crossLeaseFixture(),a=m.adapter(),b=m.adapter();
+ const {lease}=await m.open(a),{controls}=await m.snap(a,lease);
+ const entered=m.hold();
+ const effect=a.execute('workspace_accessibility_invoke',{...OWNER,lease,elementId:controls[0].elementId});
+ await entered;
+ try{
+  await assert.rejects(b.execute('workspace_accessibility_end',{lease}),/LEASE_BUSY/);
+  await assert.rejects(m.open(b),/LEASE_BUSY/);
+  assert.equal(m.calls.filter(x=>x==='gui_session_begin').length,1);
+  assert.equal(m.calls.filter(x=>x==='gui_session_end').length,0);
+ }finally{m.release();await effect;}
+ await assert.rejects(m.snap(b,lease),/LEASE_CLOSING/);
+ await assert.rejects(m.open(b),/LEASE_CLOSING/);
+ assert.equal((await b.execute('workspace_accessibility_end',{lease})).ok,true);
+ const next=await m.open(b);
+ assert.notEqual(next.lease,lease);
+});
+test('AT-SPI expired in-flight lease still fences replacement across request adapters',async()=>{
+ const m=crossLeaseFixture(),a=m.adapter(),b=m.adapter();
+ const {lease}=await m.open(a),{controls}=await m.snap(a,lease);
+ const entered=m.hold();
+ const effect=a.execute('workspace_accessibility_invoke',{...OWNER,lease,elementId:controls[0].elementId});
+ await entered;
+ try{
+  m.expire();
+  await assert.rejects(m.open(b),/LEASE_BUSY/);
+  await assert.rejects(b.execute('workspace_accessibility_end',{lease}),/LEASE_BUSY/);
+  assert.equal(m.calls.filter(x=>x==='gui_session_begin').length,1);
+  assert.equal(m.calls.filter(x=>x==='gui_session_end').length,0);
+ }finally{m.release();await effect;}
+ await assert.rejects(m.open(b),/LEASE_CLOSING/);
+ assert.equal((await b.execute('workspace_accessibility_end',{lease})).ok,true);
+ const next=await m.open(b);
+ assert.notEqual(next.lease,lease);
+});
+
+test('AT-SPI unconfirmed native end keeps closing state and requires explicit cleanup',async()=>{
+ const m=crossLeaseFixture(),a=m.adapter(),b=m.adapter();
+ const {lease}=await m.open(a);await m.snap(a,lease);
+ m.setEndOk(false);
+ await assert.rejects(a.execute('workspace_accessibility_end',{lease}),/LEASE_END_UNCONFIRMED/);
+ await assert.rejects(m.snap(b,lease),/LEASE_CLOSING/);
+ await assert.rejects(m.open(b),/LEASE_CLOSING/);
+ assert.equal(m.calls.filter(x=>x==='gui_session_begin').length,1);
+ m.setEndOk(true);
+ assert.equal((await b.execute('workspace_accessibility_end',{lease})).ok,true);
+ assert.notEqual((await m.open(b)).lease,lease);
+});
+
+test('failed AT-SPI admission retains a known lease until confirmed native cleanup',async()=>{
+ for(const badEnd of ['negative','throw']){
+  const sessions=new Map(),calls=[];let serial=0,validWindow=false,cleanupOk=false;
+  const gui=async(name,args)=>{
+   calls.push(name);
+   if(name==='gui_status')return {ok:true,available:true};
+   if(name==='gui_session_begin')return {ok:true,lease:'failed-admission-'+(++serial),mode:args.mode};
+   if(name==='gui_list_windows')return {ok:true,windows:validWindow?[{...OWNER,title:'Synthetic owner window',wmClass:'firefox',focused:true}]:[]};
+   if(name==='gui_session_end'){
+    if(!cleanupOk&&badEnd==='throw')throw Error('synthetic end transport lost');
+    return {ok:cleanupOk};
+   }
+   throw Error('unexpected GUI');
+  };
+  const make=()=>createWorkspaceAccessibilityTools({gui,sessions,now:()=>1000,
+   transport:async()=>{throw Error('UNEXPECTED_NATIVE_EFFECT')}});
+  const open=api=>api.execute('workspace_accessibility_open',{...OWNER,mode:'observe'});
+  await assert.rejects(open(make()),/LEASE_END_UNCONFIRMED/);
+  validWindow=true;
+  await assert.rejects(open(make()),/LEASE_END_UNCONFIRMED/);
+  assert.equal(serial,1);
+  cleanupOk=true;
+  await assert.rejects(open(make()),/LEASE_CLEANUP_CONFIRMED_RETRY_OPEN/);
+  assert.equal(serial,1);
+  assert.equal((await open(make())).lease,'failed-admission-2');
+  assert.equal(serial,2);
+ }
+});
+
+test('negative native begin acknowledgement cannot admit an AT-SPI lease',async()=>{
+ const sessions=new Map();let ends=0,lists=0;
+ const ctl=createWorkspaceAccessibilityTools({sessions,now:()=>1000,
+  gui:async(name,args)=>{
+   if(name==='gui_status')return {ok:true,available:true};
+   if(name==='gui_session_begin')return {ok:false,lease:'negative-begin',mode:args.mode};
+   if(name==='gui_list_windows'){lists++;return {ok:true,windows:[{...OWNER,title:'Synthetic owner window',wmClass:'firefox',focused:true}]};}
+   if(name==='gui_session_end'){ends++;return {ok:true};}
+  },transport:async()=>{throw Error('UNEXPECTED_NATIVE_EFFECT')}});
+ await assert.rejects(ctl.execute('workspace_accessibility_open',{...OWNER,mode:'observe'}),/LEASE_NOT_GRANTED/);
+ assert.equal(ends,1);assert.equal(lists,0);assert.equal(sessions.size,0);
+});

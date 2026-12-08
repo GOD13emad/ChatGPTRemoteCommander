@@ -31,6 +31,7 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdir, writeFile, chmod } from 'node:fs/promises';
 import path from 'node:path';
+import {prepareOwnedChromiumTemp} from ${JSON.stringify(new URL('../src/browser-linux-temp.mjs',import.meta.url).href)};
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 await sleep(Number(process.env.RC_TEST_READY_DELAY||0));
 process.stdout.write(JSON.stringify({ok:true,ready:true,protocol:1})+'\\n');
@@ -39,7 +40,11 @@ for await(const line of rl){
  const req=JSON.parse(line);
  if(req.action==='error'){process.stdout.write(JSON.stringify({ok:false,error:'BROWSER_SELECTOR_NOT_FOUND'})+'\\n');continue;}
  if(req.action==='start'){
-  if(req.profileDir){await mkdir(req.profileDir,{recursive:true});await writeFile(req.profileDir+'/owned.txt','owned');}
+  if(req.profileDir){await mkdir(req.profileDir,{recursive:true,mode:0o700});await writeFile(req.profileDir+'/owned.txt','owned');}
+  if(req.privateTemp===true){
+   const temp=prepareOwnedChromiumTemp({profileDir:req.profileDir,isolated:true,headless:true,tmpdir:'/long/'.repeat(20)});
+   process.stdout.write(JSON.stringify({ok:true,started:true,temp:temp.env.TMPDIR})+'\\n');continue;
+  }
   if(req.failStart){await chmod(path.dirname(req.profileDir),0o500);process.stdout.write(JSON.stringify({ok:false,error:'BROWSER_LAUNCH_FAILED'})+'\\n');continue;}
   process.stdout.write(JSON.stringify({ok:true,started:true})+'\\n');continue;
  }
@@ -206,4 +211,29 @@ test('unconfirmed end retains isolated profile ownership for client cleanup',asy
   await f.client.close();
   assert.equal(await exists(profile),false);
  }finally{await f.cleanup();}
+});
+
+test('unexpected helper exit recovers bound short temp before deleting isolated profile',{skip:process.platform!=='linux'},async()=>{
+ const f=await fixture({timeoutMs:5000,gracefulCloseMs:60,forceCloseMs:400});
+ const profile=path.join(f.root,'isolated-temp-qa'),marker=path.join(f.root,'unexpected-temp.pid');
+ let temp;
+ try{
+  const started=await f.client.invoke({action:'start',isolated:true,profileDir:profile,privateTemp:true});
+  temp=started.temp;assert.match(temp,/^\/tmp\/rcb-[A-Za-z0-9]{6}$/);
+  assert.equal(await exists(temp),true);
+  const pending=f.client.invoke({action:'crashWithChild',marker,profileDir:profile});
+  const rejected=assert.rejects(pending,/BROWSER_HELPER_EXIT_FAILED/);
+  const pid=await waitForPidMarker(marker);await rejected;
+  for(let i=0;i<60&&(await exists(temp)||await exists(profile));i++){
+   try{await f.client.close();}catch(e){if(!/BROWSER_PRIVATE_TEMP_CLEANUP_UNCONFIRMED/.test(e.message))throw e;}
+   await sleep(50);
+  }
+  assert.equal(await exists(temp),false);
+  assert.equal(await exists(profile),false);
+  assert.equal(profileProcessAlive(profile,pid),false);
+ }finally{
+  await f.cleanup();
+  // On test failure preserve any unreconciled temp for inspection rather than
+  // deleting a path solely on the basis of an untrusted helper response.
+ }
 });

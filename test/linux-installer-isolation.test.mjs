@@ -155,7 +155,7 @@ for (const mode of ['standard', 'power']) test(`Linux custom no-start ${mode} re
       assert.equal(fs.existsSync(config.powerMode.backupRoot), false);
     }
   }
-  assert.deepEqual(fs.readFileSync(f.npmCalls, 'utf8').trim().split('\n'), ['run check:qualification', 'run test:qualification', 'run audit', 'run check:qualification', 'run test:qualification', 'run audit']);
+  assert.deepEqual(fs.readFileSync(f.npmCalls, 'utf8').trim().split('\n'), ['run check:qualification', 'run test:qualification', `run audit:staged -- ${f.commit}`, 'run check:qualification', 'run test:qualification', `run audit:staged -- ${f.commit}`]);
 });
 
 

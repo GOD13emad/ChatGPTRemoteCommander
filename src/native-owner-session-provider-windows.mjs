@@ -1,11 +1,12 @@
 // Native Windows owner/session evidence for V1-01/J01.
-// Only owner-token process + active WTS seat + fresh typed challenge can consent.
+// Owner-token/WTS evidence is observational; an ordinary WinForms typed challenge
+// cannot prove an independent human owner approval for J01.
 // This is not ChatGPT identity proof, administrator elevation or a shell grant.
 import path from 'node:path';
 import fs from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {execFile as execFileDefault} from 'node:child_process';
-import {createHash,randomInt} from 'node:crypto';
+import {createHash} from 'node:crypto';
 import {isProxy} from 'node:util/types';
 import {normalizeV2Route} from './v2-routing-contract.mjs';
 import {compactNativeOwnerBindingMessage} from './native-owner-consent-summary.mjs';
@@ -162,23 +163,15 @@ export function createWindowsNativeOwnerSessionProvider({
       const before=await getOwnerSessionSnapshot();
       if(before.ownerSidHash!==r.expectedOwnerSidHash
         ||before.osSessionId!==r.expectedOsSessionId)return false;
-      const challenge=String(randomInt(10_000_000,100_000_000));
-      // Native helper compares the typed code and checks WTS+SID after consent.
-      const args=['-NoLogo','-NoProfile','-NonInteractive','-File',script,
-        '-Mode','Consent',
-        '-ExpectedSession',before.osSessionId.slice('windows-wts-'.length),
-        '-TitleBase64',Buffer.from(r.title).toString('base64'),
-        '-MessageBase64',Buffer.from(r.message).toString('base64'),
-        '-Challenge',challenge];
-      // Do not pass the raw SID from a caller. The snapshot supplies only a
-      // digest, so the native helper must confirm its own before/after token.
-
-      const result=await execute(execFileImpl,powershell,args,dialogTimeoutMs,{ownerDialog:true});
-      if(!result.ok||result.stderr.trim()!==''||result.stdout.length>1024)return false;
-      let parsed;try{parsed=JSON.parse(result.stdout);}catch{return false;}
-      if(!parsed||Object.keys(parsed).length!==1||parsed.approved!==true)return false;
-      const after=await getOwnerSessionSnapshot();
-      return same(before,after);
+      // WinForms runs on the ordinary owner desktop at the same integrity as
+      // other user processes. Windows SendInput can inject text/clicks at the
+      // same (or lower) integrity, so even a fresh typed code is not an
+      // independently authenticated protected owner-confirmation channel.
+      // Keep native WTS/SID observation; never mint a J01 binding or revoke
+      // based only on synthesizable GUI input. An independently enrolled,
+      // trusted exact-operation verifier must be integrated and accepted
+      // separately before this can return true.
+      return false;
     }catch{return false;}
   }
   async function observedNativeSession(route){

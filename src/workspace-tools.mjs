@@ -458,42 +458,49 @@ export function createWorkspaceController({callDriver=defaultCuaCall,nativeCall=
      {type:'text',text:JSON.stringify(details)}],__structuredContent:details};
   }
   if(name==='workspace_window_observe'){
-   // An unsuccessful refresh must not leave the former action token admissible.
-   snapshots.delete(id);
-   const v=await call('get_window_state',{pid:input.pid,window_id:input.windowId,
-     include_screenshot:false,tree_format:'elements',max_elements:Math.min(input.maxElements??50,150),timeout_ms:4000,
-     session});
-   const sid=v?.snapshot_id??v?.snapshotId;
-   // CUA Linux may fall back to another same-name AT-SPI application when
-   // exact PID resolution fails. Matching response metadata alone is not
-   // independent tree attestation. Reject contradictory or missing frame
-   // evidence; never disclose a known-mismatched tree or admit its tokens.
-   const frames=Array.isArray(v?.elements)?v.elements.filter(e=>e?.depth===0&&
-     ['dialog','window','frame','alert','file chooser'].includes(e?.role)):[];
-   const frameConsistent=platform!=='linux'||(frames.length===1&&
-     typeof v?.window_title==='string'&&v.window_title.trim().length>0&&
-     typeof frames[0].label==='string'&&frames[0].label.trim()===v.window_title.trim());
-   const at=now();
-   const valid=v?.pid===input.pid&&v?.window_id===input.windowId&&v?.degraded!==true&&
-     v?.status!=='refused'&&typeof sid==='string'&&/^s[0-9a-f]{8}$/.test(sid)&&
-     Array.isArray(v.elements)&&frameConsistent&&Number.isSafeInteger(at)&&at>=0;
-   const targetUncertain=pending.has(id)||!!await journal.pending(id);
-   if(!valid)return {ok:false,mode:'READ_ONLY',code:'WORKSPACE_WINDOW_OBSERVATION_UNVERIFIED',
-     focusChanged:null,targetUncertain,snapshotId:null};
-   const counts=new Map();
-   for(const e of v.elements){
-     if(typeof e?.element_token==='string'&&TOKEN.test(e.element_token)&&e.element_token.startsWith(sid+':'))
-       counts.set(e.element_token,(counts.get(e.element_token)??0)+1);
-   }
-   const eligible=v.elements.filter(e=>e?.enabled===true&&counts.get(e?.element_token)===1);
-   const tokens=new Set(eligible.map(e=>e.element_token));
-   const editable=eligible.filter(x=>
-     (x?.role==='entry'||(x?.role==='text'&&Array.isArray(x?.actions)&&x.actions.includes('SetFocus')))&&
-     typeof x?.label==='string'&&x.label.length>0&&x.label.length<=150).map(x=>
-     ({token:x.element_token,label:x.label,enabled:true}));
-   snapshots.set(id,{id:sid,at,editable,tokens});
-   return {ok:true,mode:'READ_ONLY',focusChanged:false,targetUncertain,
-     snapshotId:sid,value:v};
+   // Share the target-local effect lock with observation. A concurrent read
+   // must not replace the driver's token generation during an admitted effect,
+   // and a second refresh must not complete out of order.
+   if(busy.has(id))throw fail('WORKSPACE_TARGET_BUSY');
+   busy.add(id);
+   try{
+    // An unsuccessful refresh must not leave the former action token admissible.
+    snapshots.delete(id);
+    const v=await call('get_window_state',{pid:input.pid,window_id:input.windowId,
+      include_screenshot:false,tree_format:'elements',max_elements:Math.min(input.maxElements??50,150),timeout_ms:4000,
+      session});
+    const sid=v?.snapshot_id??v?.snapshotId;
+    // CUA Linux may fall back to another same-name AT-SPI application when
+    // exact PID resolution fails. Matching response metadata alone is not
+    // independent tree attestation. Reject contradictory or missing frame
+    // evidence; never disclose a known-mismatched tree or admit its tokens.
+    const frames=Array.isArray(v?.elements)?v.elements.filter(e=>e?.depth===0&&
+      ['dialog','window','frame','alert','file chooser'].includes(e?.role)):[];
+    const frameConsistent=platform!=='linux'||(frames.length===1&&
+      typeof v?.window_title==='string'&&v.window_title.trim().length>0&&
+      typeof frames[0].label==='string'&&frames[0].label.trim()===v.window_title.trim());
+    const at=now();
+    const valid=v?.pid===input.pid&&v?.window_id===input.windowId&&v?.degraded!==true&&
+      v?.status!=='refused'&&typeof sid==='string'&&/^s[0-9a-f]{8}$/.test(sid)&&
+      Array.isArray(v.elements)&&frameConsistent&&Number.isSafeInteger(at)&&at>=0;
+    const targetUncertain=pending.has(id)||!!await journal.pending(id);
+    if(!valid)return {ok:false,mode:'READ_ONLY',code:'WORKSPACE_WINDOW_OBSERVATION_UNVERIFIED',
+      focusChanged:null,targetUncertain,snapshotId:null};
+    const counts=new Map();
+    for(const e of v.elements){
+      if(typeof e?.element_token==='string'&&TOKEN.test(e.element_token)&&e.element_token.startsWith(sid+':'))
+        counts.set(e.element_token,(counts.get(e.element_token)??0)+1);
+    }
+    const eligible=v.elements.filter(e=>e?.enabled===true&&counts.get(e?.element_token)===1);
+    const tokens=new Set(eligible.map(e=>e.element_token));
+    const editable=eligible.filter(x=>
+      (x?.role==='entry'||(x?.role==='text'&&Array.isArray(x?.actions)&&x.actions.includes('SetFocus')))&&
+      typeof x?.label==='string'&&x.label.length>0&&x.label.length<=150).map(x=>
+      ({token:x.element_token,label:x.label,enabled:true}));
+    snapshots.set(id,{id:sid,at,editable,tokens});
+    return {ok:true,mode:'READ_ONLY',focusChanged:false,targetUncertain,
+      snapshotId:sid,value:v};
+   }finally{busy.delete(id);}
   }
   if(name==='workspace_browser_inspect'){
    const session='rcws-'+input.pid+'-'+input.windowId;
