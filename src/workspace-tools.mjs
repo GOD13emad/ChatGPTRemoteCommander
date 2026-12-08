@@ -354,6 +354,8 @@ export function createWorkspaceController({callDriver=defaultCuaCall,nativeCall=
    if(!['brave','chrome','msedge','firefox'].includes(input.application))
     throw fail('AGENTOS_NATIVE_APPLICATION_INVALID');
    if(name==='workspace_native_ui_observe'){
+    // A failed refresh must not leave the previous action snapshot usable.
+    nativeSnapshots.delete(id);
     const value=await nativeCall('Observe',input,{platform,env});
     const indexed=new Map();
     for(const e of value.elements??[]){
@@ -365,17 +367,19 @@ export function createWorkspaceController({callDriver=defaultCuaCall,nativeCall=
      }
     }
     const snapshotId='n'+randomBytes(4).toString('hex');
-    const ownerVerified=value.ok===true&&value.pid===input.pid&&
-      value.windowHandle===input.windowId&&value.provider==='windows-uia-native'&&
-      value.physicalInputTouched===false&&value.foregroundTouched===false&&
+    const ownerVerified=value.ok===true&&value.mode==='NATIVE_UIA_OBSERVE'&&
+      value.pid===input.pid&&value.windowHandle===input.windowId&&
+      value.application===input.application&&value.provider==='windows-uia-native'&&
+      value.physicalInputTouched===false&&value.foregroundStatus==='PRESERVED'&&value.foregroundTouched===false&&
       typeof value.principalSid==='string'&&/^S-1-[0-9]+(?:-[0-9]+){2,15}$/.test(value.principalSid);
-    nativeSnapshots.set(id,{at:now(),elements:indexed,snapshotId,application:input.application,
-      ownerVerified,pid:input.pid,windowId:input.windowId,
-      ownerSid:ownerVerified?value.principalSid:null});
-    return {ok:true,mode:'NATIVE_UIA_READ_ONLY',target:id,application:input.application,
-      provider:'windows-uia-native',snapshotId,
+    const observedAt=now();
+    const usable=ownerVerified&&Number.isSafeInteger(observedAt)&&observedAt>=0;
+    if(usable)nativeSnapshots.set(id,{at:observedAt,elements:indexed,snapshotId,application:input.application,
+      ownerVerified,pid:input.pid,windowId:input.windowId,ownerSid:value.principalSid});
+    return {ok:usable,mode:'NATIVE_UIA_READ_ONLY',target:id,application:input.application,
+      provider:'windows-uia-native',snapshotId:usable?snapshotId:null,
       targetUncertain:pending.has('native:'+id)||!!await journal.pending('native:'+id),
-      physicalInputTouched:false,focusChanged:value.foregroundTouched??null,
+      physicalInputTouched:value.physicalInputTouched??null,focusChanged:value.foregroundTouched??null,
       focusStatus:value.foregroundStatus,value};
    }
    const isSetValue=name==='workspace_native_ui_set_value';
@@ -392,7 +396,9 @@ export function createWorkspaceController({callDriver=defaultCuaCall,nativeCall=
     throw fail('WORKSPACE_TARGET_RECONCILIATION_REQUIRED');
    const snap=nativeSnapshots.get(id);
    const entry=snap?.elements.get(input.fingerprint);
-   if(!snap||snap.application!==input.application||now()-snap.at>60000||!entry||
+   const observedNow=now();
+   if(!snap||snap.ownerVerified!==true||snap.pid!==input.pid||snap.windowId!==input.windowId||
+     snap.application!==input.application||!Number.isSafeInteger(observedNow)||observedNow<snap.at||observedNow-snap.at>60000||!entry||
      entry.name!==input.controlName||entry.enabled!==true||
      (isSetValue?!entry.valueAvailable:!entry.invokeAvailable))
     throw fail('AGENTOS_FRESH_EXACT_UIA_ELEMENT_REQUIRED');
@@ -546,7 +552,7 @@ export function createWorkspaceController({callDriver=defaultCuaCall,nativeCall=
        native.windows.some(w=>w?.pid===input.pid&&w?.window_id===input.windowId))
      throw fail('WORKSPACE_TARGET_GONE_NOT_PROVEN');
    }else if(!shot||(isBrowser||isNative?shot.snapshotId:shot.id)!==input.snapshotId||
-             now()-shot.at>60000)
+             (isNative&&shot.ownerVerified!==true)||now()<shot.at||now()-shot.at>60000)
     throw fail('WORKSPACE_FRESH_SNAPSHOT_REQUIRED');
    await journal.resolve(key,p);
    pending.delete(key);if(isNative)nativeSnapshots.delete(id);
@@ -638,7 +644,7 @@ export function assertWorkspaceToolPolicy(config,name,args={}){
   // Power Mode + GUI enabled, exact target checks and per-effect owner authorization remain mandatory.
   if(['workspace_native_ui_set_value','workspace_native_ui_invoke'].includes(name)&&
     power.guiControl?.enabled!==true)throw fail('WORKSPACE_GUI_INPUT_POLICY_DENIED');
-  if(name==='workspace_native_ui_invoke'&&args.foregroundChangeAuthorized===true&&
+  if(['workspace_native_ui_set_value','workspace_native_ui_invoke'].includes(name)&&args.foregroundChangeAuthorized===true&&
     power.guiControl?.allowWindowFocus!==true)throw fail('WORKSPACE_GUI_WINDOW_FOCUS_POLICY_DENIED');
  }
 }

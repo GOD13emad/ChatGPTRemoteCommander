@@ -14,7 +14,9 @@ function mockController(history,{owner=true,failMutation=false,focus='PRESERVED'
   now:()=>1000,ownerSession:async()=>owner,journal:createMemoryWorkspaceJournal(),
   nativeCall:async(op,args)=>{
    history.push({op,args});
-   if(op==='Observe')return {ok:true,pid:args.pid,windowHandle:args.windowId,application:args.application,
+   if(op==='Observe')return {ok:true,mode:'NATIVE_UIA_OBSERVE',provider:'windows-uia-native',
+    principalSid:'S-1-5-21-123-456-789-1001',physicalInputTouched:false,
+    pid:args.pid,windowHandle:args.windowId,application:args.application,
     elements:[composer,element],foregroundStatus:'PRESERVED',foregroundTouched:false};
    if(failMutation)throw Error('transport-lost');
    const measured=focus==='PRESERVED'
@@ -202,4 +204,45 @@ test('native reconcile dispatch reaches the existing workspace controller before
  const i=source.indexOf(route), j=source.indexOf("if (name.startsWith('workspace_target_'))");
  assert.ok(i>=0&&j>i,'reconcile must route through existing workspace controller');
  assert.match(source.slice(i,j),/executeWorkspaceTool\(scopedCtx,name,args\)/);
+});
+
+test('native action rejects an observation without exact owner identity and preserved desktop evidence',async()=>{
+ const good={ok:true,mode:'NATIVE_UIA_OBSERVE',provider:'windows-uia-native',pid:target.pid,
+   windowHandle:target.windowId,application:target.application,principalSid:'S-1-5-21-123-456-789-1001',
+   physicalInputTouched:false,foregroundStatus:'PRESERVED',foregroundTouched:false,elements:[element]};
+ for(const patch of [{principalSid:null},{provider:'unknown'},{pid:target.pid+1},{application:'chrome'},
+   {physicalInputTouched:true},{foregroundTouched:true},{foregroundStatus:'UNOBSERVABLE'}]){
+  let invoked=0;
+  const ctl=createWorkspaceController({platform:'win32',ownerSession:async()=>true,now:()=>1000,
+    journal:createMemoryWorkspaceJournal(),nativeCall:async(op)=>{
+      if(op==='Observe')return {...good,...patch};invoked++;return {invocationIssued:true,userGoalVerified:false,foregroundStatus:'PRESERVED',foregroundTouched:false};
+    }});
+  await ctl.execute('workspace_native_ui_observe',target);
+  await assert.rejects(ctl.execute('workspace_native_ui_invoke',{...target,fingerprint:fp,controlName:'Send',
+   foregroundChangeAuthorized:false,requestId:'native-invalid-observation-01',explicitUserAuthorization:'Synthetic scoped test only'}),/AGENTOS_FRESH_EXACT_UIA_ELEMENT_REQUIRED/);
+  assert.equal(invoked,0,JSON.stringify(patch));
+ }
+});
+test('failed native refresh and clock rollback cannot reuse an earlier exact observation',async()=>{
+ const good={ok:true,mode:'NATIVE_UIA_OBSERVE',provider:'windows-uia-native',pid:target.pid,
+   windowHandle:target.windowId,application:target.application,principalSid:'S-1-5-21-123-456-789-1001',
+   physicalInputTouched:false,foregroundStatus:'PRESERVED',foregroundTouched:false,elements:[element]};
+ for(const scenario of ['refresh-failed','clock-backward']){
+  let clock=1000,failRefresh=false,invoked=0;
+  const ctl=createWorkspaceController({platform:'win32',ownerSession:async()=>true,now:()=>clock,
+   journal:createMemoryWorkspaceJournal(),nativeCall:async(op)=>{
+     if(op==='Observe'){if(failRefresh)throw Error('observation lost');return good;}
+     invoked++;return {invocationIssued:true,userGoalVerified:false,foregroundStatus:'PRESERVED',foregroundTouched:false};
+   }});
+  await ctl.execute('workspace_native_ui_observe',target);
+  if(scenario==='refresh-failed'){failRefresh=true;await assert.rejects(ctl.execute('workspace_native_ui_observe',target),/observation lost/);}
+  else clock=999;
+  await assert.rejects(ctl.execute('workspace_native_ui_invoke',{...target,fingerprint:fp,controlName:'Send',
+   foregroundChangeAuthorized:false,requestId:'native-old-observation-0001',explicitUserAuthorization:'Synthetic scoped test only'}),/AGENTOS_FRESH_EXACT_UIA_ELEMENT_REQUIRED/);
+  assert.equal(invoked,0);
+ }
+});
+test('ValuePattern foreground authorization cannot override disabled focus policy',()=>{
+ assert.throws(()=>assertWorkspaceToolPolicy({powerMode:{enabled:true,guiControl:{enabled:true,allowWindowFocus:false}}},
+   'workspace_native_ui_set_value',{foregroundChangeAuthorized:true}),/WORKSPACE_GUI_WINDOW_FOCUS_POLICY_DENIED/);
 });
