@@ -126,10 +126,11 @@ export async function stageWindowsNativeCanaryProfile({
   await ensurePrivate([plan.dir],{create:true});
   // Private Windows ACL on the directory must exist BEFORE creating a file.
   await ensurePrivate([plan.dir],{create:false});
-  let created=false;
+  // Exclusive file creation refuses existing owner state without clobbering.
+  // If a later check fails, leave the private profile for owner reconciliation:
+  // pathname-based cleanup could delete a swapped-in file (CWE-367).
   try{
     const handle=await fs.open(plan.configPath,'wx',0o600);
-    created=true;
     try{await handle.writeFile(plan.bytes,'utf8');await handle.sync();}
     finally{await handle.close();}
     await ensurePrivate([plan.dir],{create:false,
@@ -148,15 +149,8 @@ export async function stageWindowsNativeCanaryProfile({
       protectedCoreStarted:false,workerGrantIssued:false,
       mainChatCutover:false});
   }catch(e){
-    if(created){
-      // Never delete content modified by another writer since our creation.
-      try{
-        const st=await fs.lstat(plan.configPath);
-        if(st.isFile()&&!st.isSymbolicLink()&&st.nlink===1
-          &&hash(await fs.readFile(plan.configPath))===plan.sha256)
-          await fs.unlink(plan.configPath);
-      }catch{ /* record primary failure; unknown cleanup is not PASS */ }
-    }
+    // No pathname-based deletion after any asynchronous verification.
+    // Retry fails closed on the exclusive wx file, including partial writes.
     throw e;
   }
 }
