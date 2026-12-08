@@ -5,6 +5,7 @@ $end=$source.IndexOf('function Get-TunnelProcess',$start)
 if($start -lt 0 -or $end -le $start){throw 'OBSERVER_SOURCE_NOT_FOUND'}
 
 $script:MockStatus='degraded'
+$script:MockCategory='http_error'
 $script:MockHttp=403
 $script:LogLines=[System.Collections.Generic.List[string]]::new()
 function Write-SupervisorLog([string]$Message) { $script:LogLines.Add($Message) }
@@ -15,17 +16,24 @@ function Invoke-RestMethod {
   if($script:MockStatus -eq 'unsupported'){throw 'HTTP_404'}
   return [pscustomobject]@{
     status=$script:MockStatus
-    details=[pscustomobject]@{failure_category='http_error';http_status=$script:MockHttp}
+    details=[pscustomobject]@{failure_category=$script:MockCategory;http_status=$script:MockHttp;error_code=if($script:MockHttp -eq 403){'unsupported_country_region_territory'}else{''}}
   }
 }
 $runtimePath=Join-Path $PSScriptRoot '..\windows-supervisor-runtime.ps1'
 $runtimeTokens=$null;$runtimeErrors=$null
 $runtimeAst=[System.Management.Automation.Language.Parser]::ParseFile($runtimePath,[ref]$runtimeTokens,[ref]$runtimeErrors)
 if(@($runtimeErrors).Count -ne 0){throw 'OBSERVER_RUNTIME_PARSE_INVALID'}
+$conditionNodes=@($runtimeAst.FindAll({
+ param($n)
+ $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+ $n.Name -ceq 'Test-RcPrimaryTunnelTransientCondition'
+},$true))
+if($conditionNodes.Count -ne 1){throw 'OBSERVER_CONDITION_NOT_UNIQUE'}
+. ([scriptblock]::Create($conditionNodes[0].Extent.Text))
 $recorders=@($runtimeAst.FindAll({
  param($n)
  $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
- $n.Name -ceq 'Record-RcPrimaryTunnel403Observation'
+ $n.Name -ceq 'Record-RcPrimaryTunnelTransientObservation'
 },$true))
 if($recorders.Count -ne 1){throw 'OBSERVER_RECORDER_NOT_UNIQUE'}
 . ([scriptblock]::Create($recorders[0].Extent.Text))
@@ -51,17 +59,22 @@ Write-Output 'TUNNEL_POLL_OBSERVER_PASS'
 # Continuous primary outage age is not allowed to bridge an unknown sample.
 $primary='chatgpt-remote-commander'
 $script:MockStatus='degraded'
+$script:MockCategory='http_error';$script:MockHttp=403
 $script:TunnelControlPlaneNextCheck[$primary]=[DateTimeOffset]::MinValue
 Observe-TunnelControlPlane $primary 47832
-if(-not $script:PrimaryTunnel403Since.ContainsKey($primary)){throw 'PRIMARY_403_AGE_NOT_STARTED'}
+if($script:PrimaryTunnelTransientSince.ContainsKey($primary)){throw 'REGIONAL_POLICY_403_AGED_FOR_RESTART'}
+$script:MockCategory='network_error';$script:MockHttp=0
+$script:TunnelControlPlaneNextCheck[$primary]=[DateTimeOffset]::MinValue
+Observe-TunnelControlPlane $primary 47832
+if(-not $script:PrimaryTunnelTransientSince.ContainsKey($primary)){throw 'PRIMARY_403_AGE_NOT_STARTED'}
 $script:MockStatus='unsupported'
 $script:TunnelControlPlaneNextCheck[$primary]=[DateTimeOffset]::MinValue
 Observe-TunnelControlPlane $primary 47832
-if($script:PrimaryTunnel403Since.ContainsKey($primary)){throw 'UNKNOWN_SAMPLE_RETAINED_PRIMARY_403_AGE'}
+if($script:PrimaryTunnelTransientSince.ContainsKey($primary)){throw 'UNKNOWN_SAMPLE_RETAINED_PRIMARY_403_AGE'}
 $script:MockStatus='degraded'
 $script:TunnelControlPlaneNextCheck[$primary]=[DateTimeOffset]::MinValue
 Observe-TunnelControlPlane $primary 47832
-if(-not $script:PrimaryTunnel403Since.ContainsKey($primary)){throw 'FRESH_403_AGE_NOT_STARTED'}
+if(-not $script:PrimaryTunnelTransientSince.ContainsKey($primary)){throw 'FRESH_403_AGE_NOT_STARTED'}
 Observe-TunnelControlPlane $primary 0
-if($script:PrimaryTunnel403Since.ContainsKey($primary)){throw 'MISSING_PORT_RETAINED_PRIMARY_403_AGE'}
+if($script:PrimaryTunnelTransientSince.ContainsKey($primary)){throw 'MISSING_PORT_RETAINED_PRIMARY_403_AGE'}
 'PRIMARY_403_CONTINUITY_PASS'
