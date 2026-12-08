@@ -466,7 +466,7 @@ test('PRIVATE pair runtime opens only on explicit owner start and retains NO_PRO
   }
 });
 
-test('full isolated mTLS to signed Worker and real Core readText denies replays after J01 revoke',async t=>{
+test('full isolated mTLS denies signed Worker and Core readText without protected J01 owner consent',async t=>{
   let f;try{f=fixture();}catch{return t.skip('OpenSSL fixture unavailable');}
   const root=fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(),'rc012-mtls-real-core-')));
   const approvedFile=path.join(root,'approved.txt');
@@ -637,9 +637,11 @@ test('full isolated mTLS to signed Worker and real Core readText denies replays 
     assert.equal(before.status,503);
     assert.equal(state.effects,0);
     const binding=await send(2,'v2_private_owner_bind',{});
-    if(linux){
-      // Linux graphical X11 approval is untrusted against same-display XTEST.
-      // Keep genuine mTLS/ingress negative coverage; no forged J01 or Core effect.
+    if(linux||process.platform==='win32'){
+      // Neither X11/XTEST nor same-integrity WinForms synthetic approval is
+      // independent owner confirmation. Keep real mTLS and Core deny coverage.
+      // Positive Worker/Core admission requires a separately qualified
+      // protected owner-authentication fixture; do not launder a fake GUI.
       assert.equal(binding.status,503);
       assert.equal(state.consents,0);
       assert.equal(state.effects,0);
@@ -730,7 +732,7 @@ test('v0.12 private native Worker bootstrap rejects missing or competing authori
   }),{code:'V012_PRIVATE_CORE_WORKER_BOOTSTRAP_AMBIGUOUS_OR_MISSING'});
 });
 
-test('v0.12 protected Core composition uses J01 and signed worker before real readText',async t=>{
+test('v0.12 protected Core composition denies owner J01 and Worker without protected consent',async t=>{
   let fixtureFiles;
   try{fixtureFiles=fixture();}catch{return t.skip('OpenSSL fixture unavailable');}
   const f=fixtureFiles;
@@ -1007,8 +1009,9 @@ test('v0.12 protected Core composition uses J01 and signed worker before real re
     assert.equal(before.status,503);
     assert.equal(state.effects,0);
     const bound=await send(2,'v2_private_owner_bind',{});
-    if(linux){
-      // Synthetic Zenity acceptance never authorizes J01/Worker/Core on X11.
+    if(linux||process.platform==='win32'){
+      // Synthetic Zenity and same-integrity WinForms GUI callbacks cannot
+      // independently authorize J01/Worker/Core on the owner desktop.
       assert.equal(bound.status,503);
       assert.equal(state.consents,0);
       assert.equal(state.effects,0);
