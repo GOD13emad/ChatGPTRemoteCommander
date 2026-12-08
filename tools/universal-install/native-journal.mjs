@@ -80,6 +80,16 @@ export function createNativeFileJournal({
       // Never journal full manifests, absolute account paths or authorization.
       const summary=Object.create(null);
       for(const [k,v] of Object.entries(data)){
+        // An optional digest-only activation baseline is evidence, never
+        // authorization. Accept it only on the first activation intent.
+        if(k==='baselineServiceSha256'){
+          if(stage!=='INTENT_COMMITTED'||data.action!=='activate'
+            ||recordAttempted||terminal||typeof v!=='string'||!id.test(v)
+            ||(Object.hasOwn(data,'transactionId')&&data.transactionId!==txn))
+            fail('UNIVERSAL_NATIVE_JOURNAL_DATA_REJECTED');
+          summary[k]=v;
+          continue;
+        }
         if(!['transactionId','action','version','reason'].includes(k)
           ||!(finiteString(v)||(k==='version'&&v===null)))
           fail('UNIVERSAL_NATIVE_JOURNAL_DATA_REJECTED');
