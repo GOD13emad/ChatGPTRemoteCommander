@@ -305,7 +305,8 @@ test('real native owner observer memory issues a short-lived exact Windows UIA t
   nativeCall:async(op,input)=>{
    calls++;
    assert.equal(op,'Observe');
-   return {ok:true,provider:'windows-uia-native',pid:input.pid,
+   return {ok:true,mode:'NATIVE_UIA_OBSERVE',application:input.application,foregroundStatus:'PRESERVED',
+     provider:'windows-uia-native',pid:input.pid,
      windowHandle:input.windowId,principalSid:'S-1-5-21-12345-67890-123456-1001',
      physicalInputTouched:false,foregroundTouched:false,elements:[]};
   }
@@ -335,7 +336,8 @@ test('native observe lacking target-token SID or preserved desktop state never i
    {principalSid:'not-a-SID',foregroundTouched:false}
  ]){
    const ctl=createWorkspaceController({platform:'win32',ownerSession:async()=>true,
-     nativeCall:async()=>({ok:true,provider:'windows-uia-native',pid:2345,windowHandle:4567,
+     nativeCall:async()=>({ok:true,mode:'NATIVE_UIA_OBSERVE',application:'brave',foregroundStatus:'PRESERVED',
+       provider:'windows-uia-native',pid:2345,windowHandle:4567,
        physicalInputTouched:false,elements:[],...sample})});
    await ctl.execute('workspace_native_ui_observe',{pid:2345,windowId:4567,application:'brave'});
    const outcome=await ctl.execute('workspace_agentos_plan',{target:'existing-app',pid:2345,windowId:4567});

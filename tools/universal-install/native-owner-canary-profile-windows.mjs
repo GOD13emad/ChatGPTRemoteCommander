@@ -100,18 +100,29 @@ export async function stageWindowsNativeCanaryProfile({
   const repo=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../..');
   let head,template;
   try{
-    head=execFileSync('git',['rev-parse','HEAD'],{
-      cwd:repo,encoding:'utf8',timeout:10000,
-      env:{...process.env,GIT_NO_LAZY_FETCH:'1'}
-    }).trim();
-    template=JSON.parse(await fs.readFile(path.join(repo,'config.json'),'utf8'));
+    const gitOpts={cwd:repo,encoding:'utf8',timeout:10000,maxBuffer:262144,
+      env:{...process.env,GIT_NO_LAZY_FETCH:'1',GIT_NO_REPLACE_OBJECTS:'1'}};
+    head=execFileSync('git',['rev-parse','HEAD'],gitOpts).trim();
+    if(!HEAD.test(head)||sourceHead!==head)
+      fail('RC012_WIN_CANARY_SOURCE_NOT_VERIFIED');
+    // Compare the captured bytes to the immutable commit, not a second read
+    // of the mutable pathname. Only platform line endings may differ.
+    const committed=execFileSync('git',['cat-file','blob',head+':config.json'],
+      {...gitOpts,encoding:'buffer'});
+    const working=await fs.readFile(path.join(repo,'config.json'));
+    const utf8=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true});
+    const canonical=utf8.decode(committed);
+    if(utf8.decode(working).replace(/\r\n/g,'\n')!==canonical.replace(/\r\n/g,'\n')
+      ||execFileSync('git',['rev-parse','HEAD'],gitOpts).trim()!==head)
+      fail('RC012_WIN_CANARY_SOURCE_NOT_VERIFIED');
+    template=JSON.parse(canonical);
   }catch{fail('RC012_WIN_CANARY_SOURCE_NOT_VERIFIED');}
   if(sourceHead!==head||!isPlain(sourceConfig)
     ||JSON.stringify(sourceConfig)!==JSON.stringify(template))
     fail('RC012_WIN_CANARY_SOURCE_NOT_VERIFIED');
   const roaming=await readRoaming();
   const plan=planWindowsNativeCanaryProfile({platform:process.platform,
-    roaming,sourceConfig,sourceHead,hostId,corePort,httpsPort});
+    roaming,sourceConfig:template,sourceHead,hostId,corePort,httpsPort});
   // Refuse existing content: never silently adopt or overwrite another owner
   // profile or an uncertain previous attempt.
   try{await fs.lstat(plan.configPath);
