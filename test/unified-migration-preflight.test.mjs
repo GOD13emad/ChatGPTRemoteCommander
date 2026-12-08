@@ -975,7 +975,12 @@ test('Debian current candidate advances installed dev.15 without implying owner 
  const app=JSON.parse(fs.readFileSync(path.join(repo,'package.json'),'utf8'));
  const gui=JSON.parse(fs.readFileSync(path.join(repo,'packaging/unified/package.json'),'utf8'));
  const train=JSON.parse(fs.readFileSync(path.join(repo,'docs/release-train-0.12.json'),'utf8'));
- assert.match(app.version,/^0\.12\.0-dev\.(?:19|[2-9][0-9])$/);
+  // Future development sequences must not be restricted to two digits.
+  const match=/^0\.12\.0-dev\.([1-9][0-9]*)$/.exec(app.version);
+  assert.ok(match,'candidate must have a canonical positive development sequence');
+  const sequence=Number(match[1]);
+  assert.ok(Number.isSafeInteger(sequence)&&sequence>=19,
+    'candidate must advance the minimum supported development train');
  assert.equal(app.version,gui.version);
  assert.equal(train.sourceVersion,app.version);
  assert.equal(train.installedPromotionApproved,false);
