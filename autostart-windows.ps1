@@ -169,6 +169,24 @@ function Test-TunnelReady([int]$Port) {
   }
 }
 $script:TunnelControlPlaneNextCheck = @{}; $script:TunnelControlPlaneLastState = @{}
+# A persistent upstream HTTP 403 can coexist with local readyz=200.
+# Recover the original primary tunnel at most ONCE per supervisor lifetime.
+$script:PrimaryTunnel403Since = @{}
+$script:PrimaryTunnelSelfHealAttempted = @{}
+function Test-RcPrimaryTunnel403Recovery {
+  param(
+    [string]$Profile,[string]$Status,[string]$FailureCategory,
+    [int]$HttpStatus,[double]$DegradedAgeSeconds,
+    [bool]$LocalReady,[bool]$OwnerPinned,
+    [bool]$ListenerOwned,[bool]$WrapperOwned,[bool]$CredentialReady,
+    [bool]$AlreadyAttempted
+  )
+  return ($Profile -ceq 'chatgpt-remote-commander' -and
+    $Status -ceq 'degraded' -and $FailureCategory -ceq 'http_error' -and
+    $HttpStatus -eq 403 -and $DegradedAgeSeconds -ge 180 -and
+    $LocalReady -and $OwnerPinned -and $ListenerOwned -and
+    $WrapperOwned -and $CredentialReady -and -not $AlreadyAttempted)
+}
 function Observe-TunnelControlPlane([string]$Profile,[int]$Port) {
   if($Port -le 0){return}; $now=[DateTimeOffset]::UtcNow; $next=$script:TunnelControlPlaneNextCheck[$Profile]
   if($next -and $now -lt [DateTimeOffset]$next){return}
@@ -180,9 +198,20 @@ function Observe-TunnelControlPlane([string]$Profile,[int]$Port) {
     $http=[int]$r.details.http_status; if($http -lt 100 -or $http -gt 599){$http=0}
     $key="degraded/$category/$http"; if($previous -ne $key){Write-SupervisorLog "TUNNEL_CONTROL_PLANE_DEGRADED profile=$Profile category=$category http=$http"}
     $script:TunnelControlPlaneLastState[$Profile]=$key
+    if($Profile -ceq 'chatgpt-remote-commander' -and
+       $category -ceq 'http_error' -and $http -eq 403){
+      if(-not $script:PrimaryTunnel403Since.ContainsKey($Profile)){
+        $script:PrimaryTunnel403Since[$Profile]=$now
+      }
+    } else {
+      [void]$script:PrimaryTunnel403Since.Remove($Profile)
+    }
   } elseif([string]$r.status -eq 'ok') {
     if($previous.StartsWith('degraded/')){Write-SupervisorLog "TUNNEL_CONTROL_PLANE_RECOVERED profile=$Profile"}
     $script:TunnelControlPlaneLastState[$Profile]='ok'
+    [void]$script:PrimaryTunnel403Since.Remove($Profile)
+  } else {
+    [void]$script:PrimaryTunnel403Since.Remove($Profile)
   }
 }
 function Get-TunnelProcess([string]$Profile, [string]$Exe) {
@@ -317,6 +346,60 @@ try {
           $process = Get-TunnelProcess $item.Profile $exe
           $ready = Test-TunnelReady $item.HealthPort
           Observe-TunnelControlPlane $item.Profile $item.HealthPort
+          # Never treat a local readyz=200 as fresh upstream authorization.
+          # The sole unattended retry is restricted to the exact primary
+          # profile, signed tunnel executable, its supervisor wrapper and
+          # loopback listener. Other owners' profiles must be preserved.
+          if($item.Profile -ceq 'chatgpt-remote-commander' -and
+             $process -and $ready -and
+             $script:PrimaryTunnel403Since.ContainsKey($item.Profile) -and
+             -not $script:PrimaryTunnelSelfHealAttempted.ContainsKey($item.Profile)){
+            $age=([DateTimeOffset]::UtcNow -
+              [DateTimeOffset]$script:PrimaryTunnel403Since[$item.Profile]).TotalSeconds
+            if($age -ge 180){
+              $fresh=Invoke-RestMethod ("http://127.0.0.1:{0}/health/control-plane" -f
+                $item.HealthPort) -TimeoutSec 2 -ErrorAction Stop
+              $still=Get-TunnelProcess $item.Profile $exe
+              $pidBound=@(Get-NetTCPConnection -LocalPort $item.HealthPort -State Listen
+                -ErrorAction SilentlyContinue | Where-Object {
+                  $_.OwningProcess -eq $process.ProcessId -and
+                  $_.LocalAddress -eq '127.0.0.1'
+                }).Count -eq 1
+              $samePid=$still -and $still.ProcessId -eq $process.ProcessId -and
+                [string]$still.CreationDate -ceq [string]$process.CreationDate
+              $wrapper=if($still){Get-CimInstance Win32_Process -Filter ("ProcessId={0}" -f $still.ParentProcessId) -ErrorAction SilentlyContinue}
+              $runner=[IO.Path]::GetFullPath((Join-Path $Root 'tools\tunnel-log-runner.mjs'))
+              $nodeExe=if($NodePath){[IO.Path]::GetFullPath($NodePath)}
+                else{(Get-Command node.exe -ErrorAction Stop).Source}
+              $wrapperOwned=$wrapper -and $wrapper.Name -ceq 'node.exe' -and
+                $wrapper.ExecutablePath -and
+                [IO.Path]::GetFullPath([string]$wrapper.ExecutablePath) -ieq $nodeExe -and
+                [string]$wrapper.CommandLine -match [regex]::Escape($runner) -and
+                [string]$wrapper.CommandLine -match
+                  ('--profile(?:=|\s+)["'']?' + [regex]::Escape($item.Profile) + '["'']?(?:\s|$)')
+              $credentialReady=Test-RcCredential $item.Credential $CredentialScope
+              $gate=@{
+                Profile=$item.Profile
+                Status=[string]$fresh.status
+                FailureCategory=[string]$fresh.details.failure_category
+                HttpStatus=[int]$fresh.details.http_status
+                DegradedAgeSeconds=$age
+                LocalReady=[bool]$ready
+                OwnerPinned=[bool]$samePid
+                ListenerOwned=[bool]$pidBound
+                WrapperOwned=[bool]$wrapperOwned
+                CredentialReady=[bool]$credentialReady
+                AlreadyAttempted=[bool]$script:PrimaryTunnelSelfHealAttempted.ContainsKey($item.Profile)
+              }
+              if(Test-RcPrimaryTunnel403Recovery @gate){
+                $script:PrimaryTunnelSelfHealAttempted[$item.Profile]=$true
+                Write-SupervisorLog ("TUNNEL_PRIMARY_403_RECOVERY_ONCE profile={0} port={1} pid={2}" -f
+                  $item.Profile,$item.HealthPort,$process.ProcessId)
+                Stop-Process -Id ([int]$process.ProcessId) -Force -ErrorAction Stop
+                continue # Existing pinned supervisor relaunches on the next loop.
+              }
+            }
+          }
           if (-not $process -and $ready) {
             if (-not $ownerUnknownLogged.ContainsKey($item.Profile)) {
               Write-SupervisorLog "TUNNEL_OWNER_UNVERIFIED profile=$($item.Profile) port=$($item.HealthPort); skipping competing launch"
