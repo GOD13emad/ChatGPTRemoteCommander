@@ -168,13 +168,13 @@ function Test-TunnelReady([int]$Port) {
     return $false
   }
 }
-$script:TunnelControlPlaneNextCheck = @{}; $script:TunnelControlPlaneLastState = @{}; $script:PrimaryTunnel403Since = @{}; $script:PrimaryTunnelSelfHealAttempted = @{}
+$script:TunnelControlPlaneNextCheck = @{}; $script:TunnelControlPlaneLastState = @{}; $script:PrimaryTunnelTransientSince = @{}; $script:PrimaryTunnelTransientAttempted = @{}
 function Observe-TunnelControlPlane([string]$Profile,[int]$Port) {
-  if($Port -le 0){[void]$script:PrimaryTunnel403Since.Remove($Profile);return}; $now=[DateTimeOffset]::UtcNow; $next=$script:TunnelControlPlaneNextCheck[$Profile]
+  if($Port -le 0){[void]$script:PrimaryTunnelTransientSince.Remove($Profile);return}; $now=[DateTimeOffset]::UtcNow; $next=$script:TunnelControlPlaneNextCheck[$Profile]
   if($next -and $now -lt [DateTimeOffset]$next){return}
   $script:TunnelControlPlaneNextCheck[$Profile]=$now.AddSeconds(30)
-  try{$r=Invoke-RestMethod "http://127.0.0.1:$Port/health/control-plane" -TimeoutSec 2 -ErrorAction Stop}catch{[void]$script:PrimaryTunnel403Since.Remove($Profile);return}
-  Record-RcPrimaryTunnel403Observation $script:PrimaryTunnel403Since $Profile $r $now
+  try{$r=Invoke-RestMethod "http://127.0.0.1:$Port/health/control-plane" -TimeoutSec 2 -ErrorAction Stop}catch{[void]$script:PrimaryTunnelTransientSince.Remove($Profile);return}
+  Record-RcPrimaryTunnelTransientObservation $script:PrimaryTunnelTransientSince $Profile $r $now
   $previous=[string]$script:TunnelControlPlaneLastState[$Profile]
   if([string]$r.status -eq 'degraded') {
     $category=[string]$r.details.failure_category; if($category -notin @('http_error','network_error','timeout','auth_error','transport_error')){$category='other'}
@@ -327,7 +327,7 @@ try {
           }
           [void]$ownerUnknownLogged.Remove($item.Profile)
           if (-not $process -or -not $ready) { Start-TunnelProfile $item }
-          if (Invoke-RcPrimaryTunnel403Recovery $item $process $ready $exe $Root $NodePath $CredentialScope $script:PrimaryTunnel403Since $script:PrimaryTunnelSelfHealAttempted) { continue }
+          if (Invoke-RcPrimaryTunnelTransientRecovery $item $process $ready $exe $Root $NodePath $CredentialScope $script:PrimaryTunnelTransientSince $script:PrimaryTunnelTransientAttempted) { continue }
         } catch {
           Write-SupervisorLog "PROFILE_ITERATION_ERROR profile=$($item.Profile) $($_.Exception.Message)"
           continue
