@@ -6,7 +6,7 @@ import path from 'node:path';
 import {createNativeFileJournal} from '../tools/universal-install/native-journal.mjs';
 import {ACTIVATION_SCHEMA,planProductionActivation,executeProductionActivation}
   from '../tools/universal-install/production-activation.mjs';
-const source='a'.repeat(40),native='b'.repeat(64),tunnel='c'.repeat(64),legacy='d'.repeat(64);
+const source='a'.repeat(40),native='b'.repeat(64),tunnel='c'.repeat(64),legacy='d'.repeat(64),baselineDigest='e'.repeat(64);
 const fields=['publisherProvenanceVerified','rollbackArtifactVerified',
   'releasePublishedAndAccepted','publicationObservationVerified',
   'ownerInstalledProductionEligible',
@@ -23,13 +23,19 @@ function fixture(platform){
  let v=state(platform);const calls=[];
  const adapter={
   inspect:async()=>({...v}),
-  activate:async()=>{calls.push('activate');v={...v,bootstrapScope:'OWNER_PINNED_OPERATIONS_V1'};},
+  captureActivationBaseline:async()=>baselineDigest,
+  activate:async plan=>{if(platform==='linux')assert.equal(plan.baselineServiceSha256,baselineDigest);
+    calls.push('activate');v={...v,bootstrapScope:'OWNER_PINNED_OPERATIONS_V1'};},
   verify:async()=>{calls.push('verify');return true;},
-  restore:async()=>{calls.push('restore');v={...v,bootstrapScope:'OWNER_PINNED_READ_ONLY_CANARY'};},
+  restore:async plan=>{if(platform==='linux'&&plan.baselineServiceSha256!==baselineDigest)
+    throw Object.assign(Error('RC012_SYSTEMD_BASELINE_BACKUP_CONFLICT'),
+      {code:'RC012_SYSTEMD_BASELINE_BACKUP_CONFLICT'});
+    calls.push('restore');v={...v,bootstrapScope:'OWNER_PINNED_READ_ONLY_CANARY'};},
   verifyRestored:async()=>{calls.push('verifyRestored');return true;}
  };
  let terminal=false;
  const journal={claim:async()=>{calls.push('claim');},
+  readActivationBaseline:async()=>baselineDigest,
   write:async(stage)=>{calls.push(stage);if(['VERIFIED','ROLLBACK_VERIFIED','PRE_EFFECT_ABORTED'].includes(stage))terminal=true;},
   close:async()=>{calls.push('close');if(!terminal)calls.push('LOCK_RETAINED');}};
  const authorize=async p=>{calls.push('nativeConsent');return {
@@ -310,3 +316,115 @@ for(const platform of ['linux','windows']){
   assert.equal(f.calls.at(-1),'LOCK_RETAINED');
  });
 }
+
+test('linux: separate owner journals recover only the committed, verified activation baseline',async()=>{
+ const root=fs.mkdtempSync(path.join(os.homedir(),'.rc012-linux-baseline-binding-'));
+ try{
+  const f=fixture('linux');
+  await executeProductionActivation({action:'activate',
+    adapter:f.adapter,authorize:f.authorize,
+    journal:createNativeFileJournal({directory:root})});
+  const records=fs.readFileSync(path.join(root,'events.jsonl'),'utf8')
+    .trim().split('\n').map(JSON.parse);
+  assert.equal(records[0].stage,'INTENT_COMMITTED');
+  assert.equal(records[0].summary.baselineServiceSha256,baselineDigest);
+  assert.equal(records[1].stage,'VERIFIED');
+  const rollback=await executeProductionActivation({action:'rollback',
+    adapter:f.adapter,authorize:f.authorize,
+    journal:createNativeFileJournal({directory:root})});
+  assert.equal(rollback.status,'ROLLBACK_VERIFIED');
+  const records2=fs.readFileSync(path.join(root,'events.jsonl'),'utf8')
+    .trim().split('\n').map(JSON.parse);
+  assert.deepEqual(records2.map(x=>x.stage),[
+    'INTENT_COMMITTED','VERIFIED','INTENT_COMMITTED','ROLLBACK_VERIFIED']);
+  assert.equal(fs.existsSync(path.join(root,'install.lock')),false);
+  assert.equal(f.read().bootstrapScope,'OWNER_PINNED_READ_ONLY_CANARY');
+  // The retired activation receipt cannot authorize a second rollback.
+  const j=createNativeFileJournal({directory:root});
+  await j.claim('f'.repeat(64));
+  await assert.rejects(j.readActivationBaseline({packageVersion:'0.12.0',
+    activationTransactionId:records[0].txn}),
+    {code:'UNIVERSAL_NATIVE_JOURNAL_BASELINE_NOT_VERIFIED'});
+  await j.write('PRE_EFFECT_ABORTED',{
+    action:'rollback',version:'0.12.0',reason:'PRE_EFFECT_SNAPSHOT_REJECTED'});
+  await j.close();
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+test('linux: forged or incomplete journal baseline refuses rollback without effect',async()=>{
+ const root=fs.mkdtempSync(path.join(os.homedir(),'.rc012-linux-baseline-binding-'));
+ try{
+  const f=fixture('linux');
+  await executeProductionActivation({action:'activate',
+    adapter:f.adapter,authorize:f.authorize,
+    journal:createNativeFileJournal({directory:root})});
+  const calls=f.calls.filter(x=>x==='restore').length;
+  const records=fs.readFileSync(path.join(root,'events.jsonl'),'utf8').trim().split('\n');
+  // Preserve valid JSON but substitute the first digest without changing
+  // its linked production bytes; explicit rollback must reject it.
+  const tampered=JSON.parse(records[0]);
+  tampered.summary.baselineServiceSha256='f'.repeat(64);
+  fs.writeFileSync(path.join(root,'events.jsonl'),
+    [JSON.stringify(tampered),...records.slice(1)].join('\n')+'\n',{mode:0o600});
+  const error=await assert.rejects(executeProductionActivation({
+    action:'rollback',adapter:f.adapter,authorize:f.authorize,
+    journal:createNativeFileJournal({directory:root})}),
+    {code:'RC012_SYSTEMD_BASELINE_BACKUP_CONFLICT'});
+  assert.equal(f.calls.filter(x=>x==='restore').length,calls);
+  assert.equal(f.read().bootstrapScope,'OWNER_PINNED_OPERATIONS_V1');
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
+test('linux: same-version source rebind cannot reuse an earlier activation receipt',async()=>{
+ const root=fs.mkdtempSync(path.join(os.homedir(),'.rc012-identity-binding-'));
+ try{
+  const f=fixture('linux');
+  await executeProductionActivation({action:'activate',
+    adapter:f.adapter,authorize:f.authorize,
+    journal:createNativeFileJournal({directory:root})});
+  f.set({sourceCommit:'f'.repeat(40)});
+  const count=f.calls.filter(x=>x==='restore').length;
+  await assert.rejects(executeProductionActivation({
+    action:'rollback',adapter:f.adapter,authorize:f.authorize,
+    journal:createNativeFileJournal({directory:root})}),
+    {code:'RC012_ACTIVATION_BASELINE_EVIDENCE_REQUIRED'});
+  assert.equal(f.calls.filter(x=>x==='restore').length,count);
+  assert.equal(f.read().bootstrapScope,'OWNER_PINNED_OPERATIONS_V1');
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+test('linux: rollback channel cannot borrow the other activation receipt',async()=>{
+ const root=fs.mkdtempSync(path.join(os.homedir(),'.rc012-identity-binding-'));
+ try{
+  const f=fixture('linux');
+  f.set({packageVersion:'0.12.0-dev.102',publicationState:'UNPUBLISHED',
+    releasePublishedAndAccepted:false});
+  await executeProductionActivation({action:'activate',channel:'candidate',
+    adapter:f.adapter,authorize:f.authorize,
+    journal:createNativeFileJournal({directory:root})});
+  const count=f.calls.filter(x=>x==='restore').length;
+  await assert.rejects(executeProductionActivation({
+    action:'rollback',channel:'stable',adapter:f.adapter,authorize:f.authorize,
+    journal:createNativeFileJournal({directory:root})}),
+    {code:'RC012_ACTIVATION_BASELINE_EVIDENCE_REQUIRED'});
+  assert.equal(f.calls.filter(x=>x==='restore').length,count);
+  assert.equal(f.read().bootstrapScope,'OWNER_PINNED_OPERATIONS_V1');
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
+test('linux: revoked publication does not prevent same-identity emergency rollback',async()=>{
+ const root=fs.mkdtempSync(path.join(os.homedir(),'.rc012-identity-binding-'));
+ try{
+  const f=fixture('linux');
+  await executeProductionActivation({action:'activate',
+    adapter:f.adapter,authorize:f.authorize,
+    journal:createNativeFileJournal({directory:root})});
+  f.set({publicationState:'UNKNOWN',releasePublishedAndAccepted:false,
+    publisherProvenanceVerified:false,publicationObservationVerified:false,
+    rollbackArtifactVerified:false});
+  const result=await executeProductionActivation({action:'rollback',
+    adapter:f.adapter,authorize:f.authorize,
+    journal:createNativeFileJournal({directory:root})});
+  assert.equal(result.status,'ROLLBACK_VERIFIED');
+  assert.equal(f.read().bootstrapScope,'OWNER_PINNED_READ_ONLY_CANARY');
+  assert.equal(fs.existsSync(path.join(root,'install.lock')),false);
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
