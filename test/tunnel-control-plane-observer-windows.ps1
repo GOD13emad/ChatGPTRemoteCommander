@@ -37,6 +37,13 @@ $sampleNodes=@($runtimeAst.FindAll({
 },$true))
 if($sampleNodes.Count -ne 1){throw 'TRUSTED_HEALTH_VALIDATOR_NOT_UNIQUE'}
 . ([scriptblock]::Create($sampleNodes[0].Extent.Text))
+$genNodes=@($runtimeAst.FindAll({
+ param($n)
+ $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+ $n.Name -ceq 'Update-RcPrimaryTunnelProcessGeneration'
+},$true))
+if($genNodes.Count -ne 1){throw 'PROCESS_GENERATION_HELPER_NOT_UNIQUE'}
+. ([scriptblock]::Create($genNodes[0].Extent.Text))
 
 $recorders=@($runtimeAst.FindAll({
  param($n)
