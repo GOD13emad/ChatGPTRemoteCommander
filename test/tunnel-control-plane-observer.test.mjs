@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const source=fs.readFileSync(path.join(root,'autostart-windows.ps1'),'utf8');
+const runtime=fs.readFileSync(path.join(root,'windows-supervisor-runtime.ps1'),'utf8');
 const begin=source.indexOf('$script:TunnelControlPlaneNextCheck = @{}');
 const end=source.indexOf('function Get-TunnelProcess',begin);
 
@@ -20,8 +21,11 @@ test('Windows tunnel supervision observes control plane without restarting or ex
   ]) assert.ok(observer.includes(marker),'missing '+marker);
   assert.match(source,/Observe-TunnelControlPlane \$item\.Profile \$item\.HealthPort \$process/u);
   assert.match(observer,/PrimaryTunnelTransientGeneration/u);
-  assert.match(observer,/ProcessId/u);
-  assert.match(observer,/CreationDate/u);
+  assert.match(observer,/Update-RcPrimaryTunnelProcessGeneration/u);
+  assert.match(runtime,/function Update-RcPrimaryTunnelProcessGeneration/u);
+  assert.match(runtime,/ProcessId/u);
+  assert.match(runtime,/CreationDate/u);
+  assert.match(runtime,/Since\.Remove\(\$Profile\)/u);
   assert.match(observer,/PrimaryTunnelTransientSince\.Remove\(\$Profile\)/u);
   // The cross-session healthy-tunnel guard skips competitor launches. Observe
   // before that guard so a SYSTEM-owned healthy tunnel still reports degradation.
