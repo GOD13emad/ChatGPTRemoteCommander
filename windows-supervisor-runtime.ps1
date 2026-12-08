@@ -166,3 +166,93 @@ function Start-PrimaryMcp {
   }
   throw 'MCP_START_TIMEOUT port=47831'
 }
+
+# Record only an observed exact primary 403. Unknown or different samples
+# cannot extend the outage age. This recorder never reads credentials or stops a process.
+function Record-RcPrimaryTunnel403Observation([hashtable]$Since,[string]$Profile,$Response,[DateTimeOffset]$Now) {
+  if($Profile -ceq 'chatgpt-remote-commander' -and
+     [string]$Response.status -ceq 'degraded' -and
+     [string]$Response.details.failure_category -ceq 'http_error' -and
+     [string]$Response.details.http_status -ceq '403'){
+    if(-not $Since.ContainsKey($Profile)){$Since[$Profile]=$Now}
+  }else{[void]$Since.Remove($Profile)}
+}
+
+function Test-RcPrimaryTunnel403Recovery {
+  param(
+    [string]$Profile,[string]$Status,[string]$FailureCategory,
+    [int]$HttpStatus,[double]$DegradedAgeSeconds,
+    [bool]$LocalReady,[bool]$OwnerPinned,
+    [bool]$ListenerOwned,[bool]$WrapperOwned,[bool]$CredentialReady,
+    [bool]$AlreadyAttempted
+  )
+  return ($Profile -ceq 'chatgpt-remote-commander' -and
+    $Status -ceq 'degraded' -and $FailureCategory -ceq 'http_error' -and
+    $HttpStatus -eq 403 -and $DegradedAgeSeconds -ge 180 -and
+    $LocalReady -and $OwnerPinned -and $ListenerOwned -and
+    $WrapperOwned -and $CredentialReady -and -not $AlreadyAttempted)
+}
+
+# Called only after the supervisor's existing read-only foreign-session guard.
+# Retain the single unattended primary attempt and all existing identity gates.
+function Invoke-RcPrimaryTunnel403Recovery {
+  param(
+    $Item,$Process,[bool]$LocalReady,[string]$Exe,[string]$Root,
+    [string]$NodePath,[string]$CredentialScope,[hashtable]$Since,[hashtable]$Attempted
+  )
+  if($Item.Profile -cne 'chatgpt-remote-commander' -or
+     -not $Process -or -not $LocalReady -or
+     -not $Since.ContainsKey($Item.Profile) -or $Attempted.ContainsKey($Item.Profile)){return $false}
+  $age=([DateTimeOffset]::UtcNow-[DateTimeOffset]$Since[$Item.Profile]).TotalSeconds
+  if($age -lt 180){return $false}
+  try {
+    $fresh=Invoke-RestMethod ("http://127.0.0.1:{0}/health/control-plane" -f
+      $Item.HealthPort) -TimeoutSec 2 -ErrorAction Stop
+  } catch {
+    [void]$Since.Remove($Item.Profile)
+    return $false
+  }
+  if([string]$fresh.status -cne 'degraded' -or
+     [string]$fresh.details.failure_category -cne 'http_error' -or
+     [string]$fresh.details.http_status -cne '403'){
+    [void]$Since.Remove($Item.Profile)
+    return $false
+  }
+  $still=Get-TunnelProcess $Item.Profile $Exe
+  $listeners=@(Get-NetTCPConnection -LocalPort $Item.HealthPort -State Listen -ErrorAction SilentlyContinue)
+  $pidBound=$listeners.Count -eq 1 -and
+    $listeners[0].OwningProcess -eq $Process.ProcessId -and
+    $listeners[0].LocalAddress -eq '127.0.0.1'
+  $samePid=$still -and $still.ProcessId -eq $Process.ProcessId -and
+    [string]$still.CreationDate -ceq [string]$Process.CreationDate
+  $wrapper=if($still){Get-CimInstance Win32_Process -Filter ("ProcessId={0}" -f $still.ParentProcessId) -ErrorAction SilentlyContinue}
+  $runner=[IO.Path]::GetFullPath((Join-Path $Root 'tools\tunnel-log-runner.mjs'))
+  $nodeExe=if($NodePath){[IO.Path]::GetFullPath($NodePath)}
+    else{(Get-Command node.exe -ErrorAction Stop).Source}
+  $wrapperOwned=$wrapper -and $wrapper.Name -ceq 'node.exe' -and
+    $wrapper.ExecutablePath -and
+    [IO.Path]::GetFullPath([string]$wrapper.ExecutablePath) -ieq $nodeExe -and
+    [string]$wrapper.CommandLine -match [regex]::Escape($runner) -and
+    [string]$wrapper.CommandLine -match
+      ('--profile(?:=|\s+)["'']?' + [regex]::Escape($Item.Profile) + '["'']?(?:\s|$)')
+  $credentialReady=Test-RcCredential $Item.Credential $CredentialScope
+  $gate=@{
+    Profile=$Item.Profile
+    Status=[string]$fresh.status
+    FailureCategory=[string]$fresh.details.failure_category
+    HttpStatus=[int]$fresh.details.http_status
+    DegradedAgeSeconds=$age
+    LocalReady=$LocalReady
+    OwnerPinned=[bool]$samePid
+    ListenerOwned=[bool]$pidBound
+    WrapperOwned=[bool]$wrapperOwned
+    CredentialReady=[bool]$credentialReady
+    AlreadyAttempted=[bool]$Attempted.ContainsKey($Item.Profile)
+  }
+  if(-not(Test-RcPrimaryTunnel403Recovery @gate)){return $false}
+  $Attempted[$Item.Profile]=$true
+  Write-SupervisorLog ("TUNNEL_PRIMARY_403_RECOVERY_ONCE profile={0} port={1} pid={2}" -f
+    $Item.Profile,$Item.HealthPort,$Process.ProcessId)
+  Stop-Process -Id ([int]$Process.ProcessId) -Force -ErrorAction Stop
+  return $true
+}

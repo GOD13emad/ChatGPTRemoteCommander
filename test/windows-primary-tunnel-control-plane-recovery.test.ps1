@@ -5,7 +5,11 @@ $Source=(Resolve-Path -LiteralPath $Source -ErrorAction Stop).ProviderPath
 $tokens=$null; $errors=$null
 $ast=[System.Management.Automation.Language.Parser]::ParseFile($Source,[ref]$tokens,[ref]$errors)
 if(@($errors).Count -ne 0){throw ('SOURCE_PARSE_INVALID_'+@($errors).Count)}
-$nodes=@($ast.FindAll({
+$runtimePath=Join-Path (Split-Path -Parent $Source) 'windows-supervisor-runtime.ps1'
+$runtimeTokens=$null; $runtimeErrors=$null
+$runtimeAst=[System.Management.Automation.Language.Parser]::ParseFile($runtimePath,[ref]$runtimeTokens,[ref]$runtimeErrors)
+if(@($runtimeErrors).Count -ne 0){throw 'RECOVERY_RUNTIME_PARSE_INVALID'}
+$nodes=@($runtimeAst.FindAll({
  param($n)
  $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
  $n.Name -ceq 'Test-RcPrimaryTunnel403Recovery'
@@ -44,30 +48,30 @@ foreach($case in $cases){
  }
 }
 $body=Get-Content -LiteralPath $Source -Raw
+$runtimeBody=Get-Content -LiteralPath $runtimePath -Raw
+$guardEnd=$body.IndexOf('if (-not $process -or -not $ready) { Start-TunnelProfile $item }')
+$effectCall=$body.IndexOf('if (Invoke-RcPrimaryTunnel403Recovery $item $process $ready $exe $Root $NodePath $CredentialScope $script:PrimaryTunnel403Since $script:PrimaryTunnelSelfHealAttempted) { continue }')
+if($guardEnd -lt 0 -or $effectCall -le $guardEnd){throw 'RECOVERY_NOT_AFTER_CROSS_SESSION_GUARD'}
 foreach($marker in @(
- '$script:PrimaryTunnelSelfHealAttempted[$item.Profile]=$true',
- 'Get-TunnelProcess $item.Profile $exe',
- 'Get-NetTCPConnection -LocalPort $item.HealthPort -State Listen',
+ '$Attempted[$Item.Profile]=$true',
+ 'Get-TunnelProcess $Item.Profile $Exe',
+ 'Get-NetTCPConnection -LocalPort $Item.HealthPort -State Listen',
  'Get-CimInstance Win32_Process -Filter',
- 'Test-RcCredential $item.Credential $CredentialScope',
+ 'Test-RcCredential $Item.Credential $CredentialScope',
  'TUNNEL_PRIMARY_403_RECOVERY_ONCE',
- 'Stop-Process -Id ([int]$process.ProcessId) -Force -ErrorAction Stop',
- 'continue # Existing pinned supervisor relaunches on the next loop.')){
- if(-not $body.Contains($marker)){throw ('MISSING_SAFE_RECOVERY_GUARD_'+$marker)}
+ 'Stop-Process -Id ([int]$Process.ProcessId) -Force -ErrorAction Stop')){
+ if(-not $runtimeBody.Contains($marker)){throw ('MISSING_SAFE_RECOVERY_GUARD_'+$marker)}
 }
 Write-Output ("PASS total="+(1+$cases.Count)+" parse=0 restricted_to_primary=true once_per_supervisor=true")
 
-# Effect-path qualification: extract ONLY the guarded if statement by AST.
-# All OS/process/network operations are mocked inside a controlled runspace;
-# no real tunnel is stopped and no credential is decrypted by this test.
-$outer=@($ast.FindAll({
+# Load only the exact recovery function; all process/network operations are mocked.
+$effects=@($runtimeAst.FindAll({
  param($n)
- $n -is [System.Management.Automation.Language.IfStatementAst] -and
- $n.Extent.Text.TrimStart().StartsWith("if("+ '$item.Profile -ceq')
-},$true) | Where-Object {$_.Extent.Text.Contains('TUNNEL_PRIMARY_403_RECOVERY_ONCE')})
-if($outer.Count -ne 1){throw 'EXACT_PRIMARY_RECOVERY_EFFECT_BRANCH_NOT_FOUND'}
-$effect=[scriptblock]::Create('for($iteration=0;$iteration -lt 1;$iteration++){'+
- $outer[0].Extent.Text+'}')
+ $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+ $n.Name -ceq 'Invoke-RcPrimaryTunnel403Recovery'
+},$true))
+if($effects.Count -ne 1){throw 'EXACT_PRIMARY_RECOVERY_FUNCTION_NOT_FOUND'}
+. ([scriptblock]::Create($effects[0].Extent.Text))
 function Invoke-MockedRecoveryCase {
  param(
   [string]$Profile='chatgpt-remote-commander',
@@ -130,17 +134,19 @@ function Invoke-MockedRecoveryCase {
   if(-not $Force){throw 'MOCK_STOP_MUST_BE_FORCED'}
   $script:MockStopped.Add($Id)
  }
- & $effect
+ $params=@{Item=$item;Process=$process;LocalReady=$ready;Exe=$exe;Root=$Root;NodePath=$NodePath;CredentialScope=$CredentialScope;Since=$script:PrimaryTunnel403Since;Attempted=$script:PrimaryTunnelSelfHealAttempted}
+ $firstAllowed=Invoke-RcPrimaryTunnel403Recovery @params
  $first=$script:MockStopped.Count
- & $effect
+ $secondAllowed=Invoke-RcPrimaryTunnel403Recovery @params
  $second=$script:MockStopped.Count
- return [pscustomobject]@{First=$first;Second=$second;
+ return [pscustomobject]@{First=$first;Second=$second;FirstAllowed=$firstAllowed;SecondAllowed=$secondAllowed;
   AgeRetained=$script:PrimaryTunnel403Since.ContainsKey($Profile);
   LogCount=$script:MockLog.Count;
   StoppedId=if($first){$script:MockStopped[0]}else{$null}}
 }
 $expected=Invoke-MockedRecoveryCase
-if($expected.First -ne 1 -or $expected.Second -ne 1 -or
+if($expected.FirstAllowed -ne $true -or $expected.SecondAllowed -ne $false -or
+   $expected.First -ne 1 -or $expected.Second -ne 1 -or
    $expected.StoppedId -ne 70101 -or $expected.LogCount -ne 1){
  throw 'MOCKED_PRIMARY_RECOVERY_NOT_EXACTLY_ONCE'
 }
@@ -153,7 +159,7 @@ $blocked=@(
 )
 foreach($case in $blocked){
  $out=Invoke-MockedRecoveryCase @case
- if($out.First -ne 0 -or $out.Second -ne 0 -or $out.LogCount -ne 0){
+ if($out.FirstAllowed -ne $false -or $out.SecondAllowed -ne $false -or $out.First -ne 0 -or $out.Second -ne 0 -or $out.LogCount -ne 0){
   throw ('MOCKED_RECOVERY_WRONG_SCOPE_'+($case|ConvertTo-Json -Compress))
  }
  if(($case.FreshProbeFails -or $case.FreshStatus -eq 'ok' -or $case.FreshHttp -eq 503) -and $out.AgeRetained){throw 'UNKNOWN_OR_NON403_FRESH_SAMPLE_RETAINED_AGE'}

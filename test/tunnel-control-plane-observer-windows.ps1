@@ -18,6 +18,17 @@ function Invoke-RestMethod {
     details=[pscustomobject]@{failure_category='http_error';http_status=$script:MockHttp}
   }
 }
+$runtimePath=Join-Path $PSScriptRoot '..\windows-supervisor-runtime.ps1'
+$runtimeTokens=$null;$runtimeErrors=$null
+$runtimeAst=[System.Management.Automation.Language.Parser]::ParseFile($runtimePath,[ref]$runtimeTokens,[ref]$runtimeErrors)
+if(@($runtimeErrors).Count -ne 0){throw 'OBSERVER_RUNTIME_PARSE_INVALID'}
+$recorders=@($runtimeAst.FindAll({
+ param($n)
+ $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+ $n.Name -ceq 'Record-RcPrimaryTunnel403Observation'
+},$true))
+if($recorders.Count -ne 1){throw 'OBSERVER_RECORDER_NOT_UNIQUE'}
+. ([scriptblock]::Create($recorders[0].Extent.Text))
 Invoke-Expression $source.Substring($start,$end-$start)
 Observe-TunnelControlPlane 'primary' 47832
 if($script:LogLines.Count -ne 1 -or $script:LogLines[0] -notmatch 'http=403'){throw 'FIRST_403_NOT_LOGGED'}
