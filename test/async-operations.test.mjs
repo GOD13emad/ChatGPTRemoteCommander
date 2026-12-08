@@ -833,3 +833,18 @@ test('transport-retry-only operations remain durable without becoming actionable
     await rm(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
   }
 });
+
+test('RUNNING deadline is derived from actual child execution start', async () => {
+  await withManager(async ({ manager }) => {
+    const started = await manager.execute('operation_start', {
+      requestId: 'running-deadline-actual-start',
+      tool: 'run_project_command',
+      arguments: { argv: ['sleep', '900', 'deadline-confirmed'], timeoutMs: 5000 }
+    });
+    const running = await waitFor(manager, started.operationId, ['RUNNING'], 15000);
+    const terminal = await waitFor(manager, started.operationId);
+    assert.equal(terminal.status, 'SUCCEEDED');
+    assert.equal(Date.parse(running.deadlineAt) - Date.parse(running.startedAt), running.timeoutMs);
+    assert.equal(Date.parse(terminal.deadlineAt) - Date.parse(terminal.startedAt), terminal.timeoutMs);
+  });
+});
