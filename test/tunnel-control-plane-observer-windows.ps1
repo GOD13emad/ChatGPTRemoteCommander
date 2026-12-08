@@ -37,3 +37,20 @@ $script:TunnelControlPlaneNextCheck['primary']=[DateTimeOffset]::MinValue
 Observe-TunnelControlPlane 'primary' 47832
 if($script:LogLines.Count -ne 3 -or $script:LogLines[2] -notmatch 'DEGRADED'){throw 'RECURRENT_OUTAGE_NOT_LOGGED'}
 Write-Output 'TUNNEL_POLL_OBSERVER_PASS'
+# Continuous primary outage age is not allowed to bridge an unknown sample.
+$primary='chatgpt-remote-commander'
+$script:MockStatus='degraded'
+$script:TunnelControlPlaneNextCheck[$primary]=[DateTimeOffset]::MinValue
+Observe-TunnelControlPlane $primary 47832
+if(-not $script:PrimaryTunnel403Since.ContainsKey($primary)){throw 'PRIMARY_403_AGE_NOT_STARTED'}
+$script:MockStatus='unsupported'
+$script:TunnelControlPlaneNextCheck[$primary]=[DateTimeOffset]::MinValue
+Observe-TunnelControlPlane $primary 47832
+if($script:PrimaryTunnel403Since.ContainsKey($primary)){throw 'UNKNOWN_SAMPLE_RETAINED_PRIMARY_403_AGE'}
+$script:MockStatus='degraded'
+$script:TunnelControlPlaneNextCheck[$primary]=[DateTimeOffset]::MinValue
+Observe-TunnelControlPlane $primary 47832
+if(-not $script:PrimaryTunnel403Since.ContainsKey($primary)){throw 'FRESH_403_AGE_NOT_STARTED'}
+Observe-TunnelControlPlane $primary 0
+if($script:PrimaryTunnel403Since.ContainsKey($primary)){throw 'MISSING_PORT_RETAINED_PRIMARY_403_AGE'}
+'PRIMARY_403_CONTINUITY_PASS'

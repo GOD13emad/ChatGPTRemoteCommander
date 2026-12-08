@@ -188,10 +188,10 @@ function Test-RcPrimaryTunnel403Recovery {
     $WrapperOwned -and $CredentialReady -and -not $AlreadyAttempted)
 }
 function Observe-TunnelControlPlane([string]$Profile,[int]$Port) {
-  if($Port -le 0){return}; $now=[DateTimeOffset]::UtcNow; $next=$script:TunnelControlPlaneNextCheck[$Profile]
+  if($Port -le 0){[void]$script:PrimaryTunnel403Since.Remove($Profile);return}; $now=[DateTimeOffset]::UtcNow; $next=$script:TunnelControlPlaneNextCheck[$Profile]
   if($next -and $now -lt [DateTimeOffset]$next){return}
   $script:TunnelControlPlaneNextCheck[$Profile]=$now.AddSeconds(30)
-  try{$r=Invoke-RestMethod "http://127.0.0.1:$Port/health/control-plane" -TimeoutSec 2 -ErrorAction Stop}catch{return}
+  try{$r=Invoke-RestMethod "http://127.0.0.1:$Port/health/control-plane" -TimeoutSec 2 -ErrorAction Stop}catch{[void]$script:PrimaryTunnel403Since.Remove($Profile);return}
   $previous=[string]$script:TunnelControlPlaneLastState[$Profile]
   if([string]$r.status -eq 'degraded') {
     $category=[string]$r.details.failure_category; if($category -notin @('http_error','network_error','timeout','auth_error','transport_error')){$category='other'}
@@ -346,6 +346,15 @@ try {
           $process = Get-TunnelProcess $item.Profile $exe
           $ready = Test-TunnelReady $item.HealthPort
           Observe-TunnelControlPlane $item.Profile $item.HealthPort
+          if (-not $process -and $ready) {
+            if (-not $ownerUnknownLogged.ContainsKey($item.Profile)) {
+              Write-SupervisorLog "TUNNEL_OWNER_UNVERIFIED profile=$($item.Profile) port=$($item.HealthPort); skipping competing launch"
+              $ownerUnknownLogged[$item.Profile] = $true
+            }
+            continue
+          }
+          [void]$ownerUnknownLogged.Remove($item.Profile)
+          if (-not $process -or -not $ready) { Start-TunnelProfile $item }
           # Never treat a local readyz=200 as fresh upstream authorization.
           # The sole unattended retry is restricted to the exact primary
           # profile, signed tunnel executable, its supervisor wrapper and
@@ -357,13 +366,24 @@ try {
             $age=([DateTimeOffset]::UtcNow -
               [DateTimeOffset]$script:PrimaryTunnel403Since[$item.Profile]).TotalSeconds
             if($age -ge 180){
-              $fresh=Invoke-RestMethod ("http://127.0.0.1:{0}/health/control-plane" -f
-                $item.HealthPort) -TimeoutSec 2 -ErrorAction Stop
+              try {
+                $fresh=Invoke-RestMethod ("http://127.0.0.1:{0}/health/control-plane" -f
+                  $item.HealthPort) -TimeoutSec 2 -ErrorAction Stop
+              } catch {
+                [void]$script:PrimaryTunnel403Since.Remove($item.Profile)
+                continue
+              }
+              if([string]$fresh.status -cne 'degraded' -or
+                 [string]$fresh.details.failure_category -cne 'http_error' -or
+                 [string]$fresh.details.http_status -cne '403'){
+                [void]$script:PrimaryTunnel403Since.Remove($item.Profile)
+                continue
+              }
               $still=Get-TunnelProcess $item.Profile $exe
-              $pidBound=@(Get-NetTCPConnection -LocalPort $item.HealthPort -State Listen -ErrorAction SilentlyContinue | Where-Object {
-                  $_.OwningProcess -eq $process.ProcessId -and
-                  $_.LocalAddress -eq '127.0.0.1'
-                }).Count -eq 1
+              $listeners=@(Get-NetTCPConnection -LocalPort $item.HealthPort -State Listen -ErrorAction SilentlyContinue)
+              $pidBound=$listeners.Count -eq 1 -and
+                $listeners[0].OwningProcess -eq $process.ProcessId -and
+                $listeners[0].LocalAddress -eq '127.0.0.1'
               $samePid=$still -and $still.ProcessId -eq $process.ProcessId -and
                 [string]$still.CreationDate -ceq [string]$process.CreationDate
               $wrapper=if($still){Get-CimInstance Win32_Process -Filter ("ProcessId={0}" -f $still.ParentProcessId) -ErrorAction SilentlyContinue}
@@ -399,15 +419,6 @@ try {
               }
             }
           }
-          if (-not $process -and $ready) {
-            if (-not $ownerUnknownLogged.ContainsKey($item.Profile)) {
-              Write-SupervisorLog "TUNNEL_OWNER_UNVERIFIED profile=$($item.Profile) port=$($item.HealthPort); skipping competing launch"
-              $ownerUnknownLogged[$item.Profile] = $true
-            }
-            continue
-          }
-          [void]$ownerUnknownLogged.Remove($item.Profile)
-          if (-not $process -or -not $ready) { Start-TunnelProfile $item }
         } catch {
           Write-SupervisorLog "PROFILE_ITERATION_ERROR profile=$($item.Profile) $($_.Exception.Message)"
           continue

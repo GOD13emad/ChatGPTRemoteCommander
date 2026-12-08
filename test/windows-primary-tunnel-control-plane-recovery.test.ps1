@@ -1,6 +1,7 @@
 [CmdletBinding()]
 param([Parameter(Mandatory)][string]$Source)
 $ErrorActionPreference='Stop'
+$Source=(Resolve-Path -LiteralPath $Source -ErrorAction Stop).ProviderPath
 $tokens=$null; $errors=$null
 $ast=[System.Management.Automation.Language.Parser]::ParseFile($Source,[ref]$tokens,[ref]$errors)
 if(@($errors).Count -ne 0){throw ('SOURCE_PARSE_INVALID_'+@($errors).Count)}
@@ -72,6 +73,7 @@ function Invoke-MockedRecoveryCase {
   [string]$Profile='chatgpt-remote-commander',
   [bool]$WrapperGood=$true,[bool]$ListenerGood=$true,
   [bool]$CredentialGood=$true,[bool]$PidGood=$true,
+  [bool]$ExtraListener=$false,[bool]$FreshProbeFails=$false,
   [string]$FreshStatus='degraded',[int]$FreshHttp=403,
   [double]$AgeSeconds=181,[bool]$AlreadyAttempted=$false
  )
@@ -102,13 +104,15 @@ function Invoke-MockedRecoveryCase {
  }
  function Invoke-RestMethod {
   [CmdletBinding()]param([string]$Uri,[int]$TimeoutSec)
+  if($FreshProbeFails){throw 'SYNTHETIC_PROBE_UNAVAILABLE'}
   return [pscustomobject]@{status=$FreshStatus;
    details=[pscustomobject]@{failure_category='http_error';http_status=$FreshHttp}}
  }
  function Get-NetTCPConnection {
   [CmdletBinding()]param([int]$LocalPort,[string]$State)
   $owner=if($ListenerGood){70101}else{99999}
-  return [pscustomobject]@{LocalAddress='127.0.0.1';OwningProcess=$owner}
+  [pscustomobject]@{LocalAddress='127.0.0.1';OwningProcess=$owner}
+  if($ExtraListener){[pscustomobject]@{LocalAddress='::';OwningProcess=99999}}
  }
  function Get-CimInstance {
   [CmdletBinding()]param([string]$ClassName,[string]$Filter)
@@ -131,6 +135,7 @@ function Invoke-MockedRecoveryCase {
  & $effect
  $second=$script:MockStopped.Count
  return [pscustomobject]@{First=$first;Second=$second;
+  AgeRetained=$script:PrimaryTunnel403Since.ContainsKey($Profile);
   LogCount=$script:MockLog.Count;
   StoppedId=if($first){$script:MockStopped[0]}else{$null}}
 }
@@ -140,7 +145,7 @@ if($expected.First -ne 1 -or $expected.Second -ne 1 -or
  throw 'MOCKED_PRIMARY_RECOVERY_NOT_EXACTLY_ONCE'
 }
 $blocked=@(
- @{WrapperGood=$false},@{ListenerGood=$false},
+ @{WrapperGood=$false},@{ListenerGood=$false},@{ExtraListener=$true},@{FreshProbeFails=$true},
  @{CredentialGood=$false},@{PidGood=$false},
  @{Profile='MMZ'},@{Profile='saeed-emad'},
  @{FreshStatus='ok'},@{FreshHttp=503},
@@ -151,6 +156,7 @@ foreach($case in $blocked){
  if($out.First -ne 0 -or $out.Second -ne 0 -or $out.LogCount -ne 0){
   throw ('MOCKED_RECOVERY_WRONG_SCOPE_'+($case|ConvertTo-Json -Compress))
  }
+ if(($case.FreshProbeFails -or $case.FreshStatus -eq 'ok' -or $case.FreshHttp -eq 503) -and $out.AgeRetained){throw 'UNKNOWN_OR_NON403_FRESH_SAMPLE_RETAINED_AGE'}
 }
 Write-Output ("PASS integration="+(1+$blocked.Count)+
  " synthetic-process-only=true foreign-profiles-preserved=true")
