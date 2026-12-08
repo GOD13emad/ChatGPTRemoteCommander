@@ -167,18 +167,27 @@ function Start-PrimaryMcp {
   throw 'MCP_START_TIMEOUT port=47831'
 }
 
-# Record only an observed exact primary 403. Unknown or different samples
-# cannot extend the outage age. This recorder never reads credentials or stops a process.
-function Record-RcPrimaryTunnel403Observation([hashtable]$Since,[string]$Profile,$Response,[DateTimeOffset]$Now) {
-  if($Profile -ceq 'chatgpt-remote-commander' -and
-     [string]$Response.status -ceq 'degraded' -and
-     [string]$Response.details.failure_category -ceq 'http_error' -and
-     [string]$Response.details.http_status -ceq '403'){
+# One bounded recovery candidate must be a transport failure, NOT an
+# authorization, policy or geographic denial. Missing/inconsistent status is
+# unknown and never authorizes an unattended restart.
+function Test-RcPrimaryTunnelTransientCondition([string]$Status,[string]$FailureCategory,[int]$HttpStatus) {
+  if($Status -cne 'degraded'){return $false}
+  if($FailureCategory -cin @('network_error','timeout','transport_error')){
+    return ($HttpStatus -eq 0)
+  }
+  return ($FailureCategory -ceq 'http_error' -and $HttpStatus -in @(502,503,504))
+}
+
+# A new transient outage requires consecutive trusted local health samples.
+# Every 403 (including unsupported_country_region_territory) resets the age.
+function Record-RcPrimaryTunnelTransientObservation([hashtable]$Since,[string]$Profile,$Response,[DateTimeOffset]$Now) {
+  if($Profile -ceq 'chatgpt-remote-commander' -and $Response -and
+     (Test-RcPrimaryTunnelTransientCondition ([string]$Response.status) ([string]$Response.details.failure_category) ([int]$Response.details.http_status))){
     if(-not $Since.ContainsKey($Profile)){$Since[$Profile]=$Now}
   }else{[void]$Since.Remove($Profile)}
 }
 
-function Test-RcPrimaryTunnel403Recovery {
+function Test-RcPrimaryTunnelTransientRecovery {
   param(
     [string]$Profile,[string]$Status,[string]$FailureCategory,
     [int]$HttpStatus,[double]$DegradedAgeSeconds,
@@ -187,15 +196,15 @@ function Test-RcPrimaryTunnel403Recovery {
     [bool]$AlreadyAttempted
   )
   return ($Profile -ceq 'chatgpt-remote-commander' -and
-    $Status -ceq 'degraded' -and $FailureCategory -ceq 'http_error' -and
-    $HttpStatus -eq 403 -and $DegradedAgeSeconds -ge 180 -and
+    (Test-RcPrimaryTunnelTransientCondition $Status $FailureCategory $HttpStatus) -and
+    $DegradedAgeSeconds -ge 180 -and
     $LocalReady -and $OwnerPinned -and $ListenerOwned -and
     $WrapperOwned -and $CredentialReady -and -not $AlreadyAttempted)
 }
 
 # Called only after the supervisor's existing read-only foreign-session guard.
 # Retain the single unattended primary attempt and all existing identity gates.
-function Invoke-RcPrimaryTunnel403Recovery {
+function Invoke-RcPrimaryTunnelTransientRecovery {
   param(
     $Item,$Process,[bool]$LocalReady,[string]$Exe,[string]$Root,
     [string]$NodePath,[string]$CredentialScope,[hashtable]$Since,[hashtable]$Attempted
@@ -212,9 +221,7 @@ function Invoke-RcPrimaryTunnel403Recovery {
     [void]$Since.Remove($Item.Profile)
     return $false
   }
-  if([string]$fresh.status -cne 'degraded' -or
-     [string]$fresh.details.failure_category -cne 'http_error' -or
-     [string]$fresh.details.http_status -cne '403'){
+  if(-not(Test-RcPrimaryTunnelTransientCondition ([string]$fresh.status) ([string]$fresh.details.failure_category) ([int]$fresh.details.http_status))){
     [void]$Since.Remove($Item.Profile)
     return $false
   }
@@ -249,9 +256,9 @@ function Invoke-RcPrimaryTunnel403Recovery {
     CredentialReady=[bool]$credentialReady
     AlreadyAttempted=[bool]$Attempted.ContainsKey($Item.Profile)
   }
-  if(-not(Test-RcPrimaryTunnel403Recovery @gate)){return $false}
+  if(-not(Test-RcPrimaryTunnelTransientRecovery @gate)){return $false}
   $Attempted[$Item.Profile]=$true
-  Write-SupervisorLog ("TUNNEL_PRIMARY_403_RECOVERY_ONCE profile={0} port={1} pid={2}" -f
+  Write-SupervisorLog ("TUNNEL_PRIMARY_TRANSIENT_RECOVERY_ONCE profile={0} port={1} pid={2}" -f
     $Item.Profile,$Item.HealthPort,$Process.ProcessId)
   Stop-Process -Id ([int]$Process.ProcessId) -Force -ErrorAction Stop
   return $true
