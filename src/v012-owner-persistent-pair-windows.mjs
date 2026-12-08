@@ -63,8 +63,11 @@ export function createWindowsPersistedOwnerPairResolver({
     const before=await resolveOwnerSidHash();
     if(before!==expectedOwnerSidHash)
       fail('RC012_WINDOWS_PERSISTENT_OWNER_CHANGED');
-    const transport=await resolveTransportIdentity();
+    // Refresh the shorter-lived Tunnel witness AFTER potentially slow DPAPI
+    // Worker-key attestation. Both are still verified against the same owner
+    // and their independent expiries at the final decision clock.
     const key=await resolveVerifiedWorkerKey();
+    const transport=await resolveTransportIdentity();
     const after=await resolveOwnerSidHash();
     const t=currentTime(now);
     if(after!==before||t<initial)
