@@ -54,13 +54,22 @@ export async function nativeAtspi(request,{timeoutMs=7000}={}){
  });
 }
 
+// Core constructs a request-scoped adapter over one shared session registry.
+// Keep target admission fences with that registry, not a single adapter or lease.
+const registryTargetFences=new WeakMap();
+const targetKey=(pid,handle)=>pid+':'+handle;
 export function createWorkspaceAccessibilityTools({gui,transport=nativeAtspi,sessions=new Map(),now=()=>Date.now()}){
  if(typeof gui!=='function'||typeof transport!=='function'||!(sessions instanceof Map))error('BACKEND_INVALID');
  const clock=()=>now();
+ let fences=registryTargetFences.get(sessions);
+ if(!fences){fences=new Set();registryTargetFences.set(sessions,fences);}
+ const admit=key=>{if(fences.has(key))error('LEASE_BUSY');fences.add(key);};
  const live=(s,t)=>Number.isSafeInteger(t)&&Number.isSafeInteger(s?.createdAt)&&
   t>=s.createdAt&&t<s.expiresAt;
- const prune=()=>{const t=clock();for(const [lease,s] of sessions)if(!live(s,t))sessions.delete(lease)};
+ const prune=()=>{const t=clock();for(const [lease,s] of sessions)
+  if(!s.busy&&!s.closing&&!live(s,t))sessions.delete(lease)};
  const requireCurrent=(a,s)=>{
+  if(s.closing)error('LEASE_CLOSING');
   if(sessions.get(a.lease)!==s||!live(s,clock())){
    if(sessions.get(a.lease)===s)sessions.delete(a.lease);
    s.elements.clear();
@@ -71,6 +80,7 @@ export function createWorkspaceAccessibilityTools({gui,transport=nativeAtspi,ses
   identity(a);prune();
   const s=sessions.get(a.lease);
   if(!s||s.pid!==a.processId||s.handle!==a.handle)error('LEASE_UNBOUND');
+  if(s.closing)error('LEASE_CLOSING');
   if(takeover&&s.mode!=='takeover')error('TAKEOVER_REQUIRED');
   return s;
  };
@@ -92,6 +102,10 @@ export function createWorkspaceAccessibilityTools({gui,transport=nativeAtspi,ses
   if(name==='workspace_accessibility_open'){
    identity(args);prune();if(sessions.size>=12)error('LEASE_CAPACITY');
    if(args.mode==='takeover'&&(!args.explicitUserAuthorization||args.explicitUserAuthorization.length<8))error('AUTHORIZATION_REQUIRED');
+   const key=targetKey(args.processId,args.handle);
+   admit(key);
+   try{
+   if([...sessions.values()].some(s=>s.closing&&targetKey(s.pid,s.handle)===key))error('LEASE_CLOSING');
    await guiReady();
    // Lease time starts before the native admission, not after slow GUI verification.
    const createdAt=clock();
@@ -111,14 +125,27 @@ export function createWorkspaceAccessibilityTools({gui,transport=nativeAtspi,ses
     sessions.set(begin.lease,state);
     return {ok:true,lease:begin.lease,mode:args.mode,processId:w.pid,handle:w.handle,semanticOnly:true,monitorCoordinatesUsed:false};
    }catch(e){await gui('gui_session_end',{lease:begin.lease});throw e}
+   }finally{fences.delete(key);}
   }
   if(name==='workspace_accessibility_end'){
    prune();const s=sessions.get(args.lease);if(!s)error('LEASE_UNBOUND');
-   sessions.delete(args.lease);s.elements.clear();
-   return gui('gui_session_end',{lease:args.lease});
+   const key=targetKey(s.pid,s.handle);
+   // A close request immediately revokes local token use, even if an
+   // outstanding transport prevents native end until a later request.
+   s.closing=true;s.elements.clear();
+   if(s.busy)error('LEASE_BUSY');
+   admit(key);
+   try{
+    const ended=await gui('gui_session_end',{lease:args.lease});
+    if(ended?.ok!==true)error('LEASE_END_UNCONFIRMED');
+    sessions.delete(args.lease);
+    return ended;
+   }finally{fences.delete(key);}
   }
   const s=session(args,name==='workspace_accessibility_type'||name==='workspace_accessibility_invoke');
   if(s.busy)error('LEASE_BUSY');
+  const key=targetKey(s.pid,s.handle);
+  admit(key);
   s.busy=true;
   try{
   // Refresh attempts invalidate old tokens before any asynchronous observation.
@@ -154,6 +181,6 @@ export function createWorkspaceAccessibilityTools({gui,transport=nativeAtspi,ses
     ...(name==='workspace_accessibility_type'?{text:args.text}:{})});
   if(result.ok!==true)error('NATIVE_NOT_CONFIRMED');
   return {ok:true,effect:result.effect,semanticOnly:true,ownerPid:s.pid,monitorCoordinatesUsed:false};
-  }finally{s.busy=false;}
+  }finally{s.busy=false;fences.delete(key);}
  }};
 }
