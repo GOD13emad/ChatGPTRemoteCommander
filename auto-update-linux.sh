@@ -293,6 +293,29 @@ stage_release(){
   printf '%s\t%s\t%s\n' "$resolved" "$version" "$final"
 }
 
+# The lightweight candidate lookup stays shallow. Acquire full history only
+# when the exact, already selected candidate reaches the qualification gates.
+prepare_stage_history(){
+  local project="$1" expected="$2" head origin shallow
+  [[ "$expected" =~ ^[0-9a-f]{40}$ ]] || { echo 'QUALIFICATION_HISTORY_COMMIT_INVALID' >&2; return 1; }
+  head="$(git -C "$project" rev-parse HEAD)" || return 1
+  [[ "$head" == "$expected" ]] || { echo 'QUALIFICATION_HISTORY_HEAD_MISMATCH' >&2; return 1; }
+  origin="$(git -C "$project" config --local --get remote.origin.url)" || return 1
+  [[ "$origin" == "$REPO_URL" ]] || { echo 'QUALIFICATION_HISTORY_ORIGIN_MISMATCH' >&2; return 1; }
+  shallow="$(git -C "$project" rev-parse --is-shallow-repository)" || return 1
+  case "$shallow" in
+    true) git -C "$project" fetch --unshallow --no-tags origin "$expected" || return 1 ;;
+    false) ;;
+    *) echo 'QUALIFICATION_HISTORY_STATE_INVALID' >&2; return 1 ;;
+  esac
+  [[ "$(git -C "$project" rev-parse HEAD)" == "$expected" ]] || {
+    echo 'QUALIFICATION_HISTORY_HEAD_MISMATCH' >&2; return 1;
+  }
+  [[ "$(git -C "$project" rev-parse --is-shallow-repository)" == false ]] || {
+    echo 'QUALIFICATION_HISTORY_SHALLOW' >&2; return 1;
+  }
+}
+
 active_config(){
   local helper="$1" route="$ROUTING_ROOT/default.json"
   if [[ -f "$route" ]]; then
@@ -856,6 +879,9 @@ validation_cleanup(){
 }
 trap validation_cleanup ERR
 
+log 'GATE_START history-acquisition'
+prepare_stage_history "$STAGE_DIR" "$COMMIT"
+log 'GATE_PASS history-acquisition'
 run_gate "$STAGE_DIR" linux-gui-safety node tools/linux-gui-safety-audit.mjs
 run_gate "$STAGE_DIR" check npm run check:qualification
 run_gate "$STAGE_DIR" test npm run test:qualification

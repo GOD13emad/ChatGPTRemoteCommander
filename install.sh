@@ -173,7 +173,18 @@ install_source() {
     local dirty resolved current
     dirty="$(git -C "$INSTALL_DIR" status --porcelain --untracked-files=no)"
     [[ -z "$dirty" ]] || { echo "Tracked local changes exist in InstallDir; refusing update." >&2; exit 1; }
-    git -C "$INSTALL_DIR" fetch --no-tags origin "$SOURCE_REF"
+    # Full history is mandatory for the later security audit. An existing
+    # isolated checkout may still be shallow from an earlier installer.
+    local shallow
+    shallow="$(git -C "$INSTALL_DIR" rev-parse --is-shallow-repository)"
+    case "$shallow" in
+      true) git -C "$INSTALL_DIR" fetch --unshallow --no-tags origin "$SOURCE_REF" || return 1 ;;
+      false) git -C "$INSTALL_DIR" fetch --no-tags origin "$SOURCE_REF" || return 1 ;;
+      *) echo 'QUALIFICATION_HISTORY_STATE_INVALID' >&2; return 1 ;;
+    esac
+    [[ "$(git -C "$INSTALL_DIR" rev-parse --is-shallow-repository)" == false ]] || {
+      echo 'QUALIFICATION_HISTORY_SHALLOW' >&2; return 1;
+    }
     resolved="$(git -C "$INSTALL_DIR" rev-parse 'FETCH_HEAD^{commit}')"
     [[ "$resolved" =~ ^[0-9a-f]{40}$ ]] || { echo "Could not peel fetched source ref to a commit." >&2; exit 1; }
     if [[ -n "$EXPECTED_COMMIT" && "${resolved,,}" != "${EXPECTED_COMMIT,,}" ]]; then
@@ -201,7 +212,7 @@ install_source() {
     mkdir -p "$stage"
     if ! git -C "$stage" init ||
        ! git -C "$stage" remote add origin "$REPO_URL" ||
-       ! git -C "$stage" fetch --depth 1 --no-tags origin "$SOURCE_REF"; then
+       ! git -C "$stage" fetch --no-tags origin "$SOURCE_REF"; then
       rm -rf "$stage"
       echo "Failed to initialize/fetch source; incomplete staging checkout removed." >&2
       exit 1
@@ -216,6 +227,11 @@ install_source() {
       rm -rf "$stage"
       echo "Fetched commit $resolved does not match expected commit $EXPECTED_COMMIT; incomplete staging checkout removed." >&2
       exit 1
+    fi
+    if [[ "$(git -C "$stage" rev-parse --is-shallow-repository)" != false ]]; then
+      rm -rf "$stage"
+      echo 'QUALIFICATION_HISTORY_SHALLOW' >&2
+      return 1
     fi
     if ! git -C "$stage" checkout --detach "$resolved"; then
       rm -rf "$stage"

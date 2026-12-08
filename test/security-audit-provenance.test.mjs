@@ -1,5 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {pathToFileURL} from 'node:url';
+import {spawnSync} from 'node:child_process';
 import {assertCompleteAuditHistory,historyMatchProvenance,isVerifiedSyntheticNotionBearer} from '../tools/security-audit-history.mjs';
 
 const commit='7b28ae4ffbfc3094c70647fd1ad8c4c491ba7bf5';
@@ -53,4 +58,93 @@ test('full-history preflight uses one read-only inventory and never requests rem
     ['rev-parse','--is-shallow-repository'],
     ['rev-list','--objects','--quiet','--missing=print','--all']
   ]);
+});
+
+test('real local Git fixtures distinguish complete, shallow and partial history',()=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc-audit-history-'));
+  const env={...process.env,GIT_NO_LAZY_FETCH:'1',GIT_TERMINAL_PROMPT:'0'};
+  function git(cwd,args){
+    const r=spawnSync('git',['-C',cwd,...args],{encoding:'utf8',env,windowsHide:true,timeout:15000});
+    assert.ifError(r.error);
+    assert.equal(r.status,0,'local Git fixture failed: '+args[0]);
+    return r.stdout;
+  }
+  try{
+    const origin=path.join(root,'origin');
+    fs.mkdirSync(origin);
+    git(origin,['init','-q']);
+    git(origin,['config','uploadpack.allowFilter','true']);
+    for(let n=1;n<=2;n++){
+      fs.writeFileSync(path.join(origin,'fixture.txt'),'synthetic fixture '+n+'\n');
+      git(origin,['add','fixture.txt']);
+      git(origin,['-c','user.name=RC QA','-c','user.email=rc-qa@invalid.example',
+        '-c','commit.gpgsign=false','-c','core.hooksPath='+path.join(root,'absent-hooks'),
+        'commit','-qm','fixture '+n]);
+    }
+    const url=pathToFileURL(origin).href;
+    assert.doesNotThrow(()=>assertCompleteAuditHistory(args=>git(origin,args)));
+    git(root,['clone','-q','--no-local','--depth=1',url,'shallow']);
+    const shallow=path.join(root,'shallow');
+    const exact=git(shallow,['rev-parse','HEAD']).trim();
+    assert.throws(()=>assertCompleteAuditHistory(args=>git(shallow,args)),/SECURITY_AUDIT_SHALLOW_HISTORY/);
+    git(shallow,['fetch','--unshallow','--no-tags','origin',exact]);
+    assert.equal(git(shallow,['rev-parse','HEAD']).trim(),exact);
+    assert.doesNotThrow(()=>assertCompleteAuditHistory(args=>git(shallow,args)));
+    git(root,['clone','-q','--no-local','--no-checkout','--filter=blob:none',url,'partial']);
+    assert.throws(()=>assertCompleteAuditHistory(args=>git(path.join(root,'partial'),args)),
+      /SECURITY_AUDIT_HISTORY_INCOMPLETE missing=2/);
+  }finally{
+    fs.rmSync(root,{recursive:true,force:true});
+    assert.equal(fs.existsSync(root),false);
+  }
+});
+
+test('Linux source qualification hydrates shallow candidates without activating an installation',
+  {skip:process.platform!=='linux'},()=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc-history-callers-'));
+  const env={...process.env,GIT_TERMINAL_PROMPT:'0',GIT_NO_LAZY_FETCH:'1'};
+  const read=p=>fs.readFileSync(path.resolve(import.meta.dirname,'..',p),'utf8').replace(/\r\n/g,'\n');
+  const extract=(source,start,end)=>{
+    assert.equal(source.split(start).length,2);
+    const i=source.indexOf(start),j=source.indexOf(end,i+start.length);
+    assert.ok(j>i);return source.slice(i,j);
+  };
+  const install=extract(read('install.sh'),'install_source() {','node_version_patched() {');
+  const prepare=extract(read('auto-update-linux.sh'),'prepare_stage_history(){','active_config(){');
+  function run(program,args,cwd,expected=0){
+    const r=spawnSync(program,args,{cwd,env,encoding:'utf8',timeout:30000,windowsHide:true});
+    assert.ifError(r.error);assert.equal(r.status,expected,program+' fixture: '+r.stderr.slice(-500));
+    return r.stdout.trim();
+  }
+  const git=(cwd,args)=>run('git',args,cwd);
+  const check=(repo,sha)=>{
+    assert.equal(git(repo,['rev-parse','HEAD']),sha);
+    assert.doesNotThrow(()=>assertCompleteAuditHistory(args=>git(repo,args)));
+  };
+  try{
+    const origin=path.join(root,'origin');fs.mkdirSync(origin);git(origin,['init','-q']);
+    for(let n=1;n<=2;n++){
+      fs.writeFileSync(path.join(origin,'fixture.txt'),'local fixture '+n+'\n');
+      git(origin,['add','fixture.txt']);git(origin,['-c','user.name=RC QA',
+        '-c','user.email=rc-qa@invalid.example','-c','commit.gpgsign=false',
+        '-c','core.hooksPath='+path.join(root,'absent-hooks'),'commit','-qm','fixture '+n]);
+    }
+    const sha=git(origin,['rev-parse','HEAD']),url=pathToFileURL(origin).href;
+    const fresh=path.join(root,'fresh'),existing=path.join(root,'existing'),candidate=path.join(root,'candidate');
+    const callInstall=target=>run('bash',['-c','set -euo pipefail\n'+install+
+      '\nINSTALL_DIR="$1"; REPO_URL="$2"; SOURCE_REF=HEAD; EXPECTED_COMMIT="$3"; install_source',
+      'fixture',target,url,sha],root);
+    callInstall(fresh);check(fresh,sha);
+    for(const dir of [existing,candidate])git(root,['clone','-q','--no-local','--depth=1',url,dir]);
+    callInstall(existing);check(existing,sha);
+    const callPrepare=(source,expected,status=0)=>run('bash',['-c','set -euo pipefail\n'+prepare+
+      '\nREPO_URL="$2"; prepare_stage_history "$1" "$3"','fixture',candidate,source,expected],root,status);
+    callPrepare(url,'0'.repeat(40),1);
+    callPrepare(url+'-wrong',sha,1);
+    assert.equal(git(candidate,['rev-parse','--is-shallow-repository']),'true');
+    assert.equal(git(candidate,['rev-parse','HEAD']),sha);
+    callPrepare(url,sha);check(candidate,sha);
+    // A fully hydrated candidate does not need another fetch from its origin.
+    fs.renameSync(origin,origin+'-offline');callPrepare(url,sha);check(candidate,sha);
+  }finally{fs.rmSync(root,{recursive:true,force:true});assert.equal(fs.existsSync(root),false);}
 });
