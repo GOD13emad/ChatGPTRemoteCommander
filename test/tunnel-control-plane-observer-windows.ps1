@@ -66,31 +66,57 @@ if($script:LogLines.Count -ne 3 -or $script:LogLines[2] -notmatch 'DEGRADED'){th
 Write-Output 'TUNNEL_POLL_OBSERVER_PASS'
 # Continuous primary outage age is not allowed to bridge an unknown sample.
 $primary='chatgpt-remote-commander'
+$ownerA=[pscustomobject]@{ProcessId=70101;CreationDate=[datetime]'2026-12-09T01:00:00Z'}
 $script:MockStatus='degraded'
 $script:MockCategory='http_error';$script:MockHttp=403
 $script:TunnelControlPlaneNextCheck[$primary]=[DateTimeOffset]::MinValue
-Observe-TunnelControlPlane $primary 47832
+Observe-TunnelControlPlane $primary 47832 $ownerA
 if($script:PrimaryTunnelTransientSince.ContainsKey($primary)){throw 'REGIONAL_POLICY_403_AGED_FOR_RESTART'}
 $script:MockCategory='network_error';$script:MockHttp=0
 $script:TunnelControlPlaneNextCheck[$primary]=[DateTimeOffset]::MinValue
-Observe-TunnelControlPlane $primary 47832
+Observe-TunnelControlPlane $primary 47832 $ownerA
 if(-not $script:PrimaryTunnelTransientSince.ContainsKey($primary)){throw 'PRIMARY_403_AGE_NOT_STARTED'}
 $script:MockMissingHttp=$true
 $script:TunnelControlPlaneNextCheck[$primary]=[DateTimeOffset]::MinValue
-Observe-TunnelControlPlane $primary 47832
+Observe-TunnelControlPlane $primary 47832 $ownerA
 if($script:PrimaryTunnelTransientSince.ContainsKey($primary)){throw 'MISSING_HTTP_STATUS_AGED_FOR_RESTART'}
 $script:MockMissingHttp=$false
 $script:TunnelControlPlaneNextCheck[$primary]=[DateTimeOffset]::MinValue
-Observe-TunnelControlPlane $primary 47832
+Observe-TunnelControlPlane $primary 47832 $ownerA
 if(-not $script:PrimaryTunnelTransientSince.ContainsKey($primary)){throw 'RESTORED_VALID_STATUS_NOT_AGED'}
 $script:MockStatus='unsupported'
 $script:TunnelControlPlaneNextCheck[$primary]=[DateTimeOffset]::MinValue
-Observe-TunnelControlPlane $primary 47832
+Observe-TunnelControlPlane $primary 47832 $ownerA
 if($script:PrimaryTunnelTransientSince.ContainsKey($primary)){throw 'UNKNOWN_SAMPLE_RETAINED_PRIMARY_403_AGE'}
 $script:MockStatus='degraded'
 $script:TunnelControlPlaneNextCheck[$primary]=[DateTimeOffset]::MinValue
-Observe-TunnelControlPlane $primary 47832
+Observe-TunnelControlPlane $primary 47832 $ownerA
 if(-not $script:PrimaryTunnelTransientSince.ContainsKey($primary)){throw 'FRESH_403_AGE_NOT_STARTED'}
 Observe-TunnelControlPlane $primary 0
 if($script:PrimaryTunnelTransientSince.ContainsKey($primary)){throw 'MISSING_PORT_RETAINED_PRIMARY_403_AGE'}
 'PRIMARY_403_CONTINUITY_PASS'
+
+# A previous long outage must NOT be inherited by a new process.
+$script:MockStatus='degraded';$script:MockCategory='network_error';$script:MockHttp=0
+$script:PrimaryTunnelTransientGeneration[$primary]=([string]$ownerA.ProcessId)+'|'+([string]$ownerA.CreationDate.ToUniversalTime().Ticks)
+$script:PrimaryTunnelTransientSince[$primary]=[DateTimeOffset]::UtcNow.AddSeconds(-400)
+$script:TunnelControlPlaneNextCheck[$primary]=[DateTimeOffset]::MinValue
+Observe-TunnelControlPlane $primary 47832 $ownerA
+$oldAge=([DateTimeOffset]::UtcNow-[DateTimeOffset]$script:PrimaryTunnelTransientSince[$primary]).TotalSeconds
+if($oldAge -lt 300){throw 'SAME_GENERATION_AGE_NOT_RETAINED'}
+$ownerB=[pscustomobject]@{ProcessId=70201;CreationDate=[datetime]'2026-12-09T01:02:00Z'}
+$script:TunnelControlPlaneNextCheck[$primary]=[DateTimeOffset]::MinValue
+Observe-TunnelControlPlane $primary 47832 $ownerB
+$age=([DateTimeOffset]::UtcNow-[DateTimeOffset]$script:PrimaryTunnelTransientSince[$primary]).TotalSeconds
+if($age -gt 10 -or $age -lt 0){throw 'PID_CHANGED_STALE_AGE'}
+$ownerC=[pscustomobject]@{ProcessId=70201;CreationDate=[datetime]'2026-12-09T01:03:00Z'}
+$script:PrimaryTunnelTransientSince[$primary]=[DateTimeOffset]::UtcNow.AddSeconds(-400)
+$script:TunnelControlPlaneNextCheck[$primary]=[DateTimeOffset]::MinValue
+Observe-TunnelControlPlane $primary 47832 $ownerC
+$age=([DateTimeOffset]::UtcNow-[DateTimeOffset]$script:PrimaryTunnelTransientSince[$primary]).TotalSeconds
+if($age -gt 10 -or $age -lt 0){throw 'PID_REUSE_CREATION_DATE_STALE_AGE'}
+$script:TunnelControlPlaneNextCheck[$primary]=[DateTimeOffset]::MinValue
+Observe-TunnelControlPlane $primary 47832 $null
+if($script:PrimaryTunnelTransientSince.ContainsKey($primary) -or
+   $script:PrimaryTunnelTransientGeneration.ContainsKey($primary)){throw 'MISSING_PROCESS_RETAINED_AGE'}
+Write-Output 'PRIMARY_PROCESS_GENERATION_ISOLATION_PASS'
