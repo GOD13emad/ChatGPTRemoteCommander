@@ -13,12 +13,12 @@ const { reconfigureProfileInstance } = await import(pathToFileURL(path.join(core
 
 const fixture=()=>{
   const root=fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(),'rc-profile-recfg-')));
-  const state=path.join(root,'state');fs.mkdirSync(state);
+  const state=path.join(root,'state');fs.mkdirSync(state,{mode:0o700});
   const base={host:'127.0.0.1',port:47831,allowedRoots:[root],allowedPrograms:['git','node'],auditLog:'var/audit.jsonl',powerMode:{enabled:true,fullFilesystem:true,allowShell:true,allowProcessControl:true,allowPermanentDelete:false,guiControl:{enabled:true}}};
-  const baseFile=path.join(root,'base.json');fs.writeFileSync(baseFile,JSON.stringify(base));
+  const baseFile=path.join(root,'base.json');fs.writeFileSync(baseFile,JSON.stringify(base),{mode:0o600});
   const initial=buildProfileInstance({baseConfig:base,profile:'secondary',port:47834,stateDirectory:state});
   const record={...initial.record,configPath:path.join(state,'config.json')};
-  fs.writeFileSync(path.join(state,'config.json'),initial.json);fs.writeFileSync(path.join(state,'instance.json'),JSON.stringify(record,null,2));
+  fs.writeFileSync(path.join(state,'config.json'),initial.json,{mode:0o600});fs.writeFileSync(path.join(state,'instance.json'),JSON.stringify(record,null,2),{mode:0o600});
   return {root,state,baseFile,initial,dispose(){fs.rmSync(root,{recursive:true,force:true});}};
 };
 
