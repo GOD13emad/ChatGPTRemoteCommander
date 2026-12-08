@@ -39,9 +39,17 @@ function createOwnerAccessBridge({
   if(!['--status','--enable-once','--revoke-policy'].includes(action))
    fail('RC012_OWNER_ACCESS_ACTION_DENIED');
   const cli=trustedCli();
-  const env={...environment,ELECTRON_RUN_AS_NODE:'1'};
-  for(const name of ['NODE_OPTIONS','NODE_PATH','NODE_EXTRA_CA_CERTS',
-    'NODE_TLS_REJECT_UNAUTHORIZED','NODE_DEBUG','NODE_REPL_HISTORY'])delete env[name];
+  // Windows treats environment-variable names case-insensitively. A mixed-
+  // case inherited Node/Electron key must not re-enable loader hooks or
+  // override the explicit Electron-as-Node launch. Keep other owner OS
+  // environment values unchanged and never accept renderer-supplied keys.
+  const env=Object.create(null);
+  for(const [name,value] of Object.entries(environment)){
+   if(/^(?:NODE_|ELECTRON_)/i.test(name)||name==='__proto__'||
+      name==='constructor')continue;
+   env[name]=value;
+  }
+  env.ELECTRON_RUN_AS_NODE='1';
   return new Promise((resolve,reject)=>{
    run(executable,[cli,action,CLIENT],{
     cwd:coreRoot,env,timeout:95000,maxBuffer:2048,

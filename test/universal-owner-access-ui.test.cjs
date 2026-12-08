@@ -8,7 +8,7 @@ const {createOwnerAccessBridge}=require('../packaging/unified/owner-access-bridg
 const SCRIPT='tools/v012-owner-grant-admin-cli-windows.mjs';
 const good=JSON.stringify({result:'RC012_WINDOWS_ADMIN_STATUS_PASS',
  nativeOwnerBound:true,workerActive:false,canaryAllowed:false})+'\n';
-function fixture(responses,{packaged=true,valid=true}={}){
+function fixture(responses,{packaged=true,valid=true,mixedEnv=false}={}){
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-owner-ui-'));
  const file=path.join(root,...SCRIPT.split('/'));
  fs.mkdirSync(path.dirname(file),{recursive:true});
@@ -26,7 +26,10 @@ function fixture(responses,{packaged=true,valid=true}={}){
     head:'a'.repeat(40),files:{[SCRIPT]:'b'.repeat(64)}}:null,
   executable:'C:\\Windows\\Remote Commander.exe',run:execute,
   environment:{NODE_OPTIONS:'--require malicious',NODE_PATH:'C:\\untrusted',
-    NODE_TLS_REJECT_UNAUTHORIZED:'0',APPDATA:'C:\\Users\\owner\\AppData\\Roaming'}});
+    NODE_TLS_REJECT_UNAUTHORIZED:'0',APPDATA:'C:\\Users\\owner\\AppData\\Roaming',
+    ...(mixedEnv?{'Node_Options':'--require attacker',
+      'node_path':'C:\\hostile','electron_run_as_node':'0',
+      'NODE_V8_COVERAGE':'C:\\hostile','Node_Debug':'foo'}:{})}});
  return {root,access,observed,cleanup:()=>fs.rmSync(root,{recursive:true,force:true})};
 }
 test('missing installed owner authority never invokes a process',async()=>{
@@ -123,4 +126,16 @@ test('packaged UI declares the owner-native bridge and fixes the only IPC action
  assert.match(main,/event\.senderFrame!==window\.webContents\.mainFrame/);
  assert.match(renderer,/lastOwnerEffect/);
  assert.ok(!html.includes('<script src="https:'));
+});
+
+test('inherited mixed-case Node and Electron injection knobs cannot reach the owner CLI',async()=>{
+ const f=fixture([{value:good}],{mixedEnv:true});try{
+  const result=await f.access.status();
+  assert.equal(result.nativeOwnerBound,true);
+  const e=f.observed[0].options.env;
+  assert.deepEqual(Object.keys(e).filter(x=>/^(?:NODE_|ELECTRON_)/i.test(x)),
+   ['ELECTRON_RUN_AS_NODE']);
+  assert.equal(e.ELECTRON_RUN_AS_NODE,'1');
+  assert.equal(e.APPDATA,'C:\\Users\\owner\\AppData\\Roaming');
+ }finally{f.cleanup();}
 });
