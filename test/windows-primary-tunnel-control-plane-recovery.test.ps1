@@ -16,6 +16,14 @@ $conditionNodes=@($runtimeAst.FindAll({
 },$true))
 if($conditionNodes.Count -ne 1){throw 'TRANSIENT_CONDITION_NOT_UNIQUE'}
 . ([scriptblock]::Create($conditionNodes[0].Extent.Text))
+$sampleNodes=@($runtimeAst.FindAll({
+ param($n)
+ $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+ $n.Name -ceq 'Test-RcPrimaryTunnelTrustedHealthSample'
+},$true))
+if($sampleNodes.Count -ne 1){throw 'TRUSTED_HEALTH_VALIDATOR_NOT_UNIQUE'}
+. ([scriptblock]::Create($sampleNodes[0].Extent.Text))
+
 $nodes=@($runtimeAst.FindAll({
  param($n)
  $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
@@ -30,6 +38,17 @@ $good=@{
  ListenerOwned=$true;WrapperOwned=$true;CredentialReady=$true;AlreadyAttempted=$false
 }
 if((Test-RcPrimaryTunnelTransientRecovery @good) -ne $true){throw 'VALID_PRIMARY_CANDIDATE_REJECTED'}
+$validSample=[pscustomobject]@{status='degraded';details=[pscustomobject]@{failure_category='network_error';http_status=0}}
+if(-not(Test-RcPrimaryTunnelTrustedHealthSample $validSample)){throw 'VALID_TRANSIENT_HEALTH_REJECTED'}
+foreach($badDetails in @(
+ [pscustomobject]@{failure_category='network_error'},
+ [pscustomobject]@{failure_category='network_error';http_status=$null},
+ [pscustomobject]@{failure_category='network_error';http_status='0'},
+ [pscustomobject]@{failure_category='network_error';http_status=0.0},
+ [pscustomobject]@{failure_category='http_error';http_status=403}
+)){
+ if(Test-RcPrimaryTunnelTrustedHealthSample ([pscustomobject]@{status='degraded';details=$badDetails})){throw 'UNTRUSTED_HEALTH_SAMPLE_RESTART_ALLOWED'}
+}
 $transient503=@{};foreach($k in $good.Keys){$transient503[$k]=$good[$k]}
 $transient503.FailureCategory='http_error';$transient503.HttpStatus=503
 if(-not(Test-RcPrimaryTunnelTransientRecovery @transient503)){throw 'HTTP_503_TRANSIENT_REJECTED'}
@@ -94,7 +113,8 @@ function Invoke-MockedRecoveryCase {
   [bool]$CredentialGood=$true,[bool]$PidGood=$true,
   [bool]$ExtraListener=$false,[bool]$FreshProbeFails=$false,
   [string]$FreshStatus='degraded',[string]$FreshCategory='network_error',[int]$FreshHttp=0,
-  [double]$AgeSeconds=181,[bool]$AlreadyAttempted=$false
+  [double]$AgeSeconds=181,[bool]$AlreadyAttempted=$false,
+  [bool]$MissingHttpStatus=$false,[bool]$StringHttpStatus=$false
  )
  $Root='C:\OwnerApp'
  $NodePath='C:\Program Files\nodejs\node.exe'
@@ -124,8 +144,9 @@ function Invoke-MockedRecoveryCase {
  function Invoke-RestMethod {
   [CmdletBinding()]param([string]$Uri,[int]$TimeoutSec)
   if($FreshProbeFails){throw 'SYNTHETIC_PROBE_UNAVAILABLE'}
-  return [pscustomobject]@{status=$FreshStatus;
-   details=[pscustomobject]@{failure_category=$FreshCategory;http_status=$FreshHttp;error_code=if($FreshHttp -eq 403){'unsupported_country_region_territory'}else{''}}}
+  $details=@{failure_category=$FreshCategory;error_code=if($FreshHttp -eq 403){'unsupported_country_region_territory'}else{''}}
+  if(-not $MissingHttpStatus){$details.http_status=if($StringHttpStatus){[string]$FreshHttp}else{$FreshHttp}}
+  return [pscustomobject]@{status=$FreshStatus;details=[pscustomobject]$details}
  }
  function Get-NetTCPConnection {
   [CmdletBinding()]param([int]$LocalPort,[string]$State)
@@ -172,6 +193,7 @@ $blocked=@(
  @{FreshStatus='ok'},@{FreshCategory='http_error';FreshHttp=403},
  @{FreshCategory='http_error';FreshHttp=401},@{FreshCategory='http_error';FreshHttp=429},
  @{FreshCategory='http_error';FreshHttp=500},@{FreshCategory='auth_error'},
+ @{MissingHttpStatus=$true},@{StringHttpStatus=$true},
  @{AgeSeconds=10},@{AlreadyAttempted=$true}
 )
 foreach($case in $blocked){
@@ -179,7 +201,7 @@ foreach($case in $blocked){
  if($out.FirstAllowed -ne $false -or $out.SecondAllowed -ne $false -or $out.First -ne 0 -or $out.Second -ne 0 -or $out.LogCount -ne 0){
   throw ('MOCKED_RECOVERY_WRONG_SCOPE_'+($case|ConvertTo-Json -Compress))
  }
- if(($case.FreshProbeFails -or $case.FreshStatus -eq 'ok' -or $case.FreshCategory -eq 'http_error' -or $case.FreshCategory -eq 'auth_error') -and $out.AgeRetained){throw 'UNKNOWN_OR_NON403_FRESH_SAMPLE_RETAINED_AGE'}
+ if(($case.MissingHttpStatus -or $case.StringHttpStatus -or $case.FreshProbeFails -or $case.FreshStatus -eq 'ok' -or $case.FreshCategory -eq 'http_error' -or $case.FreshCategory -eq 'auth_error') -and $out.AgeRetained){throw 'UNKNOWN_OR_NON403_FRESH_SAMPLE_RETAINED_AGE'}
 }
 $positive503=Invoke-MockedRecoveryCase -FreshCategory 'http_error' -FreshHttp 503
 if($positive503.First -ne 1 -or $positive503.Second -ne 1){throw 'HTTP_503_RECOVERY_NOT_BOUNDED'}
