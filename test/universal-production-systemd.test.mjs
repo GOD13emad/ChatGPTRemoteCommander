@@ -407,3 +407,28 @@ testLinux('foreign, modified or aliased service drop-in blocks production with n
   });
  }finally{f.cleanup();}
 });
+
+testLinux('rollback refuses a modified retained baseline before any service effect',()=>{
+ const f=fixture();try{
+  f.adapter.activate(activePlan);
+  const productionBytes=fs.readFileSync(f.file);
+  const backup=f.file+'.rc012-baseline';
+  fs.writeFileSync(backup,f.baseline.replace('test-fixed-canary','different-owner-pin'));
+  const calls=f.calls.filter(x=>x.includes('restart')).length;
+  const recovered=createNativeLinuxProductionService({home:f.home,uid:process.getuid(),run:f.run});
+  assert.throws(()=>recovered.restore(activePlan),{code:'RC012_SYSTEMD_BASELINE_BACKUP_CONFLICT'});
+  assert.deepEqual(fs.readFileSync(f.file),productionBytes);
+  assert.equal(f.calls.filter(x=>x.includes('restart')).length,calls);
+ }finally{f.cleanup();}
+});
+testLinux('rollback refuses a hard-linked retained baseline before any service effect',()=>{
+ const f=fixture();try{
+  f.adapter.activate(activePlan);
+  const productionBytes=fs.readFileSync(f.file);
+  fs.linkSync(f.file+'.rc012-baseline',path.join(f.dir,'backup-alias'));
+  const calls=f.calls.filter(x=>x.includes('restart')).length;
+  assert.throws(()=>f.adapter.restore(activePlan),{code:'RC012_SYSTEMD_BASELINE_BACKUP_CONFLICT'});
+  assert.deepEqual(fs.readFileSync(f.file),productionBytes);
+  assert.equal(f.calls.filter(x=>x.includes('restart')).length,calls);
+ }finally{f.cleanup();}
+});

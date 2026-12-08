@@ -221,6 +221,7 @@ export function createNativeLinuxProductionService({
   if(sha(raw)!==before.sha256)fail('RC012_SYSTEMD_DROPIN_CHANGED');
   // Preflight the complete production unit BEFORE creating backup/staging files.
   const rendered=action==='activate'?render(raw,from,to,modules):null;
+  let rollbackTarget;
   if(action==='activate'){
    if(fs.existsSync(backup)){
     trustedTree(backup,uid);
@@ -234,13 +235,23 @@ export function createNativeLinuxProductionService({
     try{fs.fsyncSync(backupDir);}finally{fs.closeSync(backupDir);}
    }
   }else{
+   // Capture one owner-private regular baseline; never validate one read and
+   // restore a different read. Its forward transform must reproduce the
+   // currently observed production bytes before any write or restart.
    trustedTree(backup,uid);
-   const saved=fs.readFileSync(backup);
-   if(parseFile(saved,modules).state!==CANARY)
+   const st=fs.lstatSync(backup,{bigint:true});
+   if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1n||
+      st.uid!==BigInt(uid)||(st.mode&0o077n)!==0n||
+      st.size<100n||st.size>8192n)
     fail('RC012_SYSTEMD_BASELINE_BACKUP_CONFLICT');
-   // Restore EXACT preserved bytes, not a made-up reset template.
+   const saved=readPinnedFileSync(backup,8192,st,
+     'RC012_SYSTEMD_BASELINE_BACKUP_CONFLICT');
+   if(parseFile(saved,modules).state!==CANARY||
+      !render(saved,CANARY,PROD,modules).equals(raw))
+    fail('RC012_SYSTEMD_BASELINE_BACKUP_CONFLICT');
+   rollbackTarget=saved;
   }
-  const target=action==='activate'?rendered:fs.readFileSync(backup);
+  const target=action==='activate'?rendered:rollbackTarget;
   const dir=path.dirname(file);
   const temp=path.join(dir,'.rc012-staging-'+plan.transactionId.slice(0,32));
   try{
