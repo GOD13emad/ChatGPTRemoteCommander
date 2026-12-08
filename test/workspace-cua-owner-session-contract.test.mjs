@@ -49,7 +49,9 @@ test('browser inspect and attach revive exact native CUA session before use',asy
 test('invalid window requestId fails before driver effects, valid click is at most once',async()=>{
  let effects=0;
  const ctl=makeController(async(name)=>{
-  if(name==='get_window_state')return {snapshot_id:'s00000012',elements:[]};
+  if(name==='get_window_state')return {pid:32092,window_id:133238,window_title:'Synthetic fixture',
+   snapshot_id:'s00000012',elements:[{role:'dialog',depth:0,label:'Synthetic fixture',element_token:'s00000012:0',enabled:true},
+    {role:'button',depth:1,label:'OK',element_token:'s00000012:1',enabled:true}]};
   if(name==='click'){effects++;return {effect:'confirmed',verified:true};}
   throw new Error('UNEXPECTED_DRIVER_CALL_'+name);
  });
@@ -80,7 +82,8 @@ test('same-owner typed input requires a fresh matching named field and keyboard 
  const ctl=makeController(async(name,args)=>{
   calls.push({name,args});
   if(name==='start_session')return {status:'ok'};
-  if(name==='get_window_state')return {snapshot_id:'s00000019',elements:[
+  if(name==='get_window_state')return {pid:32092,window_id:133238,window_title:'Synthetic fixture',snapshot_id:'s00000019',elements:[
+   {role:'dialog',depth:0,label:'Synthetic fixture',element_token:'s00000019:0',enabled:true},
    {role:'entry',label:'Ask ChatGPT',element_token:'s00000019:1',enabled:true},
    {role:'text',label:'KDE text input',actions:['SetFocus'],element_token:'s00000019:2',enabled:true},
    {role:'text',label:'Static label',actions:[],element_token:'s00000019:3',enabled:true},
@@ -115,7 +118,8 @@ test('uncertain typed input is one-shot and requires same-target journal reconci
  const ctl=makeController(async(name,args)=>{
   calls.push({name,args});
   if(name==='start_session')return {status:'ok'};
-  if(name==='get_window_state')return {snapshot_id:'s0000001a',elements:[
+  if(name==='get_window_state')return {pid:32092,window_id:133238,window_title:'Synthetic fixture',snapshot_id:'s0000001a',elements:[
+   {role:'dialog',depth:0,label:'Synthetic fixture',element_token:'s0000001a:0',enabled:true},
    {role:'text',label:'Nonsecret test entry',actions:['SetFocus'],element_token:'s0000001a:1',enabled:true}]};
   if(name==='type_text')return {effect:'unverifiable',verified:false};
   if(name==='list_windows')return {windows:[{pid:32092,window_id:133238}]};
@@ -161,4 +165,64 @@ test('CUA driver path is owner-home pinned and ignores forged LOCALAPPDATA',asyn
   const source=await readFile(new URL('../src/workspace-tools.mjs',import.meta.url),'utf8');
   assert.doesNotMatch(source,/env\.LOCALAPPDATA/);
   assert.match(source,/const executable=resolvePinnedWorkspaceDriverExecutable\(platform\)/);
+});
+const cuaTarget={pid:32092,windowId:133238};
+const cuaRoot={role:'dialog',depth:0,label:'RC012_SYNTHETIC_TARGET',element_token:'s00000020:0',enabled:true};
+const cuaButton={role:'button',depth:4,label:'OK',element_token:'s00000020:1',enabled:true};
+const cuaFrame=(patch={})=>({pid:cuaTarget.pid,window_id:cuaTarget.windowId,window_title:'RC012_SYNTHETIC_TARGET',
+ snapshot_id:'s00000020',elements:[cuaRoot,cuaButton],...patch});
+const cuaClick=(patch={})=>({...cuaTarget,elementToken:cuaButton.element_token,requestId:'cua-exact-target-guard-01',
+ explicitUserAuthorization:'Synthetic isolated fixture only',...patch});
+test('real CUA-shaped contradictory window tree is withheld and invalidates previous action snapshot',async()=>{
+ for(const patch of [{pid:cuaTarget.pid+1},{window_id:cuaTarget.windowId+1},
+   {elements:[{...cuaRoot,label:'RC012_SYNTHETIC_SENTINEL'},cuaButton]},
+   {elements:[cuaRoot,{...cuaRoot,label:'RC012_SYNTHETIC_SENTINEL',element_token:'s00000020:2'}]},
+   {degraded:true},{elements:[cuaButton]},{elements:null}]){
+  let response=cuaFrame(),effects=0;
+  const ctl=createWorkspaceController({platform:'linux',ownerSession:async()=>true,now:()=>1000,
+   journal:createMemoryWorkspaceJournal(),callDriver:async name=>{
+     if(name==='get_window_state')return response;
+     if(name==='click'){effects++;return {effect:'confirmed',verified:true};}
+     throw Error('unexpected driver');
+   }});
+  assert.equal((await ctl.execute('workspace_window_observe',cuaTarget)).ok,true);
+  response=cuaFrame(patch);
+  const refused=await ctl.execute('workspace_window_observe',cuaTarget);
+  assert.equal(refused.ok,false,JSON.stringify(patch));
+  assert.equal(refused.code,'WORKSPACE_WINDOW_OBSERVATION_UNVERIFIED');
+  assert.equal(refused.snapshotId,null);
+  assert.equal(Object.hasOwn(refused,'value'),false);
+  await assert.rejects(ctl.execute('workspace_window_click',cuaClick()),/WORKSPACE_FRESH_SNAPSHOT_REQUIRED/);
+  assert.equal(effects,0);
+ }
+});
+test('CUA action requires returned enabled unique token and rejects forged or disabled rows',async()=>{
+ let effects=0;
+ const ctl=createWorkspaceController({platform:'linux',ownerSession:async()=>true,now:()=>1000,
+  journal:createMemoryWorkspaceJournal(),callDriver:async name=>{
+   if(name==='get_window_state')return cuaFrame({elements:[cuaRoot,cuaButton,
+     {...cuaButton,element_token:'s00000020:2',enabled:false},
+     {...cuaButton,element_token:'s00000020:3'},{...cuaButton,element_token:'s00000020:3'}]});
+   if(name==='click'){effects++;return {effect:'confirmed',verified:true};}
+   throw Error('unexpected driver');
+ }});
+ await ctl.execute('workspace_window_observe',cuaTarget);
+ for(const token of ['s00000020:99','s00000020:2','s00000020:3'])
+  await assert.rejects(ctl.execute('workspace_window_click',cuaClick({elementToken:token})),/WORKSPACE_ELEMENT_TARGET_UNVERIFIED/);
+ assert.equal(effects,0);
+});
+test('private CUA seat uses identical lifecycle label for observation and mutation',async()=>{
+ const calls=[];
+ const ctl=createWorkspaceController({platform:'linux',ownerSession:async()=>true,now:()=>1000,
+  journal:createMemoryWorkspaceJournal(),callDriver:async(name,args,scope)=>{
+    calls.push({name,args,scope});
+    if(name==='get_window_state')return cuaFrame();
+    if(name==='click')return {effect:'confirmed',verified:true};
+    throw Error('unexpected driver');
+  }});
+ await ctl.execute('workspace_window_observe',{...cuaTarget,workspaceSeat:'a'});
+ await ctl.execute('workspace_window_click',cuaClick({workspaceSeat:'a'}));
+ assert.equal(calls[0].args.session,'rcws-a-32092-133238');
+ assert.equal(calls[1].args.session,calls[0].args.session);
+ assert.equal(calls[1].scope.workspaceSeat,'a');
 });
