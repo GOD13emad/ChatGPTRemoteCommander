@@ -208,7 +208,7 @@ test('HTTP async operation returns immediately, retry is idempotent, and output 
     await assert.rejects(post(port,35,'run_project_command',
       {...autoInput,requestId:undefined}),/DURABLE_COMMAND_REQUEST_ID_REQUIRED/);
     await assert.rejects(post(port,36,'run_project_command',
-      {...autoInput,requestId:'http-oversized-3600001',timeoutMs:3600001}),/timeoutMs/i);
+      {...autoInput,requestId:'http-oversized-30001',timeoutMs:30001}),/timeoutMs/i);
     const autoTerminal=await waitTerminal(port,deferred.operationId);
     assert.equal(autoTerminal.status,'SUCCEEDED');
     assert.equal(await fs.readFile(autoEffect,'utf8'),'x');

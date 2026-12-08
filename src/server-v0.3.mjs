@@ -283,7 +283,7 @@ const TOOLS = [
         program: { type: 'string', minLength: 1 },
         args: { type: 'array', items: { type: 'string' }, maxItems: 100 },
         cwd: { type: 'string' },
-        timeoutMs: { type: 'integer', minimum: 1000, maximum: 3600000 }
+        timeoutMs: { type: 'integer', minimum: 1000, maximum: 30000 }
       },
       required: ['program'],
       additionalProperties: false

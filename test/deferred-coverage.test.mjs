@@ -31,9 +31,10 @@ test('uncertain-duration direct work is deferred or hard-bounded',()=>{
     assert.deepEqual(d.inputSchema.properties.continuation?.required,['projectId','eventKey','root']);
   }
 
-  // Long explicit commands go to durable worker subject to host policy; direct calls remain 10 seconds.
-  assert.equal(max(def(powerToolDefinitions,'run_shell'),'timeoutMs'),3600000);
-  assert.match(server,/name: 'run_project_command'[\s\S]*?timeoutMs: \{ type: 'integer', minimum: 1000, maximum: 3600000 \}/);
+  // Preserve public catalog compatibility (30 seconds). Explicit 10-30s calls
+  // use the durable worker; longer work uses operation_start explicitly.
+  assert.equal(max(def(powerToolDefinitions,'run_shell'),'timeoutMs'),30000);
+  assert.match(server,/name: 'run_project_command'[\s\S]*?timeoutMs: \{ type: 'integer', minimum: 1000, maximum: 30000 \}/);
   assert.throws(() => synchronousCommandInput({timeoutMs:30000}), /SYNCHRONOUS_COMMAND_DEADLINE_RISK/);
   assert.equal(synchronousCommandInput({timeoutMs:10000}).timeoutMs,10000);
   assert.throws(() => synchronousCommandInput({timeoutMs:10001}), /SYNCHRONOUS_COMMAND_DEADLINE_RISK/);
