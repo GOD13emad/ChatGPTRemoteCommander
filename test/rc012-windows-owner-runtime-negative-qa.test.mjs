@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {readFileSync} from 'node:fs';
 import {
   createNativeWindowsOwnerService,
   windowsOwnerCanaryTaskDefinition,
@@ -123,4 +124,21 @@ test('readiness cannot promote Windows task or spoofed witness into production',
   assert.equal(r.changesApplied,false);
   assert.equal(witnessCalled,false);
   assert.ok(r.blockers.includes('nativeOwnerConsentRequired'));
+});
+
+test('ambiguous task registration outcome is never blindly removed',()=>{
+  const script=readFileSync(new URL('../tools/universal-install/native-owner-service-register-windows.ps1',import.meta.url),'utf8').replace(/\r\n/g,'\n');
+  assert.match(script,/\$attemptId=\[guid\]::NewGuid\(\)\.ToString\('N'\)/);
+  assert.match(script,/Register-ScheduledTask[\s\S]*-Description \$taskDescription -ErrorAction Stop/);
+  assert.match(script,/if\(\[string\]\$t\.Description -cne \$taskDescription -or/);
+  const cleanup=script.indexOf('}catch{\n  $original=$_');
+  assert.ok(cleanup>=0,'cleanup scope');
+  const deny=script.indexOf('if(-not $created){',cleanup);
+  const unregister=script.indexOf('Unregister-ScheduledTask',cleanup);
+  assert.ok(deny>cleanup && deny<unregister,
+    'unknown task registration outcome must exit before destructive cleanup');
+  assert.match(script.slice(deny,unregister),
+    /REGISTRATION_OUTCOME_UNKNOWN_LEFT_UNMODIFIED[\s\S]*throw \$original/);
+  assert.match(script.slice(deny,unregister),
+    /if\(\[string\]\$existing\.Description -ceq \$taskDescription -and/);
 });

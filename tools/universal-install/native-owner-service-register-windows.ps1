@@ -175,15 +175,20 @@ if($null -ne (Get-ScheduledTask -TaskName $name -TaskPath $taskPath -ErrorAction
 }
 $created=$false
 $verified=$false
+# A private attempt token is never a grant. It scopes any compensating task
+# cleanup to this one locally acknowledged registration.
+$attemptId=[guid]::NewGuid().ToString('N')
+$taskDescription='One owner-local read-only Canary; no J01/Worker authority; attempt='+$attemptId
 try{
   $action=New-ScheduledTaskAction -Execute $ps -Argument $actionArgs -WorkingDirectory $core
   $principal=New-ScheduledTaskPrincipal -UserId $owner.Name -LogonType Interactive -RunLevel Limited
   $trigger=New-ScheduledTaskTrigger -AtLogOn -User $owner.Name
   $settings=New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit ([TimeSpan]::Zero)
-  [void](Register-ScheduledTask -TaskName $name -TaskPath $taskPath -Action $action -Principal $principal -Trigger $trigger -Settings $settings -Description 'One owner-local read-only Canary; no J01/Worker authority' -ErrorAction Stop)
+  [void](Register-ScheduledTask -TaskName $name -TaskPath $taskPath -Action $action -Principal $principal -Trigger $trigger -Settings $settings -Description $taskDescription -ErrorAction Stop)
   $created=$true
   $t=Get-ScheduledTask -TaskName $name -TaskPath $taskPath -ErrorAction Stop
-  if(@($t.Actions).Count -ne 1 -or
+  if([string]$t.Description -cne $taskDescription -or
+     @($t.Actions).Count -ne 1 -or
      [string]$t.Actions[0].Execute -ine $ps -or
      [string]$t.Actions[0].Arguments -cne $actionArgs -or
      [string]$t.Actions[0].WorkingDirectory -ine $core -or
@@ -220,12 +225,19 @@ try{
   [Console]::WriteLine('RC012_WIN_OWNER_TASK_EFFECT_PORTS='+$corePort+','+$httpsPort)
 }catch{
   $original=$_
-  # Reconcile a possibly committed registration even when Register-ScheduledTask
-  # failed before producing its acknowledgment. Never delete an unknown task.
+  # Ambiguous registration results have no locally proven ownership.
+  # Preserve the unknown task and require owner-native reconciliation.
+  if(-not $created){
+    [Console]::Error.WriteLine('RC012_WIN_TASK_EFFECT_REGISTRATION_OUTCOME_UNKNOWN_LEFT_UNMODIFIED')
+    throw $original
+  }
+  # Even after local acknowledgment, cleanup requires this attempt's token
+  # and exact original principal/action identity.
   try{
     $existing=Get-ScheduledTask -TaskName $name -TaskPath $taskPath -ErrorAction SilentlyContinue
     if($null -ne $existing){
-      if(@($existing.Actions).Count -eq 1 -and
+      if([string]$existing.Description -ceq $taskDescription -and
+         @($existing.Actions).Count -eq 1 -and
          [string]$existing.Actions[0].Execute -ieq $ps -and
          [string]$existing.Actions[0].Arguments -ceq $actionArgs -and
          [string]$existing.Actions[0].WorkingDirectory -ieq $core -and
