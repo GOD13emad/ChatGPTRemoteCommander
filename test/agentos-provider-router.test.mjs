@@ -271,3 +271,50 @@ test('native provider exposes only sanitized adapter error codes for actionable 
  assert.equal(second.error,'GUI_INPUT_PROTECTION_ACQUISITION_FAILED');
  assert.equal(JSON.stringify(second).includes('raw detail'),false);
 });
+
+test('explicit new general-browser may select verified isolated Commander backend but never attach personal session',()=>{
+ const input={platform:'linux',ownerSession:true,target:'new-browser',
+   application:{purpose:'general-browser'},capabilities:{commanderOwnedBrowser:true}};
+ const r=chooseAgentOSProvider(input);
+ assert.equal(r.provider,'commander-owned-browser');
+ assert.equal(r.mode,'OWNED_ISOLATED_BROWSER');
+ assert.equal(r.autoElevate,false);assert.equal(r.credentials,'NEVER_COPY');
+ const no=chooseAgentOSProvider({...input,capabilities:{}});
+ assert.equal(no.status,'BLOCKED');
+ const existing=chooseAgentOSProvider({...input,target:'existing-browser'});
+ assert.equal(existing.status,'BLOCKED');assert.deepEqual(existing.fallbackProviders,[]);
+ const fallback=chooseAgentOSProvider({...input,capabilities:{...input.capabilities,playwrightOwned:true,chromeDevtoolsOwned:true}});
+ assert.equal(fallback.provider,'playwright-mcp');
+ assert.deepEqual(fallback.fallbackProviders,['chrome-devtools-mcp','commander-owned-browser']);
+ assert.equal(fallback.uncertainEffectsNeverAutoRetried,true);
+});
+test('existing Chromium CDP requires explicitly classified non-default profile, not missing or unknown classification',()=>{
+ const input={platform:'win32',ownerSession:true,target:'existing-browser',
+   grants:{browserProfileAttach:true},capabilities:{chromeDevtoolsExistingAuthorized:true}};
+ for(const profileKind of [undefined,'unknown','default','invalid',null]){
+  const r=chooseAgentOSProvider({...input,application:{browserFamily:'chrome',profileKind}});
+  assert.equal(r.status,'BLOCKED',String(profileKind));assert.deepEqual(r.fallbackProviders,[]);
+ }
+ for(const profileKind of ['custom','temporary']){
+  const r=chooseAgentOSProvider({...input,application:{browserFamily:'chrome',profileKind}});
+  assert.equal(r.provider,'chrome-devtools-mcp');
+ }
+ const fallback=chooseAgentOSProvider({...input,capabilities:{...input.capabilities,playwrightExistingAuthorized:true},
+  application:{browserFamily:'chrome',profileKind:'unknown'}});
+ assert.equal(fallback.provider,'playwright-mcp');
+ assert.ok(!fallback.fallbackProviders.includes('chrome-devtools-mcp'));
+});
+
+
+test('invalid application payloads use the stable AgentOS input error',()=>{
+ const input={platform:'win32',ownerSession:true,target:'new-browser',
+  capabilities:{commanderOwnedBrowser:true}};
+ for(const application of [null,false,true,0,1,'chrome',[],[{}],()=>{}]){
+  assert.throws(()=>chooseAgentOSProvider({...input,application}),
+   {message:'AGENTOS_INPUT_INVALID'});
+ }
+ // Omitted application remains a valid empty object; it never grants a browser.
+ const without=chooseAgentOSProvider(input);
+ assert.equal(without.status,'BLOCKED');
+ assert.equal(without.code,'OWNED_BROWSER_UNAVAILABLE');
+});

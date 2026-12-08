@@ -2,8 +2,13 @@
 // No owner GUI, OS task mutation, Tunnel credentials, Worker grant or live service effects.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import {execFileSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
 import {
-  planWindowsNativeCanaryProfile
+  planWindowsNativeCanaryProfile,stageWindowsNativeCanaryProfile
 } from '../tools/universal-install/native-owner-canary-profile-windows.mjs';
 import {
   WINDOWS_OWNER_TASK_NAME, WINDOWS_TASK_SNAPSHOT_SCHEMA,
@@ -184,4 +189,50 @@ test('Windows readiness refuses forged runtime proof and unsupported OS',async()
   await assert.rejects(inspectNativeActivationReadiness({platform:'other'}),{
     code:'RC012_READINESS_UNSUPPORTED_PLATFORM'
   });
+});
+test('failed Windows owner canary post-write verification never deletes a private profile', {
+  skip:process.platform!=='win32'
+}, async()=>{
+  const repo=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
+  const sourceHead=execFileSync('git',['rev-parse','HEAD'],{
+    cwd:repo,encoding:'utf8',timeout:10000
+  }).trim();
+  const sourceConfig=JSON.parse(await fs.readFile(
+    path.join(repo,'config.json'),'utf8'));
+  const roaming=await fs.mkdtemp(path.join(os.tmpdir(),'rc012-toctou-'));
+  const opts={
+    sourceHead,sourceConfig,hostId:'Owner-PC',corePort:53201,httpsPort:53202,
+    readRoaming:async()=>roaming,
+    verifyWitness:async()=>({
+      authenticated:true,controlPlanePollOk:true,
+      healthzStatus:200,readyzStatus:200
+    }),
+    checkPort:async()=>{},
+    ensurePrivate:async(paths,{create=false}={})=>{
+      if(create)for(const dir of paths)await fs.mkdir(dir,{recursive:true});
+    }
+  };
+  const expected=planWindowsNativeCanaryProfile({
+    platform:'win32',roaming,sourceHead,sourceConfig,
+    hostId:'Owner-PC',corePort:53201,httpsPort:53202
+  });
+  try{
+    await fs.mkdir(expected.profilesRoot,{recursive:true});
+    // Simulate a failure after fs.open('wx') succeeds and the bytes are
+    // durably written. The installed owner path is never used by this test.
+    await assert.rejects(stageWindowsNativeCanaryProfile({
+      ...opts,readBound:async()=>{throw Error('RC012_SYNTHETIC_READBACK_DENIED');}
+    }),/RC012_SYNTHETIC_READBACK_DENIED/);
+    const persisted=await fs.readFile(expected.configPath,'utf8');
+    assert.equal(persisted,expected.bytes);
+    // Subsequent attempts MUST fail closed, not replace or clean the file.
+    await assert.rejects(stageWindowsNativeCanaryProfile({
+      ...opts,readBound:async()=>({
+        configRaw:Buffer.from(expected.bytes),configPath:expected.configPath
+      })
+    }),{code:'RC012_WIN_CANARY_PROFILE_ALREADY_EXISTS'});
+    assert.equal(await fs.readFile(expected.configPath,'utf8'),persisted);
+  }finally{
+    await fs.rm(roaming,{recursive:true,force:true});
+  }
 });

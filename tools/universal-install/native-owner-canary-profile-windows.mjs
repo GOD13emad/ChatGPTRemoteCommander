@@ -100,18 +100,29 @@ export async function stageWindowsNativeCanaryProfile({
   const repo=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../..');
   let head,template;
   try{
-    head=execFileSync('git',['rev-parse','HEAD'],{
-      cwd:repo,encoding:'utf8',timeout:10000,
-      env:{...process.env,GIT_NO_LAZY_FETCH:'1'}
-    }).trim();
-    template=JSON.parse(await fs.readFile(path.join(repo,'config.json'),'utf8'));
+    const gitOpts={cwd:repo,encoding:'utf8',timeout:10000,maxBuffer:262144,
+      env:{...process.env,GIT_NO_LAZY_FETCH:'1',GIT_NO_REPLACE_OBJECTS:'1'}};
+    head=execFileSync('git',['rev-parse','HEAD'],gitOpts).trim();
+    if(!HEAD.test(head)||sourceHead!==head)
+      fail('RC012_WIN_CANARY_SOURCE_NOT_VERIFIED');
+    // Compare the captured bytes to the immutable commit, not a second read
+    // of the mutable pathname. Only platform line endings may differ.
+    const committed=execFileSync('git',['cat-file','blob',head+':config.json'],
+      {...gitOpts,encoding:'buffer'});
+    const working=await fs.readFile(path.join(repo,'config.json'));
+    const utf8=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true});
+    const canonical=utf8.decode(committed);
+    if(utf8.decode(working).replace(/\r\n/g,'\n')!==canonical.replace(/\r\n/g,'\n')
+      ||execFileSync('git',['rev-parse','HEAD'],gitOpts).trim()!==head)
+      fail('RC012_WIN_CANARY_SOURCE_NOT_VERIFIED');
+    template=JSON.parse(canonical);
   }catch{fail('RC012_WIN_CANARY_SOURCE_NOT_VERIFIED');}
   if(sourceHead!==head||!isPlain(sourceConfig)
     ||JSON.stringify(sourceConfig)!==JSON.stringify(template))
     fail('RC012_WIN_CANARY_SOURCE_NOT_VERIFIED');
   const roaming=await readRoaming();
   const plan=planWindowsNativeCanaryProfile({platform:process.platform,
-    roaming,sourceConfig,sourceHead,hostId,corePort,httpsPort});
+    roaming,sourceConfig:template,sourceHead,hostId,corePort,httpsPort});
   // Refuse existing content: never silently adopt or overwrite another owner
   // profile or an uncertain previous attempt.
   try{await fs.lstat(plan.configPath);
@@ -126,10 +137,11 @@ export async function stageWindowsNativeCanaryProfile({
   await ensurePrivate([plan.dir],{create:true});
   // Private Windows ACL on the directory must exist BEFORE creating a file.
   await ensurePrivate([plan.dir],{create:false});
-  let created=false;
+  // Exclusive file creation refuses existing owner state without clobbering.
+  // If a later check fails, leave the private profile for owner reconciliation:
+  // pathname-based cleanup could delete a swapped-in file (CWE-367).
   try{
     const handle=await fs.open(plan.configPath,'wx',0o600);
-    created=true;
     try{await handle.writeFile(plan.bytes,'utf8');await handle.sync();}
     finally{await handle.close();}
     await ensurePrivate([plan.dir],{create:false,
@@ -148,15 +160,8 @@ export async function stageWindowsNativeCanaryProfile({
       protectedCoreStarted:false,workerGrantIssued:false,
       mainChatCutover:false});
   }catch(e){
-    if(created){
-      // Never delete content modified by another writer since our creation.
-      try{
-        const st=await fs.lstat(plan.configPath);
-        if(st.isFile()&&!st.isSymbolicLink()&&st.nlink===1
-          &&hash(await fs.readFile(plan.configPath))===plan.sha256)
-          await fs.unlink(plan.configPath);
-      }catch{ /* record primary failure; unknown cleanup is not PASS */ }
-    }
+    // No pathname-based deletion after any asynchronous verification.
+    // Retry fails closed on the exclusive wx file, including partial writes.
     throw e;
   }
 }
