@@ -1,0 +1,144 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {readFileSync} from 'node:fs';
+import {
+  createNativeWindowsOwnerService,
+  windowsOwnerCanaryTaskDefinition,
+  WINDOWS_OWNER_TASK_NAME,
+  WINDOWS_TASK_SNAPSHOT_SCHEMA
+} from '../tools/universal-install/native-production-windows.mjs';
+import {inspectNativeActivationReadiness} from '../tools/universal-install/native-activation-readiness.mjs';
+
+const home = 'C:\\Users\\QAOwner';
+const powershell = 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe';
+const options = Object.freeze({platform:'win32', home, powershell});
+const plan = windowsOwnerCanaryTaskDefinition(options);
+const snapshot = () => ({
+  schema:WINDOWS_TASK_SNAPSHOT_SCHEMA,
+  exists:true, taskName:WINDOWS_OWNER_TASK_NAME, taskPath:'\\',
+  state:'Running', principalSidMatches:true,
+  logonType:'Interactive',runLevel:'Limited',actionCount:1,
+  execute:plan.execute,arguments:plan.arguments,
+  workingDirectory:plan.workingDirectory,triggerCount:1,
+  logonTriggerOwnerMatches:true, enabled:true,
+  multipleInstances:'IgnoreNew'
+});
+const read = s => createNativeWindowsOwnerService({...options,queryTask:()=>s}).read();
+
+test('read-only Windows task plan is exact and side-effect-free', () => {
+  assert.equal(plan.taskRegistrationAuthorized,false);
+  assert.equal(plan.liveCoreChanged,false);
+  assert.equal(plan.workerGrantIssued,false);
+  assert.equal(plan.mainMcpCutover,false);
+  assert.equal(plan.runLevel,'Limited');
+  assert.equal(plan.multipleInstances,'IgnoreNew');
+});
+
+test('correct Running owner Task Scheduler entry is NOT trusted runtime/witness', () => {
+  const got=read(snapshot());
+  assert.equal(got.scope,'REGISTERED_READ_ONLY_CANARY');
+  assert.equal(got.taskRegistered,true);
+  assert.equal(got.ownerBound,true);
+  assert.equal(got.schedulerRunning,true);
+  assert.equal(got.runtimeVerified,false);
+  assert.equal(got.effectAuthorized,false);
+  assert.equal(got.changesApplied,false);
+});
+
+test('Ready task is registered, never live owner runtime', () => {
+  const got=read({...snapshot(),state:'Ready'});
+  assert.equal(got.taskRegistered,true);
+  assert.equal(got.schedulerRunning,false);
+  assert.equal(got.runtimeVerified,false);
+});
+
+test('absent native task never implies owner admission', () => {
+  const got=read({schema:WINDOWS_TASK_SNAPSHOT_SCHEMA,exists:false});
+  assert.equal(got.scope,'NOT_INSTALLED');
+  assert.equal(got.runtimeVerified,false);
+  assert.equal(got.effectAuthorized,false);
+});
+
+const bad=[
+  ['wrong-owner-principal',{principalSidMatches:false}],
+  ['foreign-logon-owner',{logonTriggerOwnerMatches:false}],
+  ['wrong-task-name',{taskName:'ForeignNativeOwner'}],
+  ['foreign-task-path',{taskPath:'\\Foreign\\'}],
+  ['wrong-action-path',{execute:'C:\\Windows\\System32\\cmd.exe'}],
+  ['foreign-launcher-args',{arguments:'-NoProfile -File C:\\Users\\Foreign\\start.ps1'}],
+  ['wrong-working-directory',{workingDirectory:'C:\\Users\\Foreign'}],
+  ['multiple-actions',{actionCount:2}],
+  ['multiple-triggers',{triggerCount:2}],
+  ['elevated-task',{runLevel:'Highest'}],
+  ['password-logon',{logonType:'Password'}],
+  ['disabled-task',{enabled:false}],
+  ['duplicate-instance-policy',{multipleInstances:'Parallel'}],
+  ['untrusted-task-state',{state:'Unknown'}]
+];
+for(const [name,override] of bad){
+  test('fail-closed task identity mismatch: '+name,()=>{
+    assert.throws(()=>read({...snapshot(),...override}),
+      {code:'RC012_WINDOWS_OWNER_TASK_IDENTITY_NOT_QUALIFIED'});
+  });
+}
+test('fabricated runtime receipt and extra fields are denied',()=>{
+  assert.throws(()=>read({...snapshot(),runtimeVerified:true}),
+    {code:'RC012_WINDOWS_OWNER_TASK_IDENTITY_NOT_QUALIFIED'});
+  assert.throws(()=>read({...snapshot(),processId:1234}),
+    {code:'RC012_WINDOWS_OWNER_TASK_IDENTITY_NOT_QUALIFIED'});
+});
+test('incomplete task observation rejected before acceptance',()=>{
+  const s=snapshot(); delete s.arguments;
+  assert.throws(()=>read(s),
+    {code:'RC012_WINDOWS_OWNER_TASK_IDENTITY_NOT_QUALIFIED'});
+});
+test('foreign-prototype snapshot rejected',()=>{
+  assert.throws(()=>read(Object.assign(Object.create(null),snapshot())),
+    {code:'RC012_WINDOWS_OWNER_TASK_OBSERVATION_UNTRUSTED'});
+});
+test('missing task snapshot cannot contain a forged acceptance',()=>{
+  assert.throws(()=>read({schema:WINDOWS_TASK_SNAPSHOT_SCHEMA,exists:false,runtimeVerified:true}),
+    {code:'RC012_WINDOWS_OWNER_TASK_OBSERVATION_UNTRUSTED'});
+});
+test('readiness cannot promote Windows task or spoofed witness into production',async()=>{
+  const packageFactory=()=>({snapshot:async()=>({
+    registeredInstallCount:1,integrityVerified:true,
+    version:'0.12.0-dev.101',runtime:{fingerprint:'a'.repeat(64)}
+  })});
+  let witnessCalled=false;
+  const r=await inspectNativeActivationReadiness({
+    platform:'windows',packageFactory,
+    windowsServiceFactory:()=>({read:()=>read(snapshot())}),
+    witnessProbe:async()=>{witnessCalled=true;return {authenticated:true,healthzStatus:200,readyzStatus:200};}
+  });
+  assert.equal(r.packageIntegrityVerified,true);
+  assert.equal(r.windowsOwnerTaskRegistered,true);
+  assert.equal(r.serviceState,'REGISTERED_READ_ONLY_CANARY');
+  assert.equal(r.nativeCandidateServiceObserved,false);
+  assert.equal(r.nativeHealthObserved,false);
+  assert.equal(r.witnessState,'NOT_YET_QUALIFIED');
+  assert.equal(r.ownerConsentGranted,false);
+  assert.equal(r.signedWorkerGrantVerified,false);
+  assert.equal(r.productionActivationAuthorized,false);
+  assert.equal(r.mainChatCutoverVerified,false);
+  assert.equal(r.changesApplied,false);
+  assert.equal(witnessCalled,false);
+  assert.ok(r.blockers.includes('nativeOwnerConsentRequired'));
+});
+
+test('ambiguous task registration outcome is never blindly removed',()=>{
+  const script=readFileSync(new URL('../tools/universal-install/native-owner-service-register-windows.ps1',import.meta.url),'utf8').replace(/\r\n/g,'\n');
+  assert.match(script,/\$attemptId=\[guid\]::NewGuid\(\)\.ToString\('N'\)/);
+  assert.match(script,/Register-ScheduledTask[\s\S]*-Description \$taskDescription -ErrorAction Stop/);
+  assert.match(script,/if\(\[string\]\$t\.Description -cne \$taskDescription -or/);
+  const cleanup=script.indexOf('}catch{\n  $original=$_');
+  assert.ok(cleanup>=0,'cleanup scope');
+  const deny=script.indexOf('if(-not $created){',cleanup);
+  const unregister=script.indexOf('Unregister-ScheduledTask',cleanup);
+  assert.ok(deny>cleanup && deny<unregister,
+    'unknown task registration outcome must exit before destructive cleanup');
+  assert.match(script.slice(deny,unregister),
+    /REGISTRATION_OUTCOME_UNKNOWN_LEFT_UNMODIFIED[\s\S]*throw \$original/);
+  assert.match(script.slice(deny,unregister),
+    /if\(\[string\]\$existing\.Description -ceq \$taskDescription -and/);
+});
