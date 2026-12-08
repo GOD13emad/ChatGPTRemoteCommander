@@ -8,6 +8,7 @@ $script:MockStatus='degraded'
 $script:MockCategory='http_error'
 $script:MockHttp=403
 $script:MockMissingHttp=$false
+$script:MockErrorCode=''
 $script:LogLines=[System.Collections.Generic.List[string]]::new()
 function Write-SupervisorLog([string]$Message) { $script:LogLines.Add($Message) }
 function Invoke-RestMethod {
@@ -15,7 +16,7 @@ function Invoke-RestMethod {
   param([string]$Uri,[int]$TimeoutSec)
   if($Uri -ne 'http://127.0.0.1:47832/health/control-plane'){throw 'UNEXPECTED_ENDPOINT'}
   if($script:MockStatus -eq 'unsupported'){throw 'HTTP_404'}
-  $details=@{failure_category=$script:MockCategory;error_code=if($script:MockHttp -eq 403){'unsupported_country_region_territory'}else{''}}
+  $details=@{failure_category=$script:MockCategory;error_code=if($script:MockErrorCode){$script:MockErrorCode}elseif($script:MockHttp -eq 403){'unsupported_country_region_territory'}else{''}}
   if(-not $script:MockMissingHttp){$details.http_status=$script:MockHttp}
   return [pscustomobject]@{status=$script:MockStatus;details=[pscustomobject]$details}
 }
@@ -83,6 +84,14 @@ $script:MockCategory='network_error';$script:MockHttp=0
 $script:TunnelControlPlaneNextCheck[$primary]=[DateTimeOffset]::MinValue
 Observe-TunnelControlPlane $primary 47832 $ownerA
 if(-not $script:PrimaryTunnelTransientSince.ContainsKey($primary)){throw 'PRIMARY_403_AGE_NOT_STARTED'}
+$script:MockErrorCode='unsupported_country_region_territory'
+$script:TunnelControlPlaneNextCheck[$primary]=[DateTimeOffset]::MinValue
+Observe-TunnelControlPlane $primary 47832 $ownerA
+if($script:PrimaryTunnelTransientSince.ContainsKey($primary)){throw 'MISCLASSIFIED_REGION_POLICY_AGED_FOR_RESTART'}
+$script:MockErrorCode=''
+$script:TunnelControlPlaneNextCheck[$primary]=[DateTimeOffset]::MinValue
+Observe-TunnelControlPlane $primary 47832 $ownerA
+if(-not $script:PrimaryTunnelTransientSince.ContainsKey($primary)){throw 'NEW_TRANSIENT_AFTER_POLICY_NOT_AGED'}
 $script:MockMissingHttp=$true
 $script:TunnelControlPlaneNextCheck[$primary]=[DateTimeOffset]::MinValue
 Observe-TunnelControlPlane $primary 47832 $ownerA
