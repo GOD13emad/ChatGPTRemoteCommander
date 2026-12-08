@@ -378,3 +378,23 @@ test('manual workflow ticks expose schema-compatible scoped retry identities',()
   assert.equal(JSON.stringify(args),before,'no Core-argument mutation');
  }
 });
+
+test('native opaque IDs require strings without implicit coercion',()=>{
+ const uuid='11111111-2222-3333-4444-555555555555';
+ const names=['delivery_claim','delivery_ack','operation_cancel'];
+ const catalog=names.map(name=>({name}));
+ const make=createV012OwnerProductionOperationRoute({catalog,isMutation:()=>true});
+ const verify=createV012OwnerProductionRouteVerifier({catalog,isMutation:()=>true});
+ for(const tool of names){
+  const field=tool==='operation_cancel'?'operationId':'deliveryId';
+  const base=tool==='operation_cancel'?{}:{correlationId:'corr',attemptId:'try1'};
+  const input={nativeRoute:native,ownerContext:owner,tool,arguments:{...base,[field]:uuid}};
+  const good=make(input);
+  assert.equal(verify({...input,route:good}),true);
+  for(const bad of [[uuid],{toString:uuid},Object.assign(Object.create(null),{value:uuid}),null,42]){
+   const malformed={...input,arguments:{...base,[field]:bad}};
+   assert.throws(()=>make(malformed),{code:'RC012_PRODUCTION_MUTATION_ID_REQUIRED'},tool+' rejects non-string IDs');
+   assert.equal(verify({...malformed,route:good}),false);
+  }
+ }
+});
