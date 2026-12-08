@@ -190,6 +190,13 @@ function Test-RcPrimaryTunnelTrustedHealthSample($Response) {
   }
   $http=$details.http_status
   if($http -isnot [int] -and $http -isnot [long]){return $false}
+  # Explicit provider denial remains non-transient even if a future Tunnel
+  # release misclassifies its category as network_error or reports HTTP 0.
+  $errorCode=$details.PSObject.Properties['error_code']
+  if($null -ne $errorCode -and $null -ne $errorCode.Value){
+    if($errorCode.Value -isnot [string]){return $false}
+    if($errorCode.Value -match '(?i)unsupported|region|country|territory|policy|forbidden|unauthori[sz]ed|denied|permission|restricted|blocked|billing|quota|invalid_api_key|auth_error'){return $false}
+  }
   return (Test-RcPrimaryTunnelTransientCondition ([string]$Response.status) ([string]$details.failure_category) ([int]$http))
 }
 
