@@ -812,7 +812,7 @@ test('V012 source regression retains every pinned test exactly once with bounded
   const ranges=[...runner.matchAll(/files\.slice\((\d+),\s*(\d+)\)/g)]
     .map(match=>[Number(match[1]),Number(match[2])]);
   const scheduled=ranges.flatMap(([from,to])=>files.slice(from,to));
-  assert.equal(files.length,62,'retain 61 previous suites plus independent Windows Canary immutable-template regression');
+  assert.equal(files.length,63,'retain 62 previous suites plus independent Windows Canary same-byte replacement regression');
   for(const required of [
     'test/v012-host-global-operation-lease.test.mjs',
     'test/v012-windows-host-global-operation-lease.test.mjs',
@@ -843,7 +843,7 @@ test('V012 source regression retains every pinned test exactly once with bounded
       'test/native-tunnel-supervisor-linux.test.mjs',
       'test/linux-private-tunnel-owner-pin.test.mjs'
   ])assert.ok(files.includes(required),'required source QA missing: '+required);
-  assert.deepEqual(ranges.slice(16),[[30,31],[31,32],[32,33],[33,34],[34,35],[35,36],[36,37],[37,38],[38,39],[39,40],[40,41],[41,42],[42,43],[43,44],[44,45],[45,46],[46,47],[47,48],[48,49],[49,50],[50,51],[51,52],[52,53],[53,54],[54,55],[55,56],[56,57],[57,58],[58,59],[59,60],[60,61],[61,62]],
+  assert.deepEqual(ranges.slice(16),[[30,31],[31,32],[32,33],[33,34],[34,35],[35,36],[36,37],[37,38],[38,39],[39,40],[40,41],[41,42],[42,43],[43,44],[44,45],[45,46],[46,47],[47,48],[48,49],[49,50],[50,51],[51,52],[52,53],[53,54],[54,55],[55,56],[56,57],[57,58],[58,59],[59,60],[60,61],[61,62],[62,63]],
     'new native suites execute separately without changing the prior batch indices');
   // A complete slice list can still silently misroute index-sensitive partitions.
   // Pin their identities, not merely the number and order of scheduled files.
@@ -861,7 +861,8 @@ test('V012 source regression retains every pinned test exactly once with bounded
     [44,['test/j01-owner-snapshot.test.mjs']],
     [45,['test/v101-j01-webauthn-standalone.test.mjs']],
     [46,['test/rc012-windows-owner-no-grant-bootstrap.test.mjs']],
-    [47,['test/rc012-windows-canary-source-pin-negative.test.mjs']]
+    [47,['test/rc012-windows-canary-source-pin-negative.test.mjs']],
+    [48,['test/rc012-windows-canary-profile-race-negative.test.mjs']]
   ];
   for(const [index,expected] of sensitiveBatches)
     assert.deepEqual(files.slice(...ranges[index]),expected,'pinned batch identity '+index);
