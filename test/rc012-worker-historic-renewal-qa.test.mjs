@@ -58,7 +58,9 @@ function synthesizeSignedHistory(db,{policyDriftSeq=null}={}){
   let eventAt=Date.now()-24*60*60*1000;
   let previousDigest='0'.repeat(64),previousEpoch=-1,last=null,renewals=0,epochs=0;
   for(let i=0;i<60;i++){
-    const epoch=Math.floor(i*17/60);
+    // Keep events 1-5 in one epoch so a drift at event 5 is a renewal violation.
+    // Spread 16 subsequent epochs across the remaining 55 events.
+    const epoch=i<5?0:1+Math.floor((i-5)*15/54);
     if(i>0)eventAt+=epoch===previousEpoch?90_000:150_000;
     if(epoch===previousEpoch)renewals++;else epochs++;
     const claims={
@@ -144,6 +146,12 @@ test('one validly signed same-binding authority drift at event five is rejected'
   });
   const read=new DatabaseSync(f.dbPath,{readOnly:true});
   try {
+    const firstFive=read.prepare(
+      'SELECT binding_id AS id FROM worker_identity_events WHERE seq BETWEEN 1 AND 5 ORDER BY seq'
+    ).all();
+    assert.equal(firstFive.length,5);
+    assert.equal(new Set(firstFive.map(row=>row.id)).size,1,
+      'the policy drift at event five must stay in the same Binding epoch');
     assert.equal(read.prepare('SELECT COUNT(*) AS n FROM worker_identity_events').get().n,60);
     assert.equal(read.prepare('SELECT head_digest AS h FROM worker_identity_meta').get().h,
       f.evidence.headDigest);
