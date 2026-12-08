@@ -496,3 +496,44 @@ test('pinned 0.12.0-dev.98 install advances to dev.99 with independent rollback,
   }),{code:'UNIVERSAL_NATIVE_VERSION_ORDER_INVALID'});
  }
 });
+
+test('native journal can retain exact activation baseline digest on first intent only',async()=>{
+ const root=fs.mkdtempSync(path.join(os.homedir(),'rc-universal-native-baseline-qa-'));
+ try{
+  const j=createNativeFileJournal({directory:root}),tx='a'.repeat(64),digest='b'.repeat(64);
+  await j.claim(tx);
+  await j.write('INTENT_COMMITTED',{action:'activate',version:'0.12.0-dev.102',
+    transactionId:tx,baselineServiceSha256:digest});
+  await assert.rejects(j.write('INTENT_COMMITTED',{action:'activate',
+    baselineServiceSha256:'c'.repeat(64)}),{code:'UNIVERSAL_NATIVE_JOURNAL_DATA_REJECTED'});
+  await assert.rejects(j.write('VERIFIED',{action:'activate',
+    baselineServiceSha256:digest}),{code:'UNIVERSAL_NATIVE_JOURNAL_DATA_REJECTED'});
+  await j.write('VERIFIED',{action:'activate',version:'0.12.0-dev.102'});
+  await j.close();
+  const records=fs.readFileSync(path.join(root,'events.jsonl'),'utf8').trim().split('\n').map(JSON.parse);
+  assert.equal(records.length,2);
+  assert.equal(records[0].txn,tx);
+  assert.equal(records[0].summary.baselineServiceSha256,digest);
+  assert.equal(Object.hasOwn(records[1].summary,'baselineServiceSha256'),false);
+  assert.equal(fs.existsSync(path.join(root,'install.lock')),false);
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+test('native journal rejects malformed or unrelated activation baseline digest',async()=>{
+ const root=fs.mkdtempSync(path.join(os.homedir(),'rc-universal-native-baseline-qa-'));
+ try{
+  const j=createNativeFileJournal({directory:root}),tx='a'.repeat(64),digest='b'.repeat(64);
+  await j.claim(tx);
+  for(const [stage,data] of [
+   ['INTENT_COMMITTED',{action:'activate',baselineServiceSha256:[digest]}],
+   ['INTENT_COMMITTED',{action:'activate',baselineServiceSha256:'B'.repeat(64)}],
+   ['INTENT_COMMITTED',{action:'activate',baselineServiceSha256:'/private/config'}],
+   ['INTENT_COMMITTED',{action:'apply',baselineServiceSha256:digest}],
+   ['INTENT_COMMITTED',{action:'activate',transactionId:'c'.repeat(64),baselineServiceSha256:digest}],
+   ['VERIFIED',{action:'activate',baselineServiceSha256:digest}]
+  ])await assert.rejects(j.write(stage,data),{code:'UNIVERSAL_NATIVE_JOURNAL_DATA_REJECTED'});
+  assert.equal(fs.existsSync(path.join(root,'events.jsonl')),false);
+  await j.write('PRE_EFFECT_ABORTED',{action:'activate',reason:'PRE_EFFECT_SNAPSHOT_REJECTED'});
+  await j.close();
+  assert.equal(fs.existsSync(path.join(root,'install.lock')),false);
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});

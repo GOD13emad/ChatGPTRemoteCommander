@@ -20,6 +20,35 @@ start.addEventListener('click',()=>act('startPreview'));stop.addEventListener('c
 refresh().catch(e=>show(statusEl,String(e.message||e)));
 preflight();
 
+const ownerOutput=document.getElementById('owner-access-status');
+const ownerEnable=document.getElementById('owner-access-enable');
+const ownerRevoke=document.getElementById('owner-access-revoke');
+let ownerBusy=false,lastOwnerEffect=null;
+async function refreshOwnerAccess(){
+ ownerEnable.disabled=true;ownerRevoke.disabled=true;
+ try{
+  const info=await window.commander.ownerAccessStatus();
+  show(ownerOutput,{...info,lastOwnerEffect});
+  if(!ownerBusy&&info.nativeOwnerBound===true){
+   ownerEnable.disabled=false;ownerRevoke.disabled=false;
+  }
+ }catch(e){show(ownerOutput,{status:'NOT_READY',code:String(e.message||e),
+  ownerGrantVerified:false,lastOwnerEffect});}
+}
+async function ownerClick(method){
+ if(ownerBusy)return;
+ ownerBusy=true;ownerEnable.disabled=true;ownerRevoke.disabled=true;
+ show(ownerOutput,'Native owner authorization requested; no automatic approval.');
+ try{const receipt=await window.commander[method]();
+  lastOwnerEffect={action:method,receipt};}
+ catch(e){lastOwnerEffect={action:method,status:'DENIED_OR_UNVERIFIED',
+   code:String(e.message||e)};}
+ finally{ownerBusy=false;await refreshOwnerAccess();}
+}
+ownerEnable.addEventListener('click',()=>void ownerClick('ownerAccessEnable'));
+ownerRevoke.addEventListener('click',()=>void ownerClick('ownerAccessRevoke'));
+void refreshOwnerAccess();
+
 const companionResult=document.getElementById('companion-result'),
   chatResult=document.getElementById('chat-result');
 async function companionAction(fn,el){

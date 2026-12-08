@@ -14,7 +14,9 @@ function mockController(history,{owner=true,failMutation=false,focus='PRESERVED'
   now:()=>1000,ownerSession:async()=>owner,journal:createMemoryWorkspaceJournal(),
   nativeCall:async(op,args)=>{
    history.push({op,args});
-   if(op==='Observe')return {ok:true,pid:args.pid,windowHandle:args.windowId,application:args.application,
+   if(op==='Observe')return {ok:true,mode:'NATIVE_UIA_OBSERVE',provider:'windows-uia-native',
+    principalSid:'S-1-5-21-123-456-789-1001',physicalInputTouched:false,
+    pid:args.pid,windowHandle:args.windowId,application:args.application,
     elements:[composer,element],foregroundStatus:'PRESERVED',foregroundTouched:false};
    if(failMutation)throw Error('transport-lost');
    const measured=focus==='PRESERVED'
@@ -202,4 +204,86 @@ test('native reconcile dispatch reaches the existing workspace controller before
  const i=source.indexOf(route), j=source.indexOf("if (name.startsWith('workspace_target_'))");
  assert.ok(i>=0&&j>i,'reconcile must route through existing workspace controller');
  assert.match(source.slice(i,j),/executeWorkspaceTool\(scopedCtx,name,args\)/);
+});
+
+test('native action rejects an observation without exact owner identity and preserved desktop evidence',async()=>{
+ const good={ok:true,mode:'NATIVE_UIA_OBSERVE',provider:'windows-uia-native',pid:target.pid,
+   windowHandle:target.windowId,application:target.application,principalSid:'S-1-5-21-123-456-789-1001',
+   physicalInputTouched:false,foregroundStatus:'PRESERVED',foregroundTouched:false,elements:[element]};
+ for(const patch of [{principalSid:null},{provider:'unknown'},{pid:target.pid+1},{application:'chrome'},
+   {physicalInputTouched:true},{foregroundTouched:true},{foregroundStatus:'UNOBSERVABLE'}]){
+  let invoked=0;
+  const ctl=createWorkspaceController({platform:'win32',ownerSession:async()=>true,now:()=>1000,
+    journal:createMemoryWorkspaceJournal(),nativeCall:async(op)=>{
+      if(op==='Observe')return {...good,...patch};invoked++;return {invocationIssued:true,userGoalVerified:false,foregroundStatus:'PRESERVED',foregroundTouched:false};
+    }});
+  await ctl.execute('workspace_native_ui_observe',target);
+  await assert.rejects(ctl.execute('workspace_native_ui_invoke',{...target,fingerprint:fp,controlName:'Send',
+   foregroundChangeAuthorized:false,requestId:'native-invalid-observation-01',explicitUserAuthorization:'Synthetic scoped test only'}),/AGENTOS_FRESH_EXACT_UIA_ELEMENT_REQUIRED/);
+  assert.equal(invoked,0,JSON.stringify(patch));
+ }
+});
+test('failed native refresh and clock rollback cannot reuse an earlier exact observation',async()=>{
+ const good={ok:true,mode:'NATIVE_UIA_OBSERVE',provider:'windows-uia-native',pid:target.pid,
+   windowHandle:target.windowId,application:target.application,principalSid:'S-1-5-21-123-456-789-1001',
+   physicalInputTouched:false,foregroundStatus:'PRESERVED',foregroundTouched:false,elements:[element]};
+ for(const scenario of ['refresh-failed','clock-backward']){
+  let clock=1000,failRefresh=false,invoked=0;
+  const ctl=createWorkspaceController({platform:'win32',ownerSession:async()=>true,now:()=>clock,
+   journal:createMemoryWorkspaceJournal(),nativeCall:async(op)=>{
+     if(op==='Observe'){if(failRefresh)throw Error('observation lost');return good;}
+     invoked++;return {invocationIssued:true,userGoalVerified:false,foregroundStatus:'PRESERVED',foregroundTouched:false};
+   }});
+  await ctl.execute('workspace_native_ui_observe',target);
+  if(scenario==='refresh-failed'){failRefresh=true;await assert.rejects(ctl.execute('workspace_native_ui_observe',target),/observation lost/);}
+  else clock=999;
+  await assert.rejects(ctl.execute('workspace_native_ui_invoke',{...target,fingerprint:fp,controlName:'Send',
+   foregroundChangeAuthorized:false,requestId:'native-old-observation-0001',explicitUserAuthorization:'Synthetic scoped test only'}),/AGENTOS_FRESH_EXACT_UIA_ELEMENT_REQUIRED/);
+  assert.equal(invoked,0);
+ }
+});
+test('ValuePattern foreground authorization cannot override disabled focus policy',()=>{
+ assert.throws(()=>assertWorkspaceToolPolicy({powerMode:{enabled:true,guiControl:{enabled:true,allowWindowFocus:false}}},
+   'workspace_native_ui_set_value',{foregroundChangeAuthorized:true}),/WORKSPACE_GUI_WINDOW_FOCUS_POLICY_DENIED/);
+});
+
+const raceGood=(x=target)=>({ok:true,mode:'NATIVE_UIA_OBSERVE',provider:'windows-uia-native',
+ pid:x.pid,windowHandle:x.windowId,application:x.application,principalSid:'S-1-5-21-123-456-789-1001',
+ physicalInputTouched:false,foregroundStatus:'PRESERVED',foregroundTouched:false,elements:[element]});
+const raceCtl=(nativeCall)=>createWorkspaceController({platform:'win32',ownerSession:async()=>true,now:()=>1000,
+ journal:createMemoryWorkspaceJournal(),nativeCall});
+const raceAction={...target,fingerprint:fp,controlName:'Send',foregroundChangeAuthorized:false,
+ requestId:'native-fixture-new-001',explicitUserAuthorization:'Synthetic scoped test only'};
+test('returned invalid native refresh discards old fingerprint and withholds unverified tree',async()=>{
+ let reads=0,effects=0;
+ const c=raceCtl(async(op,args)=>{if(op==='Observe')return ++reads===1?raceGood(args):{...raceGood(args),physicalInputTouched:true};effects++;return {};});
+ assert.equal((await c.execute('workspace_native_ui_observe',target)).ok,true);
+ const invalid=await c.execute('workspace_native_ui_observe',target);
+ assert.equal(invalid.ok,false);assert.equal(invalid.snapshotId,null);
+ await assert.rejects(c.execute('workspace_native_ui_invoke',raceAction),/AGENTOS_FRESH_EXACT_UIA_ELEMENT_REQUIRED/);
+ assert.equal(effects,0);assert.equal(Object.hasOwn(invalid,'value'),false);
+});
+test('same target native refreshes serialize and another target remains available',async()=>{
+ let release,entered,reads=0;
+ const gate=new Promise(r=>{release=r;}),started=new Promise(r=>{entered=r;});
+ const c=raceCtl(async(op,args)=>{assert.equal(op,'Observe');if(args.pid!==target.pid)return raceGood(args);
+ if(++reads===1){entered();await gate;return raceGood(args);}return {...raceGood(args),foregroundStatus:'UNOBSERVABLE'};});
+ const first=c.execute('workspace_native_ui_observe',target);await started;
+ try{await assert.rejects(c.execute('workspace_native_ui_observe',target),/WORKSPACE_TARGET_BUSY/);
+ assert.equal((await c.execute('workspace_native_ui_observe',{...target,pid:44,windowId:55})).ok,true);}
+ finally{release();await first;}
+ assert.equal((await c.execute('workspace_native_ui_observe',target)).ok,false);
+ await assert.rejects(c.execute('workspace_native_ui_invoke',raceAction),/AGENTOS_FRESH_EXACT_UIA_ELEMENT_REQUIRED/);
+});
+test('native refresh cannot replace observation while a native effect is pending',async()=>{
+ let release,entered,reads=0;
+ const gate=new Promise(r=>{release=r;}),started=new Promise(r=>{entered=r;});
+ const c=raceCtl(async(op,args)=>{if(op==='Observe'){reads++;return raceGood(args);}
+ entered();await gate;return {invocationIssued:true,userGoalVerified:false,foregroundStatus:'PRESERVED',foregroundTouched:false};});
+ await c.execute('workspace_native_ui_observe',target);
+ const effect=c.execute('workspace_native_ui_invoke',raceAction);await started;
+ try{await assert.rejects(c.execute('workspace_native_ui_observe',target),/WORKSPACE_TARGET_BUSY/);
+ assert.equal(reads,1);}
+ finally{release();await effect;}
+ await assert.rejects(c.execute('workspace_native_ui_invoke',{...raceAction,requestId:'native-fixture-new-002'}),/AGENTOS_FRESH_EXACT_UIA_ELEMENT_REQUIRED/);
 });
