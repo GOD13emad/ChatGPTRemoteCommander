@@ -79,14 +79,14 @@ function mutationIdentity(tool,args){
   const deliveryId=own('deliveryId');
   const correlationId=own('correlationId');
   const attemptId=own('attemptId');
-  if(!OPAQUE_UUID.test(deliveryId)
+  if(typeof deliveryId!=='string'||!OPAQUE_UUID.test(deliveryId)
     ||typeof correlationId!=='string'||!TOKEN.test(correlationId)
     ||typeof attemptId!=='string'||!TOKEN.test(attemptId))
    fail('RC012_PRODUCTION_MUTATION_ID_REQUIRED');
   key='delivery:'+deliveryId+':'+correlationId+':'+attemptId;
  }else if(tool==='operation_cancel'){
   const operationId=own('operationId');
-  if(!OPAQUE_UUID.test(operationId))
+  if(typeof operationId!=='string'||!OPAQUE_UUID.test(operationId))
    fail('RC012_PRODUCTION_MUTATION_ID_REQUIRED');
   key='cancel:'+operationId;
  }else if(tool==='workflow_create'){
