@@ -2,6 +2,7 @@ import { rm } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { browserError } from './browser-contract.mjs';
 import { terminateProcessesUsingBrowserProfile } from './browser-owned-processes.mjs';
+import { recoverOwnedChromiumTemp } from './browser-linux-temp.mjs';
 
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 function parseEnvelope(bytes){
@@ -67,7 +68,7 @@ export function createBrowserProcessClient({file,args,timeoutMs=15000,slowAction
     if(!hasExited(c))throw browserError('BROWSER_HELPER_EXIT_FAILED');
    }
    if(profile)terminateProcessesUsingBrowserProfile(profile);
-   if(removeProfile)await removeOwnedProfile(profile);
+   if(removeProfile){recoverOwnedChromiumTemp(profile);await removeOwnedProfile(profile);}
    shutdownChild=null;ownedProfile=null;ownedProfileIsolated=false;shutdownPending=false;
   })().finally(()=>{shutdown=null;});
   return shutdown;
