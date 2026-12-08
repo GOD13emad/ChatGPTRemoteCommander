@@ -32,7 +32,7 @@ import { createAsyncOperationTools } from './async-operations.mjs';
 import { createConversationController } from './conversation-continuation.mjs';
 import { DeliveryStore, deliveryLocation } from './delivery-store.mjs';
 import { createDeliveryTools } from './delivery-tools.mjs';
-import { compactToolSuccessPayload, serializeBoundedJsonResponse, synchronousCommandInput } from './retry-guard.mjs';
+import { compactToolSuccessPayload, serializeBoundedJsonResponse, synchronousCommandInput, shouldAutoDeferCommand } from './retry-guard.mjs';
 import { MutationIdempotencyStore } from './mutation-idempotency.mjs';
 import { createAgentExtensionRegistry } from './agent-extensions.mjs';
 import { createOptionalEventHook } from './optional-event-hook.mjs';
@@ -276,14 +276,14 @@ const TOOLS = [
   },
   {
     name: 'run_project_command',
-    description: LEGACY_FULL_FILESYSTEM ? 'Run one short bounded allowlisted executable directly without a shell. Synchronous calls are hard-limited to 15 seconds; use operation_start with a stable requestId for longer, unknown-duration, or high-output work. Power Mode fullFilesystem=true permits cwd and path arguments outside configured allowedRoots; Python -c and Node eval/print remain blocked.' : 'Run one short bounded allowlisted executable directly in an allowed project directory without a shell. Synchronous calls are hard-limited to 15 seconds; use operation_start with a stable requestId for longer, unknown-duration, or high-output work.',
+    description: LEGACY_FULL_FILESYSTEM ? 'Run an allowlisted executable without a shell. Explicit timeoutMs greater than 10000 routes to durable operation_start with a stable requestId. Short calls remain bounded to 10 seconds. For unknown-duration work prefer operation_start. Power Mode fullFilesystem=true permits cwd and path arguments outside configured allowedRoots; Python -c and Node eval/print remain blocked.' : 'Run an allowlisted executable without a shell in an allowed project directory. Explicit timeoutMs greater than 10000 routes to durable operation_start with a stable requestId. Short calls remain bounded to 10 seconds; use operation_start for unknown-duration work.',
     inputSchema: {
       type: 'object',
       properties: {
         program: { type: 'string', minLength: 1 },
         args: { type: 'array', items: { type: 'string' }, maxItems: 100 },
         cwd: { type: 'string' },
-        timeoutMs: { type: 'integer', minimum: 1000, maximum: 30000 }
+        timeoutMs: { type: 'integer', minimum: 1000, maximum: 3600000 }
       },
       required: ['program'],
       additionalProperties: false
@@ -575,8 +575,10 @@ function rpcError(id, code, message, data) {
 }
 async function executeTool(name, args, executionContext = {}) {
   if (!toolDefinition(name)) throw protocolFailure(200, -32602, 'Unknown tool');
-  if (AUTO_DEFERRED_MUTATIONS.has(name)) {
+  if (AUTO_DEFERRED_MUTATIONS.has(name) || shouldAutoDeferCommand(name, args)) {
     const { requestId, continuation, ...effectArgs } = args ?? {};
+    if(shouldAutoDeferCommand(name,args) && (typeof requestId!=='string'||!requestId))
+      throw new Error('DURABLE_COMMAND_REQUEST_ID_REQUIRED');
     return asyncOperationTools.execute('operation_start', {
       requestId,
       correlationId: requestId,
@@ -594,7 +596,8 @@ async function executeTool(name, args, executionContext = {}) {
     const { requestId, ...effectArgs } = args ?? {};
     // Preserve no-effect transport/semantic/authority checks before durable mutation intent.
     // The outward schema stays backward-compatible, while synchronous command
-    // execution remains hard-bounded to 15 seconds at runtime.
+    // execution remains hard-bounded to 10 seconds at runtime; longer
+    // explicitly requested commands use operation_start above.
     if (name === 'run_project_command') await prepareProjectCommand(ctx, synchronousCommandInput(effectArgs));
     if (name === 'run_shell') await prepareShellCommand(ctx, synchronousCommandInput(effectArgs));
     // Preserve the same idempotency key in the per-target journal.

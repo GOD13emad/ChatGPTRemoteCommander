@@ -82,7 +82,7 @@ test('HTTP async operation returns immediately, retry is idempotent, and output 
       allowedPrograms: ['node'],
       maxReadBytes: 1024 * 1024,
       maxWriteBytes: 1024 * 1024,
-      maxCommandMs: 10000,
+      maxCommandMs: 20000,
       auditLog: 'var/audit.jsonl',
       asyncOperations: {
         enabled: true,
@@ -189,6 +189,32 @@ test('HTTP async operation returns immediately, retry is idempotent, and output 
     const durableState = await fs.readFile(path.join(stateRoot, 'operations', first.operationId, 'state.json'), 'utf8');
     assert.equal(durableState.includes(effect), false);
     assert.equal(durableState.includes(fixture), false);
+
+    enterPhase('declared-long-command-auto-defer');
+    const autoEffect=path.join(canonicalDataRoot,'follow.txt');
+    const autoInput={
+      requestId:'http-automatic-command-15000',
+      program:'node', args:[fixture,'effect',autoEffect,'1200'],
+      cwd:canonicalDataRoot,timeoutMs:15000
+    };
+    const deferred=await post(port,31,'run_project_command',autoInput);
+    assert.ok(/^[a-f0-9-]{36}$/.test(deferred.operationId??''));
+    assert.equal(deferred.status,'QUEUED');
+    const autoRetry=await post(port,32,'run_project_command',autoInput);
+    assert.equal(autoRetry.operationId,deferred.operationId);
+    assert.equal(autoRetry.duplicate,true);
+    await assert.rejects(post(port,33,'run_project_command',
+      {...autoInput,timeoutMs:15500}),/REQUEST_ID_CONFLICT/);
+    await assert.rejects(post(port,35,'run_project_command',
+      {...autoInput,requestId:undefined}),/DURABLE_COMMAND_REQUEST_ID_REQUIRED/);
+    await assert.rejects(post(port,36,'run_project_command',
+      {...autoInput,requestId:'http-oversized-3600001',timeoutMs:3600001}),/timeoutMs/i);
+    const autoTerminal=await waitTerminal(port,deferred.operationId);
+    assert.equal(autoTerminal.status,'SUCCEEDED');
+    assert.equal(await fs.readFile(autoEffect,'utf8'),'x');
+    const autoResult=await post(port,34,'operation_result',
+      {operationId:deferred.operationId,tailBytes:128});
+    assert.equal(autoResult.stdoutTail,'effect-done');
 
     enterPhase('large-output-start');
     const large = await post(port, 4, 'operation_start', {
