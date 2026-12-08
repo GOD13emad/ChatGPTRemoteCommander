@@ -354,11 +354,15 @@ export function createWorkspaceController({callDriver=defaultCuaCall,nativeCall=
    if(!['brave','chrome','msedge','firefox'].includes(input.application))
     throw fail('AGENTOS_NATIVE_APPLICATION_INVALID');
    if(name==='workspace_native_ui_observe'){
+    if(busy.has(id))throw fail('WORKSPACE_TARGET_BUSY');
+    busy.add(id);
+    try{
     // A failed refresh must not leave the previous action snapshot usable.
     nativeSnapshots.delete(id);
     const value=await nativeCall('Observe',input,{platform,env});
+    const targetUncertain=pending.has('native:'+id)||!!await journal.pending('native:'+id);
     const indexed=new Map();
-    for(const e of value.elements??[]){
+    for(const e of Array.isArray(value?.elements)?value.elements:[]){
      if(e.enabled===true&&typeof e.fingerprint==='string'&&
         (e.invokeAvailable===true||e.valueAvailable===true)){
       indexed.set(e.fingerprint,{name:e.name,enabled:e.enabled,
@@ -367,7 +371,7 @@ export function createWorkspaceController({callDriver=defaultCuaCall,nativeCall=
      }
     }
     const snapshotId='n'+randomBytes(4).toString('hex');
-    const ownerVerified=value.ok===true&&value.mode==='NATIVE_UIA_OBSERVE'&&
+    const ownerVerified=value?.ok===true&&Array.isArray(value.elements)&&value.mode==='NATIVE_UIA_OBSERVE'&&
       value.pid===input.pid&&value.windowHandle===input.windowId&&
       value.application===input.application&&value.provider==='windows-uia-native'&&
       value.physicalInputTouched===false&&value.foregroundStatus==='PRESERVED'&&value.foregroundTouched===false&&
@@ -378,9 +382,10 @@ export function createWorkspaceController({callDriver=defaultCuaCall,nativeCall=
       ownerVerified,pid:input.pid,windowId:input.windowId,ownerSid:value.principalSid});
     return {ok:usable,mode:'NATIVE_UIA_READ_ONLY',target:id,application:input.application,
       provider:'windows-uia-native',snapshotId:usable?snapshotId:null,
-      targetUncertain:pending.has('native:'+id)||!!await journal.pending('native:'+id),
-      physicalInputTouched:value.physicalInputTouched??null,focusChanged:value.foregroundTouched??null,
-      focusStatus:value.foregroundStatus,value};
+      targetUncertain,
+      physicalInputTouched:value?.physicalInputTouched??null,focusChanged:value?.foregroundTouched??null,
+      focusStatus:value?.foregroundStatus??null,...(usable?{value}:{})};
+    }finally{busy.delete(id);}
    }
    const isSetValue=name==='workspace_native_ui_set_value';
    const operation=isSetValue?'SetValue':'Invoke';
@@ -392,7 +397,8 @@ export function createWorkspaceController({callDriver=defaultCuaCall,nativeCall=
       (!isSetValue||(typeof input.value==='string'&&input.value.length>=1&&input.value.length<=1024&&!input.value.includes('\0')));
    if(!contractOk)throw fail(isSetValue?'AGENTOS_NATIVE_SET_VALUE_CONTRACT_INVALID':'AGENTOS_NATIVE_INVOKE_CONTRACT_INVALID');
    if(seen.has(input.requestId))throw fail('WORKSPACE_DUPLICATE_REQUEST_NO_REPLAY');
-   if(busy.has(id)||pending.has('native:'+id)||await journal.pending('native:'+id))
+   if(busy.has(id)||pending.has('native:'+id)||await journal.pending('native:'+id)||
+     busy.has(id)||pending.has('native:'+id))
     throw fail('WORKSPACE_TARGET_RECONCILIATION_REQUIRED');
    const snap=nativeSnapshots.get(id);
    const entry=snap?.elements.get(input.fingerprint);
