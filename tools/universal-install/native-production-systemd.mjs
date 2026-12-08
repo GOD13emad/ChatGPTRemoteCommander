@@ -227,7 +227,14 @@ export function createNativeLinuxProductionService({
   if(action==='activate'){
    if(fs.existsSync(backup)){
     trustedTree(backup,uid);
-    if(!fs.readFileSync(backup).equals(raw))
+    const st=fs.lstatSync(backup,{bigint:true});
+    if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1n||
+       st.uid!==BigInt(uid)||(st.mode&0o077n)!==0n||
+       st.size<100n||st.size>8192n)
+      fail('RC012_SYSTEMD_BASELINE_BACKUP_CONFLICT');
+    const saved=readPinnedFileSync(backup,8192,st,
+      'RC012_SYSTEMD_BASELINE_BACKUP_CONFLICT');
+    if(!saved.equals(raw))
       fail('RC012_SYSTEMD_BASELINE_BACKUP_CONFLICT');
    }else{
     const fd=fs.openSync(backup,'wx',0o600);

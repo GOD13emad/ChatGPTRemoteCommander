@@ -478,3 +478,17 @@ testLinux('effect adapter rejects absent or wrong activation digest',()=>{
   assert.equal(f.calls.filter(x=>x.includes('restart')).length,0);
  }finally{f.cleanup();}
 });
+
+testLinux('activation refuses an existing aliased rollback baseline before service effect',()=>{
+ const f=fixture();try{
+  const backup=f.file+'.rc012-baseline';
+  const alias=path.join(f.dir,'retained-baseline-alias');
+  fs.writeFileSync(backup,f.baseline,{mode:0o600});
+  fs.linkSync(backup,alias);
+  assert.throws(()=>f.adapter.activate(f.plan),{code:'RC012_SYSTEMD_BASELINE_BACKUP_CONFLICT'});
+  assert.equal(fs.readFileSync(f.file,'utf8'),f.baseline);
+  assert.equal(fs.readFileSync(alias,'utf8'),f.baseline);
+  assert.equal(fs.statSync(backup).nlink,2);
+  assert.equal(f.calls.filter(x=>x.includes('restart')).length,0);
+ }finally{f.cleanup();}
+});

@@ -63,7 +63,8 @@ const files = [
   "test/j01-owner-snapshot.test.mjs",
   "test/v101-j01-webauthn-standalone.test.mjs",
   "test/rc012-windows-owner-no-grant-bootstrap.test.mjs",
-  "test/rc012-windows-canary-source-pin-negative.test.mjs"
+  "test/rc012-windows-canary-source-pin-negative.test.mjs",
+  "test/rc012-windows-canary-profile-race-negative.test.mjs"
 ];
 
 // Keep each test executable once. WorkflowStore's two slow process fixtures
@@ -120,7 +121,8 @@ const batches = [
   files.slice(58, 59), // J01 immutable signed owner snapshot and replay denial
   files.slice(59, 60), // J01 WebAuthn exact signed assertion and nonce scope
   files.slice(60, 61), // Windows owner private DACL roots and trust pin, disposable native fixture
-  files.slice(61, 62) // Windows Canary immutable template, isolated Git and inert owner effects
+  files.slice(61, 62), // Windows Canary immutable template, isolated Git and inert owner effects
+  files.slice(62, 63) // Windows Canary same-byte replacement race, isolated owner profile fixture
 ];
 if(batches.flat().length!==files.length
   ||new Set(batches.flat()).size!==files.length
