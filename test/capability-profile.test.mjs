@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { migrateCapabilityConfig, compareCapabilityState, deriveCapabilitySet, mergeConfigDefaults } from '../src/capability-profile.mjs';
+import { migrateCapabilityConfig, compareCapabilityState, deriveCapabilitySet, mergeConfigDefaults, deriveHybridRouteIntent } from '../src/capability-profile.mjs';
 
 const defaults = () => ({
   host:'127.0.0.1',port:47831,allowedRoots:['X'],allowedPrograms:['git'],
@@ -253,4 +253,79 @@ test('configuration merge ignores inherited object-valued prototype keys', t => 
   assert.equal(Object.hasOwn(merged, key), true);
   assert.deepEqual(merged[key], { privilege: 'escalated' });
   assert.deepEqual(merged.safe, { enabled: true });
+});
+
+test('RC-HYBRID-DUAL-AI standard requires isolated default, even with forged reuse preference',()=>{
+  const normal=migrateCapabilityConfig({defaultConfig:defaults(),requestStandard:true});
+  assert.equal(normal.config.powerMode.browserControl.requestedRoutePreference,'OWNED_ISOLATED');
+  const p=deriveHybridRouteIntent({...normal.config,powerMode:{
+    ...normal.config.powerMode,browserControl:{...normal.config.powerMode.browserControl,
+      requestedRoutePreference:'EXISTING_SAME_OWNER_VIA_BROKER',userBrowserProfileReuse:true}
+  }});
+  assert.equal(p.preferredBrowserRoute,'OWNED_ISOLATED');
+  assert.equal(p.effectiveSessionReuseGrant,false);
+  assert.equal(p.effectiveWorkflowGrant,false);
+  assert.equal(p.nativeCredentialHandling,'OWNER_OS_ONLY_NO_EXPORT');
+  assert.ok(Object.isFrozen(p));
+});
+
+test('RC-HYBRID-DUAL-AI explicit power prefers existing owner session as INTENT, not access grant',()=>{
+  const power=migrateCapabilityConfig({defaultConfig:defaults(),requestPower:true,workflowDirectory:'C:\\state\\wf'});
+  const p=deriveHybridRouteIntent(power.config);
+  assert.equal(power.config.powerMode.browserControl.requestedRoutePreference,'EXISTING_SAME_OWNER_VIA_BROKER');
+  assert.equal(p.tier,'FULL_POWER');
+  assert.equal(p.preferredBrowserRoute,'EXISTING_SAME_OWNER_VIA_BROKER');
+  assert.equal(p.browserWorkflowsRequested,true);
+  assert.equal(p.requireVerifiedCurrentAIClient,true);
+  assert.equal(p.requireNativeOwnerSession,true);
+  assert.equal(p.requireScopedSignedWorkerForEffects,true);
+  assert.equal(p.requireExactTargetAndRevocation,true);
+  assert.equal(p.foregroundPolicy,'EXPLICIT_CURRENT_TARGET_ONLY');
+  assert.equal(p.effectiveSessionReuseGrant,false);
+  assert.equal(p.effectiveWorkflowGrant,false);
+  // Existing browser and GUI effect engines remain deny-by-default.
+  assert.equal(power.config.powerMode.browserControl.userBrowserProfileReuse,false);
+  assert.equal(power.config.powerMode.browserControl.workflowBrowserAllowed,false);
+  assert.equal(power.config.powerMode.guiControl.workflowTakeoverAllowed,false);
+  const preserved=migrateCapabilityConfig({defaultConfig:defaults(),existingConfig:power.config});
+  assert.equal(preserved.config.powerMode.browserControl.requestedRoutePreference,'EXISTING_SAME_OWNER_VIA_BROKER');
+  assert.equal(preserved.config.powerMode.browserControl.userBrowserProfileReuse,false);
+});
+
+test('RC-HYBRID-DUAL-AI no forged tier or disabled browser/workflow can imply existing owner access',()=>{
+  const full=migrateCapabilityConfig({defaultConfig:defaults(),requestPower:true});
+  for(const candidate of [
+    {...full.config,capabilityProfile:{...full.profile,explicitlyAuthorized:false}},
+    {...full.config,capabilityProfile:{...full.profile,tier:'STANDARD'}},
+    {...full.config,powerMode:{...full.config.powerMode,enabled:false}},
+    {...full.config,powerMode:{...full.config.powerMode,browserControl:{enabled:false}}},
+    {...full.config,capabilityProfile:{...full.profile,disabledCapabilities:['browser.background']}}
+  ]){
+    const p=deriveHybridRouteIntent(candidate);
+    assert.equal(p.preferredBrowserRoute,'OWNED_ISOLATED');
+    assert.equal(p.browserWorkflowsRequested,false);
+    assert.equal(p.effectiveSessionReuseGrant,false);
+  }
+  const workflowDisabled={...full.config,capabilityProfile:{
+    ...full.profile,disabledCapabilities:['workflow.durable']}};
+  const p=deriveHybridRouteIntent(workflowDisabled);
+  assert.equal(p.preferredBrowserRoute,'EXISTING_SAME_OWNER_VIA_BROKER');
+  assert.equal(p.browserWorkflowsRequested,false);
+  assert.equal(p.effectiveWorkflowGrant,false);
+  assert.equal(deriveHybridRouteIntent().preferredBrowserRoute,'OWNED_ISOLATED');
+});
+
+test('RC-HYBRID-DUAL-AI full access requires native OS broker proof and never exports secrets',()=>{
+  assert.throws(()=>migrateCapabilityConfig({
+    defaultConfig:defaults(),requestFullAccess:true
+  }),/FULL_ACCESS_NATIVE_BROKER_PROOF_REQUIRED/);
+  const full=migrateCapabilityConfig({
+    defaultConfig:defaults(),requestFullAccess:true,
+    nativeBrokerPlatform:'linux',nativeBrokerProof:{ok:true,action:'os.probe',root:true,effectiveUid:0}
+  });
+  assert.equal(full.profile.tier,'FULL_ACCESS');
+  assert.equal(deriveHybridRouteIntent(full.config).nativeCredentialHandling,'OWNER_OS_ONLY_NO_EXPORT');
+  assert.equal(deriveHybridRouteIntent(full.config).effectiveSessionReuseGrant,false);
+  const down=migrateCapabilityConfig({defaultConfig:defaults(),existingConfig:full.config,requestStandard:true});
+  assert.equal(down.config.powerMode.browserControl.requestedRoutePreference,'OWNED_ISOLATED');
 });
