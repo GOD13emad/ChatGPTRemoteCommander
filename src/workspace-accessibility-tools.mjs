@@ -98,22 +98,44 @@ export function createWorkspaceAccessibilityTools({gui,transport=nativeAtspi,ses
   return found[0];
  };
  const through=async(s,args,command,extra={})=>transport({command,pid:s.pid,windowTitle:s.title,...extra});
+ // Failed admission with a known native lease is cleanup-only state.
+ // Do not make a replacement lease in the request which reconciles it.
+ const cleanupAdmission=async(lease,state)=>{
+  let ended;
+  try{ended=await gui('gui_session_end',{lease});}
+  catch{error('LEASE_END_UNCONFIRMED');}
+  if(ended?.ok!==true||sessions.get(lease)!==state)error('LEASE_END_UNCONFIRMED');
+  sessions.delete(lease);
+ };
  return {definitions:workspaceAccessibilityDefinitions,execute:async(name,args={})=>{
   if(name==='workspace_accessibility_open'){
-   identity(args);prune();if(sessions.size>=12)error('LEASE_CAPACITY');
+   identity(args);prune();
    if(args.mode==='takeover'&&(!args.explicitUserAuthorization||args.explicitUserAuthorization.length<8))error('AUTHORIZATION_REQUIRED');
    const key=targetKey(args.processId,args.handle);
    admit(key);
    try{
-   if([...sessions.values()].some(s=>s.closing&&targetKey(s.pid,s.handle)===key))error('LEASE_CLOSING');
+   const closing=[...sessions.entries()].filter(([,s])=>s.closing&&targetKey(s.pid,s.handle)===key);
+   if(closing.length){
+    if(closing.length===1&&closing[0][1].admissionFailed===true){
+     await cleanupAdmission(closing[0][0],closing[0][1]);
+     error('LEASE_CLEANUP_CONFIRMED_RETRY_OPEN');
+    }
+    error('LEASE_CLOSING');
+   }
+   if(sessions.size>=12)error('LEASE_CAPACITY');
    await guiReady();
    // Lease time starts before the native admission, not after slow GUI verification.
    const createdAt=clock();
    if(!Number.isSafeInteger(createdAt)||createdAt<0)error('LEASE_UNBOUND');
    const begin=await gui('gui_session_begin',{mode:args.mode,ttlSeconds:50,...(args.mode==='takeover'?{explicitUserAuthorization:args.explicitUserAuthorization}:{})});
-   if(!begin?.lease||begin.mode!==args.mode)error('LEASE_NOT_GRANTED');
+   const lease=begin?.lease;
+   // An unknown or colliding token is not safe to release here. Native
+   // admission/reconciliation remains responsible for unidentifiable leases.
+   if(typeof lease!=='string'||lease.length<1||lease.length>128||sessions.has(lease))
+    error('LEASE_NOT_GRANTED');
+   const w={pid:args.processId,handle:args.handle,title:''};
    try{
-    const w={pid:args.processId,handle:args.handle,title:''};
+    if(begin.ok!==true||begin.mode!==args.mode)error('LEASE_NOT_GRANTED');
     const rows=await gui('gui_list_windows',{lease:begin.lease});
     const matches=(rows?.windows||[]).filter(x=>(x.processId??x.ProcessId)===w.pid&&String(x.handle??x.Handle)===w.handle);
     if(matches.length!==1||!ownerBrowser(matches[0]))error('OWNER_BROWSER_UNVERIFIED');
@@ -124,7 +146,14 @@ export function createWorkspaceAccessibilityTools({gui,transport=nativeAtspi,ses
     if(!live(state,clock())||sessions.has(begin.lease))error('LEASE_UNBOUND');
     sessions.set(begin.lease,state);
     return {ok:true,lease:begin.lease,mode:args.mode,processId:w.pid,handle:w.handle,semanticOnly:true,monitorCoordinatesUsed:false};
-   }catch(e){await gui('gui_session_end',{lease:begin.lease});throw e}
+   }catch(e){
+    if(sessions.has(lease))error('LEASE_UNBOUND');
+    const failed={...w,mode:args.mode,createdAt,expiresAt:createdAt+45000,
+     elements:new Map(),busy:false,closing:true,admissionFailed:true};
+    sessions.set(lease,failed);
+    await cleanupAdmission(lease,failed);
+    throw e;
+   }
    }finally{fences.delete(key);}
   }
   if(name==='workspace_accessibility_end'){
