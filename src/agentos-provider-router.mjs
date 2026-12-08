@@ -25,6 +25,8 @@ export function chooseAgentOSProvider(input={}){
  if(!TARGETS.has(target)||!OS.has(platform))throw Error('AGENTOS_INPUT_INVALID');
  if(typeof capabilities!=='object'||!capabilities||Array.isArray(capabilities)
     ||typeof grants!=='object'||!grants||Array.isArray(grants))throw Error('AGENTOS_INPUT_INVALID');
+ if(typeof application!=='object'||!application||Array.isArray(application))
+  throw Error('AGENTOS_INPUT_INVALID');
  const planner=b(capabilities.codexAuthenticated)&&b(capabilities.codexAppServer)
    ? 'codex-app-server' : 'commander-workflow';
  const family=application.browserFamily??'unknown';
