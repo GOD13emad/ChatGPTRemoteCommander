@@ -131,13 +131,13 @@ export function createNativeFileJournal({
       if(['VERIFIED','ROLLBACK_VERIFIED','NO_CHANGE_VERIFIED','PRE_EFFECT_ABORTED'].includes(stage))
         terminal=true;
     },
-    async readActivationBaseline({packageVersion}={}){
+    async readActivationBaseline({packageVersion,activationTransactionId}={}){
       // A previous verified activation is a rollback source, not a new
       // permission grant. Only the exact owner-private, one-link journal is
       // eligible; an incomplete or superseded activation is never replayed.
       checkLock();
       const reject=()=>fail('UNIVERSAL_NATIVE_JOURNAL_BASELINE_NOT_VERIFIED');
-      if(!finiteString(packageVersion))reject();
+      if(!finiteString(packageVersion)||!id.test(activationTransactionId??''))reject();
       ownerRoot(root);
       const events=path.join(root,'events.jsonl');
       let st;
@@ -164,7 +164,7 @@ export function createNativeFileJournal({
         if(stage==='INTENT_COMMITTED'&&summary.action==='activate'){
           if(pending.has(txn))reject();
           pending.set(txn,{digest:summary.baselineServiceSha256,
-            version:summary.version});
+            version:summary.version,activationTransactionId:txn});
           active=null; // newer unresolved activation invalidates earlier receipt
         }else if(stage==='VERIFIED'&&summary.action==='activate'){
           const intent=pending.get(txn);
@@ -179,6 +179,7 @@ export function createNativeFileJournal({
         }
       }
       if(pending.size||!active||active.version!==packageVersion||
+        active.activationTransactionId!==activationTransactionId||
         !id.test(active.digest??''))reject();
       return active.digest;
     },

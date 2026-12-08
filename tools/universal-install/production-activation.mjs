@@ -157,7 +157,19 @@ export async function executeProductionActivation({
       let pinned;
       try{
         pinned=action==='rollback'
-          ?await journal.readActivationBaseline({packageVersion:baseline.packageVersion})
+          ?await journal.readActivationBaseline({
+            packageVersion:baseline.packageVersion,
+            // Recover only the original *activation* transaction for the
+            // same immutable source, package, legacy and Tunnel identity.
+            // Rollback must remain possible if a previously published
+            // release becomes unavailable after activation.
+            activationTransactionId:planProductionActivation({
+              ...baseline,
+              bootstrapScope:'OWNER_PINNED_READ_ONLY_CANARY',
+              publicationState:channel==='stable'?'PUBLISHED_ACCEPTED':'UNPUBLISHED',
+              releasePublishedAndAccepted:channel==='stable'
+            },{action:'activate',channel}).transactionId
+          })
           :await adapter.captureActivationBaseline();
         if(typeof pinned!=='string'||!HEX.test(pinned))
           FAIL('RC012_ACTIVATION_BASELINE_EVIDENCE_REQUIRED');
