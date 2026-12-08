@@ -432,3 +432,15 @@ testLinux('rollback refuses a hard-linked retained baseline before any service e
   assert.equal(f.calls.filter(x=>x.includes('restart')).length,calls);
  }finally{f.cleanup();}
 });
+
+testLinux('pre-existing staging pathname is preserved on exclusive-open collision',()=>{
+ const f=fixture();try{
+  const temp=path.join(f.dir,'.rc012-staging-'+activePlan.transactionId.slice(0,32));
+  const other=Buffer.from('unrelated retained staging evidence');
+  fs.writeFileSync(temp,other,{flag:'wx',mode:0o600});
+  assert.throws(()=>f.adapter.activate(activePlan),{code:'EEXIST'});
+  assert.deepEqual(fs.readFileSync(temp),other);
+  assert.equal(fs.readFileSync(f.file,'utf8'),f.baseline);
+  assert.equal(f.calls.filter(x=>x.includes('restart')).length,0);
+ }finally{f.cleanup();}
+});

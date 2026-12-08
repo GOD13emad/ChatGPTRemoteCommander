@@ -254,16 +254,37 @@ export function createNativeLinuxProductionService({
   const target=action==='activate'?rendered:rollbackTarget;
   const dir=path.dirname(file);
   const temp=path.join(dir,'.rc012-staging-'+plan.transactionId.slice(0,32));
+  let staged=null;
   try{
    const fd=fs.openSync(temp,'wx',0o600);
-   try{fs.writeFileSync(fd,target);fs.fsyncSync(fd);}finally{fs.closeSync(fd);}
+   try{
+    staged=fs.fstatSync(fd,{bigint:true});
+    fs.writeFileSync(fd,target);fs.fsyncSync(fd);
+   }finally{fs.closeSync(fd);}
+   const live=fs.lstatSync(temp,{bigint:true});
+   if(!live.isFile()||live.isSymbolicLink()||live.nlink!==1n||
+      live.dev!==staged.dev||live.ino!==staged.ino)
+    fail('RC012_SYSTEMD_STAGING_IDENTITY_CHANGED');
    if(sha(fs.readFileSync(file))!==before.sha256)
     fail('RC012_SYSTEMD_PRE_RENAME_CHANGED');
    fs.renameSync(temp,file);
    observedDigest=sha(target);
    const dirfd=fs.openSync(dir,'r');
    try{fs.fsyncSync(dirfd);}finally{fs.closeSync(dirfd);}
-  }finally{if(fs.existsSync(temp))fs.unlinkSync(temp);}
+  }finally{
+   // An EEXIST collision or a replacement pathname is not our file to delete.
+   if(staged){
+    let live;
+    try{live=fs.lstatSync(temp,{bigint:true});}
+    catch(e){if(e.code!=='ENOENT')throw e;}
+    if(live){
+     if(!live.isFile()||live.isSymbolicLink()||live.nlink!==1n||
+        live.dev!==staged.dev||live.ino!==staged.ino)
+      fail('RC012_SYSTEMD_STAGING_IDENTITY_CHANGED');
+     fs.unlinkSync(temp);
+    }
+   }
+  }
   run('systemctl',['--user','daemon-reload']);
   run('systemctl',['--user','restart',unit]);
   const after=read();
