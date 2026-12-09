@@ -398,3 +398,67 @@ test('AT-SPI browser identity requires an exact recognized name, not substring b
   }
  }
 });
+
+// RC_MMZ_ATSPI_EXPIRED_NATIVE_LEASE_RETAIN: local TTL is not evidence that
+// the underlying native lease was successfully ended. Retain cleanup-only state.
+test('expired AT-SPI lease retains native end obligation across shared request adapters',async()=>{
+ for(const failure of ['negative','throw']){
+  const sessions=new Map(),calls=[];let now=1000,serial=0,endAllowed=false;
+  const gui=async(method,args)=>{
+   calls.push(method);
+   if(method==='gui_status')return {ok:true,available:true};
+   if(method==='gui_session_begin')return {ok:true,mode:args.mode,lease:'expiring-'+(++serial)};
+   if(method==='gui_list_windows')return {ok:true,windows:[
+    {...OWNER,wmClass:'firefox_firefox',title:'Synthetic owner window',focused:true}]};
+   if(method==='gui_session_end'){
+    if(!endAllowed&&failure==='throw')throw Error('synthetic native end transport lost');
+    return {ok:endAllowed};
+   }
+   throw Error('UNEXPECTED_'+method);
+  };
+  const make=()=>createWorkspaceAccessibilityTools({
+   gui,sessions,now:()=>now,transport:async()=>{throw Error('UNEXPECTED_NATIVE_EFFECT')}
+  });
+  const open=()=>make().execute('workspace_accessibility_open',{...OWNER,mode:'observe'});
+  const first=(await open()).lease;
+  now+=46000; // local TTL 45 s, native grant requested for 50 s
+  await assert.rejects(open(),/LEASE_CLOSING/);
+  assert.equal(serial,1,'must not allocate a second native lease');
+  assert.equal(sessions.has(first),true,'retain native lease until confirmed end');
+  await assert.rejects(make().execute('workspace_accessibility_snapshot',
+   {...OWNER,lease:first}),/LEASE_UNBOUND/);
+  assert.equal(calls.filter(x=>x==='gui_session_end').length,0);
+  await assert.rejects(make().execute('workspace_accessibility_end',{lease:first}),
+   /LEASE_END_UNCONFIRMED|synthetic native end transport lost/);
+  assert.equal(sessions.has(first),true);
+  await assert.rejects(open(),/LEASE_CLOSING/);
+  assert.equal(serial,1);
+  endAllowed=true;
+  assert.equal((await make().execute('workspace_accessibility_end',{lease:first})).ok,true);
+  assert.equal(sessions.has(first),false);
+  assert.equal((await open()).lease,'expiring-2');
+  assert.equal(serial,2);
+ }
+});
+test('clock rollback revokes expired AT-SPI token without dropping cleanup proof',async()=>{
+ const sessions=new Map();let now=1000,serial=0,ended=0;
+ const gui=async(method,args)=>{
+  if(method==='gui_status')return {ok:true,available:true};
+  if(method==='gui_session_begin')return {ok:true,lease:'clock-'+(++serial),mode:args.mode};
+  if(method==='gui_list_windows')return {ok:true,windows:[
+   {...OWNER,wmClass:'firefox',title:'Synthetic owner window',focused:true}]};
+  if(method==='gui_session_end'){ended++;return {ok:true};}
+  throw Error('UNEXPECTED_'+method);
+ };
+ const make=()=>createWorkspaceAccessibilityTools({
+  gui,sessions,now:()=>now,transport:async()=>{throw Error('UNEXPECTED_NATIVE_EFFECT')}
+ });
+ const open=()=>make().execute('workspace_accessibility_open',{...OWNER,mode:'observe'});
+ const first=(await open()).lease;
+ now=999;
+ await assert.rejects(open(),/LEASE_CLOSING/);
+ assert.equal(serial,1);assert.equal(sessions.has(first),true);
+ assert.equal((await make().execute('workspace_accessibility_end',{lease:first})).ok,true);
+ assert.equal(ended,1);
+ assert.equal((await open()).lease,'clock-2');
+});
