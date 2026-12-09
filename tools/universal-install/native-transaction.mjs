@@ -259,13 +259,25 @@ export async function executeNativeTransaction({
       targetChatBindingSha256:routeBaseline.candidateBindingSha256
     }:{})
   });
-  if(action==='plan')return outcome(atCandidate
-    ?routeBaseline?'READY_TO_ROUTE_CUTOVER':'ALREADY_INSTALLED'
+  // A matching installed version is not a source-pinned installed payload.
+  // Windows registry/FileVersion and Linux dpkg --verify do not bind this
+  // installation to the exact approved candidate artifact and source commit.
+  // Until a real OS-native installed-identity attestor is qualified, fail
+  // closed BEFORE owner approval, journal claim, or any ChatGPT route effect.
+  const unverifiedRouteReuse=routeBaseline!==null&&atCandidate;
+  if(action==='plan')return outcome(unverifiedRouteReuse
+    ?'BLOCKED_INSTALLED_IDENTITY_UNVERIFIED'
+    :atCandidate?'ALREADY_INSTALLED'
     :spec.installationKind==='fresh'?'READY_TO_FIRST_INSTALL':'READY_TO_APPLY',plan,{
     plan,packageOnly:routeBaseline===null,approvalIssued:false,
     tierARouteCutoverVerified:false,
-    sourceCommitVerified:false,independentReleaseProvenanceVerified:false
+    sourceCommitVerified:false,independentReleaseProvenanceVerified:false,
+    ...(unverifiedRouteReuse?{
+      requiredEvidence:'VERIFIED_OS_NATIVE_INSTALLED_PAYLOAD_SOURCE_BINDING'
+    }:{})
   });
+  if(unverifiedRouteReuse)
+    fail('UNIVERSAL_NATIVE_TIER_A_INSTALLED_IDENTITY_UNVERIFIED');
   assert(journal&&['claim','write','close'].every(k=>typeof journal[k]==='function')
     &&typeof approve==='function',
     'UNIVERSAL_NATIVE_EFFECT_AUTHORITY_REQUIRED');

@@ -126,36 +126,36 @@ for(const platform of ['windows','linux']){
     }
   });
 
-  test(`${platform}: installed native candidate performs ROUTE ONLY without reinstall`,async()=>{
+  test(`${platform}: route-only demands genuine installed source attestation before effects`,async()=>{
     const f=fixture(platform);f.setInstalled(f.input.candidate.version);
     const plan=await executeNativeTransaction({action:'plan',input:f.input,
       adapter:f.adapter,tierACutover:f.tierACutover});
-    assert.equal(plan.status,'READY_TO_ROUTE_CUTOVER');
+    assert.equal(plan.status,'BLOCKED_INSTALLED_IDENTITY_UNVERIFIED');
+    assert.equal(plan.requiredEvidence,
+      'VERIFIED_OS_NATIVE_INSTALLED_PAYLOAD_SOURCE_BINDING');
     f.calls.length=0;
-    const r=await executeNativeTransaction({action:'apply',...f});
-    assert.equal(r.status,'NATIVE_INSTALLED_TIER_A_CUTOVER_VERIFIED');
-    assert.equal(r.nativePackageEffectPerformed,false);
-    assert.equal(f.calls.includes('install'),false);
+    await assert.rejects(executeNativeTransaction({action:'apply',...f}),
+      {code:'UNIVERSAL_NATIVE_TIER_A_INSTALLED_IDENTITY_UNVERIFIED'});
+    assert.deepEqual(f.calls,['inspectRoute']);
+    assert.deepEqual(f.events,[]);
+    assert.equal(f.route(),'LEGACY');
     assert.equal(f.installed(),f.input.candidate.version);
-    assert.equal(f.route(),'CANDIDATE');
-    assert.equal(f.approvals(),1);
-    assert.deepEqual(f.events,[
-      'claim','INTENT_COMMITTED','NATIVE_PACKAGE_REUSED',
-      'ROUTE_EFFECT_STARTED','ROUTE_VERIFIED','VERIFIED','close']);
+    assert.equal(f.approvals(),0);
   });
 
-  test(`${platform}: route-only failure restores old ChatGPT route, retains installed package`,async()=>{
+  test(`${platform}: correct installed version and local integrity do not prove approved source`,async()=>{
+    // This synthetic adapter claims correct version and integrity even if
+    // installed bytes differ from the independently pinned candidate source.
     const f=fixture(platform);f.setInstalled(f.input.candidate.version);
     f.setMode('missing-chat');
     await assert.rejects(executeNativeTransaction({action:'apply',...f}),
-      {code:'UNIVERSAL_NATIVE_EFFECT_FAILED_BASELINE_PRESERVED'});
+      {code:'UNIVERSAL_NATIVE_TIER_A_INSTALLED_IDENTITY_UNVERIFIED'});
     assert.equal(f.route(),'LEGACY');
     assert.equal(f.installed(),f.input.candidate.version);
+    assert.equal(f.calls.includes('activateRoute'),false);
     assert.equal(f.calls.includes('install'),false);
-    assert.equal(f.calls.includes('packageRollback'),false);
-    assert.ok(f.events.includes('ROUTE_ROLLBACK_VERIFIED'));
-    assert.ok(f.events.includes('NO_CHANGE_VERIFIED'));
-    assert.equal(f.events.includes('ROLLBACK_STARTED'),false);
+    assert.deepEqual(f.events,[]);
+    assert.equal(f.approvals(),0);
   });
 
   test(`${platform}: unauthorized Worker and other-account effects remain unresolved`,async()=>{

@@ -145,11 +145,16 @@ capability*, not a blanket installation or authenticated Tier-A route gate.
   verification, authenticated current-ChatGPT route activation and route
   verification before one final `VERIFIED` receipt. The previous working
   route remains the rollback target; there is no immediate legacy deletion.
-- If the exact candidate package is **already installed** but the owner's
-  current ChatGPT route is still on the legacy Core, the same engine performs
-  a **route-only** transaction (`NATIVE_PACKAGE_REUSED`) rather than
-  uninstalling/reinstalling 0.12. Failure restores the old route without
-  reverting the pre-existing installed package.
+- If the candidate version is **already installed** but the owner's
+  current ChatGPT route remains legacy, a future **route-only** transaction
+  must first prove the installed payload/source is the exact independently
+  approved release (not merely the same registry/dpkg version). Until an
+  OS-native, source-bound installed-package attestor is qualified, plan returns
+  `BLOCKED_INSTALLED_IDENTITY_UNVERIFIED` and apply rejects
+  `UNIVERSAL_NATIVE_TIER_A_INSTALLED_IDENTITY_UNVERIFIED` **before** approval,
+  journal claim or route mutation. No automatic reinstall is attempted.
+  This preserves the intended `NATIVE_PACKAGE_REUSED` design without treating
+  a same-version-but-different installed binary as trusted.
 - A failed route verification restores the previous route **before** any
   automatic package rollback. A foreign route mutation, missing authenticated
   current-chat witness or unverified restoration retains the lock for explicit
