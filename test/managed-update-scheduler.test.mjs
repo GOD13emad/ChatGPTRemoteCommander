@@ -218,7 +218,7 @@ test('native updater timer selects trusted installed Linux Node over old runtime
  assert.deepEqual(checks,['/usr/lib/chatgpt-remote-commander/runtime']);
  for(const untrusted of [{...st,uid:1000},{...st,nlink:2},
    {...st,mode:0o100777},{...st,mode:0o100644},
-   {...st,isSymbolicLink:()=>true}]){
+   {...st,isSymbolicLink:()=>true},{...st,uid:undefined}]){
    assert.equal(trustedLinuxPackagedNodeMetadata(untrusted),false);
    assert.throws(()=>selectScheduledNodeBinary({platform:'linux',
      currentExecutable:'/home/owner/dev23-qa/node',linuxPackageNode:packaged,
@@ -236,9 +236,9 @@ test('clean host timer uses currently running Node, not PATH or old dev23',()=>{
    currentExecutable:running,stat:file=>file===running?st:null,
    checkChain:()=>{}}),running);
  assert.throws(()=>selectScheduledNodeBinary({platform:pathOS,
-   currentExecutable:'node',stat:()=>st,checkChain:()=>{}}),
+   currentExecutable:'node',stat:file=>file==='node'?st:null,checkChain:()=>{}}),
    /NODE_RUNTIME_UNTRUSTED/);
  assert.throws(()=>selectScheduledNodeBinary({platform:pathOS,
-   currentExecutable:running,stat:()=>({...st,nlink:2}),
+   currentExecutable:running,stat:file=>file===running?{...st,nlink:2}:null,
    checkChain:()=>{}}),/NODE_RUNTIME_UNTRUSTED/);
 });

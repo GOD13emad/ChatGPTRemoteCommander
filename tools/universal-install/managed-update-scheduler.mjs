@@ -33,10 +33,14 @@ function located(command){
 // A not-yet-installed / clean OS can use the Node running this reviewed CLI.
 const LINUX_PACKAGED_NODE='/usr/lib/chatgpt-remote-commander/runtime/node';
 export function trustedLinuxPackagedNodeMetadata(st){
-  return !!st&&st.isFile()&&!st.isSymbolicLink()
-    &&BigInt(st.uid)===0n&&BigInt(st.nlink)===1n
-    &&(BigInt(st.mode)&0o022n)===0n
-    &&(BigInt(st.mode)&0o111n)!==0n;
+  if(!st||typeof st.isFile!=='function'
+    ||typeof st.isSymbolicLink!=='function'
+    ||!st.isFile()||st.isSymbolicLink())return false;
+  try{
+    return BigInt(st.uid)===0n&&BigInt(st.nlink)===1n
+      &&(BigInt(st.mode)&0o022n)===0n
+      &&(BigInt(st.mode)&0o111n)!==0n;
+  }catch{return false;}
 }
 export function selectScheduledNodeBinary({
   platform=process.platform,currentExecutable=process.execPath,
