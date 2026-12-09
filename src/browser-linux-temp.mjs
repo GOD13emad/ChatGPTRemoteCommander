@@ -91,7 +91,7 @@ export function prepareOwnedChromiumTemp({platform=process.platform,isolated,hea
  tmpdir=os.tmpdir(),env=process.env,profileDir}={}){
  if(platform!=='linux'||isolated!==true||headless!==true||
     Buffer.byteLength(tmpdir)<=SOCKET_TEMP_BUDGET)
-   return {env,policy:'INHERITED',release(){}};
+   return {env,policy:'INHERITED',privateTempDir:null,release(){}};
  verifyRoot();
  const profile=profileDir===undefined?null:path.resolve(profileDir);
  const profileIdentity=profile?privateDirectory(profile):null;
@@ -115,5 +115,5 @@ export function prepareOwnedChromiumTemp({platform=process.platform,isolated,hea
   }else removeExactTemp(dir,identity);
   released=true;
  };
- return {env:{...env,TMPDIR:dir},policy:'PRIVATE_SHORT_TEMP',release};
+ return {env:{...env,TMPDIR:dir},policy:'PRIVATE_SHORT_TEMP',privateTempDir:dir,release};
 }
