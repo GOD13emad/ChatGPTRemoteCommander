@@ -254,6 +254,23 @@ asserts `authenticatedCurrentChatConnectorVerified:false`,
 `tierAReady:false`. It cannot replace ChatGPT's independent connector
 observation, a signed stable Release/rollback, or an OS native grant.
 
+**Linux Wayland owner-native Witness (read-only; no native approval):**
+The dedicated signed Tunnel-process broker and its diagnostic client now
+use `getOwnerReadOnlyWitnessSnapshot()`, a logind-verified local
+UID/seat/session observation that does **not** export GUI display tokens
+or accept GUI confirmation. This allows read-only identity evidence on
+a genuine Wayland owner desktop without promoting its synthesizable
+shell/desktop input to an OS-protected consent channel. The existing
+`getOwnerSessionSnapshot()`, `requestConsent()`, owner J01 binding,
+Worker grant, Pin enrollment/migration and privileged operations still
+require an independent authenticated owner-confirmation mechanism and
+**remain fail-closed** on Wayland (and reject same-UID X11 GUI consent).
+The read-only Witness requires an enrolled exact owner PIN plus separately
+provisioned, protected signer keys and socket; the method change does not
+create keys or register/start any service. It does NOT repair a mismatched
+Core `deviceName`/PIN host ID or prove that this ChatGPT conversation has
+switched connectors.
+
 **Proof boundary:** An authenticated owner-private PAIR is NOT an independent
 authentication of this ChatGPT *conversation* or proof the active main Tunnel
 has cut over. Even after an HTTP 200 diagnostic, output keeps

@@ -97,8 +97,12 @@ export async function runLinuxNativeTunnelObserverBroker({qa=false,argv=process.
   const ownerV2=createLinuxNativeOwnerSessionProvider({
     ownerIdentityMode:'host-uid-v2'
   });
+  // This service is a READ-ONLY, signed tunnel-process witness, never an
+  // OS owner consent source. Observing the real local Wayland/X11 seat must
+  // not grant owner binding, a Worker action or native elevation.
   const [s1,s2]=await Promise.all([
-    ownerV1.getOwnerSessionSnapshot(),ownerV2.getOwnerSessionSnapshot()
+    ownerV1.getOwnerReadOnlyWitnessSnapshot(),
+    ownerV2.getOwnerReadOnlyWitnessSnapshot()
   ]);
   const enrollment=resolveLinuxNativeWitnessEnrollmentMode({
     pinnedOwnerSidHash:pin.ownerSidHash,v1:s1,v2:s2
@@ -154,7 +158,7 @@ export async function runLinuxNativeTunnelObserverBroker({qa=false,argv=process.
         fail('RC012_NATIVE_BROKER_PIN_CHANGED');
       const [old,newProof,snapshot]=await Promise.all([
         pinned.resolveTransportIdentity(),v2.resolveTransportIdentity(),
-        ownerV2.getOwnerSessionSnapshot()
+        ownerV2.getOwnerReadOnlyWitnessSnapshot()
       ]);
       if(!old.authenticated||!old.controlPlanePollOk
         ||!newProof.authenticated||!newProof.controlPlanePollOk

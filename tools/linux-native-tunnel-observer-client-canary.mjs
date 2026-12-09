@@ -62,7 +62,9 @@ async function main(){
   const owner=createLinuxNativeOwnerSessionProvider({
     ownerIdentityMode:'host-uid-v2'
   });
-  const seat=await owner.getOwnerSessionSnapshot();
+  // This is a signed read-only OS process observation, not an owner-grant
+  // request. A Wayland seat may be observed, but never used as GUI consent.
+  const seat=await owner.getOwnerReadOnlyWitnessSnapshot();
   const nonce=randomBytes(32).toString('hex');
   const publicKeyPem=privateFile(publicKeyPath,uid,8192).toString('utf8');
   const pinSha256=sha(privateFile(pinFile,uid,4096));
@@ -77,7 +79,7 @@ async function main(){
       pinSha256
     }
   });
-  const again=await owner.getOwnerSessionSnapshot();
+  const again=await owner.getOwnerReadOnlyWitnessSnapshot();
   if(again.ownerSidHash!==seat.ownerSidHash
     ||again.osSessionId!==seat.osSessionId
     ||again.leaderPid!==seat.leaderPid)
