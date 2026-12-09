@@ -304,9 +304,21 @@ function Invoke-RcPrimaryTunnelTransientRecovery {
     AlreadyAttempted=[bool]$Attempted.ContainsKey($Item.Profile)
   }
   if(-not(Test-RcPrimaryTunnelTransientRecovery @gate)){return $false}
-  $Attempted[$Item.Profile]=$true
-  Write-SupervisorLog ("TUNNEL_PRIMARY_TRANSIENT_RECOVERY_ONCE profile={0} port={1} pid={2}" -f
-    $Item.Profile,$Item.HealthPort,$Process.ProcessId)
-  Stop-Process -Id ([int]$Process.ProcessId) -Force -ErrorAction Stop
-  return $true
+  # Keep a process HANDLE across the identity check and the effect: a reused PID
+  # must never terminate a newly created, unrelated Windows process.
+  $opened=Get-Process -Id ([int]$Process.ProcessId) -ErrorAction Stop
+  try {
+    [void]$opened.Handle
+    if($opened.Handle -eq [IntPtr]::Zero){return $false}
+    $actualBorn=$opened.StartTime.ToUniversalTime()
+    $expectedBorn=([datetime]$Process.CreationDate).ToUniversalTime()
+    if($opened.Id -ne [int]$Process.ProcessId -or
+       [math]::Abs(($actualBorn-$expectedBorn).TotalMilliseconds) -gt 1 -or
+       $opened.HasExited){return $false}
+    $Attempted[$Item.Profile]=$true
+    Write-SupervisorLog ("TUNNEL_PRIMARY_TRANSIENT_RECOVERY_ONCE profile={0} port={1} pid={2}" -f
+      $Item.Profile,$Item.HealthPort,$Process.ProcessId)
+    Stop-Process -InputObject $opened -Force -ErrorAction Stop
+    return $true
+  } finally { $opened.Dispose() }
 }

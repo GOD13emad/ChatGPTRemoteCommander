@@ -103,7 +103,8 @@ foreach($marker in @(
  'Get-CimInstance Win32_Process -Filter',
  'Test-RcCredential $Item.Credential $CredentialScope',
  'TUNNEL_PRIMARY_TRANSIENT_RECOVERY_ONCE',
- 'Stop-Process -Id ([int]$Process.ProcessId) -Force -ErrorAction Stop')){
+ 'Stop-Process -InputObject $opened -Force -ErrorAction Stop',
+ '[void]$opened.Handle')){
  if(-not $runtimeBody.Contains($marker)){throw ('MISSING_SAFE_RECOVERY_GUARD_'+$marker)}
 }
 Write-Output ("PASS total="+(1+$cases.Count)+" parse=0 restricted_to_primary=true once_per_supervisor=true")
@@ -124,7 +125,9 @@ function Invoke-MockedRecoveryCase {
   [bool]$ExtraListener=$false,[bool]$FreshProbeFails=$false,
   [string]$FreshStatus='degraded',[string]$FreshCategory='network_error',[int]$FreshHttp=0,
   [double]$AgeSeconds=181,[bool]$AlreadyAttempted=$false,
-  [bool]$MissingHttpStatus=$false,[bool]$StringHttpStatus=$false
+  [bool]$MissingHttpStatus=$false,[bool]$StringHttpStatus=$false,
+  [bool]$PidReused=$false,[bool]$CreationChanged=$false,
+  [bool]$HandleUnavailable=$false,[bool]$AlreadyExited=$false
  )
  $Root='C:\OwnerApp'
  $NodePath='C:\Program Files\nodejs\node.exe'
@@ -175,10 +178,23 @@ function Invoke-MockedRecoveryCase {
  }
  function Test-RcCredential {param($Path,$Scope);return $CredentialGood}
  function Write-SupervisorLog {param($Message);$script:MockLog.Add([string]$Message)}
+ function Get-Process {
+  [CmdletBinding()]param([int]$Id)
+  $mock=[pscustomobject]@{
+   Id=if($PidReused){99999}else{$Id}
+   StartTime=if($CreationChanged){$process.CreationDate.AddMinutes(1)}else{$process.CreationDate}
+   Handle=if($HandleUnavailable){[IntPtr]::Zero}else{[IntPtr]::new(1)}
+   HasExited=$AlreadyExited
+  }
+  $mock | Add-Member -MemberType ScriptMethod -Name Dispose -Value { } -Force
+  return $mock
+ }
  function Stop-Process {
-  [CmdletBinding()]param([int]$Id,[switch]$Force)
-  if(-not $Force){throw 'MOCK_STOP_MUST_BE_FORCED'}
-  $script:MockStopped.Add($Id)
+  [CmdletBinding()]param($InputObject,[switch]$Force)
+  if(-not $Force -or $null -eq $InputObject -or $InputObject.Handle -eq [IntPtr]::Zero){
+   throw 'MOCK_STOP_MUST_TARGET_VALID_HANDLE'
+  }
+  $script:MockStopped.Add([int]$InputObject.Id)
  }
  $params=@{Item=$item;Process=$process;LocalReady=$ready;Exe=$exe;Root=$Root;NodePath=$NodePath;CredentialScope=$CredentialScope;Since=$script:PrimaryTunnelTransientSince;Attempted=$script:PrimaryTunnelTransientAttempted}
  $firstAllowed=Invoke-RcPrimaryTunnelTransientRecovery @params
@@ -204,7 +220,9 @@ $blocked=@(
  @{FreshCategory='http_error';FreshHttp=401},@{FreshCategory='http_error';FreshHttp=429},
  @{FreshCategory='http_error';FreshHttp=500},@{FreshCategory='auth_error'},
  @{MissingHttpStatus=$true},@{StringHttpStatus=$true},
- @{AgeSeconds=10},@{AlreadyAttempted=$true}
+ @{AgeSeconds=10},@{AlreadyAttempted=$true},
+ @{PidReused=$true},@{CreationChanged=$true},
+ @{HandleUnavailable=$true},@{AlreadyExited=$true}
 )
 foreach($case in $blocked){
  $out=Invoke-MockedRecoveryCase @case
