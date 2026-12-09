@@ -212,6 +212,8 @@ export function createWorkspaceAccessibilityTools({gui,transport=nativeAtspi,ses
   const result=await through(s,args,name==='workspace_accessibility_type'?'type':'invoke',
    {path:element.path,expectedRole:element.role,expectedName:element.name,
     ...(name==='workspace_accessibility_type'?{text:args.text}:{})});
+  // Native acknowledgement after local expiry or close is not verified; never replay.
+  requireCurrent(args,s);
   if(result.ok!==true)error('NATIVE_NOT_CONFIRMED');
   return {ok:true,effect:result.effect,semanticOnly:true,ownerPid:s.pid,monitorCoordinatesUsed:false};
   }finally{s.busy=false;fences.delete(key);}
