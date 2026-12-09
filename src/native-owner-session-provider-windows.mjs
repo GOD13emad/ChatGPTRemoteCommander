@@ -20,15 +20,27 @@ const NATIVE_HELLO_BIN=path.join(HERE,'..','tools','native-owner-hello-windows.e
 // executable, PowerShell approval or client-supplied path can authorize J01.
 const NATIVE_HELLO_SHA256='42b07810614916cf0c08ad418503af6cb462602236bc004a080142503e8aefdd';
 function verifyNativeHelloHelper(){
-  const st=fs.lstatSync(NATIVE_HELLO_BIN);
-  if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1||st.size!==239616)
-    fail('NATIVE_OWNER_WINDOWS_HELLO_HELPER_UNTRUSTED');
-  const actual=path.win32.normalize(fs.realpathSync.native(NATIVE_HELLO_BIN)).toLowerCase();
-  if(actual!==path.win32.normalize(NATIVE_HELLO_BIN).toLowerCase()
-    ||createHash('sha256').update(fs.readFileSync(NATIVE_HELLO_BIN)).digest('hex')
-      !==NATIVE_HELLO_SHA256)
-    fail('NATIVE_OWNER_WINDOWS_HELLO_HELPER_UNTRUSTED');
-  return NATIVE_HELLO_BIN;
+  let fd;
+  try{
+    // Verify the exact opened helper bytes; pathname checks alone are
+    // vulnerable to substitution between lstat and readFile.
+    fd=fs.openSync(NATIVE_HELLO_BIN,fs.constants.O_RDONLY
+      |(process.platform==='win32'?0:fs.constants.O_NOFOLLOW));
+    const st=fs.fstatSync(fd),leaf=fs.lstatSync(NATIVE_HELLO_BIN);
+    if(!st.isFile()||st.nlink!==1||st.size!==239616
+      ||!leaf.isFile()||leaf.isSymbolicLink()
+      ||leaf.dev!==st.dev||leaf.ino!==st.ino)
+      fail('NATIVE_OWNER_WINDOWS_HELLO_HELPER_UNTRUSTED');
+    const actual=path.win32.normalize(fs.realpathSync.native(NATIVE_HELLO_BIN)).toLowerCase();
+    if(actual!==path.win32.normalize(NATIVE_HELLO_BIN).toLowerCase()
+      ||createHash('sha256').update(fs.readFileSync(fd)).digest('hex')
+        !==NATIVE_HELLO_SHA256)
+      fail('NATIVE_OWNER_WINDOWS_HELLO_HELPER_UNTRUSTED');
+    // Signed installed helper custody and CreateProcess race remain separate
+    // release gates; a descriptor-scoped digest alone is not owner consent.
+    return NATIVE_HELLO_BIN;
+  }catch{fail('NATIVE_OWNER_WINDOWS_HELLO_HELPER_UNTRUSTED')}
+  finally{if(fd!==undefined)fs.closeSync(fd);}
 }
 const SID=/^(?:S-1-5-21-(?:[0-9]+-){3}[0-9]+|S-1-12-1-(?:[0-9]+-){4})$/;
 const ID=/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;

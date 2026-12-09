@@ -13,12 +13,18 @@ const source=path.join(root,'tools','native-owner-hello-windows.cpp');
 const SHA='42b07810614916cf0c08ad418503af6cb462602236bc004a080142503e8aefdd';
 
 test('OS-backed owner verifier is source-owned, statically linked and exact-SHA pinned',()=>{
-  const st=fs.lstatSync(bin);
-  assert.equal(st.isFile(),true);
-  assert.equal(st.isSymbolicLink(),false);
-  assert.equal(st.nlink,1);
-  assert.equal(st.size,239616);
-  assert.equal(createHash('sha256').update(fs.readFileSync(bin)).digest('hex'),SHA);
+  const fd=fs.openSync(bin,fs.constants.O_RDONLY
+    |(process.platform==='win32'?0:fs.constants.O_NOFOLLOW));
+  try{
+    const st=fs.fstatSync(fd),leaf=fs.lstatSync(bin);
+    assert.equal(st.isFile(),true);
+    assert.equal(leaf.isSymbolicLink(),false);
+    assert.equal(st.nlink,1);
+    assert.equal(st.size,239616);
+    assert.equal(leaf.dev,st.dev);
+    assert.equal(leaf.ino,st.ino);
+    assert.equal(createHash('sha256').update(fs.readFileSync(fd)).digest('hex'),SHA);
+  }finally{fs.closeSync(fd);}
   const cpp=fs.readFileSync(source,'utf8');
   assert.match(cpp,/RequestVerificationForWindowAsync/);
   assert.match(cpp,/CheckAvailabilityAsync/);

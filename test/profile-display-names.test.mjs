@@ -39,3 +39,25 @@ test('unregistered profiles and unsafe names fail without any write',t=>{
   assert.throws(()=>f.store.rename(id,name),/RC012_PROFILE_/);
  assert.equal(fs.existsSync(path.join(f.userDataDir,'profile-display-names.json')),false);
 });
+
+test('prototype-like valid profile IDs remain literal labels with no inherited property access',t=>{
+ const f=fixture(t);
+ for(const id of ['constructor','toString'])
+  fs.writeFileSync(path.join(f.tunnel,id+'.yaml'),'KEEP');
+ assert.equal(f.store.list().find(x=>x.profileId==='constructor').displayName,'constructor');
+ assert.equal(f.store.list().find(x=>x.profileId==='toString').displayName,'toString');
+ assert.equal(f.store.rename('constructor','Owner Local').displayName,'Owner Local');
+ const saved=JSON.parse(fs.readFileSync(path.join(f.userDataDir,'profile-display-names.json'),'utf8'));
+ assert.equal(Object.hasOwn(saved.labels,'constructor'),true);
+ assert.equal(saved.labels.constructor,'Owner Local');
+ assert.equal(Object.hasOwn(Object.prototype,'Owner Local'),false);
+ assert.throws(()=>f.store.rename('__proto__','Owner Local'),/RC012_PROFILE_/);
+});
+test('symlinked owner label file is rejected instead of followed',t=>{
+ if(process.platform==='win32')return t.skip('Windows symlink rights are deployment-specific');
+ const f=fixture(t);fs.writeFileSync(path.join(f.tunnel,'MMZ.yaml'),'KEEP');
+ const target=path.join(f.root,'untrusted.json');
+ fs.writeFileSync(target,JSON.stringify({schema:'rc012-owner-profile-labels-v1',labels:{MMZ:'Injected'}}));
+ fs.symlinkSync(target,path.join(f.userDataDir,'profile-display-names.json'));
+ assert.throws(()=>f.store.list(),/RC012_PROFILE_LABEL_FILE_UNTRUSTED/);
+});
