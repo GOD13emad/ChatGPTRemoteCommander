@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {linuxUnitFiles,deployManagedUpdaterSources}
+import {linuxUnitFiles,deployManagedUpdaterSources,
+  selectScheduledNodeBinary,trustedLinuxPackagedNodeMetadata}
   from '../tools/universal-install/managed-update-scheduler.mjs';
 
 test('universal scheduler runs only the user-local signed staging command',()=>{
@@ -201,4 +202,43 @@ test('updater source pin rejects substitution between metadata validation and re
    t.mock.restoreAll();
    fs.rmSync(root,{recursive:true,force:true});
  }
+});
+
+// A real DEB embeds Node at one root-owned path. The updater timer must not
+// become unavailable when the separately installed dev23 QA tree is retired.
+test('native updater timer selects trusted installed Linux Node over old runtime',()=>{
+ const packaged='/usr/lib/chatgpt-remote-commander/runtime/node';
+ const st={uid:0,nlink:1,mode:0o100755,
+   isFile:()=>true,isSymbolicLink:()=>false};
+ const checks=[];
+ assert.equal(selectScheduledNodeBinary({platform:'linux',
+   currentExecutable:'/home/owner/dev23-qa/node',
+   linuxPackageNode:packaged,stat:file=>file===packaged?st:null,
+   checkChain:dir=>checks.push(dir)}),packaged);
+ assert.deepEqual(checks,['/usr/lib/chatgpt-remote-commander/runtime']);
+ for(const untrusted of [{...st,uid:1000},{...st,nlink:2},
+   {...st,mode:0o100777},{...st,mode:0o100644},
+   {...st,isSymbolicLink:()=>true}]){
+   assert.equal(trustedLinuxPackagedNodeMetadata(untrusted),false);
+   assert.throws(()=>selectScheduledNodeBinary({platform:'linux',
+     currentExecutable:'/home/owner/dev23-qa/node',linuxPackageNode:packaged,
+     stat:file=>file===packaged?untrusted:null,checkChain:()=>{}}),
+     /NODE_RUNTIME_UNTRUSTED/);
+ }
+});
+
+test('clean host timer uses currently running Node, not PATH or old dev23',()=>{
+ const running=process.platform==='win32'
+   ?'C:\\Program Files\\nodejs\\node.exe':'/opt/native-node/bin/node';
+ const st={nlink:1,isFile:()=>true,isSymbolicLink:()=>false};
+ const pathOS=process.platform==='win32'?'win32':'linux';
+ assert.equal(selectScheduledNodeBinary({platform:pathOS,
+   currentExecutable:running,stat:file=>file===running?st:null,
+   checkChain:()=>{}}),running);
+ assert.throws(()=>selectScheduledNodeBinary({platform:pathOS,
+   currentExecutable:'node',stat:()=>st,checkChain:()=>{}}),
+   /NODE_RUNTIME_UNTRUSTED/);
+ assert.throws(()=>selectScheduledNodeBinary({platform:pathOS,
+   currentExecutable:running,stat:()=>({...st,nlink:2}),
+   checkChain:()=>{}}),/NODE_RUNTIME_UNTRUSTED/);
 });

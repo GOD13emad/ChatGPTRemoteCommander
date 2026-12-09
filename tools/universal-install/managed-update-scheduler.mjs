@@ -28,6 +28,44 @@ function located(command){
     fail('RC012_UPDATE_TIMER_BINARY_NOT_FOUND');
   return result;
 }
+// A native Linux DEB owns one immutable Node runtime. Never let a dev23 QA
+// runtime or a mutable PATH selection become the future updater dependency.
+// A not-yet-installed / clean OS can use the Node running this reviewed CLI.
+const LINUX_PACKAGED_NODE='/usr/lib/chatgpt-remote-commander/runtime/node';
+export function trustedLinuxPackagedNodeMetadata(st){
+  return !!st&&st.isFile()&&!st.isSymbolicLink()
+    &&BigInt(st.uid)===0n&&BigInt(st.nlink)===1n
+    &&(BigInt(st.mode)&0o022n)===0n
+    &&(BigInt(st.mode)&0o111n)!==0n;
+}
+export function selectScheduledNodeBinary({
+  platform=process.platform,currentExecutable=process.execPath,
+  linuxPackageNode=LINUX_PACKAGED_NODE,
+  stat=file=>fs.lstatSync(file,{bigint:true,throwIfNoEntry:false}),
+  checkChain=assertUnaliasedDirectoryChain
+}={}){
+  const code='RC012_AUTO_UPDATE_TIMER_NODE_RUNTIME_UNTRUSTED';
+  if(platform!=='linux'&&platform!=='win32')fail(code);
+  if(platform==='linux'){
+    const installed=stat(linuxPackageNode);
+    if(installed){
+      if(!trustedLinuxPackagedNodeMetadata(installed))fail(code);
+      checkChain(path.posix.dirname(linuxPackageNode),code);
+      return linuxPackageNode;
+    }
+  }
+  // No PATH lookup and no obsolete runtime registration. process.execPath is
+  // the executable that has already started this owner-invoked script.
+  const absolute=platform==='win32'?path.win32.isAbsolute: path.posix.isAbsolute;
+  if(typeof currentExecutable!=='string'||!absolute(currentExecutable))
+    fail(code);
+  const current=stat(currentExecutable);
+  if(!current||!current.isFile()||current.isSymbolicLink()
+     ||BigInt(current.nlink)!==1n)fail(code);
+  checkChain(platform==='win32'
+    ?path.win32.dirname(currentExecutable):path.posix.dirname(currentExecutable),code);
+  return currentExecutable;
+}
 export function targetRoot(){
   return process.platform==='win32'
     ?path.join(nativeUpdaterWindowsLocal(),
@@ -146,7 +184,7 @@ export function deployManagedUpdaterSources({
   return path.join(destinationDir,'managed-updates.mjs');
 }
 function linuxEnable(runner){
-  const node=located('node'),gh=located('gh');
+  const node=selectScheduledNodeBinary(),gh=located('gh');
   const units=linuxUnitFiles({nodeBinary:node,ghBinary:gh,runner});
   const root=path.join(nativeUpdaterOwnerHome(),'.config','systemd','user');
   assertUnaliasedDirectoryChain(root,'RC012_AUTO_UPDATE_TIMER_ALIAS_DENIED');
@@ -172,7 +210,7 @@ function linuxEnable(runner){
   cp('systemctl',['--user','enable','--now','chatgpt-commander-native-autoupdate.timer']);
 }
 function windowsEnable(runner){
-  const node=located('node');
+  const node=selectScheduledNodeBinary();
   if(!/^[A-Za-z]:\\/.test(node)||!/^[A-Za-z]:\\/.test(runner))
     fail('RC012_AUTO_UPDATE_TIMER_WINDOWS_PATH_INVALID');
   const name='ChatGPTCommander-SignedNativeAutoStage';
