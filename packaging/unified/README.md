@@ -165,6 +165,38 @@ capability*, not a blanket installation or authenticated Tier-A route gate.
   full digests bind the approval. No model-provided `approved:true` can
   substitute for owner-native consent.
 
+**Read-only, host-owned single Tier-A readiness command:** The same universal
+CLI can now combine the **existing** exact owner-private Tunnel planner and the
+**existing** independently authenticated OS-native Tunnel Witness into ONE
+safe observation before attempting any main ChatGPT binding change. Pinned
+`tunnel-client v0.0.21` static mTLS (OAuth discovery disabled) is required;
+ordinary/mutable OAuth discovery configuration is never treated as accepted
+static-mTLS cutover input.
+
+```bash
+node tools/universal-install/native-cli.mjs --tier-a-preflight chatgpt-remote-commander 52934
+```
+
+On an installed Windows owner, replace the port with that owner's independently
+known protected private Tunnel endpoint (for example 53202). The returned
+`originalChatBindingSha256` and `targetChatBindingSha256` are exact
+source/target **planned configuration** digests that a future owner-native
+consent and shared transaction must pin. The read-only probe returns only
+redacted metadata: it does not display Tunnel YAML, keys, API tokens, Tunnel
+IDs, certificate paths or a forged native approval. It validates owner/private
+files, pair namespace, configured one-main-channel shape, static-mTLS version,
+and independent authenticated native Witness/healthz/readyz.
+
+**Important:** valid file hashes, a witness returning 200 and a read-only
+candidate do NOT prove the running Tunnel uses the planned YAML or that the
+current ChatGPT connector can call the future protected MCP endpoint. Output
+therefore deliberately includes `activeMainRouteBindingVerified:false`,
+`currentChatConnectorVerified:false`, `tierAReady:false`,
+`ownerConsentGranted:false` and the real unresolved publisher/current-chat
+admission blockers. It has no install, GUI, Tunnel reload, key export,
+network mutation, J01 or clean-up effect. A valid plan is **not** release
+authorization or a reason to retire the existing route.
+
 **Acceptance boundary:** These are host-independent, source-level transaction
 and injected-adapter test contracts, **not an owner-host Cutover**. The official
 `native-cli.mjs --apply` still deliberately supplies **no live Tier-A route

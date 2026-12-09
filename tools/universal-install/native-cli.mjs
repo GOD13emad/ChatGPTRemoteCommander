@@ -33,6 +33,7 @@ const READ_ONLY_QUERIES=Object.freeze({
   '--activation-witness-status':'activationWitness',
   '--activation-service-status':'activationService',
   '--activation-readiness':'activationReadiness',
+  '--tier-a-preflight':'tierAPreflight',
   '--publication-status':'publicationStatus',
   '--dependency-verify-node-vendor':'dependencyVendor',
   '--dependency-verify-staged':'dependencyStaged',
@@ -312,6 +313,21 @@ export async function nativeCli(argv=process.argv.slice(2)){
     if(argv.length!==1)fail('UNIVERSAL_NATIVE_CLI_ARGUMENTS_INVALID');
     const {inspectNativeActivationReadiness}=await import('./native-activation-readiness.mjs');
     return inspectNativeActivationReadiness();
+  }
+  if(readOnly==='tierAPreflight'){
+    // A precise, single, READ-ONLY owner-native plan. No user-provided
+    // file/cert path, arbitrary probe or JSON approval is accepted.
+    if(argv.length!==3||typeof argv[1]!=='string'
+      ||!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(argv[1])
+      ||['.','..'].includes(argv[1])
+      ||typeof argv[2]!=='string'
+      ||!/^[1-9][0-9]{3,4}$/.test(argv[2])
+      ||Number(argv[2])<1024||Number(argv[2])>65535)
+      fail('UNIVERSAL_NATIVE_CLI_ARGUMENTS_INVALID');
+    const {inspectNativeTierAPreflight}=await import('./native-tier-a-preflight.mjs');
+    return inspectNativeTierAPreflight({
+      profile:argv[1],protectedPort:Number(argv[2])
+    });
   }
   // Trusted owner GH CLI, explicit immutable repository ID and tag; read-only.
   // A publication observation is NOT a grant, install, approval or cutover.
