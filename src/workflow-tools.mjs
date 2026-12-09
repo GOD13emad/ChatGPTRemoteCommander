@@ -130,9 +130,23 @@ export function createWorkflowTools({ config, roots, device, configSha256, looku
   const tools = settings.executionTools ?? ['system_status', 'list_directory', 'read_text'];
   if (!Array.isArray(tools) || tools.length > SAFE_KNOWN.size || tools.some(t => !SAFE_KNOWN.has(t))) fail('WORKFLOW_INVALID_TOOL_POLICY');
   const allowed = new Set(tools);
+  // FULL_ACCESS is an owner-native Host/Worker tier, NOT a WorkflowStore tier.
+  // Project only a broker-enrolled, explicitly authorized host profile into
+  // the pre-existing FULL_POWER workflow vocabulary; never mint a grant here.
+  const ownerProfile = effectiveConfig.capabilityProfile;
+  const hostTier = ownerProfile?.tier;
+  if (hostTier === 'FULL_ACCESS' && (
+    ownerProfile?.explicitlyAuthorized !== true ||
+    ownerProfile?.source !== 'native-broker-verified-enrollment' ||
+    ownerProfile?.persistAcrossUpdates !== true ||
+    effectiveConfig.powerMode?.enabled !== true ||
+    effectiveConfig.powerMode?.fullFilesystem !== true
+  )) fail('WORKFLOW_FULL_ACCESS_OWNER_NOT_AUTHORIZED');
+  const workflowTier = hostTier === 'FULL_ACCESS' ? 'FULL_POWER'
+    : hostTier ?? (effectiveConfig.powerMode?.enabled && effectiveConfig.powerMode?.fullFilesystem ? 'FULL_POWER' : 'STANDARD');
   const authority = {
-    profileId: effectiveConfig.capabilityProfile?.id ?? effectiveConfig.instance?.profile ?? 'default',
-    tier: effectiveConfig.capabilityProfile?.tier ?? (effectiveConfig.powerMode?.enabled && effectiveConfig.powerMode?.fullFilesystem ? 'FULL_POWER' : 'STANDARD'),
+    profileId: ownerProfile?.id ?? effectiveConfig.instance?.profile ?? 'default',
+    tier: workflowTier,
     capabilities: deriveCapabilitySet(effectiveConfig)
   };
   const defaultExecutionProfile = settings.executionProfile?.default ?? {};

@@ -21,6 +21,25 @@ import {createV012PrivateIngressOwnerRouteAdapter}
 const fail=code=>{throw Object.assign(new Error(code),{code});};
 const ID=/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const HASH=/^[a-f0-9]{64}$/;
+const PRODUCTION_WINDOWS_HELLO='OWNER_PINNED_OPERATIONS_V1';
+// At the installed Core boundary, admit only ONE validated owner-session mode.
+// Production bootstrap may advertise a native OS verifier, but it never
+// supplies callbacks, paths, approval answers or a fake OS owner session.
+export function allowlistedNativeOwnerSessionOptions({
+  platform,security,ownerBootstrapScope
+}={}){
+  const supplied=security?.ownerSessionOptions;
+  if(platform==='linux'
+    &&supplied?.ownerIdentityMode==='host-uid-v2')
+    return Object.freeze({ownerIdentityMode:'host-uid-v2'});
+  if(platform==='win32'
+    &&ownerBootstrapScope===PRODUCTION_WINDOWS_HELLO
+    &&security?.productionOperationIdentity===true
+    &&supplied?.nativeHelloApproval===PRODUCTION_WINDOWS_HELLO
+    &&Object.keys(supplied).length===1)
+    return Object.freeze({nativeHelloApproval:PRODUCTION_WINDOWS_HELLO});
+  return Object.freeze({});
+}
 
 function validWorkerSecurity(s){
   return !!s&&typeof s==='object'&&!Array.isArray(s)

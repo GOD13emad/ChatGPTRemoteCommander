@@ -425,7 +425,8 @@ if(ownerBootstrapModule){
     }
     // Load only for an explicitly configured owner bootstrap. STANDARD fixture
     // copies of the Core never need this optional protected module.
-    const {createV012PrivateCoreRuntime}=await import('./v012-private-core-runtime.mjs');
+    const {createV012PrivateCoreRuntime,allowlistedNativeOwnerSessionOptions}=
+      await import('./v012-private-core-runtime.mjs');
     candidate=createV012PrivateCoreRuntime({
       ...options,
       // Never accept a caller-provided nativeHostLease implementation;
@@ -434,15 +435,15 @@ if(ownerBootstrapModule){
       physicalRootFence:protectedPhysicalRootFence,
       security:{
         ...options.security,
-        // Production uses the installed Core receipt store and native OS
-        // owner provider, never bootstrap-supplied test adapters. Preserve
-        // ONLY the explicit, allowlisted stable Linux identity mode needed
-        // for a kernel-isolated systemd user service.
+        // No caller-supplied owner callbacks, executable paths, or approvals:
+        // Linux retains its established owner-UID mode; Windows Production
+        // may explicitly select the independently OS-backed Hello verifier.
+        // All other bootstrap modes still fail closed.
         receiptStore:mutationIdempotency,
-        ownerSessionOptions:process.platform==='linux'
-          &&options.security.ownerSessionOptions?.ownerIdentityMode==='host-uid-v2'
-          ?Object.freeze({ownerIdentityMode:'host-uid-v2'})
-          :Object.freeze({})
+        ownerSessionOptions:allowlistedNativeOwnerSessionOptions({
+          platform:process.platform,security:options.security,
+          ownerBootstrapScope:process.env.RC012_OWNER_BOOTSTRAP_SCOPE
+        })
       },
       core:{
         catalog:TOOLS,

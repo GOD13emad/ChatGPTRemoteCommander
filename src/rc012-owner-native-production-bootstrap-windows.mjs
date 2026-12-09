@@ -330,6 +330,9 @@ export async function createOwnerPrivatePairBootstrap({
     tls:pinned.tls,
     security:Object.freeze({
       productionOperationIdentity:true,
+      // Only this installed, owner-pinned Production path may request Hello.
+      // Native J01 and Signed Worker remain separate independent checks.
+      ownerSessionOptions:Object.freeze({nativeHelloApproval:'OWNER_PINNED_OPERATIONS_V1'}),
       nativeBindingTtlMs:3600000,directory:securityDir,
       issuer:'commander.local',audience:'remote-commander',
       nativeHostLeaseDirectory:lease,
