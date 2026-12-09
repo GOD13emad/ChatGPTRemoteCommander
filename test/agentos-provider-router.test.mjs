@@ -318,3 +318,24 @@ test('invalid application payloads use the stable AgentOS input error',()=>{
  assert.equal(without.status,'BLOCKED');
  assert.equal(without.code,'OWNED_BROWSER_UNAVAILABLE');
 });
+
+// Native API, semantic UI, and visual input are not proof that a new app can be launched.
+test('new application launch must not be inferred from semantic UI or AppAgent flags',()=>{
+ const candidates=[
+  {platform:'win32',ownerSession:true,capabilities:{windowsUIA:true}},
+  {platform:'linux',ownerSession:true,capabilities:{linuxATSPI:true}},
+  {platform:'win32',ownerSession:true,capabilities:{ufo2AppAgent:true,windowsUIA:true},
+   grants:{nativeApplication:true},application:{nativeAPI:true}},
+  {platform:'win32',ownerSession:false,capabilities:{ufo2AppAgent:true},
+   grants:{nativeApplication:true},application:{nativeAPI:true}},
+  {platform:'win32',ownerSession:true,capabilities:{cuaVerifiedOwnerTarget:true},
+   grants:{visualFallback:true}}
+ ];
+ for(const c of candidates){
+  const r=chooseAgentOSProvider({target:'new-app',...c});
+  assert.equal(r.status,'BLOCKED',JSON.stringify(c));
+  assert.equal(r.code,'APPLICATION_EXECUTOR_REQUIRED',JSON.stringify(c));
+  assert.equal(r.autoElevate,false);
+  assert.deepEqual(r.fallbackProviders,[]);
+ }
+});
