@@ -89,3 +89,21 @@ test('no-grant security factory still does not expose a production grant',async(
     /RC012_WINDOWS_NO_GRANT_OPERATION_DENIED/);
   assert.equal(Object.hasOwn(result,'resolvePersistedOwnerPair'),false);
 });
+
+test('Windows production rejects all silently dropped Core catalog entries',()=>{
+  const wrong=[
+    null,{}, {name:'worker.register'}, {name:'invalid/tool'},
+    {name:''}, {name:'x'.repeat(81)}
+  ];
+  for(const invalid of wrong)
+    assert.throws(()=>assertWindowsOwnerProductionConfig({
+      ...input,coreToolCatalog:[...tools,invalid]
+    }),{code:'RC012_WINDOWS_PRODUCTION_CATALOG_INVALID'});
+  const cap=Array.from({length:128},(_,i)=>({name:'tool_'+i}));
+  assert.equal(assertWindowsOwnerProductionConfig({
+    ...input,coreToolCatalog:cap
+  }).scopes.length,128);
+  assert.throws(()=>assertWindowsOwnerProductionConfig({
+    ...input,coreToolCatalog:[...cap,{name:'invalid/tool'}]
+  }),{code:'RC012_WINDOWS_PRODUCTION_CATALOG_INVALID'});
+});
