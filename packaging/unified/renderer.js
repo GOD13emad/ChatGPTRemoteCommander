@@ -203,6 +203,62 @@ monitorSelect.addEventListener('click',async()=>{
 });
 void refreshMonitors();
 
+const ownerLabelStatus=document.getElementById('owner-label-status');
+const ownerLabelList=document.getElementById('owner-label-list');
+const ownerLabelSelect=document.getElementById('owner-label-profile');
+const ownerLabelInput=document.getElementById('owner-label-name');
+const ownerLabelSave=document.getElementById('owner-label-save');
+const ownerLabelRefresh=document.getElementById('owner-label-refresh');
+let ownerLabelRows=[];
+function editOwnerLabel(){
+ const selected=ownerLabelRows.find(x=>x.profileId===ownerLabelSelect.value);
+ ownerLabelInput.value=selected?.displayName??'';
+ ownerLabelSave.disabled=!selected;
+}
+async function refreshOwnerLabels(){
+ ownerLabelRefresh.disabled=true;ownerLabelSave.disabled=true;
+ const previous=ownerLabelSelect.value;
+ ownerLabelSelect.replaceChildren();ownerLabelList.replaceChildren();
+ show(ownerLabelStatus,'Reading enrolled names…');
+ try{
+  const rows=await window.commander.ownerProfileLabels();
+  if(!Array.isArray(rows)||rows.length>100)throw Error('Owner profile list unavailable');
+  ownerLabelRows=rows;
+  for(const entry of rows){
+   const option=document.createElement('option');
+   option.value=entry.profileId;
+   option.textContent=entry.displayName+' ('+entry.profileId+')';
+   ownerLabelSelect.append(option);
+   const item=document.createElement('li');
+   show(item,entry.displayName+' — technical profile: '+entry.profileId);
+   ownerLabelList.append(item);
+  }
+  if(rows.some(x=>x.profileId===previous))ownerLabelSelect.value=previous;
+  editOwnerLabel();
+  show(ownerLabelStatus,rows.length+' enrolled profile(s); only display labels can be edited.');
+ }catch{
+  ownerLabelRows=[];ownerLabelInput.value='';
+  show(ownerLabelStatus,'Names unavailable; nothing changed.');
+ }finally{ownerLabelRefresh.disabled=false;}
+}
+ownerLabelSelect.addEventListener('change',editOwnerLabel);
+ownerLabelRefresh.addEventListener('click',()=>void refreshOwnerLabels());
+ownerLabelSave.addEventListener('click',async()=>{
+ const id=ownerLabelSelect.value;
+ ownerLabelSave.disabled=true;
+ try{
+  const saved=await window.commander.renameOwnerProfile(id,ownerLabelInput.value);
+  if(saved?.profileId!==id)throw Error('Profile identity mismatch');
+  await refreshOwnerLabels();
+  show(ownerLabelStatus,'Display name saved; Tunnel identities unchanged.');
+ }catch{
+  show(ownerLabelStatus,'Rename not saved; check the label and user permissions.');
+  editOwnerLabel();
+ }
+});
+void refreshOwnerLabels();
+
+
 const addonsList=document.getElementById('addons-list'),addonsStatus=document.getElementById('addons-status'),addonsRefresh=document.getElementById('addons-refresh');
 async function refreshAddons(){
   addonsRefresh.disabled=true;

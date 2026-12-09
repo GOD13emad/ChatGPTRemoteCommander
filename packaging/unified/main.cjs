@@ -2,6 +2,7 @@
 const {app,BrowserWindow,ipcMain,session,shell}=require('electron');
 const {createCompanionBridge}=require('./browser-companion-bridge.cjs');
 const {createOwnerAccessBridge}=require('./owner-access-bridge.cjs');
+const {createOwnerProfileLabels}=require('./profile-display-names.cjs');
 const {validateBundledCompanion}=require('./companion-integrity.cjs');
 const {discover,openExtensionManager}=require('./browser-companion-targets.cjs');
 const {spawn}=require('node:child_process');
@@ -16,7 +17,8 @@ const {readCatalog}=require('./workspace-catalog.cjs');
 
 let window=null, child=null, previewPort=null, starting=false, lastError=null;
 let chatWindow=null, chatStarting=null, chatExtensionId=null, chatExtensionError=null, companionPopup=null;
-let companionBridge=null,ownerAccessBridge=null;
+let companionBridge=null,ownerAccessBridge=null,ownerLabels=null;
+function labels(){return ownerLabels??(ownerLabels=createOwnerProfileLabels({appDataDir:app.getPath('appData'),userDataDir:app.getPath('userData')}));}
 function ownerAccess(){
  if(!ownerAccessBridge)ownerAccessBridge=createOwnerAccessBridge({
   platform:process.platform,packaged:app.isPackaged,
@@ -280,6 +282,8 @@ else{
     ipcMain.handle('commander:owner:revoke',event=>{
       assertOwnerAccessWindow(event);return ownerAccess().revoke();
     });
+    ipcMain.handle('commander:profile-labels:list',event=>{assertOwnerAccessWindow(event);return labels().list();});
+    ipcMain.handle('commander:profile-labels:rename',(event,id,name)=>{assertOwnerAccessWindow(event);return labels().rename(id,name);});
     ipcMain.handle('commander:migration:preflight',()=>migrationPreflight());
     ipcMain.handle('commander:preview:start',()=>startPreview());
     ipcMain.handle('commander:preview:stop',()=>stopPreview());

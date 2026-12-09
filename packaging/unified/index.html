@@ -32,6 +32,14 @@
 <pre id="chat-result" role="status"></pre></section>
 <section id="monitor-panel" aria-labelledby="monitor-panel-title"><h2 id="monitor-panel-title">Native CEF monitor — select a Core instance</h2>
 <p>Discover fresh local monitor records, choose the exact profile and port, and show the existing CEF root setting. No automatic launch, account binding, or permission grant.</p>
+<h3>Editable account display names</h3>
+<p>Names are display-only and do not rename a Tunnel profile or modify credentials, ports or permissions.</p>
+<p id="owner-label-status" role="status" aria-live="polite">Discovering names…</p>
+<ul id="owner-label-list" aria-label="Profile display names"></ul>
+<label for="owner-label-profile">Account profile</label><select id="owner-label-profile"></select>
+<label for="owner-label-name">Display name</label><input id="owner-label-name" maxlength="48" autocomplete="off" spellcheck="false">
+<button id="owner-label-save" type="button" disabled>Save display name</button>
+<button id="owner-label-refresh" type="button">Refresh names</button>
 <h3>Local profiles / instances</h3>
 <p id="profile-status" role="status">Discovering local records…</p>
 <ul id="profile-list" aria-label="Observed local profiles"></ul>

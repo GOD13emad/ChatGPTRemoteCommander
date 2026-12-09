@@ -16,6 +16,8 @@ contextBridge.exposeInMainWorld('commander',Object.freeze({
   companionBrowserList:()=>ipcRenderer.invoke('commander:companion:browser-list'),
   companionBrowserOpen:id=>ipcRenderer.invoke('commander:companion:browser-open',id),
   catalogAddons:()=>ipcRenderer.invoke('commander:catalog:addons'),
+  ownerProfileLabels:()=>ipcRenderer.invoke('commander:profile-labels:list'),
+  renameOwnerProfile:(id,name)=>ipcRenderer.invoke('commander:profile-labels:rename',id,name),
   monitorInstances:()=>ipcRenderer.invoke('commander:monitor:list'),
   monitorSelect:id=>ipcRenderer.invoke('commander:monitor:select',id),
   openChatBrowser:()=>ipcRenderer.invoke('commander:chat:open'),
