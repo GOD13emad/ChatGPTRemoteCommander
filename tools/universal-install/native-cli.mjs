@@ -78,15 +78,25 @@ export function nativeApprovalDescription(plan,{action='apply'}={}){
     :plan.candidate.version;
   if(typeof destination!=='string'||!destination)
     fail('UNIVERSAL_NATIVE_APPROVAL_TARGET_INVALID');
-  return (action==='rollback'?'ROLLBACK':'APPLY')+'\n'+
+  const scope=plan.tierACutoverRequested===true
+    ?'PACKAGE + OWNER-PINNED TIER-A CHAT ROUTE (NO J01)'
+    :'NATIVE PACKAGE ONLY (NO CHAT ROUTE)';
+  return scope+'\n'+(action==='rollback'?'ROLLBACK':'APPLY')+'\n'+
     (plan.installedVersion??'NATIVE_ABSENCE')+' -> '+destination;
 }
 export function windowsGuiApprovalScript(plan,action='apply'){
   // Do not interpolate untrusted manifest values into PowerShell instructions.
-  const message='ChatGPT Commander - package only\n'+
+  const withRoute=plan.tierACutoverRequested===true;
+  const message=(withRoute?'ChatGPT Commander - package + Tier-A main route\n'
+    :'ChatGPT Commander - package only\n')+
     nativeApprovalDescription(plan,{action})+'\nTransaction: '+plan.transactionId+
-    '\nActive 0.11 Core and Tunnel stay untouched.\n'+
-    'No account enrollment, Worker grant or chat binding.\nApprove '+action+'?';
+    (withRoute
+      ?'\nRoute switching requires authenticated current-chat witness.\n'+
+        'Old healthy route stays available for verified rollback.\n'+
+        'No J01/Worker grant or changes to other accounts.\n'
+      :'\nActive 0.11 Core and Tunnel stay untouched.\n'+
+        'No account enrollment, Worker grant or chat binding.\n')+
+    'Approve '+action+'?';
   const b64=Buffer.from(message,'utf8').toString('base64');
   return [
     "$ErrorActionPreference='Stop'",
@@ -114,8 +124,8 @@ export function windowsGuiApprovalScript(plan,action='apply'){
     "$label.SetBounds(20,15,605,188)",
     "$label.Text=$message",
     "$approve=New-Object System.Windows.Forms.Button",
-    "$approve.Text='Approve package only'",
-    "$approve.SetBounds(285,215,170,36)",
+    "$approve.Text='"+(withRoute?'Approve package + Tier-A route':'Approve package only')+"'",
+    "$approve.SetBounds(240,215,220,36)",
     "$approve.DialogResult=[System.Windows.Forms.DialogResult]::Yes",
     "$decline=New-Object System.Windows.Forms.Button",
     "$decline.Text='Decline'",
@@ -208,12 +218,17 @@ export async function nativeApproval(plan,{
     const seat=ownerSeatResolver();
     // Show the exact package scope. Never obtain consent from a redirected
     // stdin, an environment boolean, a fake pin, or an external IPC message.
-    const prompt='Commander native package only\n'+
+    const withRoute=plan.tierACutoverRequested===true;
+    const prompt=(withRoute?'Commander native package + Tier-A main chat route\n'
+      :'Commander native package only\n')+
       nativeApprovalDescription(plan,{action})+'\nTransaction: '+plan.transactionId+
-      '\nActive 0.11 Tunnel remains untouched.\nApprove this package operation?';
+      (withRoute
+        ?'\nAuthenticated ChatGPT ingress and route readback required; old route retained.\n'
+        :'\nActive 0.11 Tunnel remains untouched.\n')+
+      'Approve this owner operation?';
     const result=spawnSync('/usr/bin/zenity',[
       '--question','--title=ChatGPT Commander - Owner approval',
-      '--text='+prompt,'--ok-label=Approve package',
+      '--text='+prompt,'--ok-label='+(withRoute?'Approve package + route':'Approve package'),
       '--cancel-label=Cancel','--width=430'],{
       stdio:'ignore',timeout:120000,windowsHide:true,
       env:{...process.env,...seat}});
@@ -227,9 +242,13 @@ export async function nativeApproval(plan,{
   const rl=createInterface({input:process.stdin,output:process.stdout});
   try{
     // Read-only display contains no credentials and cannot be used for Worker.
-    console.error('Package-only native '+plan.platform+' '+
-      nativeApprovalDescription(plan,{action})+' (NO TUNNEL CUTOVER).');
-    console.error('Type EXACT transaction ID to approve this native package effect:');
+    console.error((plan.tierACutoverRequested===true
+      ?'Package + Tier-A native ':'Package-only native ')+plan.platform+' '+
+      nativeApprovalDescription(plan,{action})+
+      (plan.tierACutoverRequested===true
+        ?' (AUTHENTICATED CHAT WITNESS REQUIRED; NO J01).'
+        :' (NO TUNNEL CUTOVER).'));
+    console.error('Type EXACT transaction ID to approve the displayed scope:');
     const got=await rl.question('ID> ');
     if(got.trim()!==plan.transactionId)
       fail('UNIVERSAL_NATIVE_OWNER_DECLINED');
