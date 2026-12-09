@@ -339,3 +339,40 @@ test('new application launch must not be inferred from semantic UI or AppAgent f
   assert.deepEqual(r.fallbackProviders,[]);
  }
 });
+
+// RC_MMZ_NEW_APP_MATRIX_2048: semantic providers, native API flags and
+// browser/planner capabilities must never masquerade as an app launcher.
+// This is source routing qualification, not proof of a real app executor.
+test('new-app denies 2048 platform/session/capability permutations until executor admission',()=>{
+ let checked=0;
+ for(const platform of ['win32','linux'])
+ for(const ownerSession of [false,true])
+ for(let mask=0;mask<512;mask++){
+  const yes=bit=>Boolean(mask&(1<<bit));
+  const result=chooseAgentOSProvider({
+   target:'new-app',platform,ownerSession,
+   capabilities:{
+    ufo2AppAgent:yes(0),windowsUIA:yes(1),linuxATSPI:yes(2),
+    cuaVerifiedOwnerTarget:yes(3),codexAppServer:yes(4),
+    codexAuthenticated:yes(5),commanderOwnedBrowser:yes(6),
+    chromeDevtoolsOwned:yes(7),playwrightOwned:yes(8)
+   },
+   grants:{nativeApplication:yes(0),visualFallback:yes(1),
+    browserProfileAttach:yes(2),nativeBrowserUI:yes(3)},
+   application:{nativeAPI:yes(4),
+    purpose:yes(5)?'general-browser':'chatgpt-connection',
+    browserFamily:yes(6)?'chrome':'unknown',
+    profileKind:yes(7)?'temporary':'default'}
+  });
+  assert.equal(result.status,'BLOCKED');
+  assert.equal(result.code,'APPLICATION_EXECUTOR_REQUIRED');
+  assert.equal(result.autoElevate,false);
+  assert.equal(result.credentials,'NEVER_COPY');
+  assert.equal(result.foreground,'PRESERVE');
+  assert.equal(result.fallbackAllowed,false);
+  assert.deepEqual(result.fallbackProviders,[]);
+  assert.equal(result.uncertainEffectsNeverAutoRetried,true);
+  checked++;
+ }
+ assert.equal(checked,2048);
+});
