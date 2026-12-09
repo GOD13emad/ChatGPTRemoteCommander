@@ -262,6 +262,27 @@ test('existing Windows signed-stage task is accepted only with exact owner, acti
     '<Arguments>"'+runner+'" --stage</Arguments></Exec></Actions></Task>'
   ].join('\n');
   const exact={xml,ownerSid,nodeBinary,runner};
+  // Actual schtasks /Query /XML output can omit Enabled at both levels;
+  // omitted means schema default enabled, not permission to accept false/0.
+  for(const enabled of ['true','1']){
+    assert.equal(isExactOwnerWindowsStageTask({...exact,xml:xml.replace(
+      '</Task>','<Settings><Enabled>'+enabled+'</Enabled></Settings></Task>')}),true);
+    assert.equal(isExactOwnerWindowsStageTask({...exact,xml:xml.replace(
+      '<TimeTrigger>','<TimeTrigger><Enabled>'+enabled+'</Enabled>')}),true);
+  }
+  for(const disabled of ['false','0','FALSE','&#102;alse']){
+    for(const mutatedXml of [
+      xml.replace('</Task>','<Settings><Enabled>'+disabled+'</Enabled></Settings></Task>'),
+      xml.replace('<TimeTrigger>','<TimeTrigger><Enabled>'+disabled+'</Enabled>')
+    ])assert.equal(isExactOwnerWindowsStageTask({...exact,xml:mutatedXml}),false,
+      'existing disabled or ambiguous Task/trigger must require reconciliation');
+  }
+  for(const mutatedXml of [
+    xml.replace('</Task>','<Settings><Enabled/></Settings></Task>'),
+    xml.replace('<TimeTrigger>','<TimeTrigger><Enabled>true</Enabled><Enabled>false</Enabled>'),
+    xml.replace('</Task>','<Enabled>false</Enabled></Task>')
+  ])assert.equal(isExactOwnerWindowsStageTask({...exact,xml:mutatedXml}),false,
+    'malformed, duplicate or unscoped Enabled is untrusted');
   assert.equal(isExactOwnerWindowsStageTask(exact),true);
   assert.equal(isExactOwnerWindowsStageTask({...exact,
     nodeBinary:'c:\\program files\\nodejs\\NODE.exe'}),true,

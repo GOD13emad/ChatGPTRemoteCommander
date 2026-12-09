@@ -229,6 +229,29 @@ const sameWindowsPath=(a,b)=>typeof a==='string'&&typeof b==='string'
   &&path.win32.isAbsolute(a)&&path.win32.isAbsolute(b)
   &&path.win32.normalize(a).toLowerCase()===path.win32.normalize(b).toLowerCase();
 
+// schtasks /Query /XML may omit Enabled for an enabled Task/trigger
+// (the Windows XML default). Explicit disabled/ambiguous values are not ours.
+// This check observes an existing task only; it cannot re-enable or overwrite it.
+const xmlEnabledFlagIsActive=fragment=>{
+  const starts=[...fragment.matchAll(/<Enabled\b/g)];
+  const full=[...fragment.matchAll(/<Enabled>([^<>]*)<\/Enabled>/g)];
+  if(starts.length!==full.length||full.length>1)return false;
+  return full.length===0||/^(?:true|1)$/.test(full[0][1].trim());
+};
+const windowsStageTaskFlagsActive=xml=>{
+  const settings=/<Settings(?:\s+[^>]*)?>([\s\S]*?)<\/Settings>/.exec(xml);
+  const trigger=/<(TimeTrigger|CalendarTrigger)(?:\s+[^>]*)?>([\s\S]*?)<\/\1>/.exec(xml);
+  if(!trigger||xmlTags(xml,'TimeTrigger')+xmlTags(xml,'CalendarTrigger')!==1
+    ||(/<Settings\b/.test(xml)&&(!settings||xmlTags(xml,'Settings')!==1)))
+    return false;
+  const settingsBody=settings?.[1]??'',triggerBody=trigger[2];
+  return xmlEnabledFlagIsActive(settingsBody)
+    &&xmlEnabledFlagIsActive(triggerBody)
+    &&[...xml.matchAll(/<Enabled\b/g)].length===
+      [...settingsBody.matchAll(/<Enabled\b/g)].length+
+      [...triggerBody.matchAll(/<Enabled\b/g)].length;
+};
+
 // A registered task is not rewritten merely because this installer was
 // invoked again. Accept only the EXACT current user, action and schedule;
 // custom/legacy task actions still demand separate owner reconciliation.
@@ -262,7 +285,8 @@ export function isExactOwnerWindowsStageTask({
     &&interval==='PT6H'
     &&sameWindowsPath(xmlTag(action,'Command'),nodeBinary)
     &&args==='"'+runner+'" --stage'
-    &&xmlTags(action,'WorkingDirectory')===0;
+    &&xmlTags(action,'WorkingDirectory')===0
+    &&windowsStageTaskFlagsActive(xml);
 }
 function currentWindowsOwnerSid(){
   const output=cp('whoami.exe',['/user','/fo','csv','/nh']).trim();
