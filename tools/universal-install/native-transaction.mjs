@@ -235,6 +235,13 @@ export async function executeNativeTransaction({
   const atCandidate=before.version===spec.candidate.version
     &&before.registeredInstallCount===1;
   assert(atBaseline||atCandidate,'UNIVERSAL_NATIVE_INSTALLED_VERSION_DRIFT');
+  // Local package-manager integrity + matching version do not authenticate
+  // installed bytes against the signed candidate and source commit. Until a
+  // trusted OS-native installed-payload attestation is implemented, even an
+  // injected adapter's own claimed receipt cannot authorize route-only reuse.
+  // Deny before route inspection, approval, journal claim or any effect.
+  if(tierACutover!==null&&atCandidate)
+    fail('UNIVERSAL_NATIVE_TIER_A_INSTALLED_PAYLOAD_IDENTITY_UNVERIFIED');
   const routeBaseline=tierACutover===null?null:tierABaseline(
     await tierACutover.inspect(),spec.platform);
   const transactionId=routeBaseline===null?identity(spec,before):

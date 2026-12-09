@@ -126,36 +126,38 @@ for(const platform of ['windows','linux']){
     }
   });
 
-  test(`${platform}: installed native candidate performs ROUTE ONLY without reinstall`,async()=>{
+  test(`${platform}: already-installed route-only is denied without native payload provenance`,async()=>{
     const f=fixture(platform);f.setInstalled(f.input.candidate.version);
-    const plan=await executeNativeTransaction({action:'plan',input:f.input,
-      adapter:f.adapter,tierACutover:f.tierACutover});
-    assert.equal(plan.status,'READY_TO_ROUTE_CUTOVER');
-    f.calls.length=0;
-    const r=await executeNativeTransaction({action:'apply',...f});
-    assert.equal(r.status,'NATIVE_INSTALLED_TIER_A_CUTOVER_VERIFIED');
-    assert.equal(r.nativePackageEffectPerformed,false);
-    assert.equal(f.calls.includes('install'),false);
-    assert.equal(f.installed(),f.input.candidate.version);
-    assert.equal(f.route(),'CANDIDATE');
-    assert.equal(f.approvals(),1);
-    assert.deepEqual(f.events,[
-      'claim','INTENT_COMMITTED','NATIVE_PACKAGE_REUSED',
-      'ROUTE_EFFECT_STARTED','ROUTE_VERIFIED','VERIFIED','close']);
-  });
-
-  test(`${platform}: route-only failure restores old ChatGPT route, retains installed package`,async()=>{
-    const f=fixture(platform);f.setInstalled(f.input.candidate.version);
-    f.setMode('missing-chat');
-    await assert.rejects(executeNativeTransaction({action:'apply',...f}),
-      {code:'UNIVERSAL_NATIVE_EFFECT_FAILED_BASELINE_PRESERVED'});
+    const injected={...f.adapter,verifyInstalledCandidate:async()=>({
+      signed:true,sha256:f.input.candidate.sha256,sourceCommit:f.input.expectedCommit
+    })};
+    for(const action of ['plan','apply']){
+      await assert.rejects(executeNativeTransaction({action,...f,adapter:injected}),
+        {code:'UNIVERSAL_NATIVE_TIER_A_INSTALLED_PAYLOAD_IDENTITY_UNVERIFIED'});
+    }
     assert.equal(f.route(),'LEGACY');
     assert.equal(f.installed(),f.input.candidate.version);
+    assert.equal(f.approvals(),0);
+    assert.equal(f.events.includes('claim'),false);
     assert.equal(f.calls.includes('install'),false);
+    assert.equal(f.calls.includes('activateRoute'),false);
+  });
+
+  test(`${platform}: package metadata cannot self-assert an installed source identity`,async()=>{
+    const f=fixture(platform);f.setInstalled(f.input.candidate.version);
+    const originalSnapshot=f.adapter.snapshot;
+    f.adapter.snapshot=async()=>({...await originalSnapshot(),
+      installedArtifactSha256:f.input.candidate.sha256,
+      claimedTrustedPublisher:true,claimedCurrentSourceCommit:f.input.expectedCommit
+    });
+    await assert.rejects(executeNativeTransaction({action:'apply',...f}),
+      {code:'UNIVERSAL_NATIVE_TIER_A_INSTALLED_PAYLOAD_IDENTITY_UNVERIFIED'});
+    assert.equal(f.approvals(),0);
+    assert.equal(f.route(),'LEGACY');
+    assert.equal(f.installed(),f.input.candidate.version);
     assert.equal(f.calls.includes('packageRollback'),false);
-    assert.ok(f.events.includes('ROUTE_ROLLBACK_VERIFIED'));
-    assert.ok(f.events.includes('NO_CHANGE_VERIFIED'));
-    assert.equal(f.events.includes('ROLLBACK_STARTED'),false);
+    assert.equal(f.calls.includes('activateRoute'),false);
+    assert.equal(f.events.includes('claim'),false);
   });
 
   test(`${platform}: unauthorized Worker and other-account effects remain unresolved`,async()=>{
