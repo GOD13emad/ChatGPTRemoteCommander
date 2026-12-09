@@ -497,3 +497,59 @@ test('late AT-SPI effect acknowledgement after local lease expiry is not VERIFIE
  assert.equal(sessions.has(first.lease),true);
  assert.equal((await make().execute('workspace_accessibility_end',{lease:first.lease})).ok,true);
 });
+
+// RC_MMZ_ATSPI_NATIVE_ACK_FENCE: native status is authoritative even when
+// the response also includes plausible stale window rows or control records.
+test('negative native window-list acknowledgement refuses admission and revalidation',async()=>{
+ for(const when of ['admission','revalidation']){
+  const sessions=new Map();let enumerations=0,ends=0,effects=0;
+  const gui=async(method,args)=>{
+   if(method==='gui_status')return {ok:true,available:true};
+   if(method==='gui_session_begin')return {ok:true,lease:'negative-enum-'+when,mode:args.mode};
+   if(method==='gui_list_windows'){
+    enumerations++;
+    return {ok:when==='revalidation'&&enumerations===1,
+     windows:[{...OWNER,wmClass:'firefox_firefox',title:'Synthetic owner window',focused:true}]};
+   }
+   if(method==='gui_session_end'){ends++;return {ok:true};}
+   throw Error('UNEXPECTED_'+method);
+  };
+  const make=()=>createWorkspaceAccessibilityTools({gui,sessions,now:()=>1000,
+   transport:async()=>{effects++;return {ok:true,controls:[]}}});
+  const open=()=>make().execute('workspace_accessibility_open',{...OWNER,mode:'observe'});
+  if(when==='admission'){
+   await assert.rejects(open(),/OWNER_BROWSER_UNVERIFIED/);
+  }else{
+   const lease=(await open()).lease;
+   await assert.rejects(make().execute('workspace_accessibility_snapshot',
+    {...OWNER,lease}),/OWNER_BROWSER_CHANGED/);
+   assert.equal((await make().execute('workspace_accessibility_end',{lease})).ok,true);
+  }
+  assert.equal(ends,1,when);
+  assert.equal(effects,0,when);
+  assert.equal(sessions.size,0,when);
+ }
+});
+test('negative native snapshot acknowledgement cannot create semantic action tokens',async()=>{
+ const sessions=new Map();let snapshots=0;
+ const gui=async(method,args)=>{
+  if(method==='gui_status')return {ok:true,available:true};
+  if(method==='gui_session_begin')return {ok:true,lease:'negative-snapshot-ack',mode:args.mode};
+  if(method==='gui_list_windows')return {ok:true,windows:[
+   {...OWNER,wmClass:'firefox_firefox',title:'Synthetic owner window',focused:true}]};
+  if(method==='gui_session_end')return {ok:true};
+  throw Error('UNEXPECTED_'+method);
+ };
+ const make=()=>createWorkspaceAccessibilityTools({gui,sessions,now:()=>1000,
+  transport:async request=>{
+   assert.equal(request.command,'snapshot');
+   snapshots++;
+   return {ok:false,controls:[{path:[0],role:'button',name:'Search',action:'click'}]};
+  }});
+ const first=(await make().execute('workspace_accessibility_open',{...OWNER,mode:'observe'})).lease;
+ await assert.rejects(make().execute('workspace_accessibility_snapshot',
+  {...OWNER,lease:first}),/NATIVE_NOT_CONFIRMED/);
+ assert.equal(snapshots,1);
+ assert.equal(sessions.get(first).elements.size,0);
+ assert.equal((await make().execute('workspace_accessibility_end',{lease:first})).ok,true);
+});

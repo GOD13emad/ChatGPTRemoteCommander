@@ -95,7 +95,8 @@ export function createWorkspaceAccessibilityTools({gui,transport=nativeAtspi,ses
  const exact=async(s,lease,focused=false)=>{
   await guiReady();
   const rows=await gui('gui_list_windows',{lease});
-  const windows=rows?.windows||[];
+  if(rows?.ok!==true)error('OWNER_BROWSER_CHANGED');
+  const windows=rows.windows||[];
   const found=windows.filter(w=>(w.processId??w.ProcessId)===s.pid&&String(w.handle??w.Handle)===s.handle);
   if(found.length!==1||!ownerBrowser(found[0])||!titleMatch(s.title,found[0].title??found[0].Title))error('OWNER_BROWSER_CHANGED');
   if(focused&&found[0].focused!==true&&found[0].Focused!==true)error('FOCUS_NOT_CONFIRMED');
@@ -141,7 +142,8 @@ export function createWorkspaceAccessibilityTools({gui,transport=nativeAtspi,ses
    try{
     if(begin.ok!==true||begin.mode!==args.mode)error('LEASE_NOT_GRANTED');
     const rows=await gui('gui_list_windows',{lease:begin.lease});
-    const matches=(rows?.windows||[]).filter(x=>(x.processId??x.ProcessId)===w.pid&&String(x.handle??x.Handle)===w.handle);
+    if(rows?.ok!==true)error('OWNER_BROWSER_UNVERIFIED');
+    const matches=(rows.windows||[]).filter(x=>(x.processId??x.ProcessId)===w.pid&&String(x.handle??x.Handle)===w.handle);
     if(matches.length!==1||!ownerBrowser(matches[0]))error('OWNER_BROWSER_UNVERIFIED');
     w.title=matches[0].title??matches[0].Title;
     if(!titleMatch(w.title,w.title))error('WINDOW_TITLE_UNVERIFIED');
@@ -188,6 +190,7 @@ export function createWorkspaceAccessibilityTools({gui,transport=nativeAtspi,ses
   if(name==='workspace_accessibility_snapshot'){
    const result=await through(s,args,'snapshot');
    requireCurrent(args,s);
+   if(result?.ok!==true)error('NATIVE_NOT_CONFIRMED');
    if(!Array.isArray(result.controls)||result.controls.length>80)error('SNAPSHOT_INVALID');
    s.elements.clear();
    const controls=result.controls.map(c=>{
