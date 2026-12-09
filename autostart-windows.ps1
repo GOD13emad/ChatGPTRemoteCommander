@@ -144,21 +144,7 @@ function Get-ManagedProfiles {
     if (-not (Test-RcProfileName $profile)) { Write-SupervisorLog "PROFILE_SKIPPED_INVALID name=$profile"; continue }
     $mcpPort = Get-RcProfileMcpPort $file.FullName
     if ($mcpPort -le 0) { continue }
-    # Qualified owner-enrolled Native HTTPS is the SAME main profile, not
-    # a request to create another isolated legacy Core instance.
-    $nativePort = if ($profile -ceq 'chatgpt-remote-commander') {
-      Get-RcNativePrimaryHttpsPort $OwnerUserProfile $profile
-    } else { 0 }
-    $nativeHttpsPort = if ($nativePort -ge 49152) {
-      Get-RcProfileNativeHttpsMcpPort $file.FullName
-    } else { 0 }
-    $isPrimary = ($mcpPort -eq 47831) -or
-      ($nativePort -ge 49152 -and $mcpPort -eq $nativePort -and
-       $nativeHttpsPort -eq $nativePort)
-    $instance = if ($isPrimary) { $null } else { Get-InstanceRecord $profile }
-    if (-not $isPrimary -and (-not $instance -or $instance.Port -ne $mcpPort)) {
-      throw "profile instance missing/mismatched $profile"
-    }
+    $instance=Get-RcQualifiedProfileInstance $OwnerUserProfile $profile $mcpPort $file.FullName
     $items += [pscustomobject]@{
       Profile=$profile
       File=$file.FullName

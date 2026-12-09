@@ -67,6 +67,22 @@ function Get-RcNativePrimaryHttpsPort([string]$OwnerUserProfile,[string]$Profile
   }catch{return 0}
 }
 
+# Reuse one verified owner-local Native HTTPS endpoint for the main Tunnel.
+# Other profiles retain their existing, separate legacy instance routing.
+function Get-RcQualifiedProfileInstance(
+  [string]$OwnerUserProfile,[string]$Profile,[int]$McpPort,[string]$ProfileFile
+) {
+  if($McpPort -eq 47831){return $null}
+  $nativePort=Get-RcNativePrimaryHttpsPort $OwnerUserProfile $Profile
+  if($nativePort -ge 49152 -and $McpPort -eq $nativePort -and
+     (Get-RcProfileNativeHttpsMcpPort $ProfileFile) -eq $nativePort){return $null}
+  $record=Get-InstanceRecord $Profile
+  if(-not $record -or $record.Port -ne $McpPort){
+    throw "profile instance missing/mismatched $Profile"
+  }
+  return $record
+}
+
 function Get-RcCredentialPath([string]$CredDir,[string]$Profile,[string]$CredentialScope) {
   $suffix=if($CredentialScope -eq 'LocalMachine'){'.machine.dpapi'}else{'.dpapi'}
   return Join-Path $CredDir ($Profile+$suffix)
