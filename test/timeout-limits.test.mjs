@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
-import {boundedCommandTimeout} from '../src/command-timeout-limits.mjs';
+import {boundedCommandTimeout,MAX_COMMAND_TIMEOUT_MS} from '../src/command-timeout-limits.mjs';
 import {assessAccessStatus} from '../src/full-access-status.mjs';
 import {prepareShellCommand} from '../src/power-tools-v0.3.mjs';
 import {runShell as legacyRunShell} from '../src/power-tools.mjs';
@@ -27,7 +27,7 @@ function context(root, maxCommandMs = 4000, authorized = true) {
 
 test('shared Shell and project-command timeout validation rejects coercion, non-finite and out-of-range durations', () => {
   for (const invalid of [-1, 0, 0.5, NaN, Infinity, -Infinity,
-    3_600_001, 2 ** 31, '3000', true, [], {}]) {
+    86_400_001, 2 ** 31, '3000', true, [], {}]) {
     assert.throws(() => boundedCommandTimeout(invalid, 4000),
       /COMMAND_TIMEOUT_INVALID/);
   }
@@ -36,7 +36,7 @@ test('shared Shell and project-command timeout validation rejects coercion, non-
   assert.throws(() => boundedCommandTimeout(trap, 4000),
     /COMMAND_TIMEOUT_INVALID/);
   assert.equal(coerced, false);
-  for (const policy of [-1, 0, 500, NaN, Infinity, '4000', 3_600_001]) {
+  for (const policy of [-1, 0, 500, NaN, Infinity, '4000', 86_400_001]) {
     assert.throws(() => boundedCommandTimeout(1000, policy),
       /COMMAND_TIMEOUT_POLICY_INVALID/);
   }
@@ -58,7 +58,7 @@ test('both authorized Power Shell routes reject invalid timers before spawning',
       await assert.rejects(legacyRunShell(ctx, {command, cwd: root, timeoutMs: invalid}),
         /COMMAND_TIMEOUT_INVALID/);
     }
-    for (const policy of [NaN, Infinity, '4000', 3_600_001]) {
+    for (const policy of [NaN, Infinity, '4000', 86_400_001]) {
       const invalidCtx = context(root, policy);
       await assert.rejects(prepareShellCommand(invalidCtx, {command, cwd: root, timeoutMs: 1000}),
         /COMMAND_TIMEOUT_POLICY_INVALID/);
@@ -87,7 +87,7 @@ test('project-command route also rejects malformed timeout before process launch
     program: 'node', args: ['--version'], cwd: root, timeoutMs
   });
   try {
-    for (const invalid of [NaN, Infinity, -Infinity, 2 ** 31, 3_600_001,
+    for (const invalid of [NaN, Infinity, -Infinity, 2 ** 31, 86_400_001,
       -1, 0, 1.5, '4000', true, [], {}]) {
       await assert.rejects(prepare(cfg(4000), invalid),
         /COMMAND_TIMEOUT_INVALID/);
@@ -96,7 +96,7 @@ test('project-command route also rejects malformed timeout before process launch
     const trap = {valueOf() {coerced = true;throw Error('VALUE_OF_USED');}};
     await assert.rejects(prepare(cfg(4000), trap), /COMMAND_TIMEOUT_INVALID/);
     assert.equal(coerced, false);
-    for (const invalidPolicy of [NaN, Infinity, -1, 0, 999, 3_600_001, '4000']) {
+    for (const invalidPolicy of [NaN, Infinity, -1, 0, 999, 86_400_001, '4000']) {
       await assert.rejects(prepare(cfg(invalidPolicy), 1000),
         /COMMAND_TIMEOUT_POLICY_INVALID/);
     }
@@ -121,11 +121,11 @@ test('legacy project-command route shares the fail-closed timeout policy',async(
  try{
   let coerced=false;
   const trap={valueOf(){coerced=true;throw Error('UNTRUSTED_VALUE_OF')}};
-  for(const invalid of [Infinity,NaN,-Infinity,2147483648,3600001,-1,0,1.5,'5000',true,[],{},trap]){
+  for(const invalid of [Infinity,NaN,-Infinity,2147483648,86400001,-1,0,1.5,'5000',true,[],{},trap]){
    await assert.rejects(call(4000,invalid),/COMMAND_TIMEOUT_INVALID/);
   }
   assert.equal(coerced,false);
-  for(const policy of [Infinity,NaN,-1,0,999,'5000',3600001]){
+  for(const policy of [Infinity,NaN,-1,0,999,'5000',86400001]){
    await assert.rejects(call(policy,1000),/COMMAND_TIMEOUT_POLICY_INVALID/);
   }
   assert.deepEqual(fs.readdirSync(root),[],'invalid inputs must not spawn or create audit artifacts');
@@ -166,4 +166,23 @@ try {
       assert.match(child.stdout,/SPAWN_WATCHDOG_RECOVERED/);
     }
   }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
+test('maximum durable command budget is one full day, not the former one-hour ceiling',()=>{
+ assert.equal(MAX_COMMAND_TIMEOUT_MS,86_400_000);
+ assert.equal(boundedCommandTimeout(86_400_000,86_400_000),86_400_000);
+ assert.equal(boundedCommandTimeout(undefined,86_400_000),86_400_000);
+ assert.throws(()=>boundedCommandTimeout(86_400_001,86_400_000),/COMMAND_TIMEOUT_INVALID/);
+});
+
+test('both cross-platform prepared command routes admit explicit 24-hour owner policy without executing it',async()=>{
+ const root=fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(),'rc-24h-budget-')));
+ try{
+  const owner=context(root,86_400_000);
+  const shell=await prepareShellCommand(owner,{command:'Write-Output inert',cwd:root,timeoutMs:86_400_000});
+  assert.equal(shell.timeoutMs,86_400_000);
+  const project=await prepareProjectCommand({roots:[root],config:{allowedPrograms:['node'],maxCommandMs:86_400_000}},{program:'node',args:['--version'],cwd:root,timeoutMs:86_400_000});
+  assert.equal(project.timeoutMs,86_400_000);
+  assert.deepEqual(fs.readdirSync(root),[]);
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
 });

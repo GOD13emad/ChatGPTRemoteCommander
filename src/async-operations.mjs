@@ -1186,7 +1186,7 @@ export function createAsyncOperationTools({ config, prepare, workerPath, deliver
     const p = opPaths(operationId);
     if(nativeRequired)await nativePrivateDirectories([p.dir]);
     else await mkdir(p.dir, { recursive: true, mode: 0o700 });
-    const operationTimeoutMs = boundedInt(prepared.timeoutMs, 300000, 1000, 24 * 60 * 60 * 1000);
+    const operationTimeoutMs = boundedInt(prepared.timeoutMs, 86_400_000, 1000, 24 * 60 * 60 * 1000);
     const outputLimit = Math.min(boundedInt(prepared.outputLimit, maxOutputBytes, 4096, maxOutputBytes), maxOutputBytes);
     const now = new Date().toISOString();
     const baseState = {

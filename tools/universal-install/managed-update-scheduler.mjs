@@ -225,44 +225,66 @@ const xmlTag=(xml,name)=>{
 };
 const xmlTags=(xml,name)=>[...xml.matchAll(new RegExp(
   '<'+name+'(?:\\s+[^>]*)?>','g'))].length;
-// schtasks /TR may emit a single pair of literal outer quotes around its
-// executable path in Task XML. Only unquote that exact spelling; never trim,
-// resolve another binary, or accept nested/unbalanced quotes or alias paths.
-const schtasksCommandPath=a=>{
-  if(typeof a!=='string'||!a.length)return null;
-  const wrapped=a.length>=2&&a.startsWith('"')&&a.endsWith('"');
-  const raw=wrapped?a.slice(1,-1):a;
-  if(!raw||raw!==raw.trim()||raw.includes('"'))return null;
-  return raw;
+// Task Scheduler XML defaults an omitted Enabled element to true for BOTH
+// Settings and Trigger. Explicit false/0 must fail closed instead of returning
+// a success receipt for an existing disabled task that we did not enable.
+// Source: Microsoft Task Scheduler XSD settingsType/triggerBaseType.
+const xmlSingleSection=(xml,name)=>{
+  const pattern=new RegExp('<'+name+'(?:\\s+[^>]*)?>([\\s\\S]*?)</'+name+'>','g');
+  const found=[...xml.matchAll(pattern)];
+  return found.length===1?found[0][1]:null;
+};
+const xmlEnabledOrSchemaDefault=section=>{
+  if(typeof section!=='string'||/<[A-Za-z_][\\w.-]*:Enabled\b/.test(section)
+    ||/<Enabled(?:\s+[^>]*)?\/>/.test(section))return false;
+  const n=xmlTags(section,'Enabled');
+  if(n===0)return !/<Enabled\b/.test(section);
+  // Only canonical XML booleans. Reject attributes, entities, duplicate
+  // values, alternate casing, empty/self-closing tags and ambiguity.
+  return n===1&&/<Enabled>(?:true|1)<\/Enabled>/.test(section);
+};
+// Exactly one native time/calendar trigger. Never silently adopt extra
+// IdleTrigger, disabled/ambiguous scheduling, or missing StartBoundary.
+const exactOwnerStageTrigger=xml=>{
+  const section=xmlSingleSection(xml,'Triggers');
+  if(section===null)return false;
+  const single=/^\s*<(TimeTrigger|CalendarTrigger)(?:\s+[^>]*)?>([\s\S]*?)<\/\1>\s*$/.exec(section);
+  if(!single)return false;
+  const body=single[2];
+  if(/<\/?[A-Za-z_:][\w:.-]*Trigger\b/.test(body)
+    ||!xmlEnabledOrSchemaDefault(body))return false;
+  if(xmlTags(body,'StartBoundary')!==1)return false;
+  const boundary=xmlTag(body,'StartBoundary');
+  if(typeof boundary!=='string'||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,7})?(?:Z|[+-]\d{2}:\d{2})?$/.test(boundary))
+    return false;
+  const repetition=xmlSingleSection(body,'Repetition');
+  if(repetition===null||!/^\s*<Interval>PT6H<\/Interval>\s*$/.test(repetition))return false;
+  const remainder=body
+    .replace(/<Enabled>(?:true|1)<\/Enabled>/,'')
+    .replace(/<StartBoundary>[^<]+<\/StartBoundary>/,'')
+    .replace(/<Repetition(?:\s+[^>]*)?>[\s\S]*?<\/Repetition>/,'').trim();
+  return remainder==='';
+};
+const exactOwnerStageSettings=xml=>{
+  if(/<Settings\b[^>]*\/>/.test(xml))return false;
+  const n=xmlTags(xml,'Settings');
+  if(n>1)return false;
+  const settings=n===0?'':xmlSingleSection(xml,'Settings');
+  if(!xmlEnabledOrSchemaDefault(settings))return false;
+  return !/<(?:RunOnlyIfIdle|RunOnlyIfNetworkAvailable)\b[^>]*>(?:true|1)<\/(?:RunOnlyIfIdle|RunOnlyIfNetworkAvailable)>/.test(settings);
+};
+// schtasks can serialize an exact executable as one outer quoted path.
+const schtasksCommandPath=value=>{
+  if(typeof value!=='string'||!value)return null;
+  const wrapped=value.length>=2&&value.startsWith('"')&&value.endsWith('"');
+  const raw=wrapped?value.slice(1,-1):value;
+  return raw&&raw===raw.trim()&&!raw.includes('"')?raw:null;
 };
 const sameWindowsPath=(a,b)=>{
   const raw=schtasksCommandPath(a);
   return raw!==null&&typeof b==='string'&&!b.includes('"')
     &&path.win32.isAbsolute(raw)&&path.win32.isAbsolute(b)
     &&path.win32.normalize(raw).toLowerCase()===path.win32.normalize(b).toLowerCase();
-};
-
-// schtasks /Query /XML may omit Enabled for an enabled Task/trigger
-// (the Windows XML default). Explicit disabled/ambiguous values are not ours.
-// This check observes an existing task only; it cannot re-enable or overwrite it.
-const xmlEnabledFlagIsActive=fragment=>{
-  const starts=[...fragment.matchAll(/<Enabled\b/g)];
-  const full=[...fragment.matchAll(/<Enabled>([^<>]*)<\/Enabled>/g)];
-  if(starts.length!==full.length||full.length>1)return false;
-  return full.length===0||/^(?:true|1)$/.test(full[0][1].trim());
-};
-const windowsStageTaskFlagsActive=xml=>{
-  const settings=/<Settings(?:\s+[^>]*)?>([\s\S]*?)<\/Settings>/.exec(xml);
-  const trigger=/<(TimeTrigger|CalendarTrigger)(?:\s+[^>]*)?>([\s\S]*?)<\/\1>/.exec(xml);
-  if(!trigger||xmlTags(xml,'TimeTrigger')+xmlTags(xml,'CalendarTrigger')!==1
-    ||(/<Settings\b/.test(xml)&&(!settings||xmlTags(xml,'Settings')!==1)))
-    return false;
-  const settingsBody=settings?.[1]??'',triggerBody=trigger[2];
-  return xmlEnabledFlagIsActive(settingsBody)
-    &&xmlEnabledFlagIsActive(triggerBody)
-    &&[...xml.matchAll(/<Enabled\b/g)].length===
-      [...settingsBody.matchAll(/<Enabled\b/g)].length+
-      [...triggerBody.matchAll(/<Enabled\b/g)].length;
 };
 
 // A registered task is not rewritten merely because this installer was
@@ -277,6 +299,7 @@ export function isExactOwnerWindowsStageTask({
     ||xmlTags(xml,'Principal')!==1||xmlTags(xml,'Exec')!==1
     ||xmlTags(xml,'Actions')!==1||xmlTags(xml,'ComHandler')!==0
     ||xmlTags(xml,'Triggers')!==1
+    ||!exactOwnerStageTrigger(xml)||!exactOwnerStageSettings(xml)
     ||xmlTags(xml,'CalendarTrigger')+xmlTags(xml,'TimeTrigger')!==1
     ||xmlTags(xml,'BootTrigger')!==0||xmlTags(xml,'LogonTrigger')!==0
     ||xmlTags(xml,'EventTrigger')!==0||xmlTags(xml,'RegistrationTrigger')!==0
@@ -286,28 +309,42 @@ export function isExactOwnerWindowsStageTask({
     return false;
   // Actions contains a nested Exec, so retrieve the exact block separately.
   const section=/<Actions(?:\s+[^>]*)?>([\s\S]*?)<\/Actions>/.exec(xml);
-  const exec=/<Exec(?:\s+[^>]*)?>([\s\S]*?)<\/Exec>/.exec(section?.[1]??'');
-  const action=exec?.[1]??'';
+  const exec=/^\s*<Exec(?:\s+[^>]*)?>([\s\S]*?)<\/Exec>\s*$/.exec(section?.[1]??'');
+  if(!exec)return false;
+  const action=exec[1];
+  const principal=xmlSingleSection(xml,'Principal');
+  if(principal===null||xmlTags(principal,'UserId')!==1
+    ||xmlTags(principal,'LogonType')!==1
+    ||xmlTags(principal,'RunLevel')>1
+    ||xmlTags(xml,'RunLevel')!==xmlTags(principal,'RunLevel')
+    ||/<[A-Za-z_][\w.-]*:RunLevel\b|<RunLevel\b[^>]*\/>/.test(xml)
+    ||/<(?:RequiredPrivileges|ProcessTokenSidType|GroupId)\b/.test(principal))
+    return false;
   const args=xmlTag(action,'Arguments');
-  // Principal.RunLevel is optional in Microsoft's Task Scheduler XML.
-  // An absent element is the OS-observed Limited/LUA user default, but an
-  // explicit elevated/malformed level, duplicate or GroupId is never ours.
-  const principal=/<Principal(?:\s+[^>]*)?>([\s\S]*?)<\/Principal>/
-    .exec(xml)?.[1]??'';
   const runlevel=xmlTag(principal,'RunLevel');
   const owner=xmlTag(principal,'UserId');
   const logon=xmlTag(principal,'LogonType');
-  const runLevelCount=xmlTags(xml,'RunLevel');
-  const omittedRunLevel=!/<RunLevel\b/.test(xml);
   const interval=xmlTag(xml,'Interval');
+  // Existing native task may omit the two Enabled elements: schema defaults
+  // to true. A disabled Task/Trigger must instead be reconciled by the owner.
+  if(/<[A-Za-z_][\w.-]*:(?:Enabled|Settings|TimeTrigger|CalendarTrigger)\b/.test(xml))
+    return false;
+  const countSettings=xmlTags(xml,'Settings');
+  if(countSettings>1)return false;
+  const settings=countSettings===0?'':xmlSingleSection(xml,'Settings');
+  const trigger=xmlSingleSection(xml,
+    xmlTags(xml,'TimeTrigger')===1?'TimeTrigger':'CalendarTrigger');
+  if(!xmlEnabledOrSchemaDefault(settings)
+    ||!xmlEnabledOrSchemaDefault(trigger))return false;
   return owner===ownerSid&&logon==='InteractiveToken'
-    &&(omittedRunLevel||(runLevelCount===1&&runlevel==='LeastPrivilege'))
-    &&!/<GroupId\b/.test(xml)
+    // The Windows Task Scheduler schema defaults an omitted RunLevel to LUA.
+    // Elevation, a foreign/group principal, malformed or duplicate XML is denied.
+    &&(runlevel==='LeastPrivilege'
+      ||(xmlTags(principal,'RunLevel')===0&&!/<RunLevel\b/.test(xml)))
     &&interval==='PT6H'
     &&sameWindowsPath(xmlTag(action,'Command'),nodeBinary)
     &&args==='"'+runner+'" --stage'
-    &&xmlTags(action,'WorkingDirectory')===0
-    &&windowsStageTaskFlagsActive(xml);
+    &&xmlTags(action,'WorkingDirectory')===0;
 }
 function currentWindowsOwnerSid(){
   const output=cp('whoami.exe',['/user','/fo','csv','/nh']).trim();

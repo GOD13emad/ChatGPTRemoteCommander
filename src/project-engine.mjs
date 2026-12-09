@@ -160,7 +160,7 @@ export function createProjectEngine({directory,planner,workerPlanner,execute,obs
   const allowedTools=policy.allowedTools??DEFAULT_TOOLS;
   if (!Array.isArray(allowedTools) || !allowedTools.length || allowedTools.some(t=>!SUPPORTED.has(t))) error('PROJECT_TOOL_POLICY_INVALID');
   const maximumActions=boundedInt(policy.maxActions,32,1,100);
-  const maximumDurationMs=boundedInt(policy.maxDurationMs,300000,1000,3600000);
+  const maximumDurationMs=boundedInt(policy.maxDurationMs,86_400_000,1000,86_400_000);
   const callsPerPlan=boundedInt(planner.describe?.().callsPerPlan,1,1,5);
   const workerEnabled=policy.worker?.enabled===true;
   if(workerEnabled&&(!workerPlanner||typeof workerPlanner.plan!=='function'||workerPlanner.describe?.().available===false))error('PROJECT_WORKER_PROVIDER_UNAVAILABLE');

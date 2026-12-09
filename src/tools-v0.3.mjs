@@ -224,7 +224,7 @@ export async function prepareProjectCommand(ctx, input) {
   if (!info.isDirectory()) throw new Error('cwd is not a directory');
   const args = validateCommandArgs(program, input.args ?? [], cwd, ctx.roots, { fullFilesystem });
   await assertNoCodexDelegatingScript(program, args, cwd, { allowCodex });
-  const timeoutMs = boundedCommandTimeout(input.timeoutMs, ctx.config.maxCommandMs ?? 300000);
+  const timeoutMs = boundedCommandTimeout(input.timeoutMs, ctx.config.maxCommandMs ?? 86_400_000);
   return { file: program, args, cwd, timeoutMs, outputLimit: 262144, fullFilesystem };
 }
 export function v102WindowsJobReceipt(stderrTail, runnerExitCode) {
