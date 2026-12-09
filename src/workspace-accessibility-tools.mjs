@@ -24,8 +24,10 @@ function error(code){throw Object.assign(new Error('WORKSPACE_ACCESSIBILITY_'+co
 const pidValid=p=>Number.isSafeInteger(p)&&p>0&&p<=2147483647;
 const handleValid=h=>typeof h==='string'&&/^[1-9][0-9]{0,18}$/.test(h);
 const identity=a=>{if(!pidValid(a.processId)||!handleValid(a.handle))error('IDENTITY_INVALID');};
-const ownerBrowser=w=>/(?:firefox|brave|chrome|chromium|msedge|microsoft[ ._-]?edge|vivaldi|opera)/i
- .test(String(w.wmClass??'')+' '+String(w.appName??''));
+// Exact known browser labels; substrings in unrelated WM classes are not evidence.
+const browserName=/^(?:firefox(?:[._ -](?:firefox|esr|beta|nightly|developer[._ -]edition))?|mozilla[._ -]firefox(?:[._ -](?:esr|beta|nightly))?|brave(?:[._ -]browser)?|chrome|google[._ -]chrome|chromium(?:[._ -]browser)?|msedge|microsoft[._ -]edge|vivaldi|opera)(?:[._ -](?:stable|beta|dev|nightly))?$/i;
+const ownerBrowser=w=>[w.wmClass,w.appName].some(label=>
+ typeof label==='string'&&browserName.test(label.trim()));
 const titleMatch=(a,b)=>a===b&&typeof a==='string'&&a.length>=4&&a.length<=300;
 
 export async function nativeAtspi(request,{timeoutMs=7000}={}){
