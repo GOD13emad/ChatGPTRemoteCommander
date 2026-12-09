@@ -72,6 +72,11 @@ export function chooseAgentOSProvider(input={}){
  if(target==='project')return withPlanner(b(capabilities.commanderWorkflow)
    ?selected('commander-workflow','STRUCTURED_TASKS','Use the existing project engine and approved host tools')
    :denied('PROJECT_ENGINE_UNAVAILABLE','Restore Commander workflow engine; no new competing orchestrator'));
+ // A semantic control transport is not an application launcher. Until an
+ // actual owner-scoped app executor proves new-instance creation and policy
+ // admission, never advertise READY merely because UIA/AT-SPI/UFO2 is present.
+ if(target==='new-app')return withPlanner(denied('APPLICATION_EXECUTOR_REQUIRED',
+   'Verify an owner-authorized native app launcher or isolated application executor first'));
  if(target.startsWith('existing-')&&!b(ownerSession))return withPlanner(denied(
    'OWNER_SESSION_REQUIRED','Run native provider under verified owning OS principal and login session'));
  const browser=target.endsWith('browser');
@@ -112,7 +117,5 @@ export function chooseAgentOSProvider(input={}){
  }
  if(b(capabilities.cuaVerifiedOwnerTarget)&&b(grants.visualFallback))
   return withPlanner(selected('cua-last-resort','EXACT_TARGET_VISUAL','Fallback only after verified owner target; never global input'));
- if(target==='new-app')
-  return withPlanner(denied('APPLICATION_EXECUTOR_REQUIRED','Install platform-native app executor or create a private application session'));
  return withPlanner(denied('SEMANTIC_PROVIDER_UNAVAILABLE','Prepare UFO2/UIA (Windows) or AT-SPI (Linux); CUA is never the only path'));
 }
