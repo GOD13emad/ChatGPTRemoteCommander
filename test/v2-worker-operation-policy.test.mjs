@@ -450,3 +450,41 @@ test('generic owner-policy ENABLED cannot mint internal signed Worker registrati
    {kind:'host-shell',id:'system-status'}),id,'worker.register'),false);
  }finally{f.registry.close();f.cleanup();}
 });
+test('128 installed native operations plus the single fixed signed-registration capability form one persistent consent, never 129 arbitrary scopes',async()=>{
+  const normal=Array.from({length:128},(_,i)=>Object.freeze({
+    tool:'owner_tool_'+String(i).padStart(3,'0'),
+    target:Object.freeze({kind:'host-shell',id:'core-direct'})
+  }));
+  const register=Object.freeze({
+    tool:'worker.register',
+    target:Object.freeze({kind:'host-shell',id:'system-status'})
+  });
+  const f=pairedOwnerFixture();
+  try{
+    const approved=await persistent(f,{scopes:[...normal,register]});
+    assert.equal(approved.status,'ACTIVE');
+    assert.equal(approved.toolsApproved,129);
+    assert.equal(f.state.prompts.length,1);
+    assert.match(f.state.prompts[0].message,/worker\.register/);
+    assert.equal(f.registry.isWorkerAllowed(route('audit',normal[0].tool),id,normal[0].tool),true);
+    assert.equal(f.registry.isWorkerAllowed(route('audit','worker.register',
+      {kind:'host-shell',id:'system-status'}),id,'worker.register'),true);
+    assert.equal(f.registry.isWorkerAllowed(route('audit','unlisted'),id,'unlisted'),false);
+  }finally{f.registry.close();f.cleanup();}
+  const withoutInternal=pairedOwnerFixture();
+  try{
+    await assert.rejects(persistent(withoutInternal,{scopes:[
+      ...normal,{tool:'extra_native_tool',target:{kind:'host-shell',id:'core-direct'}}
+    ]}),/V2_WORKER_POLICY_SCOPE_INVALID/);
+    assert.equal(withoutInternal.state.prompts.length,0);
+  }finally{withoutInternal.registry.close();withoutInternal.cleanup();}
+  const ordinary=fixture();
+  try{
+    await assert.rejects(ordinary.registry.changeWorkerOperationPolicy({
+      workerContext:id,scopes:[...normal,register],status:'ENABLED',
+      actor:'owner',reason:'Still must reject ordinary policy expansion',
+      expiresAtMs:ordinary.state.now+60000
+    }),/V2_WORKER_POLICY_SCOPE_INVALID/);
+    assert.equal(ordinary.state.events.length,0);
+  }finally{ordinary.close();}
+});
