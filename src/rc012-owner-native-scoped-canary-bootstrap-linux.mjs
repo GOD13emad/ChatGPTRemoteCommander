@@ -134,6 +134,8 @@ export async function createPinnedOwnerPrivatePairBootstrap({
     typeof item?.name==='string'
     &&item.name!=='worker.register'
     &&/^[a-z][a-z0-9_]{0,79}$/.test(item.name)):[];
+  if(production&&productionCatalog.length!==coreToolCatalog.length)
+    fail('RC012_PRODUCTION_OWNER_CATALOG_INVALID');
   const isMutation=tool=>isLinuxOwnerProductionMutation(productionCatalog,tool);
   const plan=production?createV012OwnerProductionOperationRoute({
     catalog:productionCatalog,isMutation

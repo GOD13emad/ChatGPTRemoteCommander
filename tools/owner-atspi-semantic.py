@@ -64,9 +64,12 @@ def assert_owner_pid(pid):
 # A browser is identified from a real same-UID AT-SPI process, never a caller-selected default.
 # Do not use CDP, browser profiles or the password manager for this semantic route.
 BROWSER_APP = re.compile(
-    r"^(?:firefox|brave(?:[ ._-]?browser)?(?:[.]desktop)?|"
-    r"google[ ._-]?chrome|chrome|chromium|msedge|"
-    r"microsoft[ ._-]?edge|vivaldi|opera)(?:[ ._-].*)?$", re.I)
+    r"^(?:firefox(?:[ ._-](?:esr|beta|nightly|developer[ ._-]edition))?|"
+    r"mozilla[ ._-]firefox(?:[ ._-](?:esr|beta|nightly))?|"
+    r"brave(?:[ ._-]?browser)?(?:[.]desktop)?|"
+    r"google[ ._-]?chrome|chrome|chromium(?:[ ._-]browser)?|"
+    r"msedge|microsoft[ ._-]?edge|vivaldi|opera)"
+    r"(?:[ ._-](?:stable|beta|dev|nightly))?$", re.I)
 
 
 def owner_frame(pid, window_title):

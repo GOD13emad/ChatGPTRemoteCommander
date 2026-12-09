@@ -273,9 +273,19 @@ const exactOwnerStageSettings=xml=>{
   if(!xmlEnabledOrSchemaDefault(settings))return false;
   return !/<(?:RunOnlyIfIdle|RunOnlyIfNetworkAvailable)\b[^>]*>(?:true|1)<\/(?:RunOnlyIfIdle|RunOnlyIfNetworkAvailable)>/.test(settings);
 };
-const sameWindowsPath=(a,b)=>typeof a==='string'&&typeof b==='string'
-  &&path.win32.isAbsolute(a)&&path.win32.isAbsolute(b)
-  &&path.win32.normalize(a).toLowerCase()===path.win32.normalize(b).toLowerCase();
+// schtasks can serialize an exact executable as one outer quoted path.
+const schtasksCommandPath=value=>{
+  if(typeof value!=='string'||!value)return null;
+  const wrapped=value.length>=2&&value.startsWith('"')&&value.endsWith('"');
+  const raw=wrapped?value.slice(1,-1):value;
+  return raw&&raw===raw.trim()&&!raw.includes('"')?raw:null;
+};
+const sameWindowsPath=(a,b)=>{
+  const raw=schtasksCommandPath(a);
+  return raw!==null&&typeof b==='string'&&!b.includes('"')
+    &&path.win32.isAbsolute(raw)&&path.win32.isAbsolute(b)
+    &&path.win32.normalize(raw).toLowerCase()===path.win32.normalize(b).toLowerCase();
+};
 
 // A registered task is not rewritten merely because this installer was
 // invoked again. Accept only the EXACT current user, action and schedule;
@@ -305,7 +315,9 @@ export function isExactOwnerWindowsStageTask({
   const principal=xmlSingleSection(xml,'Principal');
   if(principal===null||xmlTags(principal,'UserId')!==1
     ||xmlTags(principal,'LogonType')!==1
-    ||xmlTags(principal,'RunLevel')!==1
+    ||xmlTags(principal,'RunLevel')>1
+    ||xmlTags(xml,'RunLevel')!==xmlTags(principal,'RunLevel')
+    ||/<[A-Za-z_][\w.-]*:RunLevel\b|<RunLevel\b[^>]*\/>/.test(xml)
     ||/<(?:RequiredPrivileges|ProcessTokenSidType|GroupId)\b/.test(principal))
     return false;
   const args=xmlTag(action,'Arguments');
@@ -325,7 +337,10 @@ export function isExactOwnerWindowsStageTask({
   if(!xmlEnabledOrSchemaDefault(settings)
     ||!xmlEnabledOrSchemaDefault(trigger))return false;
   return owner===ownerSid&&logon==='InteractiveToken'
-    &&runlevel==='LeastPrivilege'
+    // The Windows Task Scheduler schema defaults an omitted RunLevel to LUA.
+    // Elevation, a foreign/group principal, malformed or duplicate XML is denied.
+    &&(runlevel==='LeastPrivilege'
+      ||(xmlTags(principal,'RunLevel')===0&&!/<RunLevel\b/.test(xml)))
     &&interval==='PT6H'
     &&sameWindowsPath(xmlTag(action,'Command'),nodeBinary)
     &&args==='"'+runner+'" --stage'

@@ -24,8 +24,15 @@ function error(code){throw Object.assign(new Error('WORKSPACE_ACCESSIBILITY_'+co
 const pidValid=p=>Number.isSafeInteger(p)&&p>0&&p<=2147483647;
 const handleValid=h=>typeof h==='string'&&/^[1-9][0-9]{0,18}$/.test(h);
 const identity=a=>{if(!pidValid(a.processId)||!handleValid(a.handle))error('IDENTITY_INVALID');};
-const ownerBrowser=w=>/(?:firefox|brave|chrome|chromium|msedge|microsoft[ ._-]?edge|vivaldi|opera)/i
- .test(String(w.wmClass??'')+' '+String(w.appName??''));
+// Exact known browser labels; substrings in unrelated WM classes are not evidence.
+const browserName=/^(?:firefox(?:[._ -](?:firefox|esr|beta|nightly|developer[._ -]edition))?|mozilla[._ -]firefox(?:[._ -](?:esr|beta|nightly))?|brave(?:[._ -]browser)?|chrome|google[._ -]chrome|chromium(?:[._ -]browser)?|msedge|microsoft[._ -]edge|vivaldi|opera)(?:[._ -](?:stable|beta|dev|nightly))?$/i;
+const ownerBrowser=w=>{
+ // A present WM class is the primary native identity; never let a forged
+ // browser-looking application label override an explicit foreign class.
+ if(w.wmClass!==undefined&&w.wmClass!==null)
+  return typeof w.wmClass==='string'&&browserName.test(w.wmClass.trim());
+ return typeof w.appName==='string'&&browserName.test(w.appName.trim());
+};
 const titleMatch=(a,b)=>a===b&&typeof a==='string'&&a.length>=4&&a.length<=300;
 
 export async function nativeAtspi(request,{timeoutMs=7000}={}){
@@ -66,12 +73,14 @@ export function createWorkspaceAccessibilityTools({gui,transport=nativeAtspi,ses
  const admit=key=>{if(fences.has(key))error('LEASE_BUSY');fences.add(key);};
  const live=(s,t)=>Number.isSafeInteger(t)&&Number.isSafeInteger(s?.createdAt)&&
   t>=s.createdAt&&t<s.expiresAt;
- const prune=()=>{const t=clock();for(const [lease,s] of sessions)
-  if(!s.busy&&!s.closing&&!live(s,t))sessions.delete(lease)};
+ // Expired local tokens still require confirmed native end; keep cleanup-only state.
+ const retainExpired=s=>{s.closing=true;s.expiryPendingNativeEnd=true;s.elements.clear();};
+ const prune=()=>{const t=clock();for(const [,s] of sessions)
+  if(!s.busy&&!s.closing&&!live(s,t))retainExpired(s)};
  const requireCurrent=(a,s)=>{
   if(s.closing)error('LEASE_CLOSING');
   if(sessions.get(a.lease)!==s||!live(s,clock())){
-   if(sessions.get(a.lease)===s)sessions.delete(a.lease);
+   if(sessions.get(a.lease)===s)retainExpired(s);
    s.elements.clear();
    error('LEASE_UNBOUND');
   }
@@ -80,7 +89,7 @@ export function createWorkspaceAccessibilityTools({gui,transport=nativeAtspi,ses
   identity(a);prune();
   const s=sessions.get(a.lease);
   if(!s||s.pid!==a.processId||s.handle!==a.handle)error('LEASE_UNBOUND');
-  if(s.closing)error('LEASE_CLOSING');
+  if(s.closing)error(s.expiryPendingNativeEnd===true?'LEASE_UNBOUND':'LEASE_CLOSING');
   if(takeover&&s.mode!=='takeover')error('TAKEOVER_REQUIRED');
   return s;
  };
@@ -91,7 +100,8 @@ export function createWorkspaceAccessibilityTools({gui,transport=nativeAtspi,ses
  const exact=async(s,lease,focused=false)=>{
   await guiReady();
   const rows=await gui('gui_list_windows',{lease});
-  const windows=rows?.windows||[];
+  if(rows?.ok!==true)error('OWNER_BROWSER_CHANGED');
+  const windows=rows.windows||[];
   const found=windows.filter(w=>(w.processId??w.ProcessId)===s.pid&&String(w.handle??w.Handle)===s.handle);
   if(found.length!==1||!ownerBrowser(found[0])||!titleMatch(s.title,found[0].title??found[0].Title))error('OWNER_BROWSER_CHANGED');
   if(focused&&found[0].focused!==true&&found[0].Focused!==true)error('FOCUS_NOT_CONFIRMED');
@@ -110,7 +120,10 @@ export function createWorkspaceAccessibilityTools({gui,transport=nativeAtspi,ses
  return {definitions:workspaceAccessibilityDefinitions,execute:async(name,args={})=>{
   if(name==='workspace_accessibility_open'){
    identity(args);prune();
-   if(args.mode==='takeover'&&(!args.explicitUserAuthorization||args.explicitUserAuthorization.length<8))error('AUTHORIZATION_REQUIRED');
+   if(args.mode!=='observe'&&args.mode!=='takeover')error('MODE_INVALID');
+   if(args.mode==='takeover'&&(typeof args.explicitUserAuthorization!=='string'
+      ||args.explicitUserAuthorization.length<8||args.explicitUserAuthorization.length>128))
+    error('AUTHORIZATION_REQUIRED');
    const key=targetKey(args.processId,args.handle);
    admit(key);
    try{
@@ -137,7 +150,8 @@ export function createWorkspaceAccessibilityTools({gui,transport=nativeAtspi,ses
    try{
     if(begin.ok!==true||begin.mode!==args.mode)error('LEASE_NOT_GRANTED');
     const rows=await gui('gui_list_windows',{lease:begin.lease});
-    const matches=(rows?.windows||[]).filter(x=>(x.processId??x.ProcessId)===w.pid&&String(x.handle??x.Handle)===w.handle);
+    if(rows?.ok!==true)error('OWNER_BROWSER_UNVERIFIED');
+    const matches=(rows.windows||[]).filter(x=>(x.processId??x.ProcessId)===w.pid&&String(x.handle??x.Handle)===w.handle);
     if(matches.length!==1||!ownerBrowser(matches[0]))error('OWNER_BROWSER_UNVERIFIED');
     w.title=matches[0].title??matches[0].Title;
     if(!titleMatch(w.title,w.title))error('WINDOW_TITLE_UNVERIFIED');
@@ -184,6 +198,7 @@ export function createWorkspaceAccessibilityTools({gui,transport=nativeAtspi,ses
   if(name==='workspace_accessibility_snapshot'){
    const result=await through(s,args,'snapshot');
    requireCurrent(args,s);
+   if(result?.ok!==true)error('NATIVE_NOT_CONFIRMED');
    if(!Array.isArray(result.controls)||result.controls.length>80)error('SNAPSHOT_INVALID');
    s.elements.clear();
    const controls=result.controls.map(c=>{
@@ -208,6 +223,8 @@ export function createWorkspaceAccessibilityTools({gui,transport=nativeAtspi,ses
   const result=await through(s,args,name==='workspace_accessibility_type'?'type':'invoke',
    {path:element.path,expectedRole:element.role,expectedName:element.name,
     ...(name==='workspace_accessibility_type'?{text:args.text}:{})});
+  // Native acknowledgement after local expiry or close is not verified; never replay.
+  requireCurrent(args,s);
   if(result.ok!==true)error('NATIVE_NOT_CONFIRMED');
   return {ok:true,effect:result.effect,semanticOnly:true,ownerPid:s.pid,monitorCoordinatesUsed:false};
   }finally{s.busy=false;fences.delete(key);}

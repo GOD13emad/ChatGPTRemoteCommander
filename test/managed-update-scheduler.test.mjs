@@ -284,6 +284,45 @@ test('existing Windows signed-stage task is accepted only with exact owner, acti
     'mutation '+idx+' must never be treated as our stage-only timer');
 });
 
+test('Windows native omitted LUA RunLevel and exact quoted Command preserve strict owner timer',()=>{
+  const nodeBinary='C:\\Program Files\\nodejs\\node.exe';
+  const runner='C:\\Users\\Owner\\AppData\\Local\\ChatGPTRemoteCommander\\native-auto-updater\\managed-updates.mjs';
+  const ownerSid='S-1-5-21-10-20-30-1001';
+  const xml=[
+    '<?xml version="1.0" encoding="UTF-16"?>',
+    '<Task xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">',
+    '<Triggers><TimeTrigger><StartBoundary>2026-01-01T00:00:00</StartBoundary>',
+    '<Repetition><Interval>PT6H</Interval></Repetition></TimeTrigger></Triggers>',
+    '<Principals><Principal id="Author"><UserId>'+ownerSid+'</UserId>',
+    '<LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>',
+    '<Actions Context="Author"><Exec><Command>'+nodeBinary+'</Command>',
+    '<Arguments>"'+runner+'" --stage</Arguments></Exec></Actions></Task>'
+  ].join('\n');
+  const accepts=input=>isExactOwnerWindowsStageTask({xml:input,ownerSid,nodeBinary,runner});
+  const omitted=xml.replace('<RunLevel>LeastPrivilege</RunLevel>','');
+  assert.equal(accepts(omitted),true,'Task Scheduler omitted RunLevel means default LUA');
+  const quoted=xml.replace('<Command>'+nodeBinary+'</Command>',
+    '<Command>"'+nodeBinary+'"</Command>');
+  assert.equal(accepts(quoted),true,'one exact outer pair of schtasks quotes');
+  assert.equal(accepts(quoted.replace('"'+nodeBinary+'"','&quot;'+nodeBinary+'&quot;')),true);
+  for(const changed of [
+    omitted.replace('</Principal>','<GroupId>S-1-5-32-544</GroupId></Principal>'),
+    omitted.replace('</Principal>','<RunLevel/></Principal>'),
+    omitted.replace('</Principal>','<RunLevel>HighestAvailable</RunLevel></Principal>'),
+    omitted.replace('</Principal>','<RunLevel>LeastPrivilege</RunLevel><RunLevel>HighestAvailable</RunLevel></Principal>'),
+    omitted.replace('</Principals>','</Principals><RunLevel>LeastPrivilege</RunLevel>'),
+    omitted.replace('</Principal>','<ns:RunLevel>HighestAvailable</ns:RunLevel></Principal>'),
+    quoted.replace('"'+nodeBinary+'"','""'+nodeBinary+'""'),
+    quoted.replace('"'+nodeBinary+'"','"C:\\Other\\node.exe"'),
+    quoted.replace('"'+nodeBinary+'"','"'+nodeBinary),
+    quoted.replace('"'+nodeBinary+'"','"'+nodeBinary+'" '),
+    omitted.replace('</Triggers>','<IdleTrigger/></Triggers>'),
+    omitted.replace('</TimeTrigger>','<RandomDelay>PT1H</RandomDelay></TimeTrigger>'),
+    omitted.replace('<StartBoundary>2026-01-01T00:00:00</StartBoundary>',''),
+    omitted.replace(' --stage',' --apply')
+  ])assert.equal(accepts(changed),false,'foreign/ambiguous/elevated task must be denied');
+});
+
 test('Windows existing stage task rejects explicit disabled task or trigger while accepting schema defaults',()=>{
   const nodeBinary='C:\\Program Files\\nodejs\\node.exe';
   const runner='C:\\Users\\Owner\\AppData\\Local\\ChatGPTRemoteCommander\\native-auto-updater\\managed-updates.mjs';
@@ -350,7 +389,6 @@ test('Windows owner timer rejects all extra schedule and action siblings and mis
     xml.replace('</Task>','<Settings><RunOnlyIfIdle>true</RunOnlyIfIdle></Settings></Task>'),
     xml.replace('</Task>','<Settings><RunOnlyIfNetworkAvailable>true</RunOnlyIfNetworkAvailable></Settings></Task>'),
     xml.replace('</Principal>','<RequiredPrivileges><Privilege>SeDebugPrivilege</Privilege></RequiredPrivileges></Principal>'),
-    xml.replace('<RunLevel>LeastPrivilege</RunLevel>','')
   ];
   for(const [index,changed] of changes.entries()){
     assert.equal(accepts(changed),false,'unsafe native task mutation '+index+' must be denied');

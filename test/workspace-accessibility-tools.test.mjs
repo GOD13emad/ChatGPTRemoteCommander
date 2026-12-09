@@ -283,7 +283,7 @@ test('AT-SPI end and replacement lease refuse while shared-target effect is in f
   await assert.rejects(m.open(b),/LEASE_BUSY/);
   assert.equal(m.calls.filter(x=>x==='gui_session_begin').length,1);
   assert.equal(m.calls.filter(x=>x==='gui_session_end').length,0);
- }finally{m.release();await effect;}
+ }finally{m.release();await assert.rejects(effect,/LEASE_CLOSING/);}
  await assert.rejects(m.snap(b,lease),/LEASE_CLOSING/);
  await assert.rejects(m.open(b),/LEASE_CLOSING/);
  assert.equal((await b.execute('workspace_accessibility_end',{lease})).ok,true);
@@ -302,7 +302,7 @@ test('AT-SPI expired in-flight lease still fences replacement across request ada
   await assert.rejects(b.execute('workspace_accessibility_end',{lease}),/LEASE_BUSY/);
   assert.equal(m.calls.filter(x=>x==='gui_session_begin').length,1);
   assert.equal(m.calls.filter(x=>x==='gui_session_end').length,0);
- }finally{m.release();await effect;}
+ }finally{m.release();await assert.rejects(effect,/LEASE_CLOSING/);}
  await assert.rejects(m.open(b),/LEASE_CLOSING/);
  assert.equal((await b.execute('workspace_accessibility_end',{lease})).ok,true);
  const next=await m.open(b);
@@ -362,4 +362,250 @@ test('negative native begin acknowledgement cannot admit an AT-SPI lease',async(
   },transport:async()=>{throw Error('UNEXPECTED_NATIVE_EFFECT')}});
  await assert.rejects(ctl.execute('workspace_accessibility_open',{...OWNER,mode:'observe'}),/LEASE_NOT_GRANTED/);
  assert.equal(ends,1);assert.equal(lists,0);assert.equal(sessions.size,0);
+});
+
+// RC_MMZ_ATSPI_BROWSER_NAME_FENCE: semantic transport must not admit
+// foreign apps solely because their class includes a browser brand substring.
+test('AT-SPI browser identity requires an exact recognized name, not substring bait',async()=>{
+ const denied=['not-firefox-helper','my-chromium-wrapper','opera-helper',
+  'firefox-malicious','super-brave-browser','Microsoft Edge Helper',
+  'Chrome Remote Support','not-vivaldi','untrusted google-chrome'];
+ const accepted=['firefox_firefox','brave-browser','google-chrome-stable',
+  'chromium-browser','msedge','microsoft-edge','vivaldi','opera','Mozilla Firefox'];
+ for(const [allowed,names] of [[false,denied],[true,accepted]]){
+  for(const name of names){
+   let beginCount=0,endCount=0;
+   const gui=async(method,args)=>{
+    if(method==='gui_status')return {ok:true,available:true};
+    if(method==='gui_session_begin'){beginCount++;return {ok:true,lease:'browser-fence-lease',mode:args.mode};}
+    if(method==='gui_list_windows')return {ok:true,windows:[{...OWNER,
+     wmClass:name,title:'Synthetic owner window',focused:true}]};
+    if(method==='gui_session_end'){endCount++;return {ok:true};}
+    throw Error('UNEXPECTED_'+method);
+   };
+   const ctl=createWorkspaceAccessibilityTools({gui,
+    transport:async()=>{throw Error('UNEXPECTED_NATIVE_ACTION')}});
+   const input={...OWNER,mode:'observe'};
+   if(allowed){
+    const l=await ctl.execute('workspace_accessibility_open',input);
+    assert.equal(l.ok,true,name);
+    assert.equal((await ctl.execute('workspace_accessibility_end',{lease:l.lease})).ok,true);
+   }else{
+    await assert.rejects(ctl.execute('workspace_accessibility_open',input),
+     /OWNER_BROWSER_UNVERIFIED/,name);
+   }
+   assert.equal(beginCount,1,name);assert.equal(endCount,1,name);
+  }
+ }
+});
+
+// RC_MMZ_ATSPI_EXPIRED_NATIVE_LEASE_RETAIN: local TTL is not evidence that
+// the underlying native lease was successfully ended. Retain cleanup-only state.
+test('expired AT-SPI lease retains native end obligation across shared request adapters',async()=>{
+ for(const failure of ['negative','throw']){
+  const sessions=new Map(),calls=[];let now=1000,serial=0,endAllowed=false;
+  const gui=async(method,args)=>{
+   calls.push(method);
+   if(method==='gui_status')return {ok:true,available:true};
+   if(method==='gui_session_begin')return {ok:true,mode:args.mode,lease:'expiring-'+(++serial)};
+   if(method==='gui_list_windows')return {ok:true,windows:[
+    {...OWNER,wmClass:'firefox_firefox',title:'Synthetic owner window',focused:true}]};
+   if(method==='gui_session_end'){
+    if(!endAllowed&&failure==='throw')throw Error('synthetic native end transport lost');
+    return {ok:endAllowed};
+   }
+   throw Error('UNEXPECTED_'+method);
+  };
+  const make=()=>createWorkspaceAccessibilityTools({
+   gui,sessions,now:()=>now,transport:async()=>{throw Error('UNEXPECTED_NATIVE_EFFECT')}
+  });
+  const open=()=>make().execute('workspace_accessibility_open',{...OWNER,mode:'observe'});
+  const first=(await open()).lease;
+  now+=46000; // local TTL 45 s, native grant requested for 50 s
+  await assert.rejects(open(),/LEASE_CLOSING/);
+  assert.equal(serial,1,'must not allocate a second native lease');
+  assert.equal(sessions.has(first),true,'retain native lease until confirmed end');
+  await assert.rejects(make().execute('workspace_accessibility_snapshot',
+   {...OWNER,lease:first}),/LEASE_UNBOUND/);
+  assert.equal(calls.filter(x=>x==='gui_session_end').length,0);
+  await assert.rejects(make().execute('workspace_accessibility_end',{lease:first}),
+   /LEASE_END_UNCONFIRMED|synthetic native end transport lost/);
+  assert.equal(sessions.has(first),true);
+  await assert.rejects(open(),/LEASE_CLOSING/);
+  assert.equal(serial,1);
+  endAllowed=true;
+  assert.equal((await make().execute('workspace_accessibility_end',{lease:first})).ok,true);
+  assert.equal(sessions.has(first),false);
+  assert.equal((await open()).lease,'expiring-2');
+  assert.equal(serial,2);
+ }
+});
+test('clock rollback revokes expired AT-SPI token without dropping cleanup proof',async()=>{
+ const sessions=new Map();let now=1000,serial=0,ended=0;
+ const gui=async(method,args)=>{
+  if(method==='gui_status')return {ok:true,available:true};
+  if(method==='gui_session_begin')return {ok:true,lease:'clock-'+(++serial),mode:args.mode};
+  if(method==='gui_list_windows')return {ok:true,windows:[
+   {...OWNER,wmClass:'firefox',title:'Synthetic owner window',focused:true}]};
+  if(method==='gui_session_end'){ended++;return {ok:true};}
+  throw Error('UNEXPECTED_'+method);
+ };
+ const make=()=>createWorkspaceAccessibilityTools({
+  gui,sessions,now:()=>now,transport:async()=>{throw Error('UNEXPECTED_NATIVE_EFFECT')}
+ });
+ const open=()=>make().execute('workspace_accessibility_open',{...OWNER,mode:'observe'});
+ const first=(await open()).lease;
+ now=999;
+ await assert.rejects(open(),/LEASE_CLOSING/);
+ assert.equal(serial,1);assert.equal(sessions.has(first),true);
+ assert.equal((await make().execute('workspace_accessibility_end',{lease:first})).ok,true);
+ assert.equal(ended,1);
+ assert.equal((await open()).lease,'clock-2');
+});
+
+// RC_MMZ_ATSPI_LATE_ACK_FENCE: native ack after expiry is not a verified
+// current-owner effect. Never return success or automatically replay it.
+test('late AT-SPI effect acknowledgement after local lease expiry is not VERIFIED',async()=>{
+ const sessions=new Map(),calls=[];let now=1000,release,entered;
+ const gate=new Promise(r=>release=r),enteredPromise=new Promise(r=>entered=r);
+ const gui=async(method,args)=>{
+  calls.push(method);
+  if(method==='gui_status')return {ok:true,available:true};
+  if(method==='gui_session_begin')return {ok:true,lease:'late-ack-lease',mode:args.mode};
+  if(method==='gui_list_windows')return {ok:true,windows:[
+   {...OWNER,title:'Synthetic owner window',wmClass:'firefox',focused:true}]};
+  if(method==='gui_session_end')return {ok:true};
+  throw Error('UNEXPECTED_'+method);
+ };
+ let dispatches=0;
+ const transport=async input=>{
+  if(input.command==='snapshot')return {ok:true,controls:[
+   {path:[0],name:'Search',role:'button',action:'click'}]};
+  if(input.command!=='invoke')throw Error('UNEXPECTED_NATIVE_ACTION');
+  dispatches++;entered();await gate;return {ok:true,effect:'DISPATCHED'};
+ };
+ const make=()=>createWorkspaceAccessibilityTools({gui,transport,sessions,now:()=>now});
+ const first=await make().execute('workspace_accessibility_open',{
+  ...OWNER,mode:'takeover',explicitUserAuthorization:'Synthetic owner-only permission'});
+ const snap=await make().execute('workspace_accessibility_snapshot',{...OWNER,lease:first.lease});
+ const call=make().execute('workspace_accessibility_invoke',{
+  ...OWNER,lease:first.lease,elementId:snap.controls[0].elementId});
+ await enteredPromise;now+=46000;release();
+ await assert.rejects(call,/LEASE_UNBOUND|LEASE_CLOSING/);
+ assert.equal(dispatches,1);
+ await assert.rejects(make().execute('workspace_accessibility_open',{...OWNER,mode:'observe'}),/LEASE_CLOSING/);
+ assert.equal(sessions.has(first.lease),true);
+ assert.equal((await make().execute('workspace_accessibility_end',{lease:first.lease})).ok,true);
+});
+
+// RC_MMZ_ATSPI_NATIVE_ACK_FENCE: native status is authoritative even when
+// the response also includes plausible stale window rows or control records.
+test('negative native window-list acknowledgement refuses admission and revalidation',async()=>{
+ for(const when of ['admission','revalidation']){
+  const sessions=new Map();let enumerations=0,ends=0,effects=0;
+  const gui=async(method,args)=>{
+   if(method==='gui_status')return {ok:true,available:true};
+   if(method==='gui_session_begin')return {ok:true,lease:'negative-enum-'+when,mode:args.mode};
+   if(method==='gui_list_windows'){
+    enumerations++;
+    return {ok:when==='revalidation'&&enumerations===1,
+     windows:[{...OWNER,wmClass:'firefox_firefox',title:'Synthetic owner window',focused:true}]};
+   }
+   if(method==='gui_session_end'){ends++;return {ok:true};}
+   throw Error('UNEXPECTED_'+method);
+  };
+  const make=()=>createWorkspaceAccessibilityTools({gui,sessions,now:()=>1000,
+   transport:async()=>{effects++;return {ok:true,controls:[]}}});
+  const open=()=>make().execute('workspace_accessibility_open',{...OWNER,mode:'observe'});
+  if(when==='admission'){
+   await assert.rejects(open(),/OWNER_BROWSER_UNVERIFIED/);
+  }else{
+   const lease=(await open()).lease;
+   await assert.rejects(make().execute('workspace_accessibility_snapshot',
+    {...OWNER,lease}),/OWNER_BROWSER_CHANGED/);
+   assert.equal((await make().execute('workspace_accessibility_end',{lease})).ok,true);
+  }
+  assert.equal(ends,1,when);
+  assert.equal(effects,0,when);
+  assert.equal(sessions.size,0,when);
+ }
+});
+test('negative native snapshot acknowledgement cannot create semantic action tokens',async()=>{
+ const sessions=new Map();let snapshots=0;
+ const gui=async(method,args)=>{
+  if(method==='gui_status')return {ok:true,available:true};
+  if(method==='gui_session_begin')return {ok:true,lease:'negative-snapshot-ack',mode:args.mode};
+  if(method==='gui_list_windows')return {ok:true,windows:[
+   {...OWNER,wmClass:'firefox_firefox',title:'Synthetic owner window',focused:true}]};
+  if(method==='gui_session_end')return {ok:true};
+  throw Error('UNEXPECTED_'+method);
+ };
+ const make=()=>createWorkspaceAccessibilityTools({gui,sessions,now:()=>1000,
+  transport:async request=>{
+   assert.equal(request.command,'snapshot');
+   snapshots++;
+   return {ok:false,controls:[{path:[0],role:'button',name:'Search',action:'click'}]};
+  }});
+ const first=(await make().execute('workspace_accessibility_open',{...OWNER,mode:'observe'})).lease;
+ await assert.rejects(make().execute('workspace_accessibility_snapshot',
+  {...OWNER,lease:first}),/NATIVE_NOT_CONFIRMED/);
+ assert.equal(snapshots,1);
+ assert.equal(sessions.get(first).elements.size,0);
+ assert.equal((await make().execute('workspace_accessibility_end',{lease:first})).ok,true);
+});
+
+// RC_MMZ_ATSPI_OPEN_MODE_AND_CLASS_FENCE: the direct transport adapter must
+// reject invalid native modes or non-string grants even without MCP JSON schema.
+test('owner native lease open rejects unrecognized modes and non-string consent before begin',async()=>{
+ const sessions=new Map();let begins=0,ends=0;
+ const gui=async(method,args)=>{
+  if(method==='gui_status')return {ok:true,available:true};
+  if(method==='gui_session_begin'){begins++;return {ok:true,lease:'mode-fence-'+begins,mode:args.mode};}
+  if(method==='gui_list_windows')return {ok:true,windows:[
+   {...OWNER,wmClass:'firefox_firefox',title:'Synthetic owner window',focused:true}]};
+  if(method==='gui_session_end'){ends++;return {ok:true};}
+  throw Error('UNEXPECTED_'+method);
+ };
+ const make=()=>createWorkspaceAccessibilityTools({gui,sessions});
+ for(const mode of ['unrestricted','OBSERVE','',null]){
+  await assert.rejects(make().execute('workspace_accessibility_open',{...OWNER,mode}),/MODE_INVALID/);
+ }
+ for(const bad of [Array(8).fill('a'),{length:20},'x'.repeat(129)]){
+  await assert.rejects(make().execute('workspace_accessibility_open',{
+   ...OWNER,mode:'takeover',explicitUserAuthorization:bad}),/AUTHORIZATION_REQUIRED/);
+ }
+ assert.equal(begins,0);
+ const s=await make().execute('workspace_accessibility_open',{...OWNER,mode:'observe'});
+ assert.equal(s.ok,true);
+ assert.equal((await make().execute('workspace_accessibility_end',{lease:s.lease})).ok,true);
+ assert.equal(begins,1);assert.equal(ends,1);assert.equal(sessions.size,0);
+});
+test('explicit nonbrowser WM class cannot be overridden by browser-looking appName',async()=>{
+ for(const specimen of [
+  {wmClass:'not-firefox-helper',appName:'firefox',allowed:false},
+  {wmClass:'random-shell',appName:'chrome',allowed:false},
+  {wmClass:'firefox_firefox',appName:'firefox',allowed:true},
+  {wmClass:undefined,appName:'firefox',allowed:true}
+ ]){
+  const sessions=new Map();let begins=0,ends=0,effects=0;
+  const gui=async(method,args)=>{
+   if(method==='gui_status')return {ok:true,available:true};
+   if(method==='gui_session_begin'){begins++;return {ok:true,lease:'class-fence-'+begins,mode:args.mode};}
+   if(method==='gui_list_windows')return {ok:true,windows:[{
+    ...OWNER,wmClass:specimen.wmClass,appName:specimen.appName,
+    title:'Synthetic owner window',focused:true}]};
+   if(method==='gui_session_end'){ends++;return {ok:true};}
+   throw Error('UNEXPECTED_'+method);
+  };
+  const make=()=>createWorkspaceAccessibilityTools({gui,sessions,
+   transport:async()=>{effects++;throw Error('MUST_NOT_DISPATCH')}});
+  if(specimen.allowed){
+   const s=await make().execute('workspace_accessibility_open',{...OWNER,mode:'observe'});
+   assert.equal(s.ok,true);
+   assert.equal((await make().execute('workspace_accessibility_end',{lease:s.lease})).ok,true);
+  }else{
+   await assert.rejects(make().execute('workspace_accessibility_open',{...OWNER,mode:'observe'}),/OWNER_BROWSER_UNVERIFIED/);
+  }
+  assert.equal(begins,1);assert.equal(ends,1);assert.equal(effects,0);assert.equal(sessions.size,0);
+ }
 });

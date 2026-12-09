@@ -82,7 +82,7 @@ export function assertWindowsOwnerProductionConfig({
     ||config.powerMode?.fullFilesystem!==true
     ||config.durableWorkflows?.enabled!==true
     ||typeof config.durableWorkflows.rootLeaseDirectory!=='string'
-    ||!path.isAbsolute(config.durableWorkflows.rootLeaseDirectory)
+    ||!path.win32.isAbsolute(config.durableWorkflows.rootLeaseDirectory)
     ||!Array.isArray(trustedOwnerRoots)||trustedOwnerRoots.length<1
     ||!Array.isArray(coreToolCatalog)
     ||coreToolCatalog.length<1||coreToolCatalog.length>512)
@@ -91,6 +91,8 @@ export function assertWindowsOwnerProductionConfig({
     item&&typeof item.name==='string'
     &&item.name!=='worker.register'
     &&/^[a-z][a-z0-9_]{0,79}$/.test(item.name));
+  if(catalog.length!==coreToolCatalog.length)
+    fail('RC012_WINDOWS_PRODUCTION_CATALOG_INVALID');
   const names=new Set(catalog.map(x=>x.name));
   if(!catalog.length||catalog.length!==names.size)
     fail('RC012_WINDOWS_PRODUCTION_CATALOG_INVALID');
