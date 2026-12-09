@@ -628,7 +628,7 @@ export function createV012OwnerGrantAdministration({
         if(signedAutoRenew&&registerDiagnosticsRemaining>0){
           registerDiagnosticsRemaining--;
           const stage=REGISTER_STAGES.has(phase)?phase:'OTHER';
-          try{process.stderr.write('RC012_OWNER_SIGNED_REGISTER_STAGE '+stage+'\n');}
+          try{process.stderr.write('RC012_OWNER_SIGNED_REGISTER_STAGE '+stage+' '+safeSignedWorkerRenewalFailureCode(error)+'\n');}
           catch{}
         }
         // Existing safe refusal codes are authoritative; only unknown causes

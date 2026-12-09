@@ -17,9 +17,11 @@ const CLAIMS=Object.freeze([
 const ID=/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const HEX64=/^[a-f0-9]{64}$/;
 const BINDING=/^[a-f0-9]{32,64}$/;
-// Native encrypted signer can take 16-30s; a current scoped proof survives
-// this bounded handoff only while owner/grant/revocation rechecks also pass.
-const SIGNED_NATIVE_ISSUANCE_LAG_MS=45_000;
+// Windows native DPAPI/Tunnel round trips can exceed 45s before signed
+// registration reaches Core. This maximum matches the 120s native signer
+// enrollment lifetime: current owner, grant, route, key and revocation are
+// re-attested before registry write; expired signatures still fail closed.
+const SIGNED_NATIVE_ISSUANCE_LAG_MS=120_000;
 const fail=code=>{throw Object.assign(new Error(code),{workerIdentityCode:code,code});};
 const hash=value=>createHash('sha256').update(value).digest('hex');
 const isPlain=value=>value!==null&&typeof value==='object'&&!Array.isArray(value)

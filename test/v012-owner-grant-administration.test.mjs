@@ -445,7 +445,7 @@ test('production manual signed-registration refusal reports only the fixed failu
   process.stderr.write=function(chunk){emitted.push(String(chunk));return true;};
   await assert.rejects(f.controller.registerSignedWorker(),
     {code:'V012_NATIVE_WORKER_OWNER_CONTEXT_REQUIRED'});
-  assert.deepEqual(emitted,['RC012_OWNER_SIGNED_REGISTER_STAGE SIGNED_REGISTRY_WRITE\n']);
+  assert.deepEqual(emitted,['RC012_OWNER_SIGNED_REGISTER_STAGE SIGNED_REGISTRY_WRITE V012_NATIVE_WORKER_OWNER_CONTEXT_REQUIRED\n']);
   assert.doesNotMatch(emitted.join(''),/private|sensitive|owner context/i);
   assert.equal(f.state.prompts.length,promptCount,'never prompts or changes grants during refusal');
   for(let i=0;i<9;i++)await assert.rejects(f.controller.registerSignedWorker(),

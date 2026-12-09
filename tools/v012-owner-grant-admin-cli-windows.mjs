@@ -28,7 +28,7 @@ function responseFromPipe(pipe,request){
       if(error)reject(error);else resolve(result);
     };
     const socket=net.createConnection(pipe);
-    socket.setTimeout(90000,()=>finish(
+    socket.setTimeout(180000,()=>finish(
       Error('RC012_WINDOWS_ADMIN_CLIENT_TIMEOUT')));
     socket.once('error',()=>finish(
       Error('RC012_WINDOWS_ADMIN_CLIENT_UNAVAILABLE')));
