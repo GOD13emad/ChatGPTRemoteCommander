@@ -24,8 +24,10 @@ function error(code){throw Object.assign(new Error('WORKSPACE_ACCESSIBILITY_'+co
 const pidValid=p=>Number.isSafeInteger(p)&&p>0&&p<=2147483647;
 const handleValid=h=>typeof h==='string'&&/^[1-9][0-9]{0,18}$/.test(h);
 const identity=a=>{if(!pidValid(a.processId)||!handleValid(a.handle))error('IDENTITY_INVALID');};
-const ownerBrowser=w=>/(?:firefox|brave|chrome|chromium|msedge|microsoft[ ._-]?edge|vivaldi|opera)/i
- .test(String(w.wmClass??'')+' '+String(w.appName??''));
+// Exact known browser labels; substrings in unrelated WM classes are not evidence.
+const browserName=/^(?:firefox(?:[._ -](?:firefox|esr|beta|nightly|developer[._ -]edition))?|mozilla[._ -]firefox(?:[._ -](?:esr|beta|nightly))?|brave(?:[._ -]browser)?|chrome|google[._ -]chrome|chromium(?:[._ -]browser)?|msedge|microsoft[._ -]edge|vivaldi|opera)(?:[._ -](?:stable|beta|dev|nightly))?$/i;
+const ownerBrowser=w=>[w.wmClass,w.appName].some(label=>
+ typeof label==='string'&&browserName.test(label.trim()));
 const titleMatch=(a,b)=>a===b&&typeof a==='string'&&a.length>=4&&a.length<=300;
 
 export async function nativeAtspi(request,{timeoutMs=7000}={}){
@@ -66,12 +68,14 @@ export function createWorkspaceAccessibilityTools({gui,transport=nativeAtspi,ses
  const admit=key=>{if(fences.has(key))error('LEASE_BUSY');fences.add(key);};
  const live=(s,t)=>Number.isSafeInteger(t)&&Number.isSafeInteger(s?.createdAt)&&
   t>=s.createdAt&&t<s.expiresAt;
- const prune=()=>{const t=clock();for(const [lease,s] of sessions)
-  if(!s.busy&&!s.closing&&!live(s,t))sessions.delete(lease)};
+ // Expired local tokens still require confirmed native end; keep cleanup-only state.
+ const retainExpired=s=>{s.closing=true;s.expiryPendingNativeEnd=true;s.elements.clear();};
+ const prune=()=>{const t=clock();for(const [,s] of sessions)
+  if(!s.busy&&!s.closing&&!live(s,t))retainExpired(s)};
  const requireCurrent=(a,s)=>{
   if(s.closing)error('LEASE_CLOSING');
   if(sessions.get(a.lease)!==s||!live(s,clock())){
-   if(sessions.get(a.lease)===s)sessions.delete(a.lease);
+   if(sessions.get(a.lease)===s)retainExpired(s);
    s.elements.clear();
    error('LEASE_UNBOUND');
   }
@@ -80,7 +84,7 @@ export function createWorkspaceAccessibilityTools({gui,transport=nativeAtspi,ses
   identity(a);prune();
   const s=sessions.get(a.lease);
   if(!s||s.pid!==a.processId||s.handle!==a.handle)error('LEASE_UNBOUND');
-  if(s.closing)error('LEASE_CLOSING');
+  if(s.closing)error(s.expiryPendingNativeEnd===true?'LEASE_UNBOUND':'LEASE_CLOSING');
   if(takeover&&s.mode!=='takeover')error('TAKEOVER_REQUIRED');
   return s;
  };
@@ -208,6 +212,8 @@ export function createWorkspaceAccessibilityTools({gui,transport=nativeAtspi,ses
   const result=await through(s,args,name==='workspace_accessibility_type'?'type':'invoke',
    {path:element.path,expectedRole:element.role,expectedName:element.name,
     ...(name==='workspace_accessibility_type'?{text:args.text}:{})});
+  // Native acknowledgement after local expiry or close is not verified; never replay.
+  requireCurrent(args,s);
   if(result.ok!==true)error('NATIVE_NOT_CONFIRMED');
   return {ok:true,effect:result.effect,semanticOnly:true,ownerPid:s.pid,monitorCoordinatesUsed:false};
   }finally{s.busy=false;fences.delete(key);}
