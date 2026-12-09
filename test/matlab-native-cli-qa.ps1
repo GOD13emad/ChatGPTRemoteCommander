@@ -7,6 +7,16 @@ if(-not $Execute){'RC_MMZ_MATLAB_QA_NOT_RUN';return}
 $cmd=Get-Command matlab -CommandType Application -ErrorAction Stop
 $exe=$cmd.Source
 if(-not [IO.Path]::IsPathRooted($exe) -or -not $exe.EndsWith('\matlab.exe',[StringComparison]::OrdinalIgnoreCase)){throw 'QA_EXECUTABLE_UNTRUSTED'}
+$approvedRoot=([IO.Path]::GetFullPath((Join-Path $env:ProgramFiles 'MATLAB'))).TrimEnd('\')+'\'
+if(-not [IO.Path]::GetFullPath($exe).StartsWith($approvedRoot,[StringComparison]::OrdinalIgnoreCase)){
+ throw 'QA_MATLAB_ROOT_UNTRUSTED'
+}
+$item=Get-Item -LiteralPath $exe -Force -ErrorAction Stop
+if($item.Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'QA_MATLAB_REPARSE_DENIED'}
+$signature=Get-AuthenticodeSignature -LiteralPath $exe
+if($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'The MathWorks, Inc\.'){
+ throw 'QA_MATLAB_SIGNATURE_NOT_QUALIFIED'
+}
 if(@(Get-Process MATLAB -ErrorAction SilentlyContinue).Count){throw 'QA_MATLAB_BUSY'}
 if((Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory -lt (12*1024*1024)){throw 'QA_MEMORY_GATE'}
 $base=Join-Path $env:LOCALAPPDATA 'commander-qa-evidence\mmz-matlab-cli'
