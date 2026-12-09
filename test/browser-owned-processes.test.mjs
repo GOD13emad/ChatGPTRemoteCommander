@@ -119,22 +119,22 @@ test('short, non-Linux, persistent and foreground launch keep inherited environm
  for(const opts of [{},{platform:'win32',tmpdir:'/long/'.repeat(20)},
   {isolated:false,tmpdir:'/long/'.repeat(20)},{headless:false,tmpdir:'/long/'.repeat(20)}]){
   const r=prepareOwnedChromiumTemp({platform:'linux',isolated:true,headless:true,tmpdir:'/tmp',env,...opts});
-  assert.equal(r.env,env);assert.equal(r.policy,'INHERITED');r.release();
+  assert.equal(r.env,env);assert.equal(r.policy,'INHERITED');assert.equal(r.privateTempDir,null);r.release();
  }
 });
 test('long Linux temp creates owned short private directory, does not mutate parent, releases only own directory',{skip:process.platform!=='linux'},()=>{
  const env={TMPDIR:'/long/'.repeat(20),KEEP:'unchanged'};
  const r=prepareOwnedChromiumTemp({platform:'linux',isolated:true,headless:true,tmpdir:env.TMPDIR,env});
  try{
-  assert.equal(r.policy,'PRIVATE_SHORT_TEMP');
-  assert.match(r.env.TMPDIR,/^\/tmp\/rcb-[A-Za-z0-9]+$/);
+  assert.equal(r.policy,'PRIVATE_SHORT_TEMP');assert.equal(r.env.TMPDIR,r.privateTempDir);
+  assert.match(r.privateTempDir,/^\/tmp\/rcb-[A-Za-z0-9]+$/);
   assert.equal(r.env.KEEP,'unchanged');assert.notEqual(r.env,env);
   assert.equal(env.TMPDIR,'/long/'.repeat(20));
-  const s=fs.lstatSync(r.env.TMPDIR);
+  const s=fs.lstatSync(r.privateTempDir);
   assert.ok(s.isDirectory());assert.equal(s.mode&0o777,0o700);assert.equal(s.uid,process.getuid());
-  fs.writeFileSync(r.env.TMPDIR+'/synthetic','test');
+  fs.writeFileSync(r.privateTempDir+'/synthetic','test');
  }finally{r.release();}
- assert.equal(fs.existsSync(r.env.TMPDIR),false);r.release();
+ assert.equal(fs.existsSync(r.privateTempDir),false);r.release();
 });
 test('long path threshold is measured in bytes, not JS characters',{skip:process.platform!=='linux'},()=>{
  const env={TMPDIR:'/tmp/'+'é'.repeat(35)};
@@ -144,7 +144,7 @@ test('long path threshold is measured in bytes, not JS characters',{skip:process
 test('private temp release refuses a replaced path without deleting it',{skip:process.platform!=='linux'},()=>{
  const env={TMPDIR:'/long/'.repeat(20)};
  const r=prepareOwnedChromiumTemp({platform:'linux',isolated:true,headless:true,tmpdir:env.TMPDIR,env});
- const dir=r.env.TMPDIR,original=dir+'-held';
+ const dir=r.privateTempDir,original=dir+'-held';
  fs.renameSync(dir,original);
  try{
   fs.mkdirSync(dir,{mode:0o700});
@@ -161,7 +161,7 @@ test('private temp release refuses a replaced path without deleting it',{skip:pr
 test('unverified disappearance of owned temp path retains cleanup obligation',{skip:process.platform!=='linux'},()=>{
  const r=prepareOwnedChromiumTemp({platform:'linux',isolated:true,headless:true,
   tmpdir:'/long/'.repeat(20),env:{}});
- const dir=r.env.TMPDIR,held=dir+'-held';
+ const dir=r.privateTempDir,held=dir+'-held';
  const identity=fs.lstatSync(dir);
  try{
   fs.writeFileSync(dir+'/synthetic-marker','inert');
