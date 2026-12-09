@@ -25,6 +25,7 @@ function fixture({withSigner=false,withPolicy=false,withAutoRenew=false}={}){
   const state={now:start,bound:true,consent:true,prompts:[],keyId:KEY,
     targetId:'system-status',ownerSidHash:OWNER,ownerExpiresAtMs:start+90000,
     keyTtlMs:80000,approvalDelayMs:0,onConsent:null,signerCalls:0,registrationCalls:0,
+    nativeBindingReads:0,postKeyOwnerReadAdvanceMs:0,
     lastRegistrationExpiryMs:null};
   if(withAutoRenew)state.ownerExpiresAtMs=start+900000;
   const owner=()=>({
@@ -38,6 +39,8 @@ function fixture({withSigner=false,withPolicy=false,withAutoRenew=false}={}){
   const nativeBindings={
     resolveNativeOwnerContext:async()=>{
       if(!state.bound)throw Error('NOT_BOUND');
+      state.nativeBindingReads++;
+      if(state.nativeBindingReads===2)state.now+=state.postKeyOwnerReadAdvanceMs;
       return owner();
     },
     resolveNativeRoute:async()=>{
@@ -600,5 +603,34 @@ test('ordinary short-lived policy revoke does not require missing signed-registr
     {revoked:true,toolCount:2});
   assert.equal(f.state.prompts.length,3);
   assert.equal(f.state.registrationCalls,0);
+ }finally{f.close();}
+});
+
+test('owner evidence keeps short-lived native Worker witness fresh after slow pre-key J01 verification',async()=>{
+ const f=fixture();
+ try{
+  f.state.keyTtlMs=10000;
+  f.state.postKeyOwnerReadAdvanceMs=16000;
+  assert.deepEqual(await f.controller.inspect(),{
+   nativeOwnerBound:true,workerActive:false,exactBaseEnabled:false,
+   exactWorkerToolEnabled:false,readOnlyCanaryAllowed:false
+  });
+  assert.equal(f.state.prompts.length,0,'no owner prompt or policy change');
+ }finally{f.close();}
+});
+
+test('native owner evidence must still deny a genuinely expired Worker witness',async()=>{
+ const f=fixture();
+ try{
+  f.setEvidence(async()=>({
+   source:'native-worker-key-attestor',hostId:f.identity.hostId,
+   profileId:f.identity.profileId,ownerSidHash:OWNER,
+   keyId:KEY,deviceProvider:'native-key-store',
+   deviceIdHash:DEVICE,capabilityPolicyDigest:POLICY,
+   attestedAtMs:f.state.now-1000,expiresAtMs:f.state.now-1,
+   verified:true
+  }));
+  await assert.rejects(f.controller.inspect(),{code:'V012_OWNER_GRANT_EXACT_CANARY_REQUIRED'});
+  assert.equal(f.state.prompts.length,0);
  }finally{f.close();}
 });

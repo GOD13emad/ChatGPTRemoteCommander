@@ -10,7 +10,7 @@ The organizational [`TandemVector-Labs/ChatGPTRemoteCommander`](https://github.c
 
 ## Version and release contract
 
-- **Current sole development candidate:** owner-facing `0.12.0.107`, with valid npm/Electron/Core/Plugin SemVer `0.12.0-dev.107`. Increment future development numbers monotonically and consistently across the two labels. Both labels identify **one product build**.
+- **Current sole development candidate:** owner-facing `0.12.0.108`, with valid npm/Electron/Core/Plugin SemVer `0.12.0-dev.108`. Increment future development numbers monotonically and consistently across the two labels. Both labels identify **one product build**.
 - **First planned Stable:** `v0.12.1`, first published and independently accepted in personal GitHub. Historical v0.12.0 Stable approval is not v0.12.1 release acceptance; the owner-wide standing unsigned distribution policy below applies to this version.
 - **Future product roadmap:** qualified `0.12.x` maintenance → `0.13.x` → successive validated updates → final `1.0.0`.
 - **Current state:** `INTEGRATION_CANDIDATE_NOT_FINAL` / NoPromote. No automatic update, installed promotion, release tag or public stable authorization.
