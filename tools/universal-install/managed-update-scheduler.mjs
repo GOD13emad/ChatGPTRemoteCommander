@@ -213,17 +213,86 @@ function linuxEnable(runner){
   cp('systemctl',['--user','daemon-reload']);
   cp('systemctl',['--user','enable','--now','chatgpt-commander-native-autoupdate.timer']);
 }
+// Schtasks is XML 1.0; parse only a strict, bounded self-owned task template.
+const xmlTag=(xml,name)=>{
+  const pattern=new RegExp('<'+name+'(?:\\s+[^>]*)?>([^<>]*)</'+name+'>','g');
+  const found=[...xml.matchAll(pattern)];
+  if(found.length!==1)return null;
+  const raw=found[0][1].replace(/&(?:amp|quot|apos|lt|gt);/g,s=>({
+    '&amp;':'&','&quot;':'"','&apos;':"'",'&lt;':'<','&gt;':'>'
+  })[s]);
+  return /&(?:#|[A-Za-z])/.test(raw)?null:raw;
+};
+const xmlTags=(xml,name)=>[...xml.matchAll(new RegExp(
+  '<'+name+'(?:\\s+[^>]*)?>','g'))].length;
+const sameWindowsPath=(a,b)=>typeof a==='string'&&typeof b==='string'
+  &&path.win32.isAbsolute(a)&&path.win32.isAbsolute(b)
+  &&path.win32.normalize(a).toLowerCase()===path.win32.normalize(b).toLowerCase();
+
+// A registered task is not rewritten merely because this installer was
+// invoked again. Accept only the EXACT current user, action and schedule;
+// custom/legacy task actions still demand separate owner reconciliation.
+export function isExactOwnerWindowsStageTask({
+  xml,ownerSid,nodeBinary,runner
+}={}){
+  if(typeof xml!=='string'||xml.length>128*1024||!xml.includes(
+    'http://schemas.microsoft.com/windows/2004/02/mit/task')
+    ||typeof ownerSid!=='string'||!/^S-1-5-(?:[0-9]+-)*[0-9]+$/.test(ownerSid)
+    ||xmlTags(xml,'Principal')!==1||xmlTags(xml,'Exec')!==1
+    ||xmlTags(xml,'Actions')!==1||xmlTags(xml,'ComHandler')!==0
+    ||xmlTags(xml,'Triggers')!==1
+    ||xmlTags(xml,'CalendarTrigger')+xmlTags(xml,'TimeTrigger')!==1
+    ||xmlTags(xml,'BootTrigger')!==0||xmlTags(xml,'LogonTrigger')!==0
+    ||xmlTags(xml,'EventTrigger')!==0||xmlTags(xml,'RegistrationTrigger')!==0
+    ||xmlTags(xml,'SessionStateChangeTrigger')!==0
+    // Self-closing extra actions or triggers must not evade exact tag counts.
+    ||/<(?:Exec|ComHandler|Principal|Actions|BootTrigger|LogonTrigger|EventTrigger|RegistrationTrigger|SessionStateChangeTrigger)\b[^>]*\/>/.test(xml))
+    return false;
+  // Actions contains a nested Exec, so retrieve the exact block separately.
+  const section=/<Actions(?:\s+[^>]*)?>([\s\S]*?)<\/Actions>/.exec(xml);
+  const exec=/<Exec(?:\s+[^>]*)?>([\s\S]*?)<\/Exec>/.exec(section?.[1]??'');
+  const action=exec?.[1]??'';
+  const args=xmlTag(action,'Arguments');
+  const runlevel=xmlTag(xml,'RunLevel');
+  const owner=xmlTag(xml,'UserId');
+  const logon=xmlTag(xml,'LogonType');
+  const interval=xmlTag(xml,'Interval');
+  return owner===ownerSid&&logon==='InteractiveToken'
+    &&runlevel==='LeastPrivilege'
+    &&interval==='PT6H'
+    &&sameWindowsPath(xmlTag(action,'Command'),nodeBinary)
+    &&args==='"'+runner+'" --stage'
+    &&xmlTags(action,'WorkingDirectory')===0;
+}
+function currentWindowsOwnerSid(){
+  const output=cp('whoami.exe',['/user','/fo','csv','/nh']).trim();
+  const matches=[...output.matchAll(/S-1-5-(?:[0-9]+-)*[0-9]+/g)];
+  if(matches.length!==1)fail('RC012_AUTO_UPDATE_TIMER_OWNER_SID_UNVERIFIED');
+  return matches[0][0];
+}
 function windowsEnable(runner){
   const node=selectScheduledNodeBinary();
   if(!/^[A-Za-z]:\\/.test(node)||!/^[A-Za-z]:\\/.test(runner))
     fail('RC012_AUTO_UPDATE_TIMER_WINDOWS_PATH_INVALID');
   const name='ChatGPTCommander-SignedNativeAutoStage';
   const command='"'+node+'" "'+runner+'" --stage';
-  // User-owned, least privilege. Task checks and stages only.
-  const present=spawnSync('schtasks.exe',['/Query','/TN',name],{
-    encoding:'utf8',timeout:15000,windowsHide:true});
-  if(present.status===0)
+  // Never overwrite a customized user task or adopt an unrelated principal.
+  const present=spawnSync('schtasks.exe',['/Query','/TN',name,'/XML'],{
+    encoding:'utf8',timeout:15000,maxBuffer:128*1024,windowsHide:true});
+  if(present.error||present.signal)
     fail('RC012_AUTO_UPDATE_TIMER_TASK_EXISTS_RECONCILE');
+  if(present.status===0){
+    if(!isExactOwnerWindowsStageTask({
+      xml:present.stdout,ownerSid:currentWindowsOwnerSid(),
+      nodeBinary:node,runner
+    }))fail('RC012_AUTO_UPDATE_TIMER_TASK_EXISTS_RECONCILE');
+    return;
+  }
+  // Missing: only the documented 'task not found' native result may create.
+  // Never recreate after access denied or another unexpected query failure.
+  if(present.status!==1||!/cannot find|does not exist|not found/i.test(
+    String(present.stderr)+' '+String(present.stdout)))
+    fail('RC012_AUTO_UPDATE_TIMER_TASK_QUERY_UNCERTAIN');
   cp('schtasks.exe',['/Create','/TN',name,'/SC','HOURLY','/MO','6',
     '/TR',command,'/RL','LIMITED']);
 }

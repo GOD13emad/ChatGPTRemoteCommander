@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {linuxUnitFiles,deployManagedUpdaterSources,
-  selectScheduledNodeBinary,trustedLinuxPackagedNodeMetadata}
+  selectScheduledNodeBinary,trustedLinuxPackagedNodeMetadata,
+  isExactOwnerWindowsStageTask}
   from '../tools/universal-install/managed-update-scheduler.mjs';
 
 test('universal scheduler runs only the user-local signed staging command',()=>{
@@ -241,4 +242,44 @@ test('clean host timer uses currently running Node, not PATH or old dev23',()=>{
  assert.throws(()=>selectScheduledNodeBinary({platform:pathOS,
    currentExecutable:running,stat:file=>file===running?{...st,nlink:2}:null,
    checkChain:()=>{}}),/NODE_RUNTIME_UNTRUSTED/);
+});
+
+
+// Existing Windows scheduler registration is idempotent ONLY for exact task
+// identity, owner, 6h timer, and limited privileges. This runs on both OSes
+// without executing or registering a Windows Task.
+test('existing Windows signed-stage task is accepted only with exact owner, action and schedule',()=>{
+  const nodeBinary='C:\\Program Files\\nodejs\\node.exe';
+  const runner='C:\\Users\\Owner\\AppData\\Local\\ChatGPTRemoteCommander\\native-auto-updater\\managed-updates.mjs';
+  const ownerSid='S-1-5-21-10-20-30-1001';
+  const xml=[
+    '<?xml version="1.0" encoding="UTF-16"?>',
+    '<Task xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">',
+    '<Triggers><TimeTrigger><Repetition><Interval>PT6H</Interval></Repetition></TimeTrigger></Triggers>',
+    '<Principals><Principal id="Author"><UserId>'+ownerSid+'</UserId>',
+    '<LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>',
+    '<Actions Context="Author"><Exec><Command>'+nodeBinary+'</Command>',
+    '<Arguments>"'+runner+'" --stage</Arguments></Exec></Actions></Task>'
+  ].join('\n');
+  const exact={xml,ownerSid,nodeBinary,runner};
+  assert.equal(isExactOwnerWindowsStageTask(exact),true);
+  assert.equal(isExactOwnerWindowsStageTask({...exact,
+    nodeBinary:'c:\\program files\\nodejs\\NODE.exe'}),true,
+    'Windows OS paths are case-insensitive, not name-only');
+  for(const [idx,changed] of [
+    {...exact,ownerSid:'S-1-5-21-10-20-30-1002'},
+    {...exact,nodeBinary:'C:\\Other\\node.exe'},
+    {...exact,runner:runner+'.old'},
+    {...exact,xml:xml.replace('PT6H','PT1H')},
+    {...exact,xml:xml.replace('LeastPrivilege','HighestAvailable')},
+    {...exact,xml:xml.replace('InteractiveToken','Password')},
+    {...exact,xml:xml.replace(' --stage',' --apply')},
+    {...exact,xml:xml.replace('<Exec>','<Exec/><Exec>')},
+    {...exact,xml:xml.replace('</Actions>','<ComHandler/></Actions>')},
+    {...exact,xml:xml.replace('</Triggers>','<LogonTrigger/></Triggers>')},
+    {...exact,xml:xml.replace('</Exec>','<WorkingDirectory>C:\\Outside</WorkingDirectory></Exec>')},
+    {...exact,xml:''},
+    {...exact,xml:'<Task/>'.repeat(10000)}
+  ].entries())assert.equal(isExactOwnerWindowsStageTask(changed),false,
+    'mutation '+idx+' must never be treated as our stage-only timer');
 });
