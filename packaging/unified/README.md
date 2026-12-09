@@ -203,6 +203,40 @@ admission blockers. It has no install, GUI, Tunnel reload, key export,
 network mutation, J01 or clean-up effect. A valid plan is **not** release
 authorization or a reason to retire the existing route.
 
+**Read-only, authenticated private MCP ingress observation (opt-in):**
+The owner-local CLI may additionally prove that the *currently listening*
+candidate HTTPS/mTLS endpoint accepts the **already enrolled owner's** exact
+client certificate and answers the bounded MCP `v2_private_status` read-only
+diagnostic. Unlike a bare `GET /health` (which is deliberately 404) or
+`GET /mcp` (405), this executes the real private-pair attestor and
+trusted private-session resolver without requesting an action grant.
+
+```bash
+node tools/universal-install/native-cli.mjs --tier-a-ingress-check chatgpt-remote-commander 53202
+```
+
+This optional read-only check selects only the current OS owner's pinned
+`private-pair` namespace; no arbitrary URLs, foreign file paths, client
+certificate or metadata overrides are accepted. It independently verifies
+the enrolled client certificate digest, private owner-controlled cert/key/
+CA files, locally pinned server leaf, TLSv1.3, the localhost IP, modern MCP
+2026-07-28 request headers/envelope, and the exact fixed
+`AUTHENTICATED_PRIVATE_PAIR` read-only diagnostic response. Failed TLS
+identity, owner binding, unexpected HTTP status, timeout, malformed JSON,
+unexpected tool response or any indicated Worker/owner action FAIL CLOSED.
+The entire operation is a single authenticated read-only POST with no GUI,
+tunnel reconfiguration, package effect or elevation.
+
+**Proof boundary:** An authenticated owner-private PAIR is NOT an independent
+authentication of this ChatGPT *conversation* or proof the active main Tunnel
+has cut over. Even after an HTTP 200 diagnostic, output keeps
+`authenticatedCurrentChatConnectorVerified:false`,
+`mainChatCutoverVerified:false`, `ownerConsentGranted:false` and
+`tierAReady:false`. The current ChatGPT connector and signed release/rollback
+gates remain independent. Due to the exact Windows owner CIM/token/TCP witness
+per request, the diagnostic may currently take over ten seconds; no cached
+native identity or weaker approval is substituted for speed.
+
 **Acceptance boundary:** These are host-independent, source-level transaction
 and injected-adapter test contracts, **not an owner-host Cutover**. The official
 `native-cli.mjs --apply` still deliberately supplies **no live Tier-A route
