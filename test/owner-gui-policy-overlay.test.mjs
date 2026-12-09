@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import {randomUUID} from 'node:crypto';
+import {ensureWindowsMonitorDirectories} from '../src/browser-companion-windows-private.mjs';
 import {spawnSync} from 'node:child_process';
 import {mergeExplicitOwnerGuiPolicy} from '../src/owner-gui-policy.mjs';
 
@@ -49,9 +51,15 @@ test('invalid or unauthorized policy fails closed before any overlay',()=>{
   }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
 
-test('native primary policy merger transmits only opted-in observation fields',()=>{
-  const root=tmp();
+test('native primary policy merger transmits only opted-in observation fields',async()=>{
+  const root=process.platform==='win32'
+    ?path.join(os.homedir(),'rc-owner-gui-qa-'+randomUUID())
+    :tmp();
   try {
+    if(process.platform==='win32'){
+      assert.equal(fs.existsSync(root),false);
+      await ensureWindowsMonitorDirectories([root],{create:true});
+    }
     const key=path.join(root,'auth.key');fs.writeFileSync(key,'a'.repeat(64),{mode:0o600});
     const af=path.join(root,'active.json'),lf=path.join(root,'local.json'),out=path.join(root,'owner-policy-effective-qa.json');
     fs.writeFileSync(af,JSON.stringify(active()),{mode:0o600});
