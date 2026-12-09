@@ -95,7 +95,9 @@ function createOwnerAccessBridge({
     fail('RC012_OWNER_ACCESS_RECEIPT_UNTRUSTED');
    const after=await status();
    if(!after.nativeOwnerBound||
-      (action==='--enable-once'&&after.workerActive!==true))
+      (action==='--enable-once'
+        &&(after.workerActive!==true||after.canaryAllowed!==true))||
+      (action==='--revoke-policy'&&after.canaryAllowed!==false))
     fail('RC012_OWNER_ACCESS_POST_EFFECT_NOT_VERIFIED');
    // The Core's signed receipt is NOT proof of a ChatGPT connector cutover.
    return Object.freeze({...after,

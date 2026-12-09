@@ -135,9 +135,14 @@ test('Linux installer and updater preserve exact shallow candidate provenance wi
     }
     const sha=git(origin,['rev-parse','HEAD']),url=pathToFileURL(origin).href;
     const fresh=path.join(root,'fresh'),existing=path.join(root,'existing'),candidate=path.join(root,'candidate'),nested=path.join(root,'nested'),shallowDonor=path.join(root,'shallow-donor');
-    const callInstall=(target,remoteUrl=url)=>run('bash',['-c','set -euo pipefail\n'+install+
-      '\nINSTALL_DIR="$1"; REPO_URL="$2"; SOURCE_REF=HEAD; EXPECTED_COMMIT="$3"; install_source',
-      'fixture',target,remoteUrl,sha],root);
+    // Execute the local installer fixture from a private file, not through a
+    // dynamically assembled bash -c command line.
+    const driver=path.join(root,'installer-fixture.sh');
+    fs.writeFileSync(driver,'set -euo pipefail\n'+install+
+      '\nINSTALL_DIR="$1"; REPO_URL="$2"; SOURCE_REF=HEAD; EXPECTED_COMMIT="$3"; install_source\n',
+      {encoding:'utf8',mode:0o600,flag:'wx'});
+    assert.equal(fs.statSync(driver).mode&0o777,0o600);
+    const callInstall=(target,remoteUrl=url)=>run('bash',[driver,target,remoteUrl,sha],root);
     callInstall(fresh);check(fresh,sha);
     for(const dir of [existing,candidate])git(root,['clone','-q','--no-local','--depth=1',url,dir]);
     callInstall(existing);check(existing,sha);
