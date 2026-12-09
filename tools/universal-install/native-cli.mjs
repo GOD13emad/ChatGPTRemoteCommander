@@ -35,6 +35,7 @@ const READ_ONLY_QUERIES=Object.freeze({
   '--activation-readiness':'activationReadiness',
   '--tier-a-preflight':'tierAPreflight',
   '--tier-a-ingress-check':'tierAIngress',
+  '--tier-a-qualification':'tierAQualification',
   '--publication-status':'publicationStatus',
   '--dependency-verify-node-vendor':'dependencyVendor',
   '--dependency-verify-staged':'dependencyStaged',
@@ -343,6 +344,22 @@ export async function nativeCli(argv=process.argv.slice(2)){
     const {inspectNativeTierAReadOnlyIngress}
       =await import('./native-tier-a-ingress-observer.mjs');
     return inspectNativeTierAReadOnlyIngress({
+      profile:argv[1],protectedPort:Number(argv[2])
+    });
+  }
+  if(readOnly==='tierAQualification'){
+    // Both independent owner-native proofs MUST refer to one exact profile
+    // and one exact protected port. No bypass or synthetic positive flag.
+    if(argv.length!==3||typeof argv[1]!=='string'
+      ||!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(argv[1])
+      ||['.','..'].includes(argv[1])
+      ||typeof argv[2]!=='string'
+      ||!/^[1-9][0-9]{3,4}$/.test(argv[2])
+      ||Number(argv[2])<1024||Number(argv[2])>65535)
+      fail('UNIVERSAL_NATIVE_CLI_ARGUMENTS_INVALID');
+    const {qualifyNativeTierAReadOnly}
+      =await import('./native-tier-a-preflight.mjs');
+    return qualifyNativeTierAReadOnly({
       profile:argv[1],protectedPort:Number(argv[2])
     });
   }
