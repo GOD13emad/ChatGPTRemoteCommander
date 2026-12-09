@@ -137,12 +137,14 @@ export function createV012OwnerGrantAdministration({
       ||typeof before.bindingId!=='string'||!/^[a-f0-9]{32,64}$/.test(before.bindingId)
       ||!Number.isSafeInteger(before.expiresAtMs)||before.expiresAtMs<=t)
       fail('V012_OWNER_GRANT_NATIVE_J01_REQUIRED');
-    const [context,routeRaw,keyRaw]=await Promise.all([
+    // Complete potentially slow native owner/route rechecks before obtaining
+    // the short-lived Worker/Tunnel witness. The Worker attestor itself
+    // rechecks the OS owner SID and pinned Tunnel after reading DPAPI.
+    // Keep the same strict expiry, owner, route and binding comparisons.
+    const [context,routeRaw]=await Promise.all([
       evidenceRead('OWNER_CONTEXT',()=>ownerStack.resolveOwnerContext(pair)),
-      evidenceRead('OWNER_ROUTE',()=>ownerStack.nativeSessionBindings.resolveNativeRoute(pair)),
-      evidenceRead('WORKER_KEY',()=>resolveVerifiedWorkerKey())
+      evidenceRead('OWNER_ROUTE',()=>ownerStack.nativeSessionBindings.resolveNativeRoute(pair))
     ]);
-    const key=exact(keyRaw,EVIDENCE_FIELDS);
     const route=normalizeV2Route(await evidenceRead('CANARY_ROUTE',
       ()=>resolvePinnedCanaryRoute(Object.freeze({
         nativeRoute:routeRaw,ownerContext:before,
@@ -152,6 +154,8 @@ export function createV012OwnerGrantAdministration({
       OWNER_FIELDS);
     const afterSid=await evidenceRead('OWNER_SID_POST',
       ()=>ownerStack.readCurrentOwnerSidHash());
+    const key=exact(await evidenceRead('WORKER_KEY',
+      ()=>resolveVerifiedWorkerKey()),EVIDENCE_FIELDS);
     const updated=clock();
     if(afterSid!==beforeSid||!ownerMatches(before,after)
       ||before.expiresAtMs<=updated
