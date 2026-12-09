@@ -155,9 +155,15 @@ capability*, not a blanket installation or authenticated Tier-A route gate.
   current-chat witness or unverified restoration retains the lock for explicit
   reconciliation; it must not be "recovered" by another blind install.
 - The owner consent description distinguishes package-only from combined
-  package+Tier-A scope. Both use a single transaction identity with the
-  previous binding SHA-256 bound into combined approvals; no model-provided
-  `approved:true` can substitute for owner-native consent.
+  package+Tier-A scope. Both the original binding SHA-256 **and the exact
+  precomputed target binding SHA-256** (from the owner-private, read-only
+  `plan-owner-private-tunnel-cutover.mjs`) are bound into the SAME
+  transaction/owner approval. Forward verification must observe the exact
+  preapproved target hash: merely switching to some different route is a
+  rejection. A target changed during package installation retains the lock
+  for owner reconciliation. Displayed SHA-256 prefixes are informational;
+  full digests bind the approval. No model-provided `approved:true` can
+  substitute for owner-native consent.
 
 **Acceptance boundary:** These are host-independent, source-level transaction
 and injected-adapter test contracts, **not an owner-host Cutover**. The official

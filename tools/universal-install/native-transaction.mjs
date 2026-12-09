@@ -40,11 +40,14 @@ const sameKeys=(x,keys)=>x&&Object.getPrototypeOf(x)===Object.prototype
   &&Object.keys(x).sort().join(',')===keys.slice().sort().join(',');
 function tierABaseline(v,platform){
   assert(sameKeys(v,['schema','platform','previousBindingSha256',
+    'candidateBindingSha256',
     'nativeOwnerBound','legacyRouteHealthy','sameAccountPinned',
     'activeRouteKind','otherAccountRoutesPreserved','workerGrantIssued']),
     'UNIVERSAL_NATIVE_TIER_A_BASELINE_UNTRUSTED');
   assert(v.schema===TIER_A_BASELINE_SCHEMA&&v.platform===platform
     &&HASH.test(v.previousBindingSha256)
+    &&HASH.test(v.candidateBindingSha256)
+    &&v.candidateBindingSha256!==v.previousBindingSha256
     &&v.nativeOwnerBound===true&&v.legacyRouteHealthy===true
     &&v.activeRouteKind==='LEGACY'
     &&v.sameAccountPinned===true&&v.otherAccountRoutesPreserved===true
@@ -65,7 +68,7 @@ function tierAProof(v,plan,baseline,{restored=false}={}){
     &&(restored?v.activeRouteKind==='LEGACY'
       &&v.activeBindingSha256===baseline.previousBindingSha256
       :v.activeRouteKind==='NATIVE_TIER_A'
-        &&v.activeBindingSha256!==baseline.previousBindingSha256)
+        &&v.activeBindingSha256===baseline.candidateBindingSha256)
     &&v.nativeOwnerBound===true&&v.currentChatConnectorVerified===true
     &&v.otherAccountRoutesPreserved===true&&v.workerGrantIssued===false
     &&v.sourceCommit===plan.expectedCommit
@@ -236,7 +239,8 @@ export async function executeNativeTransaction({
     await tierACutover.inspect(),spec.platform);
   const transactionId=routeBaseline===null?identity(spec,before):
     sha([identity(spec,before),'OWNER_TIER_A_CUTOVER_V1',
-      routeBaseline.previousBindingSha256].join('\\0'));
+      routeBaseline.previousBindingSha256,
+      routeBaseline.candidateBindingSha256].join('\\0'));
   const plan=Object.freeze({
     ...spec,transactionId,
     baselineRuntimeFingerprint:before.runtime.fingerprint,
@@ -249,7 +253,11 @@ export async function executeNativeTransaction({
     crossAccountMutation:false,
     ownerConsentRequired:action!=='plan',
     cutoverRequiresSeparateAuthorization:routeBaseline===null,
-    tierACutoverRequested:routeBaseline!==null
+    tierACutoverRequested:routeBaseline!==null,
+    ...(routeBaseline?{
+      originalChatBindingSha256:routeBaseline.previousBindingSha256,
+      targetChatBindingSha256:routeBaseline.candidateBindingSha256
+    }:{})
   });
   if(action==='plan')return outcome(atCandidate
     ?routeBaseline?'READY_TO_ROUTE_CUTOVER':'ALREADY_INSTALLED'
@@ -280,7 +288,8 @@ export async function executeNativeTransaction({
         'UNIVERSAL_NATIVE_PRE_EFFECT_DRIFT');
       if(routeBaseline){
         const latest=tierABaseline(await tierACutover.inspect(),spec.platform);
-        assert(latest.previousBindingSha256===routeBaseline.previousBindingSha256,
+        assert(latest.previousBindingSha256===routeBaseline.previousBindingSha256
+          &&latest.candidateBindingSha256===routeBaseline.candidateBindingSha256,
           'UNIVERSAL_NATIVE_TIER_A_PRE_EFFECT_DRIFT');
       }
     }catch(error){
@@ -319,7 +328,8 @@ export async function executeNativeTransaction({
         // that route: preserve the native lock for owner reconciliation.
         try{
           const current=tierABaseline(await tierACutover.inspect(),spec.platform);
-          assert(current.previousBindingSha256===routeBaseline.previousBindingSha256,
+          assert(current.previousBindingSha256===routeBaseline.previousBindingSha256
+            &&current.candidateBindingSha256===routeBaseline.candidateBindingSha256,
             'UNIVERSAL_NATIVE_TIER_A_PRE_EFFECT_DRIFT');
         }catch{
           await journal.write('NEEDS_MANUAL_RECONCILIATION',{action:'apply',
@@ -363,7 +373,8 @@ export async function executeNativeTransaction({
             plan,routeBaseline,{restored:true});
           // Re-observe the baseline independently before old-package recovery.
           const now=tierABaseline(await tierACutover.inspect(),spec.platform);
-          assert(now.previousBindingSha256===routeBaseline.previousBindingSha256,
+          assert(now.previousBindingSha256===routeBaseline.previousBindingSha256
+            &&now.candidateBindingSha256===routeBaseline.candidateBindingSha256,
             'UNIVERSAL_NATIVE_TIER_A_ROLLBACK_UNVERIFIED');
           await journal.write('ROUTE_ROLLBACK_VERIFIED',{action:'apply'});
         }catch{

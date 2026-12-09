@@ -78,11 +78,24 @@ export function nativeApprovalDescription(plan,{action='apply'}={}){
     :plan.candidate.version;
   if(typeof destination!=='string'||!destination)
     fail('UNIVERSAL_NATIVE_APPROVAL_TARGET_INVALID');
-  const scope=plan.tierACutoverRequested===true
+  const withRoute=plan.tierACutoverRequested===true;
+  const scope=withRoute
     ?'PACKAGE + OWNER-PINNED TIER-A CHAT ROUTE (NO J01)'
     :'NATIVE PACKAGE ONLY (NO CHAT ROUTE)';
+  let pinnedRoute='';
+  if(withRoute){
+    const from=plan.originalChatBindingSha256,to=plan.targetChatBindingSha256;
+    if(typeof from!=='string'||typeof to!=='string'
+      ||!(/^[a-f0-9]{64}$/).test(from)||!(/^[a-f0-9]{64}$/).test(to)
+      ||from===to)
+      fail('UNIVERSAL_NATIVE_TIER_A_APPROVAL_BINDING_UNQUALIFIED');
+    // Full 256-bit digests are part of the approval transaction identity;
+    // short display fingerprints keep the native one-click UI readable.
+    pinnedRoute='\nPinned main ChatGPT binding: '+
+      from.slice(0,16)+' -> '+to.slice(0,16);
+  }
   return scope+'\n'+(action==='rollback'?'ROLLBACK':'APPLY')+'\n'+
-    (plan.installedVersion??'NATIVE_ABSENCE')+' -> '+destination;
+    (plan.installedVersion??'NATIVE_ABSENCE')+' -> '+destination+pinnedRoute;
 }
 export function windowsGuiApprovalScript(plan,action='apply'){
   // Do not interpolate untrusted manifest values into PowerShell instructions.

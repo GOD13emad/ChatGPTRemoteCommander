@@ -16,10 +16,11 @@ function fixture(platform='linux'){
     candidate:{path:'/qa/new.pkg',sha256:HASH('c'),version:'0.12.0-dev.102'}};
   const calls=[],events=[];
   let installed=input.previous.version,route='LEGACY',routeHash=HASH('d'),
-    mode='normal',approvals=0;
+    targetHash=HASH('f'),mode='normal',approvals=0;
   const baseline=()=>({
     schema:'rc012-universal-tier-a-route-baseline-v1',
-    platform,previousBindingSha256:routeHash,nativeOwnerBound:true,
+    platform,previousBindingSha256:routeHash,
+    candidateBindingSha256:targetHash,nativeOwnerBound:true,
     legacyRouteHealthy:true,sameAccountPinned:true,activeRouteKind:'LEGACY',
     otherAccountRoutesPreserved:true,workerGrantIssued:false
   });
@@ -30,7 +31,7 @@ function fixture(platform='linux'){
     packageVersion:input.candidate.version,
     previousBindingSha256:HASH('d'),
     activeBindingSha256:restored||mode==='forged-unchanged-binding'
-      ?HASH('d'):HASH('f'),
+      ?HASH('d'):mode==='forged-unplanned-binding'?HASH('9'):targetHash,
     activeRouteKind:restored?'LEGACY':'NATIVE_TIER_A',
     nativeOwnerBound:true,
     currentChatConnectorVerified:restored||mode!=='missing-chat',
@@ -49,7 +50,8 @@ function fixture(platform='linux'){
     install:async()=>{calls.push('install');installed=input.candidate.version;
       if(mode==='native-install-failure')throw Error('native fail');},
     verify:async()=>{calls.push('nativeVerify');
-      if(mode==='route-drift-during-native')routeHash=HASH('f');
+      if(mode==='route-drift-during-native')routeHash=HASH('b');
+      if(mode==='target-drift-during-native')targetHash=HASH('c');
       return adapter.snapshot();},
     restore:async()=>{calls.push('packageRollback');installed=input.previous.version;}
   };
@@ -69,6 +71,7 @@ function fixture(platform='linux'){
     approved:true};};
   return {input,adapter,tierACutover,journal,approve,events,calls,
     setMode:x=>{mode=x;},changeRouteHash:x=>{routeHash=x;},
+    changeTargetHash:x=>{targetHash=x;},
     installed:()=>installed,setInstalled:x=>{installed=x;},
     route:()=>route,approvals:()=>approvals};
 }
@@ -107,7 +110,7 @@ for(const platform of ['windows','linux']){
 
   test(`${platform}: current-chat or ingress failure restores route THEN package`,async()=>{
     for(const mode of ['missing-chat','missing-ingress',
-      'forged-unchanged-binding']){
+      'forged-unchanged-binding','forged-unplanned-binding']){
       const f=fixture(platform);f.setMode(mode);
       await assert.rejects(executeNativeTransaction({action:'apply',...f}),
         {code:'UNIVERSAL_NATIVE_EFFECT_FAILED_ROLLED_BACK'});
@@ -178,6 +181,16 @@ for(const platform of ['windows','linux']){
     assert.ok(f.events.includes('NEEDS_MANUAL_RECONCILIATION'));
   });
 
+  test(`${platform}: changed planned destination during install retains lock`,async()=>{
+    const f=fixture(platform);f.setMode('target-drift-during-native');
+    await assert.rejects(executeNativeTransaction({action:'apply',...f}),
+      {code:'UNIVERSAL_NATIVE_TIER_A_ROUTE_DRIFT_RECONCILE'});
+    assert.equal(f.route(),'LEGACY');
+    assert.equal(f.installed(),f.input.candidate.version);
+    assert.ok(!f.calls.includes('activateRoute'));
+    assert.ok(f.events.includes('NEEDS_MANUAL_RECONCILIATION'));
+  });
+
   test(`${platform}: an unknown route rollback retains the lock and native candidate`,async()=>{
     const f=fixture(platform);f.setMode('route-rollback-failure');
     const originalVerify=f.tierACutover.verify;
@@ -210,11 +223,19 @@ for(const platform of ['windows','linux']){
     const g=fixture(platform);
     await assert.rejects(executeNativeTransaction({action:'apply',...g,
       approve:async plan=>{
-        g.changeRouteHash(HASH('f'));
+        g.changeRouteHash(HASH('b'));
         return g.approve(plan);
       }}),{code:'UNIVERSAL_NATIVE_TIER_A_PRE_EFFECT_DRIFT'});
     assert.equal(g.calls.includes('install'),false);
     assert.deepEqual(g.events,['claim','PRE_EFFECT_ABORTED','close']);
+    const h=fixture(platform);
+    await assert.rejects(executeNativeTransaction({action:'apply',...h,
+      approve:async plan=>{
+        h.changeTargetHash(HASH('c'));
+        return h.approve(plan);
+      }}),{code:'UNIVERSAL_NATIVE_TIER_A_PRE_EFFECT_DRIFT'});
+    assert.ok(!h.calls.includes('install'));
+    assert.deepEqual(h.events,['claim','PRE_EFFECT_ABORTED','close']);
   });
 }
 
@@ -224,6 +245,7 @@ test('already-cut-over route cannot impersonate a LEGACY baseline',async()=>{
     f.tierACutover.inspect=async()=>({
       schema:'rc012-universal-tier-a-route-baseline-v1',
       platform,previousBindingSha256:HASH('f'),
+      candidateBindingSha256:HASH('c'),
       nativeOwnerBound:true,legacyRouteHealthy:true,sameAccountPinned:true,
       activeRouteKind:'NATIVE_TIER_A',
       otherAccountRoutesPreserved:true,workerGrantIssued:false
@@ -248,6 +270,21 @@ test('bad Tier-A adapter/baseline is denied before package mutation',async()=>{
       input:f.input,adapter:f.adapter,tierACutover:{}}),
       {code:'UNIVERSAL_NATIVE_TIER_A_ADAPTER_INCOMPLETE'});
     assert.equal(f.calls.includes('install'),false);
+  }
+});
+
+test('the exact candidate binding is part of the approval transaction identity',async()=>{
+  for(const platform of ['linux','windows']){
+    const f=fixture(platform);
+    const original=await executeNativeTransaction({action:'plan',input:f.input,
+      adapter:f.adapter,tierACutover:f.tierACutover});
+    assert.equal(original.plan.originalChatBindingSha256,HASH('d'));
+    assert.equal(original.plan.targetChatBindingSha256,HASH('f'));
+    f.changeTargetHash(HASH('b'));
+    const changed=await executeNativeTransaction({action:'plan',input:f.input,
+      adapter:f.adapter,tierACutover:f.tierACutover});
+    assert.notEqual(changed.transactionId,original.transactionId);
+    assert.equal(changed.plan.targetChatBindingSha256,HASH('b'));
   }
 });
 
