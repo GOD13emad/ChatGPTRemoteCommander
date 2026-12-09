@@ -13,9 +13,9 @@ import {fileURLToPath} from 'node:url';
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const cli=path.join(root,'tools/universal-install/native-cli.mjs');
 const osName=process.platform==='win32'?'windows':process.platform;
-function run(args,env=process.env){
+function run(args,env=process.env,{timeoutMs=12000}={}){
   const r=spawnSync(process.execPath,[cli,...args],{
-    encoding:'utf8',windowsHide:true,timeout:12000,
+    encoding:'utf8',windowsHide:true,timeout:timeoutMs,
     maxBuffer:8192,env
   });
   assert.equal(r.error,undefined,String(r.error||''));
@@ -249,7 +249,10 @@ test('native service status is inspection-only; cannot embed an owner approval o
   assert.equal(result.code,'UNIVERSAL_NATIVE_CLI_ARGUMENTS_INVALID');
  }
  if(process.platform==='win32'){
-    const r=run(['--activation-service-status']);
+    // The owner Task query has an independent 14s bounded timeout.
+    // Avoid killing the outer CLI subprocess at 12s before its
+    // structured fail-closed observation can be returned.
+    const r=run(['--activation-service-status'],process.env,{timeoutMs:24000});
     // Windows now supports bounded owner Task inspection, never grant.
     if(r.status===0){
       const result=JSON.parse(r.stdout);
