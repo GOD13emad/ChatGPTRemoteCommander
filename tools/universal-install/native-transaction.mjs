@@ -31,6 +31,57 @@ const fail=(code)=>{throw Object.assign(new Error(code),{code});};
 const assert=(condition,code)=>{if(!condition)fail(code);};
 const sha=value=>createHash('sha256').update(value).digest('hex');
 const required=['inspect','snapshot','install','verify','restore'];
+const TIER_A_BASELINE_SCHEMA='rc012-universal-tier-a-route-baseline-v1';
+const TIER_A_PROOF_SCHEMA='rc012-universal-tier-a-current-chat-proof-v1';
+// Only a trusted, owner-native route adapter may supply these records.
+// In particular, localhost /health alone does NOT prove the current ChatGPT
+// connector, trusted ingress or the identity of the owner-selected Tunnel.
+const sameKeys=(x,keys)=>x&&Object.getPrototypeOf(x)===Object.prototype
+  &&Object.keys(x).sort().join(',')===keys.slice().sort().join(',');
+function tierABaseline(v,platform){
+  assert(sameKeys(v,['schema','platform','previousBindingSha256',
+    'nativeOwnerBound','legacyRouteHealthy','sameAccountPinned',
+    'activeRouteKind','otherAccountRoutesPreserved','workerGrantIssued']),
+    'UNIVERSAL_NATIVE_TIER_A_BASELINE_UNTRUSTED');
+  assert(v.schema===TIER_A_BASELINE_SCHEMA&&v.platform===platform
+    &&HASH.test(v.previousBindingSha256)
+    &&v.nativeOwnerBound===true&&v.legacyRouteHealthy===true
+    &&v.activeRouteKind==='LEGACY'
+    &&v.sameAccountPinned===true&&v.otherAccountRoutesPreserved===true
+    &&v.workerGrantIssued===false,
+    'UNIVERSAL_NATIVE_TIER_A_BASELINE_UNTRUSTED');
+  return Object.freeze({...v});
+}
+function tierAProof(v,plan,baseline,{restored=false}={}){
+  const keys=['schema','platform','sourceCommit','nativePackageSha256',
+    'packageVersion','previousBindingSha256','activeBindingSha256',
+    'activeRouteKind','nativeOwnerBound',
+    'currentChatConnectorVerified','protectedIngressAuthenticated',
+    'rollbackRouteRetained','otherAccountRoutesPreserved','workerGrantIssued'];
+  assert(sameKeys(v,keys)&&v.schema===TIER_A_PROOF_SCHEMA
+    &&v.platform===plan.platform
+    &&v.previousBindingSha256===baseline.previousBindingSha256
+    &&HASH.test(v.activeBindingSha256)
+    &&(restored?v.activeRouteKind==='LEGACY'
+      &&v.activeBindingSha256===baseline.previousBindingSha256
+      :v.activeRouteKind==='NATIVE_TIER_A'
+        &&v.activeBindingSha256!==baseline.previousBindingSha256)
+    &&v.nativeOwnerBound===true&&v.currentChatConnectorVerified===true
+    &&v.otherAccountRoutesPreserved===true&&v.workerGrantIssued===false
+    &&v.sourceCommit===plan.expectedCommit
+    // Route rollback precedes package rollback. The exact candidate package
+    // remains installed until the route is independently restored.
+    &&v.nativePackageSha256===plan.candidate.sha256
+    &&v.packageVersion===plan.candidate.version
+    &&(restored?v.rollbackRouteRetained===false
+      &&v.protectedIngressAuthenticated===false
+      :v.rollbackRouteRetained===true
+        &&v.protectedIngressAuthenticated===true),
+    restored?'UNIVERSAL_NATIVE_TIER_A_ROLLBACK_UNVERIFIED':
+      'UNIVERSAL_NATIVE_TIER_A_POST_EFFECT_UNVERIFIED');
+  return Object.freeze({...v});
+}
+
 const safeString=v=>typeof v==='string'&&v.length>0&&v.length<=256
   &&!/[\u0000-\u001f\u007f]/.test(v);
 
@@ -145,7 +196,7 @@ const outcome=(status,plan,extra={})=>Object.freeze({
  * effect. An approved package upgrade is NOT a J01 Worker grant or cutover.
  */
 export async function executeNativeTransaction({
-  action='plan',input,adapter,journal,approve
+  action='plan',input,adapter,journal,approve,tierACutover=null
 }={}){
   assert(['plan','apply','rollback'].includes(action),
     'UNIVERSAL_NATIVE_ACTION_INVALID');
@@ -155,6 +206,12 @@ export async function executeNativeTransaction({
   if(spec.installationKind==='fresh'
     &&typeof adapter.uninstall!=='function')
     fail('UNIVERSAL_NATIVE_FRESH_UNINSTALL_ADAPTER_REQUIRED');
+  if(tierACutover!==null){
+    assert(action!=='rollback'&&spec.installationKind==='upgrade'
+      &&tierACutover&&['inspect','activate','verify','restore','verifyRestored']
+      .every(k=>typeof tierACutover[k]==='function'),
+      'UNIVERSAL_NATIVE_TIER_A_ADAPTER_INCOMPLETE');
+  }
   const [candidate,previous,before]=await Promise.all([
     adapter.inspect(spec.candidate),
     spec.previous===null?Promise.resolve(null):adapter.inspect(spec.previous),
@@ -175,8 +232,13 @@ export async function executeNativeTransaction({
   const atCandidate=before.version===spec.candidate.version
     &&before.registeredInstallCount===1;
   assert(atBaseline||atCandidate,'UNIVERSAL_NATIVE_INSTALLED_VERSION_DRIFT');
+  const routeBaseline=tierACutover===null?null:tierABaseline(
+    await tierACutover.inspect(),spec.platform);
+  const transactionId=routeBaseline===null?identity(spec,before):
+    sha([identity(spec,before),'OWNER_TIER_A_CUTOVER_V1',
+      routeBaseline.previousBindingSha256].join('\\0'));
   const plan=Object.freeze({
-    ...spec,transactionId:identity(spec,before),
+    ...spec,transactionId,
     baselineRuntimeFingerprint:before.runtime.fingerprint,
     installedVersion:before.version,
     rollbackArtifactVerified:spec.previous!==null,
@@ -186,17 +248,21 @@ export async function executeNativeTransaction({
     expectedCommitIsAssertionOnly:true,
     crossAccountMutation:false,
     ownerConsentRequired:action!=='plan',
-    cutoverRequiresSeparateAuthorization:true
+    cutoverRequiresSeparateAuthorization:routeBaseline===null,
+    tierACutoverRequested:routeBaseline!==null
   });
-  if(action==='plan')return outcome(atCandidate?'ALREADY_INSTALLED':
-    spec.installationKind==='fresh'?'READY_TO_FIRST_INSTALL':'READY_TO_APPLY',plan,{
-    plan,packageOnly:true,approvalIssued:false,
+  if(action==='plan')return outcome(atCandidate
+    ?routeBaseline?'READY_TO_ROUTE_CUTOVER':'ALREADY_INSTALLED'
+    :spec.installationKind==='fresh'?'READY_TO_FIRST_INSTALL':'READY_TO_APPLY',plan,{
+    plan,packageOnly:routeBaseline===null,approvalIssued:false,
+    tierARouteCutoverVerified:false,
     sourceCommitVerified:false,independentReleaseProvenanceVerified:false
   });
   assert(journal&&['claim','write','close'].every(k=>typeof journal[k]==='function')
     &&typeof approve==='function',
     'UNIVERSAL_NATIVE_EFFECT_AUTHORITY_REQUIRED');
-  assert(action==='apply'?atBaseline:atCandidate,
+  assert(action==='apply'
+    ?atBaseline||(routeBaseline!==null&&atCandidate):atCandidate,
     'UNIVERSAL_NATIVE_ACTION_BASELINE_MISMATCH');
   // Avoid a caller supplying an async "yes" without an owner approval contract.
   const granted=await approve(plan);
@@ -212,6 +278,11 @@ export async function executeNativeTransaction({
       const fresh=exactSnapshot(await adapter.snapshot());
       assert(fresh.version===before.version&&sameRuntime(before,fresh),
         'UNIVERSAL_NATIVE_PRE_EFFECT_DRIFT');
+      if(routeBaseline){
+        const latest=tierABaseline(await tierACutover.inspect(),spec.platform);
+        assert(latest.previousBindingSha256===routeBaseline.previousBindingSha256,
+          'UNIVERSAL_NATIVE_TIER_A_PRE_EFFECT_DRIFT');
+      }
     }catch(error){
       await journal.write('PRE_EFFECT_ABORTED',{action,reason:'PRE_EFFECT_SNAPSHOT_REJECTED'});
       throw error;
@@ -223,26 +294,85 @@ export async function executeNativeTransaction({
     await journal.write('INTENT_COMMITTED',{
       transactionId:plan.transactionId,action,version:desiredVersion
     });
-    let primaryError;
+    let primaryError,routeEffectStarted=false;
+    const nativeEffectNeeded=!(routeBaseline&&atCandidate);
     try{
-      await journal.write('NATIVE_EFFECT_STARTED',{action,version:desiredVersion});
-      if(action==='apply')await adapter.install(primary,plan);
-      else if(spec.installationKind==='fresh')await adapter.uninstall(spec.candidate,plan);
-      else await adapter.restore(primary,plan);
+      if(nativeEffectNeeded){
+        await journal.write('NATIVE_EFFECT_STARTED',{action,version:desiredVersion});
+        if(action==='apply')await adapter.install(primary,plan);
+        else if(spec.installationKind==='fresh')await adapter.uninstall(spec.candidate,plan);
+        else await adapter.restore(primary,plan);
+      }else{
+        // Already-installed 0.12 is the baseline. Do not reinstall it merely
+        // because ChatGPT has not yet been routed to the proven Native Core.
+        await journal.write('NATIVE_PACKAGE_REUSED',{action:'apply',
+          version:desiredVersion});
+      }
       const after=exactSnapshot(await adapter.verify(primary,plan));
       assert(after.version===desiredVersion&&compatibleObserved(after,spec)
         &&after.registeredInstallCount===(desiredVersion===null?0:1)
         &&sameRuntime(before,after),
         'UNIVERSAL_NATIVE_POST_EFFECT_VERIFICATION_FAILED');
+      if(routeBaseline){
+        // A route that drifted DURING package installation may already be
+        // owned by another transaction. Do not roll back its package behind
+        // that route: preserve the native lock for owner reconciliation.
+        try{
+          const current=tierABaseline(await tierACutover.inspect(),spec.platform);
+          assert(current.previousBindingSha256===routeBaseline.previousBindingSha256,
+            'UNIVERSAL_NATIVE_TIER_A_PRE_EFFECT_DRIFT');
+        }catch{
+          await journal.write('NEEDS_MANUAL_RECONCILIATION',{action:'apply',
+            reason:'ROUTE_BASELINE_DRIFT'});
+          fail('UNIVERSAL_NATIVE_TIER_A_ROUTE_DRIFT_RECONCILE');
+        }
+        // Package and Tier-A route share this ONE native journal, transaction
+        // identity and owner-visible approval. J01/Worker is never granted.
+        await journal.write('ROUTE_EFFECT_STARTED',{action:'apply',version:desiredVersion});
+        routeEffectStarted=true;
+        await tierACutover.activate({plan,baseline:routeBaseline});
+        tierAProof(await tierACutover.verify({plan,baseline:routeBaseline}),
+          plan,routeBaseline);
+        await journal.write('ROUTE_VERIFIED',{action:'apply',version:desiredVersion});
+      }
       await journal.write('VERIFIED',{action,version:desiredVersion});
       return outcome(action==='apply'
         ?spec.installationKind==='fresh'
-          ?'NATIVE_PACKAGE_FIRST_INSTALLED':'NATIVE_PACKAGE_UPGRADED'
+          ?'NATIVE_PACKAGE_FIRST_INSTALLED':routeBaseline
+            ?nativeEffectNeeded?'NATIVE_PACKAGE_TIER_A_CUTOVER_VERIFIED':
+              'NATIVE_INSTALLED_TIER_A_CUTOVER_VERIFIED'
+            :'NATIVE_PACKAGE_UPGRADED'
         :'NATIVE_PACKAGE_ROLLED_BACK',plan,{
-        packageOnly:true,approvalIssued:true,observedVersion:after.version,
-        reversible:action==='apply'
+        packageOnly:routeBaseline===null,approvalIssued:true,
+        tierARouteCutoverVerified:routeBaseline!==null,
+        nativePackageEffectPerformed:nativeEffectNeeded,
+        observedVersion:after.version,reversible:action==='apply'
       });
-    }catch(error){primaryError=error;}
+    }catch(error){
+      primaryError=error;
+      // The exact route was externally changed before our route effect.
+      // No automatic package rollback is safe until that drift is reconciled.
+      if(error?.code==='UNIVERSAL_NATIVE_TIER_A_ROUTE_DRIFT_RECONCILE')
+        throw error;
+      if(routeEffectStarted){
+        try{
+          await journal.write('ROUTE_ROLLBACK_STARTED',{action:'apply',
+            reason:'ROUTE_VERIFICATION_FAILED'});
+          await tierACutover.restore({plan,baseline:routeBaseline});
+          tierAProof(await tierACutover.verifyRestored({plan,baseline:routeBaseline}),
+            plan,routeBaseline,{restored:true});
+          // Re-observe the baseline independently before old-package recovery.
+          const now=tierABaseline(await tierACutover.inspect(),spec.platform);
+          assert(now.previousBindingSha256===routeBaseline.previousBindingSha256,
+            'UNIVERSAL_NATIVE_TIER_A_ROLLBACK_UNVERIFIED');
+          await journal.write('ROUTE_ROLLBACK_VERIFIED',{action:'apply'});
+        }catch{
+          await journal.write('NEEDS_MANUAL_RECONCILIATION',{action:'apply',
+            reason:'ROUTE_ROLLBACK_UNVERIFIED'});
+          fail('UNIVERSAL_NATIVE_TIER_A_ROLLBACK_UNVERIFIED');
+        }
+      }
+    }
     // An installer error does NOT establish that installation did not occur.
     // Reconcile once, do not re-run an unknown native effect. For apply only,
     // restore the exact old package when candidate state is positively proven.
