@@ -14,6 +14,22 @@ import {WINDOWS_SYSTEM_ROOT,WINDOWS_SYSTEM_POWERSHELL_EXE} from './platform.mjs'
 
 const HERE=path.dirname(fileURLToPath(import.meta.url));
 const SCRIPT=path.join(HERE,'native-owner-session-windows.ps1');
+const NATIVE_HELLO_MODE='OWNER_PINNED_OPERATIONS_V1';
+const NATIVE_HELLO_BIN=path.join(HERE,'..','tools','native-owner-hello-windows.exe');
+// Hash-pin the source-owned, statically linked WinRT helper. No external
+// executable, PowerShell approval or client-supplied path can authorize J01.
+const NATIVE_HELLO_SHA256='42b07810614916cf0c08ad418503af6cb462602236bc004a080142503e8aefdd';
+function verifyNativeHelloHelper(){
+  const st=fs.lstatSync(NATIVE_HELLO_BIN);
+  if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1||st.size!==239616)
+    fail('NATIVE_OWNER_WINDOWS_HELLO_HELPER_UNTRUSTED');
+  const actual=path.win32.normalize(fs.realpathSync.native(NATIVE_HELLO_BIN)).toLowerCase();
+  if(actual!==path.win32.normalize(NATIVE_HELLO_BIN).toLowerCase()
+    ||createHash('sha256').update(fs.readFileSync(NATIVE_HELLO_BIN)).digest('hex')
+      !==NATIVE_HELLO_SHA256)
+    fail('NATIVE_OWNER_WINDOWS_HELLO_HELPER_UNTRUSTED');
+  return NATIVE_HELLO_BIN;
+}
 const SID=/^(?:S-1-5-21-(?:[0-9]+-){3}[0-9]+|S-1-12-1-(?:[0-9]+-){4})$/;
 const ID=/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const HASH=/^[a-f0-9]{64}$/;
@@ -131,7 +147,8 @@ function same(a,b){
 export function createWindowsNativeOwnerSessionProvider({
   platform=process.platform,execFileImpl=execFileDefault,
   powershell=selectWindowsNativeOwnerPowerShell(),script=SCRIPT,verifyFile=trustedFile,
-  snapshotTimeoutMs=5000,dialogTimeoutMs=65000
+  snapshotTimeoutMs=5000,dialogTimeoutMs=65000,
+  nativeHelloApproval=null
 }={}){
   if(platform!=='win32'||typeof execFileImpl!=='function'
     ||typeof powershell!=='string'||!path.win32.isAbsolute(powershell)
@@ -140,7 +157,14 @@ export function createWindowsNativeOwnerSessionProvider({
     ||!Number.isSafeInteger(snapshotTimeoutMs)||snapshotTimeoutMs<250
     ||snapshotTimeoutMs>10000
     ||!Number.isSafeInteger(dialogTimeoutMs)||dialogTimeoutMs<5000
-    ||dialogTimeoutMs>120000)
+    ||dialogTimeoutMs>120000
+    ||![null,NATIVE_HELLO_MODE].includes(nativeHelloApproval)
+    ||(nativeHelloApproval!==null
+      &&(platform!==process.platform
+        ||execFileImpl!==execFileDefault
+        ||verifyFile!==trustedFile
+        ||powershell!==selectWindowsNativeOwnerPowerShell()
+        ||script!==SCRIPT)))
     fail('NATIVE_OWNER_WINDOWS_BOOTSTRAP_REQUIRED');
   function inspectFiles(){
     verifyFile(powershell);verifyFile(script);
@@ -163,15 +187,30 @@ export function createWindowsNativeOwnerSessionProvider({
       const before=await getOwnerSessionSnapshot();
       if(before.ownerSidHash!==r.expectedOwnerSidHash
         ||before.osSessionId!==r.expectedOsSessionId)return false;
-      // WinForms runs on the ordinary owner desktop at the same integrity as
-      // other user processes. Windows SendInput can inject text/clicks at the
-      // same (or lower) integrity, so even a fresh typed code is not an
-      // independently authenticated protected owner-confirmation channel.
-      // Keep native WTS/SID observation; never mint a J01 binding or revoke
-      // based only on synthesizable GUI input. An independently enrolled,
-      // trusted exact-operation verifier must be integrated and accepted
-      // separately before this can return true.
-      return false;
+      // Default/Canary remains strict NO_GRANT. A promptable owner desktop
+      // alone is not consent. The Production-only native bootstrap explicitly
+      // selects an OS-authenticated Windows Hello verifier; typed WinForms
+      // and synthetic mouse/keyboard approval are NEVER consulted.
+      if(nativeHelloApproval!==NATIVE_HELLO_MODE)return false;
+      const helper=verifyNativeHelloHelper();
+      const scopeHash=createHash('sha256').update(JSON.stringify([
+        'commander.native-windows-hello.owner-approval.v1',
+        r.title,r.message,r.expectedOwnerSidHash,r.expectedOsSessionId
+      ])).digest('hex');
+      const summary=r.title+'\n'+r.message.slice(0,350);
+      if(Buffer.byteLength(summary,'utf8')>900)return false;
+      const reply=await execute(execFileDefault,helper,[
+        '--verify-owner-binding',scopeHash,
+        Buffer.from(summary,'utf8').toString('base64')
+      ],dialogTimeoutMs,{ownerDialog:true});
+      if(reply.ok!==true||reply.stderr.trim()!==''
+        ||reply.stdout.trim()!=='RC012_WINDOWS_HELLO_OWNER_VERIFIED')
+        return false;
+      // Re-pin after the native OS proof; neither a substituted helper nor a
+      // changed SID/WTS seat is an approved J01 owner binding.
+      verifyNativeHelloHelper();
+      const after=await getOwnerSessionSnapshot();
+      return same(before,after);
     }catch{return false;}
   }
   async function observedNativeSession(route){
