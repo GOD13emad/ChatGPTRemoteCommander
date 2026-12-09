@@ -167,18 +167,74 @@ function Start-PrimaryMcp {
   throw 'MCP_START_TIMEOUT port=47831'
 }
 
-# Record only an observed exact primary 403. Unknown or different samples
-# cannot extend the outage age. This recorder never reads credentials or stops a process.
-function Record-RcPrimaryTunnel403Observation([hashtable]$Since,[string]$Profile,$Response,[DateTimeOffset]$Now) {
-  if($Profile -ceq 'chatgpt-remote-commander' -and
-     [string]$Response.status -ceq 'degraded' -and
-     [string]$Response.details.failure_category -ceq 'http_error' -and
-     [string]$Response.details.http_status -ceq '403'){
+# One bounded recovery candidate must be a transport failure, NOT an
+# authorization, policy or geographic denial. Missing/inconsistent status is
+# unknown and never authorizes an unattended restart.
+function Test-RcPrimaryTunnelTransientCondition([string]$Status,[string]$FailureCategory,[int]$HttpStatus) {
+  if($Status -cne 'degraded'){return $false}
+  if($FailureCategory -cin @('network_error','timeout','transport_error')){
+    return ($HttpStatus -eq 0)
+  }
+  return ($FailureCategory -ceq 'http_error' -and $HttpStatus -in @(502,503,504))
+}
+
+# Guard the actual JSON health envelope BEFORE converting its status code.
+# PowerShell converts null/missing http_status to integer 0; that must never
+# be accepted as evidence authorizing a process restart.
+function Test-RcPrimaryTunnelTrustedHealthSample($Response) {
+  if($null -eq $Response -or $Response -isnot [pscustomobject] -or $null -eq $Response.PSObject.Properties['status']){return $false}
+  $details=$Response.details
+  if($null -eq $details -or $details -isnot [pscustomobject]){return $false}
+  foreach($field in @('failure_category','http_status')){
+    if($null -eq $details.PSObject.Properties[$field]){return $false}
+  }
+  $http=$details.http_status
+  if($http -isnot [int] -and $http -isnot [long]){return $false}
+  # Explicit provider denial remains non-transient even if a future Tunnel
+  # release misclassifies its category as network_error or reports HTTP 0.
+  $errorCode=$details.PSObject.Properties['error_code']
+  if($null -ne $errorCode -and $null -ne $errorCode.Value){
+    if($errorCode.Value -isnot [string]){return $false}
+    if($errorCode.Value -match '(?i)unsupported|region|country|territory|policy|forbidden|unauthori[sz]ed|denied|permission|restricted|blocked|billing|quota|invalid_api_key|auth_error'){return $false}
+  }
+  return (Test-RcPrimaryTunnelTransientCondition ([string]$Response.status) ([string]$details.failure_category) ([int]$http))
+}
+
+# Each observed transient outage belongs to one exact OS process
+# generation. Same-PID reuse and missing CMI evidence reset the age.
+function Update-RcPrimaryTunnelProcessGeneration([hashtable]$Generation,[hashtable]$Since,[string]$Profile,$Process) {
+  if($Profile -cne 'chatgpt-remote-commander'){return}
+  $value=''
+  try {
+    if($Process -and $Process.ProcessId -and $Process.CreationDate){
+      $pidValue=[int]$Process.ProcessId
+      $born=[datetime]$Process.CreationDate
+      if($pidValue -gt 0 -and $born.Year -ge 2000){
+        $value=([string]$pidValue)+'|'+([string]$born.ToUniversalTime().Ticks)
+      }
+    }
+  } catch { $value='' }
+  if(-not $value){
+    [void]$Generation.Remove($Profile)
+    [void]$Since.Remove($Profile)
+    return
+  }
+  if([string]$Generation[$Profile] -cne $value){
+    [void]$Since.Remove($Profile)
+    $Generation[$Profile]=$value
+  }
+}
+
+# A new transient outage requires consecutive trusted local health samples.
+# Every 403 (including unsupported_country_region_territory) resets the age.
+function Record-RcPrimaryTunnelTransientObservation([hashtable]$Since,[string]$Profile,$Response,[DateTimeOffset]$Now) {
+  if($Profile -ceq 'chatgpt-remote-commander' -and $Response -and
+     (Test-RcPrimaryTunnelTrustedHealthSample $Response)){
     if(-not $Since.ContainsKey($Profile)){$Since[$Profile]=$Now}
   }else{[void]$Since.Remove($Profile)}
 }
 
-function Test-RcPrimaryTunnel403Recovery {
+function Test-RcPrimaryTunnelTransientRecovery {
   param(
     [string]$Profile,[string]$Status,[string]$FailureCategory,
     [int]$HttpStatus,[double]$DegradedAgeSeconds,
@@ -187,15 +243,15 @@ function Test-RcPrimaryTunnel403Recovery {
     [bool]$AlreadyAttempted
   )
   return ($Profile -ceq 'chatgpt-remote-commander' -and
-    $Status -ceq 'degraded' -and $FailureCategory -ceq 'http_error' -and
-    $HttpStatus -eq 403 -and $DegradedAgeSeconds -ge 180 -and
+    (Test-RcPrimaryTunnelTransientCondition $Status $FailureCategory $HttpStatus) -and
+    $DegradedAgeSeconds -ge 180 -and
     $LocalReady -and $OwnerPinned -and $ListenerOwned -and
     $WrapperOwned -and $CredentialReady -and -not $AlreadyAttempted)
 }
 
 # Called only after the supervisor's existing read-only foreign-session guard.
 # Retain the single unattended primary attempt and all existing identity gates.
-function Invoke-RcPrimaryTunnel403Recovery {
+function Invoke-RcPrimaryTunnelTransientRecovery {
   param(
     $Item,$Process,[bool]$LocalReady,[string]$Exe,[string]$Root,
     [string]$NodePath,[string]$CredentialScope,[hashtable]$Since,[hashtable]$Attempted
@@ -212,9 +268,7 @@ function Invoke-RcPrimaryTunnel403Recovery {
     [void]$Since.Remove($Item.Profile)
     return $false
   }
-  if([string]$fresh.status -cne 'degraded' -or
-     [string]$fresh.details.failure_category -cne 'http_error' -or
-     [string]$fresh.details.http_status -cne '403'){
+  if(-not(Test-RcPrimaryTunnelTrustedHealthSample $fresh)){
     [void]$Since.Remove($Item.Profile)
     return $false
   }
@@ -249,10 +303,22 @@ function Invoke-RcPrimaryTunnel403Recovery {
     CredentialReady=[bool]$credentialReady
     AlreadyAttempted=[bool]$Attempted.ContainsKey($Item.Profile)
   }
-  if(-not(Test-RcPrimaryTunnel403Recovery @gate)){return $false}
-  $Attempted[$Item.Profile]=$true
-  Write-SupervisorLog ("TUNNEL_PRIMARY_403_RECOVERY_ONCE profile={0} port={1} pid={2}" -f
-    $Item.Profile,$Item.HealthPort,$Process.ProcessId)
-  Stop-Process -Id ([int]$Process.ProcessId) -Force -ErrorAction Stop
-  return $true
+  if(-not(Test-RcPrimaryTunnelTransientRecovery @gate)){return $false}
+  # Keep a process HANDLE across the identity check and the effect: a reused PID
+  # must never terminate a newly created, unrelated Windows process.
+  $opened=Get-Process -Id ([int]$Process.ProcessId) -ErrorAction Stop
+  try {
+    [void]$opened.Handle
+    if($opened.Handle -eq [IntPtr]::Zero){return $false}
+    $actualBorn=$opened.StartTime.ToUniversalTime()
+    $expectedBorn=([datetime]$Process.CreationDate).ToUniversalTime()
+    if($opened.Id -ne [int]$Process.ProcessId -or
+       [math]::Abs(($actualBorn-$expectedBorn).TotalMilliseconds) -gt 1 -or
+       $opened.HasExited){return $false}
+    $Attempted[$Item.Profile]=$true
+    Write-SupervisorLog ("TUNNEL_PRIMARY_TRANSIENT_RECOVERY_ONCE profile={0} port={1} pid={2}" -f
+      $Item.Profile,$Item.HealthPort,$Process.ProcessId)
+    Stop-Process -InputObject $opened -Force -ErrorAction Stop
+    return $true
+  } finally { $opened.Dispose() }
 }

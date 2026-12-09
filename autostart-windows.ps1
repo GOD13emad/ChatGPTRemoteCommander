@@ -168,21 +168,21 @@ function Test-TunnelReady([int]$Port) {
     return $false
   }
 }
-$script:TunnelControlPlaneNextCheck = @{}; $script:TunnelControlPlaneLastState = @{}; $script:PrimaryTunnel403Since = @{}; $script:PrimaryTunnelSelfHealAttempted = @{}
-function Observe-TunnelControlPlane([string]$Profile,[int]$Port) {
-  if($Port -le 0){[void]$script:PrimaryTunnel403Since.Remove($Profile);return}; $now=[DateTimeOffset]::UtcNow; $next=$script:TunnelControlPlaneNextCheck[$Profile]
+$script:TunnelControlPlaneNextCheck = @{}; $script:TunnelControlPlaneLastState = @{}; $script:PrimaryTunnelTransientSince = @{}; $script:PrimaryTunnelTransientAttempted = @{}; $script:PrimaryTunnelTransientGeneration = @{}
+function Observe-TunnelControlPlane([string]$Profile,[int]$Port,$Process=$null) {
+  if($Port -le 0){[void]$script:PrimaryTunnelTransientSince.Remove($Profile);[void]$script:PrimaryTunnelTransientGeneration.Remove($Profile);return}
+  Update-RcPrimaryTunnelProcessGeneration $script:PrimaryTunnelTransientGeneration $script:PrimaryTunnelTransientSince $Profile $Process
+  $now=[DateTimeOffset]::UtcNow; $next=$script:TunnelControlPlaneNextCheck[$Profile]
   if($next -and $now -lt [DateTimeOffset]$next){return}
   $script:TunnelControlPlaneNextCheck[$Profile]=$now.AddSeconds(30)
-  try{$r=Invoke-RestMethod "http://127.0.0.1:$Port/health/control-plane" -TimeoutSec 2 -ErrorAction Stop}catch{[void]$script:PrimaryTunnel403Since.Remove($Profile);return}
-  Record-RcPrimaryTunnel403Observation $script:PrimaryTunnel403Since $Profile $r $now
+  try{$r=Invoke-RestMethod "http://127.0.0.1:$Port/health/control-plane" -TimeoutSec 2 -ErrorAction Stop}catch{[void]$script:PrimaryTunnelTransientSince.Remove($Profile);return}
+  if($Profile -cne 'chatgpt-remote-commander' -or $script:PrimaryTunnelTransientGeneration.ContainsKey($Profile)){Record-RcPrimaryTunnelTransientObservation $script:PrimaryTunnelTransientSince $Profile $r $now}
   $previous=[string]$script:TunnelControlPlaneLastState[$Profile]
-  if([string]$r.status -eq 'degraded') {
-    $category=[string]$r.details.failure_category; if($category -notin @('http_error','network_error','timeout','auth_error','transport_error')){$category='other'}
+  if([string]$r.status -eq 'degraded') { $category=[string]$r.details.failure_category; if($category -notin @('http_error','network_error','timeout','auth_error','transport_error')){$category='other'}
     $http=[int]$r.details.http_status; if($http -lt 100 -or $http -gt 599){$http=0}
     $key="degraded/$category/$http"; if($previous -ne $key){Write-SupervisorLog "TUNNEL_CONTROL_PLANE_DEGRADED profile=$Profile category=$category http=$http"}
     $script:TunnelControlPlaneLastState[$Profile]=$key
-  } elseif([string]$r.status -eq 'ok') {
-    if($previous.StartsWith('degraded/')){Write-SupervisorLog "TUNNEL_CONTROL_PLANE_RECOVERED profile=$Profile"}
+  } elseif([string]$r.status -eq 'ok') { if($previous.StartsWith('degraded/')){Write-SupervisorLog "TUNNEL_CONTROL_PLANE_RECOVERED profile=$Profile"}
     $script:TunnelControlPlaneLastState[$Profile]='ok'
   }
 }
@@ -317,7 +317,7 @@ try {
           [void]$missingLogged.Remove($item.Profile)
           $process = Get-TunnelProcess $item.Profile $exe
           $ready = Test-TunnelReady $item.HealthPort
-          Observe-TunnelControlPlane $item.Profile $item.HealthPort
+          Observe-TunnelControlPlane $item.Profile $item.HealthPort $process
           if (-not $process -and $ready) {
             if (-not $ownerUnknownLogged.ContainsKey($item.Profile)) {
               Write-SupervisorLog "TUNNEL_OWNER_UNVERIFIED profile=$($item.Profile) port=$($item.HealthPort); skipping competing launch"
@@ -327,7 +327,7 @@ try {
           }
           [void]$ownerUnknownLogged.Remove($item.Profile)
           if (-not $process -or -not $ready) { Start-TunnelProfile $item }
-          if (Invoke-RcPrimaryTunnel403Recovery $item $process $ready $exe $Root $NodePath $CredentialScope $script:PrimaryTunnel403Since $script:PrimaryTunnelSelfHealAttempted) { continue }
+          if (Invoke-RcPrimaryTunnelTransientRecovery $item $process $ready $exe $Root $NodePath $CredentialScope $script:PrimaryTunnelTransientSince $script:PrimaryTunnelTransientAttempted) { continue }
         } catch {
           Write-SupervisorLog "PROFILE_ITERATION_ERROR profile=$($item.Profile) $($_.Exception.Message)"
           continue
