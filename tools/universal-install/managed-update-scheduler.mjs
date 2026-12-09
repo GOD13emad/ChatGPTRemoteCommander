@@ -243,6 +243,36 @@ const xmlEnabledOrSchemaDefault=section=>{
   // values, alternate casing, empty/self-closing tags and ambiguity.
   return n===1&&/<Enabled>(?:true|1)<\/Enabled>/.test(section);
 };
+// Exactly one native time/calendar trigger. Never silently adopt extra
+// IdleTrigger, disabled/ambiguous scheduling, or missing StartBoundary.
+const exactOwnerStageTrigger=xml=>{
+  const section=xmlSingleSection(xml,'Triggers');
+  if(section===null)return false;
+  const single=/^\s*<(TimeTrigger|CalendarTrigger)(?:\s+[^>]*)?>([\s\S]*?)<\/\1>\s*$/.exec(section);
+  if(!single)return false;
+  const body=single[2];
+  if(/<\/?[A-Za-z_:][\w:.-]*Trigger\b/.test(body)
+    ||!xmlEnabledOrSchemaDefault(body))return false;
+  if(xmlTags(body,'StartBoundary')!==1)return false;
+  const boundary=xmlTag(body,'StartBoundary');
+  if(typeof boundary!=='string'||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,7})?(?:Z|[+-]\d{2}:\d{2})?$/.test(boundary))
+    return false;
+  const repetition=xmlSingleSection(body,'Repetition');
+  if(repetition===null||!/^\s*<Interval>PT6H<\/Interval>\s*$/.test(repetition))return false;
+  const remainder=body
+    .replace(/<Enabled>(?:true|1)<\/Enabled>/,'')
+    .replace(/<StartBoundary>[^<]+<\/StartBoundary>/,'')
+    .replace(/<Repetition(?:\s+[^>]*)?>[\s\S]*?<\/Repetition>/,'').trim();
+  return remainder==='';
+};
+const exactOwnerStageSettings=xml=>{
+  if(/<Settings\b[^>]*\/>/.test(xml))return false;
+  const n=xmlTags(xml,'Settings');
+  if(n>1)return false;
+  const settings=n===0?'':xmlSingleSection(xml,'Settings');
+  if(!xmlEnabledOrSchemaDefault(settings))return false;
+  return !/<(?:RunOnlyIfIdle|RunOnlyIfNetworkAvailable)\b[^>]*>(?:true|1)<\/(?:RunOnlyIfIdle|RunOnlyIfNetworkAvailable)>/.test(settings);
+};
 const sameWindowsPath=(a,b)=>typeof a==='string'&&typeof b==='string'
   &&path.win32.isAbsolute(a)&&path.win32.isAbsolute(b)
   &&path.win32.normalize(a).toLowerCase()===path.win32.normalize(b).toLowerCase();
@@ -259,6 +289,7 @@ export function isExactOwnerWindowsStageTask({
     ||xmlTags(xml,'Principal')!==1||xmlTags(xml,'Exec')!==1
     ||xmlTags(xml,'Actions')!==1||xmlTags(xml,'ComHandler')!==0
     ||xmlTags(xml,'Triggers')!==1
+    ||!exactOwnerStageTrigger(xml)||!exactOwnerStageSettings(xml)
     ||xmlTags(xml,'CalendarTrigger')+xmlTags(xml,'TimeTrigger')!==1
     ||xmlTags(xml,'BootTrigger')!==0||xmlTags(xml,'LogonTrigger')!==0
     ||xmlTags(xml,'EventTrigger')!==0||xmlTags(xml,'RegistrationTrigger')!==0
@@ -268,12 +299,19 @@ export function isExactOwnerWindowsStageTask({
     return false;
   // Actions contains a nested Exec, so retrieve the exact block separately.
   const section=/<Actions(?:\s+[^>]*)?>([\s\S]*?)<\/Actions>/.exec(xml);
-  const exec=/<Exec(?:\s+[^>]*)?>([\s\S]*?)<\/Exec>/.exec(section?.[1]??'');
-  const action=exec?.[1]??'';
+  const exec=/^\s*<Exec(?:\s+[^>]*)?>([\s\S]*?)<\/Exec>\s*$/.exec(section?.[1]??'');
+  if(!exec)return false;
+  const action=exec[1];
+  const principal=xmlSingleSection(xml,'Principal');
+  if(principal===null||xmlTags(principal,'UserId')!==1
+    ||xmlTags(principal,'LogonType')!==1
+    ||xmlTags(principal,'RunLevel')!==1
+    ||/<(?:RequiredPrivileges|ProcessTokenSidType|GroupId)\b/.test(principal))
+    return false;
   const args=xmlTag(action,'Arguments');
-  const runlevel=xmlTag(xml,'RunLevel');
-  const owner=xmlTag(xml,'UserId');
-  const logon=xmlTag(xml,'LogonType');
+  const runlevel=xmlTag(principal,'RunLevel');
+  const owner=xmlTag(principal,'UserId');
+  const logon=xmlTag(principal,'LogonType');
   const interval=xmlTag(xml,'Interval');
   // Existing native task may omit the two Enabled elements: schema defaults
   // to true. A disabled Task/Trigger must instead be reconciled by the owner.
