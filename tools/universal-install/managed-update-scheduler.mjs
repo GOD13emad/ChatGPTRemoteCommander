@@ -225,6 +225,24 @@ const xmlTag=(xml,name)=>{
 };
 const xmlTags=(xml,name)=>[...xml.matchAll(new RegExp(
   '<'+name+'(?:\\s+[^>]*)?>','g'))].length;
+// Task Scheduler XML defaults an omitted Enabled element to true for BOTH
+// Settings and Trigger. Explicit false/0 must fail closed instead of returning
+// a success receipt for an existing disabled task that we did not enable.
+// Source: Microsoft Task Scheduler XSD settingsType/triggerBaseType.
+const xmlSingleSection=(xml,name)=>{
+  const pattern=new RegExp('<'+name+'(?:\\s+[^>]*)?>([\\s\\S]*?)</'+name+'>','g');
+  const found=[...xml.matchAll(pattern)];
+  return found.length===1?found[0][1]:null;
+};
+const xmlEnabledOrSchemaDefault=section=>{
+  if(typeof section!=='string'||/<[A-Za-z_][\\w.-]*:Enabled\b/.test(section)
+    ||/<Enabled(?:\s+[^>]*)?\/>/.test(section))return false;
+  const n=xmlTags(section,'Enabled');
+  if(n===0)return !/<Enabled\b/.test(section);
+  // Only canonical XML booleans. Reject attributes, entities, duplicate
+  // values, alternate casing, empty/self-closing tags and ambiguity.
+  return n===1&&/<Enabled>(?:true|1)<\/Enabled>/.test(section);
+};
 const sameWindowsPath=(a,b)=>typeof a==='string'&&typeof b==='string'
   &&path.win32.isAbsolute(a)&&path.win32.isAbsolute(b)
   &&path.win32.normalize(a).toLowerCase()===path.win32.normalize(b).toLowerCase();
@@ -257,6 +275,17 @@ export function isExactOwnerWindowsStageTask({
   const owner=xmlTag(xml,'UserId');
   const logon=xmlTag(xml,'LogonType');
   const interval=xmlTag(xml,'Interval');
+  // Existing native task may omit the two Enabled elements: schema defaults
+  // to true. A disabled Task/Trigger must instead be reconciled by the owner.
+  if(/<[A-Za-z_][\w.-]*:(?:Enabled|Settings|TimeTrigger|CalendarTrigger)\b/.test(xml))
+    return false;
+  const countSettings=xmlTags(xml,'Settings');
+  if(countSettings>1)return false;
+  const settings=countSettings===0?'':xmlSingleSection(xml,'Settings');
+  const trigger=xmlSingleSection(xml,
+    xmlTags(xml,'TimeTrigger')===1?'TimeTrigger':'CalendarTrigger');
+  if(!xmlEnabledOrSchemaDefault(settings)
+    ||!xmlEnabledOrSchemaDefault(trigger))return false;
   return owner===ownerSid&&logon==='InteractiveToken'
     &&runlevel==='LeastPrivilege'
     &&interval==='PT6H'

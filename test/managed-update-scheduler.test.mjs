@@ -283,3 +283,39 @@ test('existing Windows signed-stage task is accepted only with exact owner, acti
   ].entries())assert.equal(isExactOwnerWindowsStageTask(changed),false,
     'mutation '+idx+' must never be treated as our stage-only timer');
 });
+
+test('Windows existing stage task rejects explicit disabled task or trigger while accepting schema defaults',()=>{
+  const nodeBinary='C:\\Program Files\\nodejs\\node.exe';
+  const runner='C:\\Users\\Owner\\AppData\\Local\\ChatGPTRemoteCommander\\native-auto-updater\\managed-updates.mjs';
+  const ownerSid='S-1-5-21-10-20-30-1001';
+  const xml=[
+    '<?xml version="1.0" encoding="UTF-16"?>',
+    '<Task xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">',
+    '<Triggers><TimeTrigger><Repetition><Interval>PT6H</Interval></Repetition></TimeTrigger></Triggers>',
+    '<Principals><Principal id="Author"><UserId>'+ownerSid+'</UserId>',
+    '<LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>',
+    '<Actions Context="Author"><Exec><Command>'+nodeBinary+'</Command>',
+    '<Arguments>"'+runner+'" --stage</Arguments></Exec></Actions></Task>'
+  ].join('\n');
+  const accepts=xml=>isExactOwnerWindowsStageTask({xml,ownerSid,nodeBinary,runner});
+  assert.equal(accepts(xml),true,'Task Scheduler omitted Enabled implies schema default true');
+  for(const enabled of ['true','1']){
+    assert.equal(accepts(xml.replace('</Task>','<Settings><Enabled>'+enabled+'</Enabled></Settings></Task>')),true,
+      'explicitly enabled task '+enabled);
+    assert.equal(accepts(xml.replace('<TimeTrigger>','<TimeTrigger><Enabled>'+enabled+'</Enabled>')),true,
+      'explicitly enabled trigger '+enabled);
+  }
+  for(const enabled of ['false','0']){
+    assert.equal(accepts(xml.replace('</Task>','<Settings><Enabled>'+enabled+'</Enabled></Settings></Task>')),false,
+      'disabled task settings '+enabled+' must reconcile');
+    assert.equal(accepts(xml.replace('<TimeTrigger>','<TimeTrigger><Enabled>'+enabled+'</Enabled>')),false,
+      'disabled trigger '+enabled+' must reconcile');
+  }
+  for(const changed of [
+    xml.replace('</Task>','<Settings><Enabled>false</Enabled><Enabled>true</Enabled></Settings></Task>'),
+    xml.replace('<TimeTrigger>','<TimeTrigger><Enabled>false</Enabled><Enabled>true</Enabled>'),
+    xml.replace('</Task>','<Settings><Enabled/></Settings></Task>'),
+    xml.replace('<TimeTrigger>','<TimeTrigger><Enabled>&#116;rue</Enabled>'),
+    xml.replace('</Task>','<Settings><Enabled>TRUE</Enabled></Settings></Task>')
+  ])assert.equal(accepts(changed),false,'ambiguous or noncanonical Enabled must reconcile');
+});

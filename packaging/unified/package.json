@@ -1,6 +1,6 @@
 {
   "name": "remote-commander-unified",
-  "version": "0.12.0-dev.109",
+  "version": "0.12.0-dev.110",
   "private": true,
   "productName": "Remote Commander",
   "main": "main.cjs",
