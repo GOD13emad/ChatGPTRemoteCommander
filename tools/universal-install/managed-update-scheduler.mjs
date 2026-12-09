@@ -276,12 +276,20 @@ export function isExactOwnerWindowsStageTask({
   const exec=/<Exec(?:\s+[^>]*)?>([\s\S]*?)<\/Exec>/.exec(section?.[1]??'');
   const action=exec?.[1]??'';
   const args=xmlTag(action,'Arguments');
-  const runlevel=xmlTag(xml,'RunLevel');
-  const owner=xmlTag(xml,'UserId');
-  const logon=xmlTag(xml,'LogonType');
+  // Principal.RunLevel is optional in Microsoft's Task Scheduler XML.
+  // An absent element is the OS-observed Limited/LUA user default, but an
+  // explicit elevated/malformed level, duplicate or GroupId is never ours.
+  const principal=/<Principal(?:\s+[^>]*)?>([\s\S]*?)<\/Principal>/
+    .exec(xml)?.[1]??'';
+  const runlevel=xmlTag(principal,'RunLevel');
+  const owner=xmlTag(principal,'UserId');
+  const logon=xmlTag(principal,'LogonType');
+  const runLevelCount=xmlTags(xml,'RunLevel');
+  const omittedRunLevel=!/<RunLevel\b/.test(xml);
   const interval=xmlTag(xml,'Interval');
   return owner===ownerSid&&logon==='InteractiveToken'
-    &&runlevel==='LeastPrivilege'
+    &&(omittedRunLevel||(runLevelCount===1&&runlevel==='LeastPrivilege'))
+    &&!/<GroupId\b/.test(xml)
     &&interval==='PT6H'
     &&sameWindowsPath(xmlTag(action,'Command'),nodeBinary)
     &&args==='"'+runner+'" --stage'

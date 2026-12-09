@@ -262,6 +262,21 @@ test('existing Windows signed-stage task is accepted only with exact owner, acti
     '<Arguments>"'+runner+'" --stage</Arguments></Exec></Actions></Task>'
   ].join('\n');
   const exact={xml,ownerSid,nodeBinary,runner};
+  // schtasks /Create /RL LIMITED on real Windows hosts may omit RunLevel
+  // from /Query /XML while the native Principal.RunLevel remains Limited.
+  const defaultLeast=xml.replace('<RunLevel>LeastPrivilege</RunLevel>','');
+  assert.notEqual(defaultLeast,xml);
+  assert.equal(isExactOwnerWindowsStageTask({...exact,xml:defaultLeast}),true,
+    'an omitted RunLevel is valid only for the same interactive owner');
+  for(const changed of [
+    defaultLeast.replace('</Principal>','<GroupId>S-1-5-32-544</GroupId></Principal>'),
+    defaultLeast.replace('</Principal>','<GroupId/></Principal>'),
+    defaultLeast.replace('</Principal>','<RunLevel/></Principal>'),
+    defaultLeast.replace('</Principal>','<RunLevel>HighestAvailable</RunLevel></Principal>'),
+    defaultLeast.replace('</Principal>','<RunLevel>LeastPrivilege</RunLevel><RunLevel>HighestAvailable</RunLevel></Principal>'),
+    defaultLeast.replace('</Principals>','</Principals><RunLevel>LeastPrivilege</RunLevel>')
+  ])assert.equal(isExactOwnerWindowsStageTask({...exact,xml:changed}),false,
+    'elevation, group ownership or an ambiguous RunLevel must be rejected');
   // Actual schtasks /Query /XML output can omit Enabled at both levels;
   // omitted means schema default enabled, not permission to accept false/0.
   for(const enabled of ['true','1']){
