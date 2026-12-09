@@ -42,7 +42,8 @@ const taskSnapshot=()=> {
     logonType:'Interactive',runLevel:'Limited',actionCount:1,
     execute:d.execute,arguments:d.arguments,workingDirectory:d.workingDirectory,
     triggerCount:1,logonTriggerOwnerMatches:true,enabled:true,
-    multipleInstances:'IgnoreNew'
+    // Matches the exact Task Scheduler query contract used on real Windows.
+    allowDemandStart:true,multipleInstances:'IgnoreNew'
   };
 };
 const service=(observation)=>createNativeWindowsOwnerService({
