@@ -24,6 +24,38 @@ function validPackage(p){
     (p.registeredInstallCount===0?p.version===null:
       typeof p.version==='string'&&p.version.length<=64&&VERSION.test(p.version));
 }
+// These are separate deployment lanes, not interchangeable global blockers.
+// No upstream consumer may use the privileged lane to reject a package-only
+// install or a non-privileged (Tier-A) ingress migration. The actual owner
+// release, current-chat and J01 proofs must still be observed by their own
+// native authorities; this read-only diagnostic cannot issue any of them.
+const lane=blockers=>Object.freeze({ready:blockers.length===0,
+  blockers:Object.freeze(blockers)});
+export function partitionNativeDeploymentReadiness({
+  packageIntegrityVerified,nativeCandidateServiceObserved,witnessState
+}={}){
+  if(typeof packageIntegrityVerified!=='boolean'
+    ||typeof nativeCandidateServiceObserved!=='boolean'
+    ||!['VERIFIED','NOT_YET_QUALIFIED','UNVERIFIED'].includes(witnessState))
+    throw Object.assign(Error('RC012_READINESS_LANES_INPUT_INVALID'),
+      {code:'RC012_READINESS_LANES_INPUT_INVALID'});
+  const canary=[];
+  if(!packageIntegrityVerified)canary.push('qualifiedNativePackageRequired');
+  if(!nativeCandidateServiceObserved)canary.push('ownerCandidateServiceRequired');
+  if(witnessState!=='VERIFIED')canary.push('trustedNativeWitnessRequired');
+  // No accepted new signed release or exact owner approval is inferred here.
+  const packageUpgrade=lane([
+    'independentPublisherAndRollbackAdmissionRequired','nativeOwnerConsentRequired']);
+  const nativeCanary=lane(canary);
+  const mainChatTierA=lane([...canary,
+    'independentPublisherAndRollbackAdmissionRequired',
+    'nativeOwnerConsentRequired',
+    'authenticatedCurrentChatIngressRequired',
+    'mainChatConnectorCutoverRequired']);
+  const privilegedTools=lane([...mainChatTierA.blockers,'signedWorkerGrantRequired']);
+  return Object.freeze({packageUpgrade,nativeCanary,mainChatTierA,privilegedTools});
+}
+
 /**
  * One cross-OS status; OS-specific adapters are the only observation sources.
  * Optional factories are for isolated, deterministic tests. Production CLI/UI
@@ -111,15 +143,15 @@ export async function inspectNativeActivationReadiness({
       }catch(e){witnessReason=reason(e,'RC012_READINESS_WITNESS_NOT_VERIFIED');}
     }else witnessReason='RC012_READINESS_TUNNEL_SELECTOR_UNAVAILABLE';
   }
-  const blockers=[];
-  if(!packageIntegrityVerified)blockers.push('qualifiedNativePackageRequired');
-  if(!nativeCandidateServiceObserved)blockers.push('ownerCandidateServiceRequired');
-  if(witnessState!=='VERIFIED')blockers.push('trustedNativeWitnessRequired');
-  // Explicitly separate native health from still-unqualified security,
-  // owner permission, Worker registration and main ChatGPT cutover.
-  blockers.push('independentPublisherAndRollbackAdmissionRequired',
+  const readiness=partitionNativeDeploymentReadiness({
+    packageIntegrityVerified,nativeCandidateServiceObserved,witnessState
+  });
+  // Backward compatible aggregate, retained only for old readers.
+  // Callers deciding package/route admission MUST use the matching lane.
+  const blockers=[...readiness.nativeCanary.blockers,
+    'independentPublisherAndRollbackAdmissionRequired',
     'nativeOwnerConsentRequired','signedWorkerGrantRequired',
-    'mainChatConnectorCutoverRequired');
+    'mainChatConnectorCutoverRequired'];
   return Object.freeze({
     schema:NATIVE_READINESS_SCHEMA,platform,
     installedVersion,packageState,packageIntegrityVerified,
@@ -131,6 +163,6 @@ export async function inspectNativeActivationReadiness({
     productionActivationAuthorized:false,
     ownerConsentGranted:false,signedWorkerGrantVerified:false,
     mainChatCutoverVerified:false,changesApplied:false,
-    blockers:Object.freeze(blockers)
+    readiness,blockers:Object.freeze(blockers)
   });
 }
