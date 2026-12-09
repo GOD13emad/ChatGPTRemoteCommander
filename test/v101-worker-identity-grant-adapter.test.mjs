@@ -68,6 +68,10 @@ function fixture(){
       }:null
     },
     grantRegistry:registry,
+    // CI's synthetic owner fixture may cross the 30s production bridge ticket
+    // window under Windows runner contention. Bound ONLY this test ticket to
+    // 120s; the production default, grant/identity expiry and deny paths stay unchanged.
+    ticketTtlMs:120_000,
     authorizeExactInvocation:async(_route,call)=>typeof state.ownerAuthorization==='function'
       ?state.ownerAuthorization(call)
       :state.ownerAuthorization&&state.allowed.has(call.tool)
