@@ -34,9 +34,37 @@ function Get-RcProfileHealthPort([string]$ProfileFile) {
 
 function Get-RcProfileMcpPort([string]$ProfileFile) {
   $text=Get-Content -LiteralPath $ProfileFile -Raw
-  $m=[regex]::Match($text,'url:\s*["'']?http://127\.0\.0\.1:(\d+)/mcp')
+  $m=[regex]::Match($text,'url:\s*["'']?https?://127\.0\.0\.1:(\d+)/mcp')
   if($m.Success){return [int]$m.Groups[1].Value}
   return 0
+}
+
+# The private Native ingress is independently owner-enrolled; the Tunnel
+# supervisor only recognizes an exact local HTTPS origin as main instead of
+# accidentally launching a second instance of the old Core.
+function Get-RcProfileNativeHttpsMcpPort([string]$ProfileFile) {
+  $text=Get-Content -LiteralPath $ProfileFile -Raw
+  $m=[regex]::Match($text,'url:\s*["'']?https://127\.0\.0\.1:(\d+)/mcp')
+  if($m.Success){return [int]$m.Groups[1].Value}
+  return 0
+}
+
+function Get-RcNativePrimaryHttpsPort([string]$OwnerUserProfile,[string]$Profile) {
+  if($Profile -cne 'chatgpt-remote-commander'){return 0}
+  $configPath=Join-Path $OwnerUserProfile 'AppData\Roaming\ChatGPTRemoteCommander\unified-profiles\default\config.json'
+  if(-not(Test-Path -LiteralPath $configPath -PathType Leaf)){return 0}
+  try {
+    $file=Get-Item -LiteralPath $configPath -Force -ErrorAction Stop
+    if($file.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)){return 0}
+    $config=Get-Content -LiteralPath $configPath -Raw -ErrorAction Stop|ConvertFrom-Json -ErrorAction Stop
+    $port=[int]$config.nativeOwnerService.httpsPort
+    if($config.instance.profile -cne 'default' -or
+       $config.host -cne '127.0.0.1' -or
+       $config.requireTrustedIngress -ne $true -or
+       $config.nativeOwnerService.tunnelProfile -cne $Profile -or
+       $port -lt 49152 -or $port -gt 65535){return 0}
+    return $port
+  }catch{return 0}
 }
 
 function Get-RcCredentialPath([string]$CredDir,[string]$Profile,[string]$CredentialScope) {
