@@ -88,6 +88,8 @@ test('privileged candidate blocks anonymous/forged legacy JSON RPC and browser-o
       await fs.writeFile(path.join(root,'src','v012-private-core-runtime.mjs'),`
         import net from 'node:net';
         import {writeFile} from 'node:fs/promises';
+        // Test-only identity: never imply native owner session approval.
+        export function allowlistedNativeOwnerSessionOptions(){return Object.freeze({});}
         export function createV012PrivateCoreRuntime(){
           const socket=net.createServer();
           return {status:{phase:'LISTENING'},
