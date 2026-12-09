@@ -8,6 +8,8 @@ import {observeLinuxActivationWitness}
   from './native-activation-witness.mjs';
 import {observeWindowsActivationWitness}
   from './native-activation-witness-windows.mjs';
+import {inspectNativeTierAReadOnlyIngress}
+  from './native-tier-a-ingress-observer.mjs';
 
 export const NATIVE_TIER_A_PREFLIGHT_SCHEMA='rc012-native-tier-a-preflight-v1';
 const SHA=/^[a-f0-9]{64}$/;
@@ -99,5 +101,87 @@ export async function inspectNativeTierAPreflight({
       'authenticatedCurrentChatIngressRequired',
       'mainChatConnectorCutoverRequired'
     ])
+  });
+}
+
+
+// One read-only qualified candidate, not two potentially mismatched scripts.
+// This is an owner-private transport gate, NEVER proof that the current
+// ChatGPT connector/chat has changed. Only an independently witnessed
+// post-cutover main-channel call may close that separate dependency.
+export const NATIVE_TIER_A_QUALIFICATION_SCHEMA='rc012-native-tier-a-qualified-candidate-v1';
+export async function qualifyNativeTierAReadOnly({
+  profile,protectedPort,platform=process.platform==='win32'?'windows':process.platform,
+  preflightProbe=inspectNativeTierAPreflight,
+  ingressProbe=inspectNativeTierAReadOnlyIngress
+}={}){
+  if(!['linux','windows'].includes(platform)
+    ||platform!==(process.platform==='win32'?'windows':process.platform)
+    ||typeof profile!=='string'||!PROFILE.test(profile)
+    ||['.','..'].includes(profile)
+    ||!Number.isSafeInteger(protectedPort)||protectedPort<1024||protectedPort>65535)
+    fail('RC012_TIER_A_QUALIFICATION_INPUT_INVALID');
+  const request=Object.freeze({profile,protectedPort,platform});
+  const planned=await preflightProbe(request);
+  if(!planned||Object.getPrototypeOf(planned)!==Object.prototype
+    ||planned.schema!==NATIVE_TIER_A_PREFLIGHT_SCHEMA
+    ||planned.profile!==profile||planned.platform!==platform
+    ||planned.protectedPort!==protectedPort
+    ||!Number.isSafeInteger(planned.sourcePort)
+    ||planned.sourcePort<1024||planned.sourcePort>65535
+    ||planned.sourcePort===protectedPort
+    ||!SHA.test(planned.originalChatBindingSha256)
+    ||!SHA.test(planned.targetChatBindingSha256)
+    ||planned.originalChatBindingSha256===planned.targetChatBindingSha256
+    ||planned.originalProfileConfigUntouched!==true
+    ||planned.activeMainRouteBindingVerified!==false
+    ||planned.ownerWitnessAuthenticated!==true
+    ||planned.ownerWitnessHealthzStatus!==200
+    ||planned.ownerWitnessReadyzStatus!==200
+    ||planned.exactSourceAndTargetReadOnlyPlan!==true
+    ||planned.staticMtlsOnly!==true
+    ||planned.requiredTunnelClientVersion!=='0.0.21'
+    ||planned.currentChatConnectorVerified!==false
+    ||planned.signedReleaseRollbackAdmitted!==false
+    ||planned.protectedIngressG01Admitted!==false
+    ||planned.ownerConsentGranted!==false
+    ||planned.workerGrantIssued!==false
+    ||planned.nativePackageApplied!==false
+    ||planned.mainRouteCutoverApplied!==false
+    ||planned.noChangesApplied!==true||planned.tierAReady!==false
+    ||!Array.isArray(planned.blockers)
+    ||!planned.blockers.includes('authenticatedCurrentChatIngressRequired'))
+    fail('RC012_TIER_A_QUALIFICATION_PREFLIGHT_UNTRUSTED');
+  const ingress=await ingressProbe(request);
+  if(!ingress||Object.getPrototypeOf(ingress)!==Object.prototype
+    ||ingress.schema!=='rc012-native-tier-a-ingress-observation-v1'
+    ||ingress.platform!==platform||ingress.profile!==profile
+    ||ingress.protectedPort!==protectedPort
+    ||ingress.readOnlyPrivateStatusVerified!==true
+    ||ingress.authenticatedOwnerPair!==true
+    ||ingress.localPinnedTlsServerVerified!==true
+    ||ingress.authenticatedCurrentChatConnectorVerified!==false
+    ||ingress.ownerConsentGranted!==false
+    ||ingress.workerGrantIssued!==false
+    ||ingress.hostToolExecuted!==false
+    ||ingress.mainRouteChanged!==false
+    ||ingress.mainChatCutoverVerified!==false
+    ||ingress.tierAReady!==false)
+    fail('RC012_TIER_A_QUALIFICATION_INGRESS_UNTRUSTED');
+  return Object.freeze({
+    schema:NATIVE_TIER_A_QUALIFICATION_SCHEMA,
+    platform,profile,sourcePort:planned.sourcePort,protectedPort,
+    originalChatBindingSha256:planned.originalChatBindingSha256,
+    targetChatBindingSha256:planned.targetChatBindingSha256,
+    oldProfileUntouched:true,exactStaticMtlsTargetPlanned:true,
+    ownerNativeTunnelWitnessAuthenticated:true,
+    pinnedPrivateMcpStatusAuthenticated:true,
+    ownerPairTlsServerPinned:true,
+    authenticatedCurrentChatConnectorVerified:false,
+    signedReleaseRollbackAdmitted:false,
+    ownerConsentGranted:false,workerGrantIssued:false,
+    mainChatCutoverVerified:false,tierAReady:false,
+    noChangesApplied:true,
+    blockers:Object.freeze([...planned.blockers])
   });
 }

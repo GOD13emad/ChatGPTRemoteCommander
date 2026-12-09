@@ -221,6 +221,33 @@ unexpected tool response or any indicated Worker/owner action FAIL CLOSED.
 The entire operation is a single authenticated read-only POST with no GUI,
 tunnel reconfiguration, package effect or elevation.
 
+**Single qualified native Tier-A candidate gate (recommended before any
+owner-approved route change):**
+
+```bash
+node tools/universal-install/native-cli.mjs --tier-a-qualification chatgpt-remote-commander 52933
+```
+
+This one source-owned command runs the read-only existing
+`--tier-a-preflight` exact owner Tunnel plan and existing
+`--tier-a-ingress-check` *against the same owner profile and exact
+protected port*. It first independently checks the owner-pinned
+`tunnel-client` and static-mTLS target configuration hash, then verifies
+the **actual listening** owner-pinned mTLS server and the authenticated
+`v2_private_status` response. A plan for an inactive port cannot be
+promoted just because some *different* native HTTPS port is healthy.
+The Windows owner equivalent uses the observed `53202` protected port.
+Both are read-only and preserve the existing 0.11 main Tunnel route.
+No key, cert, original YAML or API token is returned; the exact proposed
+source/target SHA256 digests are retained for the later owner consent.
+
+Passing this combined gate means **owner-private candidate transport
+qualified**, not an authorized `CURRENT_CHAT_CUTOVER`. The output still
+asserts `authenticatedCurrentChatConnectorVerified:false`,
+`mainChatCutoverVerified:false`, `ownerConsentGranted:false` and
+`tierAReady:false`. It cannot replace ChatGPT's independent connector
+observation, a signed stable Release/rollback, or an OS native grant.
+
 **Proof boundary:** An authenticated owner-private PAIR is NOT an independent
 authentication of this ChatGPT *conversation* or proof the active main Tunnel
 has cut over. Even after an HTTP 200 diagnostic, output keeps
