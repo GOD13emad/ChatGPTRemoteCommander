@@ -368,7 +368,7 @@ export function createV012OwnerGrantAdminWindows({
     socket.once('close',()=>peers.delete(socket));
     socket.once('error',()=>{});
     if(closed||!started){socket.destroy();return;}
-    socket.setTimeout(90000,()=>socket.destroy());
+    socket.setTimeout(180000,()=>socket.destroy());
     let data='';
     socket.on('data',chunk=>{
       if(data===null)return;
