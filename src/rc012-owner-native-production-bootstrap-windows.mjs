@@ -82,7 +82,7 @@ export function assertWindowsOwnerProductionConfig({
     ||config.powerMode?.fullFilesystem!==true
     ||config.durableWorkflows?.enabled!==true
     ||typeof config.durableWorkflows.rootLeaseDirectory!=='string'
-    ||!path.isAbsolute(config.durableWorkflows.rootLeaseDirectory)
+    ||!path.win32.isAbsolute(config.durableWorkflows.rootLeaseDirectory)
     ||!Array.isArray(trustedOwnerRoots)||trustedOwnerRoots.length<1
     ||!Array.isArray(coreToolCatalog)
     ||coreToolCatalog.length<1||coreToolCatalog.length>512)
