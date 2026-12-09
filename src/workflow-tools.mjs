@@ -101,7 +101,7 @@ export const WORKFLOW_TOOL_DEFINITIONS = [
 
 export const PROJECT_ENGINE_TOOL_DEFINITIONS = [
   definition('workflow_run_start','Explicitly enroll a project in bounded agent execution with immutable independent acceptance checks. May start provider calls when configured autoTick is enabled.',obj({
-    ...update,runId:id,correlationId,maxActions:{type:'integer',minimum:1,maximum:100},maxPlannerCalls:{type:'integer',minimum:1,maximum:500},durationMs:{type:'integer',minimum:1000,maximum:3600000},
+    ...update,runId:id,correlationId,maxActions:{type:'integer',minimum:1,maximum:100},maxPlannerCalls:{type:'integer',minimum:1,maximum:500},durationMs:{type:'integer',minimum:1000,maximum:86_400_000},
     checks:{type:'array',minItems:1,maxItems:50,items:{type:'object'}}
   },['id','runId','expectedRevision','checks']),action),
   definition('workflow_run_status','Read durable run budgets, receipts, independent verification and blocker status.',obj({runId:id}),ro),

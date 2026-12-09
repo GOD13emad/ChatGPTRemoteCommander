@@ -252,7 +252,7 @@ export async function runShell(ctx, input) {
   const info = await stat(cwd);
   if (!info.isDirectory()) throw new Error('cwd is not a directory');
   const cfg = power(ctx);
-  const timeoutMs = boundedCommandTimeout(input.timeoutMs, cfg.maxCommandMs ?? 300000);
+  const timeoutMs = boundedCommandTimeout(input.timeoutMs, cfg.maxCommandMs ?? ctx.config.maxCommandMs ?? 86_400_000);
   const outputLimit = Math.max(4096, Math.min(Number(cfg.maxOutputBytes ?? 1048576), 8388608));
   const result = await capture(command, cwd, timeoutMs, outputLimit);
   return { command, cwd, timeoutMs, ...result };
