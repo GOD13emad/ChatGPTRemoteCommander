@@ -68,12 +68,14 @@ export function createWorkspaceAccessibilityTools({gui,transport=nativeAtspi,ses
  const admit=key=>{if(fences.has(key))error('LEASE_BUSY');fences.add(key);};
  const live=(s,t)=>Number.isSafeInteger(t)&&Number.isSafeInteger(s?.createdAt)&&
   t>=s.createdAt&&t<s.expiresAt;
- const prune=()=>{const t=clock();for(const [lease,s] of sessions)
-  if(!s.busy&&!s.closing&&!live(s,t))sessions.delete(lease)};
+ // Expired local tokens still require confirmed native end; keep cleanup-only state.
+ const retainExpired=s=>{s.closing=true;s.expiryPendingNativeEnd=true;s.elements.clear();};
+ const prune=()=>{const t=clock();for(const [,s] of sessions)
+  if(!s.busy&&!s.closing&&!live(s,t))retainExpired(s)};
  const requireCurrent=(a,s)=>{
   if(s.closing)error('LEASE_CLOSING');
   if(sessions.get(a.lease)!==s||!live(s,clock())){
-   if(sessions.get(a.lease)===s)sessions.delete(a.lease);
+   if(sessions.get(a.lease)===s)retainExpired(s);
    s.elements.clear();
    error('LEASE_UNBOUND');
   }
@@ -82,7 +84,7 @@ export function createWorkspaceAccessibilityTools({gui,transport=nativeAtspi,ses
   identity(a);prune();
   const s=sessions.get(a.lease);
   if(!s||s.pid!==a.processId||s.handle!==a.handle)error('LEASE_UNBOUND');
-  if(s.closing)error('LEASE_CLOSING');
+  if(s.closing)error(s.expiryPendingNativeEnd===true?'LEASE_UNBOUND':'LEASE_CLOSING');
   if(takeover&&s.mode!=='takeover')error('TAKEOVER_REQUIRED');
   return s;
  };
