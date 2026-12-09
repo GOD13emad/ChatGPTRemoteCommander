@@ -133,6 +133,51 @@ Windows/Linux runners. An owner-host `--apply` through this new Coordinator,
 clean-machine native fresh install/uninstall acceptance, full Fleet Cutover, and J01/Worker-enabled Stable **remain separate, unaccepted
 gates**; never infer these from the source or read-only tests.
 
+## One owner-approved package + Tier-A route transaction (source-qualified only)
+
+The shared `native-transaction.mjs` now supports an optional **trusted
+owner-native Tier-A adapter** in the **same exclusive native Journal and owner
+approval**. Its package-only default, native OS adapters and verified rollback
+semantics are unchanged. J01 and Signed Worker remain a *separate privileged
+capability*, not a blanket installation or authenticated Tier-A route gate.
+
+- An uninstalled/older approved native package follows package effect, native
+  verification, authenticated current-ChatGPT route activation and route
+  verification before one final `VERIFIED` receipt. The previous working
+  route remains the rollback target; there is no immediate legacy deletion.
+- If the exact candidate package is **already installed** but the owner's
+  current ChatGPT route is still on the legacy Core, the same engine performs
+  a **route-only** transaction (`NATIVE_PACKAGE_REUSED`) rather than
+  uninstalling/reinstalling 0.12. Failure restores the old route without
+  reverting the pre-existing installed package.
+- A failed route verification restores the previous route **before** any
+  automatic package rollback. A foreign route mutation, missing authenticated
+  current-chat witness or unverified restoration retains the lock for explicit
+  reconciliation; it must not be "recovered" by another blind install.
+- The owner consent description distinguishes package-only from combined
+  package+Tier-A scope. Both use a single transaction identity with the
+  previous binding SHA-256 bound into combined approvals; no model-provided
+  `approved:true` can substitute for owner-native consent.
+
+**Acceptance boundary:** These are host-independent, source-level transaction
+and injected-adapter test contracts, **not an owner-host Cutover**. The official
+`native-cli.mjs --apply` still deliberately supplies **no live Tier-A route
+adapter**. There is not yet a qualified owner-native adapter that can jointly
+prove the original owner-selected Tunnel, protected ingress, exact new active
+binding and **current ChatGPT connector**. Until that is present, the live
+installed 0.11 routing remains unchanged; do not activate the injection hook
+from remote MCP parameters, a loopback-only health result or a synthetic test
+receipt. Similarly, `managed-updates.mjs --stage` stages signed approved
+releases but **does not install them unattended**. The app must use one trusted
+release/rollback and bounded OS-owner authorization path to enable that effect.
+
+Only the OS-native adapters vary between Windows NSIS and Linux DEB. Electron's
+own `autoUpdater` does not provide built-in Linux updates, so the common source
+continues to use OS package primitives rather than separate per-host
+application updaters: https://www.electronjs.org/docs/latest/api/auto-updater .
+Owner-visible Linux package privilege elevation remains under polkit/OS rules,
+never under a ChatGPT J01 shortcut.
+
 ## One cross-OS native lifecycle command (hosted proof)
 
 The accepted product has **one contract and a single source-pinned builder**,
