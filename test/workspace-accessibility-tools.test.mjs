@@ -283,7 +283,7 @@ test('AT-SPI end and replacement lease refuse while shared-target effect is in f
   await assert.rejects(m.open(b),/LEASE_BUSY/);
   assert.equal(m.calls.filter(x=>x==='gui_session_begin').length,1);
   assert.equal(m.calls.filter(x=>x==='gui_session_end').length,0);
- }finally{m.release();await effect;}
+ }finally{m.release();await assert.rejects(effect,/LEASE_CLOSING/);}
  await assert.rejects(m.snap(b,lease),/LEASE_CLOSING/);
  await assert.rejects(m.open(b),/LEASE_CLOSING/);
  assert.equal((await b.execute('workspace_accessibility_end',{lease})).ok,true);
@@ -302,7 +302,7 @@ test('AT-SPI expired in-flight lease still fences replacement across request ada
   await assert.rejects(b.execute('workspace_accessibility_end',{lease}),/LEASE_BUSY/);
   assert.equal(m.calls.filter(x=>x==='gui_session_begin').length,1);
   assert.equal(m.calls.filter(x=>x==='gui_session_end').length,0);
- }finally{m.release();await effect;}
+ }finally{m.release();await assert.rejects(effect,/LEASE_CLOSING/);}
  await assert.rejects(m.open(b),/LEASE_CLOSING/);
  assert.equal((await b.execute('workspace_accessibility_end',{lease})).ok,true);
  const next=await m.open(b);
@@ -461,4 +461,39 @@ test('clock rollback revokes expired AT-SPI token without dropping cleanup proof
  assert.equal((await make().execute('workspace_accessibility_end',{lease:first})).ok,true);
  assert.equal(ended,1);
  assert.equal((await open()).lease,'clock-2');
+});
+
+// RC_MMZ_ATSPI_LATE_ACK_FENCE: native ack after expiry is not a verified
+// current-owner effect. Never return success or automatically replay it.
+test('late AT-SPI effect acknowledgement after local lease expiry is not VERIFIED',async()=>{
+ const sessions=new Map(),calls=[];let now=1000,release,entered;
+ const gate=new Promise(r=>release=r),enteredPromise=new Promise(r=>entered=r);
+ const gui=async(method,args)=>{
+  calls.push(method);
+  if(method==='gui_status')return {ok:true,available:true};
+  if(method==='gui_session_begin')return {ok:true,lease:'late-ack-lease',mode:args.mode};
+  if(method==='gui_list_windows')return {ok:true,windows:[
+   {...OWNER,title:'Synthetic owner window',wmClass:'firefox',focused:true}]};
+  if(method==='gui_session_end')return {ok:true};
+  throw Error('UNEXPECTED_'+method);
+ };
+ let dispatches=0;
+ const transport=async input=>{
+  if(input.command==='snapshot')return {ok:true,controls:[
+   {path:[0],name:'Search',role:'button',action:'click'}]};
+  if(input.command!=='invoke')throw Error('UNEXPECTED_NATIVE_ACTION');
+  dispatches++;entered();await gate;return {ok:true,effect:'DISPATCHED'};
+ };
+ const make=()=>createWorkspaceAccessibilityTools({gui,transport,sessions,now:()=>now});
+ const first=await make().execute('workspace_accessibility_open',{
+  ...OWNER,mode:'takeover',explicitUserAuthorization:'Synthetic owner-only permission'});
+ const snap=await make().execute('workspace_accessibility_snapshot',{...OWNER,lease:first.lease});
+ const call=make().execute('workspace_accessibility_invoke',{
+  ...OWNER,lease:first.lease,elementId:snap.controls[0].elementId});
+ await enteredPromise;now+=46000;release();
+ await assert.rejects(call,/LEASE_UNBOUND|LEASE_CLOSING/);
+ assert.equal(dispatches,1);
+ await assert.rejects(make().execute('workspace_accessibility_open',{...OWNER,mode:'observe'}),/LEASE_CLOSING/);
+ assert.equal(sessions.has(first.lease),true);
+ assert.equal((await make().execute('workspace_accessibility_end',{lease:first.lease})).ok,true);
 });
