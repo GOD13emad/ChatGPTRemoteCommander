@@ -363,3 +363,38 @@ test('negative native begin acknowledgement cannot admit an AT-SPI lease',async(
  await assert.rejects(ctl.execute('workspace_accessibility_open',{...OWNER,mode:'observe'}),/LEASE_NOT_GRANTED/);
  assert.equal(ends,1);assert.equal(lists,0);assert.equal(sessions.size,0);
 });
+
+// RC_MMZ_ATSPI_BROWSER_NAME_FENCE: semantic transport must not admit
+// foreign apps solely because their class includes a browser brand substring.
+test('AT-SPI browser identity requires an exact recognized name, not substring bait',async()=>{
+ const denied=['not-firefox-helper','my-chromium-wrapper','opera-helper',
+  'firefox-malicious','super-brave-browser','Microsoft Edge Helper',
+  'Chrome Remote Support','not-vivaldi','untrusted google-chrome'];
+ const accepted=['firefox_firefox','brave-browser','google-chrome-stable',
+  'chromium-browser','msedge','microsoft-edge','vivaldi','opera','Mozilla Firefox'];
+ for(const [allowed,names] of [[false,denied],[true,accepted]]){
+  for(const name of names){
+   let beginCount=0,endCount=0;
+   const gui=async(method,args)=>{
+    if(method==='gui_status')return {ok:true,available:true};
+    if(method==='gui_session_begin'){beginCount++;return {ok:true,lease:'browser-fence-lease',mode:args.mode};}
+    if(method==='gui_list_windows')return {ok:true,windows:[{...OWNER,
+     wmClass:name,title:'Synthetic owner window',focused:true}]};
+    if(method==='gui_session_end'){endCount++;return {ok:true};}
+    throw Error('UNEXPECTED_'+method);
+   };
+   const ctl=createWorkspaceAccessibilityTools({gui,
+    transport:async()=>{throw Error('UNEXPECTED_NATIVE_ACTION')}});
+   const input={...OWNER,mode:'observe'};
+   if(allowed){
+    const l=await ctl.execute('workspace_accessibility_open',input);
+    assert.equal(l.ok,true,name);
+    assert.equal((await ctl.execute('workspace_accessibility_end',{lease:l.lease})).ok,true);
+   }else{
+    await assert.rejects(ctl.execute('workspace_accessibility_open',input),
+     /OWNER_BROWSER_UNVERIFIED/,name);
+   }
+   assert.equal(beginCount,1,name);assert.equal(endCount,1,name);
+  }
+ }
+});
