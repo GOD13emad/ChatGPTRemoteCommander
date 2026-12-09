@@ -146,7 +146,7 @@ function normalizeRequest(value,now){
           :r.expiresAtMs!==null))
       ||!Array.isArray(r.scopes)||isProxy(r.scopes)
       ||Object.getPrototypeOf(r.scopes)!==Array.prototype
-      ||r.scopes.length<1||r.scopes.length>128)
+      ||r.scopes.length<1||r.scopes.length>(persistent?129:128))
       fail('NATIVE_OWNER_ADMIN_REQUEST_INVALID');
     const scopes=[],seen=new Set();
     for(const item of r.scopes){
@@ -176,6 +176,12 @@ function normalizeRequest(value,now){
       seen.add(key);
       scopes.push(Object.freeze({tool:x.tool,target:route.target}));
     }
+    // 128 installed normal tools plus only the one source-owned internal
+    // worker.register capability. The ordinary policy stays capped at 128.
+    if(scopes.length>128&&!(persistent&&scopes.length===129
+      &&scopes.filter(x=>x.tool==='worker.register'
+        &&x.target.kind==='host-shell'&&x.target.id==='system-status').length===1))
+      fail('NATIVE_OWNER_ADMIN_REQUEST_INVALID');
     const summary=policyScopeSummary(scopes);
     if(Buffer.byteLength(summary,'utf8')>3100)
       fail('NATIVE_OWNER_ADMIN_POLICY_TOO_LARGE');

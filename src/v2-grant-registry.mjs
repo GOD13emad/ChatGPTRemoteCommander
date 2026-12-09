@@ -78,8 +78,8 @@ function workerToolScope(route,tool) {
   const base=scopeOf(r,tool);
   return [base[0],base[1],base[2],base[3],r.operationId,...base.slice(4)];
 }
-function ownerPolicyScopes(value){
-  if(!Array.isArray(value)||isProxy(value)||value.length<1||value.length>128
+function ownerPolicyScopes(value,{persistentOwnerRegistration=false}={}){
+  if(!Array.isArray(value)||isProxy(value)||value.length<1||value.length>(persistentOwnerRegistration?129:128)
     ||Object.getPrototypeOf(value)!==Array.prototype)
     fail('V2_WORKER_POLICY_SCOPE_INVALID');
   const scopes=[],seen=new Set();
@@ -97,6 +97,13 @@ function ownerPolicyScopes(value){
     seen.add(key);
     scopes.push(Object.freeze({tool:item.tool,target:route.target}));
   }
+  // Only permanent owner-pair enrollment/restoration may exceed the
+  // ordinary 128-tool cap, and then solely by one fixed internal signer.
+  // Never expand the ordinary operation-policy or arbitrary tool limit.
+  if(scopes.length>128 && !(persistentOwnerRegistration&&scopes.length===129
+    &&scopes.filter(x=>x.tool==='worker.register'
+      &&x.target.kind==='host-shell'&&x.target.id==='system-status').length===1))
+    fail('V2_WORKER_POLICY_SCOPE_INVALID');
   scopes.sort((a,b)=>JSON.stringify([a.tool,a.target.kind,a.target.id])
     .localeCompare(JSON.stringify([b.tool,b.target.kind,b.target.id])));
   return Object.freeze(scopes);
@@ -522,7 +529,7 @@ export class V2GrantRegistry {
     workerContext,scopes,expectedRevision,actor,reason
   }={}){
     const c=workerContextOf(workerContext);
-    const selected=ownerPolicyScopes(scopes);
+    const selected=ownerPolicyScopes(scopes,{persistentOwnerRegistration:true});
     if(!Number.isSafeInteger(expectedRevision)||expectedRevision<0
       ||actor!==c.principalId||!safeId(actor)
       ||typeof reason!=='string'||reason.trim().length<5
@@ -643,7 +650,7 @@ export class V2GrantRegistry {
     workerContext,scopes,expectedRevision,actor,reason
   }={}){
     const c=workerContextOf(workerContext);
-    const selected=ownerPolicyScopes(scopes);
+    const selected=ownerPolicyScopes(scopes,{persistentOwnerRegistration:true});
     if(!Number.isSafeInteger(expectedRevision)||expectedRevision<1
       ||actor!==c.principalId||!safeId(actor)
       ||typeof reason!=='string'||reason.trim().length<5
