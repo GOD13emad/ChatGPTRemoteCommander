@@ -225,9 +225,22 @@ const xmlTag=(xml,name)=>{
 };
 const xmlTags=(xml,name)=>[...xml.matchAll(new RegExp(
   '<'+name+'(?:\\s+[^>]*)?>','g'))].length;
-const sameWindowsPath=(a,b)=>typeof a==='string'&&typeof b==='string'
-  &&path.win32.isAbsolute(a)&&path.win32.isAbsolute(b)
-  &&path.win32.normalize(a).toLowerCase()===path.win32.normalize(b).toLowerCase();
+// schtasks /TR may emit a single pair of literal outer quotes around its
+// executable path in Task XML. Only unquote that exact spelling; never trim,
+// resolve another binary, or accept nested/unbalanced quotes or alias paths.
+const schtasksCommandPath=a=>{
+  if(typeof a!=='string'||!a.length)return null;
+  const wrapped=a.length>=2&&a.startsWith('"')&&a.endsWith('"');
+  const raw=wrapped?a.slice(1,-1):a;
+  if(!raw||raw!==raw.trim()||raw.includes('"'))return null;
+  return raw;
+};
+const sameWindowsPath=(a,b)=>{
+  const raw=schtasksCommandPath(a);
+  return raw!==null&&typeof b==='string'&&!b.includes('"')
+    &&path.win32.isAbsolute(raw)&&path.win32.isAbsolute(b)
+    &&path.win32.normalize(raw).toLowerCase()===path.win32.normalize(b).toLowerCase();
+};
 
 // schtasks /Query /XML may omit Enabled for an enabled Task/trigger
 // (the Windows XML default). Explicit disabled/ambiguous values are not ours.

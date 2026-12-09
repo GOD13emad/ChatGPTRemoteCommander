@@ -262,6 +262,28 @@ test('existing Windows signed-stage task is accepted only with exact owner, acti
     '<Arguments>"'+runner+'" --stage</Arguments></Exec></Actions></Task>'
   ].join('\n');
   const exact={xml,ownerSid,nodeBinary,runner};
+  // A real schtasks /TR command path with spaces can appear with one literal
+  // pair of outer quotes in Exec.Command; the executable is the same file.
+  const quotedCommand=xml.replace('<Command>'+nodeBinary+'</Command>',
+    '<Command>"'+nodeBinary+'"</Command>');
+  assert.notEqual(quotedCommand,xml);
+  assert.equal(isExactOwnerWindowsStageTask({...exact,xml:quotedCommand}),true,
+    'exact owner executable with one schtasks outer quote pair is valid');
+  assert.equal(isExactOwnerWindowsStageTask({...exact,xml:quotedCommand.replace(
+    '"'+nodeBinary+'"','&quot;'+nodeBinary+'&quot;')}),true,
+    'XML encoded outer quotes resolve to the same executable');
+  for(const candidate of [
+    '"'+nodeBinary,
+    nodeBinary+'"',
+    ' "'+nodeBinary+'"',
+    '"'+nodeBinary+'" ',
+    '""'+nodeBinary+'""',
+    '"C:\\Other\\node.exe"',
+    '"'+nodeBinary+'\\..\\other.exe"',
+    '"'+nodeBinary.replace('node.exe','no"de.exe')+'"'
+  ])assert.equal(isExactOwnerWindowsStageTask({...exact,xml:xml.replace(
+    '<Command>'+nodeBinary+'</Command>','<Command>'+candidate+'</Command>')}),false,
+    'unbalanced/nested/foreign Task executable path must never be adopted');
   // schtasks /Create /RL LIMITED on real Windows hosts may omit RunLevel
   // from /Query /XML while the native Principal.RunLevel remains Limited.
   const defaultLeast=xml.replace('<RunLevel>LeastPrivilege</RunLevel>','');
