@@ -152,3 +152,38 @@ test('owner CLI environment preserves safe values but rejects reserved key alias
   assert.deepEqual(Object.keys(e).filter(x=>/^(?:NODE_|ELECTRON_)/i.test(x)),['ELECTRON_RUN_AS_NODE']);
  }finally{f.cleanup();}
 });
+
+test('positive enable CLI receipt is not enough if refreshed Canary is still denied',async()=>{
+ const denied=JSON.stringify({result:'RC012_WINDOWS_ADMIN_STATUS_PASS',
+   nativeOwnerBound:true,workerActive:true,canaryAllowed:false})+'\n';
+ const f=fixture([{value:good},
+   {value:'RC012_WINDOWS_ADMIN_ONE_TIME_OWNER_POLICY_APPROVED\n'},
+   {value:denied}]);try{
+  await assert.rejects(f.access.enable(),{code:'RC012_OWNER_ACCESS_POST_EFFECT_NOT_VERIFIED'});
+  assert.deepEqual(f.observed.map(x=>x.args[1]),['--status','--enable-once','--status']);
+ }finally{f.cleanup();}
+});
+test('positive revoke CLI receipt is not enough if refreshed Canary remains allowed',async()=>{
+ const stillAllowed=JSON.stringify({result:'RC012_WINDOWS_ADMIN_STATUS_PASS',
+   nativeOwnerBound:true,workerActive:true,canaryAllowed:true})+'\n';
+ const f=fixture([{value:stillAllowed},
+   {value:'RC012_WINDOWS_ADMIN_POLICY_REVOKED\n'},
+   {value:stillAllowed}]);try{
+  await assert.rejects(f.access.revoke(),{code:'RC012_OWNER_ACCESS_POST_EFFECT_NOT_VERIFIED'});
+  assert.deepEqual(f.observed.map(x=>x.args[1]),['--status','--revoke-policy','--status']);
+ }finally{f.cleanup();}
+});
+test('revoke confirms denied Canary even when existing signed Worker is active',async()=>{
+ const allowed=JSON.stringify({result:'RC012_WINDOWS_ADMIN_STATUS_PASS',
+   nativeOwnerBound:true,workerActive:true,canaryAllowed:true})+'\n';
+ const denied=JSON.stringify({result:'RC012_WINDOWS_ADMIN_STATUS_PASS',
+   nativeOwnerBound:true,workerActive:true,canaryAllowed:false})+'\n';
+ const f=fixture([{value:allowed},
+   {value:'RC012_WINDOWS_ADMIN_POLICY_REVOKED\n'},
+   {value:denied}]);try{
+  const result=await f.access.revoke();
+  assert.equal(result.policyRevocationConfirmed,true);
+  assert.equal(result.workerActive,true);
+  assert.equal(result.canaryAllowed,false);
+ }finally{f.cleanup();}
+});
