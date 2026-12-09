@@ -59,6 +59,16 @@ test('native primary policy merger transmits only opted-in observation fields',a
     if(process.platform==='win32'){
       assert.equal(fs.existsSync(root),false);
       await ensureWindowsMonitorDirectories([root],{create:true});
+      // Diagnostic-only probe of file ACL trust; never emit identity or native path.
+      const probe=path.join(root,'owner-acl-probe-'+randomUUID()+'.json');
+      fs.writeFileSync(probe,'{}',{mode:0o600,flag:'wx'});
+      try {
+        await ensureWindowsMonitorDirectories([root],{create:false,ownerFiles:[probe]});
+      } catch(error) {
+        assert.fail('OWNER_GUI_FIXTURE_NATIVE_ACL_'+String(error?.monitorFailureCode??'UNKNOWN'));
+      } finally {
+        fs.unlinkSync(probe);
+      }
     }
     const key=path.join(root,'auth.key');fs.writeFileSync(key,'a'.repeat(64),{mode:0o600});
     const af=path.join(root,'active.json'),lf=path.join(root,'local.json'),out=path.join(root,'owner-policy-effective-qa.json');
