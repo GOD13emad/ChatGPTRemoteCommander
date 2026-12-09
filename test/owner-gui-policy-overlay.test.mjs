@@ -69,6 +69,22 @@ test('native primary policy merger transmits only opted-in observation fields',a
       } finally {
         fs.unlinkSync(probe);
       }
+      // Match the exact O_EXCL/O_WRONLY/fsync/close path of atomicWrite.
+      const stage=path.join(root,'.owner-policy-effective-qa.json.tmp-'+randomUUID());
+      const fd=fs.openSync(stage,fs.constants.O_WRONLY|fs.constants.O_CREAT|fs.constants.O_EXCL,0o600);
+      try {
+        fs.writeSync(fd,Buffer.from('{}'));
+        fs.fsyncSync(fd);
+      } finally {
+        fs.closeSync(fd);
+      }
+      try {
+        await ensureWindowsMonitorDirectories([root],{create:false,ownerFiles:[stage]});
+      } catch(error) {
+        assert.fail('OWNER_GUI_STAGE_NATIVE_ACL_'+String(error?.monitorFailureCode??'UNKNOWN'));
+      } finally {
+        fs.unlinkSync(stage);
+      }
     }
     const key=path.join(root,'auth.key');fs.writeFileSync(key,'a'.repeat(64),{mode:0o600});
     const af=path.join(root,'active.json'),lf=path.join(root,'local.json'),out=path.join(root,'owner-policy-effective-qa.json');
