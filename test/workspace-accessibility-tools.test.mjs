@@ -553,3 +553,59 @@ test('negative native snapshot acknowledgement cannot create semantic action tok
  assert.equal(sessions.get(first).elements.size,0);
  assert.equal((await make().execute('workspace_accessibility_end',{lease:first})).ok,true);
 });
+
+// RC_MMZ_ATSPI_OPEN_MODE_AND_CLASS_FENCE: the direct transport adapter must
+// reject invalid native modes or non-string grants even without MCP JSON schema.
+test('owner native lease open rejects unrecognized modes and non-string consent before begin',async()=>{
+ const sessions=new Map();let begins=0,ends=0;
+ const gui=async(method,args)=>{
+  if(method==='gui_status')return {ok:true,available:true};
+  if(method==='gui_session_begin'){begins++;return {ok:true,lease:'mode-fence-'+begins,mode:args.mode};}
+  if(method==='gui_list_windows')return {ok:true,windows:[
+   {...OWNER,wmClass:'firefox_firefox',title:'Synthetic owner window',focused:true}]};
+  if(method==='gui_session_end'){ends++;return {ok:true};}
+  throw Error('UNEXPECTED_'+method);
+ };
+ const make=()=>createWorkspaceAccessibilityTools({gui,sessions});
+ for(const mode of ['unrestricted','OBSERVE','',null]){
+  await assert.rejects(make().execute('workspace_accessibility_open',{...OWNER,mode}),/MODE_INVALID/);
+ }
+ for(const bad of [Array(8).fill('a'),{length:20},'x'.repeat(129)]){
+  await assert.rejects(make().execute('workspace_accessibility_open',{
+   ...OWNER,mode:'takeover',explicitUserAuthorization:bad}),/AUTHORIZATION_REQUIRED/);
+ }
+ assert.equal(begins,0);
+ const s=await make().execute('workspace_accessibility_open',{...OWNER,mode:'observe'});
+ assert.equal(s.ok,true);
+ assert.equal((await make().execute('workspace_accessibility_end',{lease:s.lease})).ok,true);
+ assert.equal(begins,1);assert.equal(ends,1);assert.equal(sessions.size,0);
+});
+test('explicit nonbrowser WM class cannot be overridden by browser-looking appName',async()=>{
+ for(const specimen of [
+  {wmClass:'not-firefox-helper',appName:'firefox',allowed:false},
+  {wmClass:'random-shell',appName:'chrome',allowed:false},
+  {wmClass:'firefox_firefox',appName:'firefox',allowed:true},
+  {wmClass:undefined,appName:'firefox',allowed:true}
+ ]){
+  const sessions=new Map();let begins=0,ends=0,effects=0;
+  const gui=async(method,args)=>{
+   if(method==='gui_status')return {ok:true,available:true};
+   if(method==='gui_session_begin'){begins++;return {ok:true,lease:'class-fence-'+begins,mode:args.mode};}
+   if(method==='gui_list_windows')return {ok:true,windows:[{
+    ...OWNER,wmClass:specimen.wmClass,appName:specimen.appName,
+    title:'Synthetic owner window',focused:true}]};
+   if(method==='gui_session_end'){ends++;return {ok:true};}
+   throw Error('UNEXPECTED_'+method);
+  };
+  const make=()=>createWorkspaceAccessibilityTools({gui,sessions,
+   transport:async()=>{effects++;throw Error('MUST_NOT_DISPATCH')}});
+  if(specimen.allowed){
+   const s=await make().execute('workspace_accessibility_open',{...OWNER,mode:'observe'});
+   assert.equal(s.ok,true);
+   assert.equal((await make().execute('workspace_accessibility_end',{lease:s.lease})).ok,true);
+  }else{
+   await assert.rejects(make().execute('workspace_accessibility_open',{...OWNER,mode:'observe'}),/OWNER_BROWSER_UNVERIFIED/);
+  }
+  assert.equal(begins,1);assert.equal(ends,1);assert.equal(effects,0);assert.equal(sessions.size,0);
+ }
+});

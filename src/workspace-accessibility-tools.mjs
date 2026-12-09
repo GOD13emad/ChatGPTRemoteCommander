@@ -26,8 +26,13 @@ const handleValid=h=>typeof h==='string'&&/^[1-9][0-9]{0,18}$/.test(h);
 const identity=a=>{if(!pidValid(a.processId)||!handleValid(a.handle))error('IDENTITY_INVALID');};
 // Exact known browser labels; substrings in unrelated WM classes are not evidence.
 const browserName=/^(?:firefox(?:[._ -](?:firefox|esr|beta|nightly|developer[._ -]edition))?|mozilla[._ -]firefox(?:[._ -](?:esr|beta|nightly))?|brave(?:[._ -]browser)?|chrome|google[._ -]chrome|chromium(?:[._ -]browser)?|msedge|microsoft[._ -]edge|vivaldi|opera)(?:[._ -](?:stable|beta|dev|nightly))?$/i;
-const ownerBrowser=w=>[w.wmClass,w.appName].some(label=>
- typeof label==='string'&&browserName.test(label.trim()));
+const ownerBrowser=w=>{
+ // A present WM class is the primary native identity; never let a forged
+ // browser-looking application label override an explicit foreign class.
+ if(w.wmClass!==undefined&&w.wmClass!==null)
+  return typeof w.wmClass==='string'&&browserName.test(w.wmClass.trim());
+ return typeof w.appName==='string'&&browserName.test(w.appName.trim());
+};
 const titleMatch=(a,b)=>a===b&&typeof a==='string'&&a.length>=4&&a.length<=300;
 
 export async function nativeAtspi(request,{timeoutMs=7000}={}){
@@ -115,7 +120,10 @@ export function createWorkspaceAccessibilityTools({gui,transport=nativeAtspi,ses
  return {definitions:workspaceAccessibilityDefinitions,execute:async(name,args={})=>{
   if(name==='workspace_accessibility_open'){
    identity(args);prune();
-   if(args.mode==='takeover'&&(!args.explicitUserAuthorization||args.explicitUserAuthorization.length<8))error('AUTHORIZATION_REQUIRED');
+   if(args.mode!=='observe'&&args.mode!=='takeover')error('MODE_INVALID');
+   if(args.mode==='takeover'&&(typeof args.explicitUserAuthorization!=='string'
+      ||args.explicitUserAuthorization.length<8||args.explicitUserAuthorization.length>128))
+    error('AUTHORIZATION_REQUIRED');
    const key=targetKey(args.processId,args.handle);
    admit(key);
    try{
