@@ -12,7 +12,8 @@ import {
 } from '../tools/universal-install/native-owner-canary-profile-windows.mjs';
 import {
   WINDOWS_OWNER_TASK_NAME, WINDOWS_TASK_SNAPSHOT_SCHEMA,
-  windowsOwnerCanaryTaskDefinition,createNativeWindowsOwnerService
+  windowsOwnerCanaryTaskDefinition,createNativeWindowsOwnerService,
+  inspectWindowsCanaryTaskProfile
 } from '../tools/universal-install/native-production-windows.mjs';
 import {
   inspectNativeActivationReadiness
@@ -73,6 +74,95 @@ test('Windows native profile always disables effects and pins one owner account'
   assert.equal(p.ownerConsentGranted,false);
   assert.equal(p.nativeTaskRegistered,false);
   assert.equal(p.mainChatCutover,false);
+});
+test('named owner Canary proposals preserve exact identity without any activation authority',()=>{
+  for(const name of ['Emad','Saeid','MMZ','Owner-2']){
+    const p=plan({tunnelProfile:name});
+    const c=JSON.parse(p.bytes);
+    assert.equal(c.nativeOwnerService.tunnelProfile,name);
+    assert.equal(c.instance.profile,name);
+    assert.equal(c.instance.isolated,true);
+    assert.equal(c.requireTrustedIngress,true);
+    assert.equal(c.powerMode.enabled,false);
+    assert.equal(c.autoUpdate.enabled,false);
+    assert.equal(p.dir,plan().dir,'never derive a different owner path from the name');
+    assert.equal(p.profileBoundTaskRequired,true);
+    assert.equal(p.nativeTaskRegistered,false);
+    assert.equal(p.ownerConsentGranted,false);
+    assert.equal(p.workerGrantIssued,false);
+    assert.equal(p.mainChatCutover,false);
+  }
+  assert.equal(plan().profileBoundTaskRequired,false);
+  for(const name of ['default','DEFAULT','CHATGPT-REMOTE-COMMANDER','../Emad','a..b','Emad/other','CON','NUL.txt','LPT1','Emad.','',null])
+    assert.throws(()=>plan({tunnelProfile:name}),{code:'RC012_WIN_CANARY_TUNNEL_PROFILE_INVALID'});
+});
+test('profile-specific task compatibility reports exact technical ID and never authorizes registration',()=>{
+  const legacy=inspectWindowsCanaryTaskProfile({
+    tunnelProfile:'chatgpt-remote-commander',coreProfile:'default'
+  });
+  assert.equal(legacy.status,'LEGACY_TASK_CONTRACT_COMPATIBLE');
+  assert.equal(legacy.currentTaskContractCompatible,true);
+  for(const name of ['Emad','Saeid','MMZ']){
+    const c=JSON.parse(plan({tunnelProfile:name}).bytes);
+    const report=inspectWindowsCanaryTaskProfile({
+      tunnelProfile:c.nativeOwnerService.tunnelProfile,coreProfile:c.instance.profile
+    });
+    assert.equal(report.status,'TASK_PROFILE_MISMATCH');
+    assert.equal(report.taskProfileMatches,false);
+    assert.equal(report.coreProfileMatches,true);
+    assert.equal(report.currentTaskContractCompatible,false);
+    assert.equal(report.taskRegistrationAuthorized,false);
+    assert.equal(report.workerGrantIssued,false);
+    assert.equal(report.mainMcpCutover,false);
+    const hypothetical=inspectWindowsCanaryTaskProfile({
+      tunnelProfile:name,coreProfile:name,taskProfile:name
+    });
+    assert.equal(hypothetical.status,'NAMED_TASK_SOURCE_CONTRACT_COMPATIBLE');
+    assert.equal(hypothetical.currentTaskContractCompatible,true);
+    assert.equal(hypothetical.installedTaskVerified,false);
+  }
+  assert.equal(inspectWindowsCanaryTaskProfile({
+    tunnelProfile:'Emad',coreProfile:'default',taskProfile:'Emad'
+  }).status,'CORE_PROFILE_MISMATCH');
+  assert.equal(inspectWindowsCanaryTaskProfile({
+    tunnelProfile:'Emad',coreProfile:'Emad',taskProfile:'emad'
+  }).status,'TASK_PROFILE_MISMATCH');
+  assert.throws(()=>inspectWindowsCanaryTaskProfile({
+    tunnelProfile:'Emad',coreProfile:'Emad',taskProfile:'../Emad'
+  }),{code:'RC012_WIN_CANARY_TUNNEL_PROFILE_INVALID'});
+});
+test('named Windows task plans require an exact owner-account argument and deny legacy adoption',()=>{
+  for(const name of ['Emad','Saeid','MMZ']){
+    const d=windowsOwnerCanaryTaskDefinition({
+      platform:'win32',home,powershell:ps,tunnelProfile:name
+    });
+    assert.equal(d.taskName,WINDOWS_OWNER_TASK_NAME);
+    assert.ok(d.arguments.endsWith(' -TunnelProfile '+name));
+    assert.equal(d.runLevel,'Limited');
+    assert.equal(d.taskRegistrationAuthorized,false);
+    const state={...taskSnapshot(),arguments:d.arguments};
+    const observed=createNativeWindowsOwnerService({
+      platform:'win32',home,powershell:ps,tunnelProfile:name,
+      queryTask:()=>state
+    }).read();
+    assert.equal(observed.scope,'REGISTERED_READ_ONLY_CANARY');
+    assert.equal(observed.runtimeVerified,false);
+    assert.equal(observed.effectAuthorized,false);
+    assert.throws(()=>service(state).read(),{
+      code:'RC012_WINDOWS_OWNER_TASK_IDENTITY_NOT_QUALIFIED'
+    });
+  }
+});
+test('named owner Canary staging denies before any filesystem or witness callback',{
+  skip:process.platform!=='win32'
+},async()=>{
+  let called=0;
+  const failIfCalled=async()=>{called++;throw Error('UNEXPECTED_NATIVE_EFFECT');};
+  await assert.rejects(stageWindowsNativeCanaryProfile({
+    tunnelProfile:'Emad',readRoaming:failIfCalled,verifyWitness:failIfCalled,
+    ensurePrivate:failIfCalled,checkPort:failIfCalled,readBound:failIfCalled
+  }),{code:'RC012_WIN_CANARY_PROFILE_BOUND_TASK_REQUIRED'});
+  assert.equal(called,0);
 });
 test('Windows canary refuses untrusted source inputs or privileged templates',()=>{
   for(const [name,opts] of [

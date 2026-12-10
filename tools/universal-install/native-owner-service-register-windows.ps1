@@ -3,10 +3,16 @@
 # Task activation requires separately qualified, identity-bound authority.
 # This is an OS effect after native owner approval, not a J01/Worker grant.
 [CmdletBinding()]
-param([ValidateSet('Inspect','Register')][string]$Mode='Inspect')
+param([ValidateSet('Inspect','Register')][string]$Mode='Inspect',
+  [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$')][string]$TunnelProfile='chatgpt-remote-commander')
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 function Deny([string]$code){throw $code}
+if($TunnelProfile.Contains('..') -or $TunnelProfile -imatch '^(?:default|CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)' -or
+  $TunnelProfile.EndsWith('.') -or
+  ($TunnelProfile -ieq 'chatgpt-remote-commander' -and $TunnelProfile -cne 'chatgpt-remote-commander')){
+  Deny 'RC012_WIN_TASK_EFFECT_PROFILE_NAME_INVALID'
+}
 if(-not [Runtime.InteropServices.RuntimeInformation]::IsOSPlatform(
   [Runtime.InteropServices.OSPlatform]::Windows)){Deny 'RC012_WIN_TASK_EFFECT_WINDOWS_REQUIRED'}
 $owner=[Security.Principal.WindowsIdentity]::GetCurrent()
@@ -36,6 +42,7 @@ $name='ChatGPTRemoteCommander-Unified-NativeOwner-v012'
 $taskPath='\'
 $ps='C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe'
 $actionArgs='-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -File "'+$launcher+'" -Mode Canary'
+if($TunnelProfile -cne 'chatgpt-remote-commander'){$actionArgs+=' -TunnelProfile '+$TunnelProfile}
 foreach($directory in @($install,$core,(Split-Path $configPath -Parent))){
   $item=Get-Item -LiteralPath $directory -Force -ErrorAction Stop
   if(-not $item.PSIsContainer -or $item.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)){
@@ -73,16 +80,17 @@ foreach($pair in @(
 $config=Get-Content -LiteralPath $configPath -Raw -Encoding UTF8|ConvertFrom-Json
 $corePort=[int]$config.port
 $httpsPort=[int]$config.nativeOwnerService.httpsPort
+$expectedCoreProfile=if($TunnelProfile -ceq 'chatgpt-remote-commander'){'default'}else{$TunnelProfile}
 if($config.host -cne '127.0.0.1' -or
    $config.deviceName -ine [System.Net.Dns]::GetHostName() -or
-   $config.instance.profile -cne 'default' -or
+   $config.instance.profile -cne $expectedCoreProfile -or
    $config.instance.isolated -ne $true -or
    $config.requireTrustedIngress -ne $true -or
    $config.powerMode.enabled -ne $false -or
    $config.autoUpdate.enabled -ne $false -or
    $config.nativeOwnerService.schema -cne 'rc012-windows-owner-canary-v1' -or
    $config.nativeOwnerService.sourceHead -cne $manifest.head -or
-   $config.nativeOwnerService.tunnelProfile -cne 'chatgpt-remote-commander' -or
+   $config.nativeOwnerService.tunnelProfile -cne $TunnelProfile -or
    $corePort -lt 49152 -or $corePort -gt 65535 -or
    $httpsPort -lt 49152 -or $httpsPort -gt 65535 -or $corePort -eq $httpsPort){
   Deny 'RC012_WIN_TASK_EFFECT_PROFILE_UNQUALIFIED'
@@ -106,6 +114,7 @@ if($null -ne (Get-ScheduledTask -TaskName $name -TaskPath $taskPath -ErrorAction
 $receipt=[ordered]@{
   schema='rc012-native-windows-owner-task-effect-plan-v1'
   taskName=$name
+  tunnelProfile=$TunnelProfile
   sourceHead=[string]$manifest.head
   corePort=$corePort
   httpsPort=$httpsPort
@@ -141,7 +150,7 @@ $label.SetBounds(18,16,790,265)
 $label.Font=New-Object Drawing.Font('Segoe UI',10)
 $label.Text=(@(
  'Register ONE DISABLED Native Owner Canary candidate (NO automatic start)?','',
- "Task: $name",
+ "Task: $name", "Tunnel profile: $TunnelProfile",
  "Installed source: $($manifest.head)",
  'Action: Windows PowerShell 5.1 -> installed Core (Electron Node mode)',
  'Owner: current Windows account, Interactive and Limited',

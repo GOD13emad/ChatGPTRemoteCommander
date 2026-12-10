@@ -20,6 +20,17 @@ import {observeWindowsActivationWitness}
 const fail=code=>{throw Object.assign(Error(code),{code});};
 const HEAD=/^[a-f0-9]{40}$/;
 const HOST=/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
+const LEGACY_TUNNEL='chatgpt-remote-commander';
+const PROFILE=/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+export function proposedOwnerProfile(value){
+  if(typeof value!=='string'||!PROFILE.test(value)||value.includes('..')
+    ||value.endsWith('.')
+    ||/^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i.test(value)
+    ||value.toLowerCase()==='default'
+    ||(value.toLowerCase()===LEGACY_TUNNEL&&value!==LEGACY_TUNNEL))
+    fail('RC012_WIN_CANARY_TUNNEL_PROFILE_INVALID');
+  return value;
+}
 const port=p=>Number.isSafeInteger(p)&&p>=49152&&p<=65535;
 const hash=x=>createHash('sha256').update(x).digest('hex');
 const isPlain=x=>x!==null&&typeof x==='object'&&!Array.isArray(x)
@@ -28,8 +39,10 @@ const isPlain=x=>x!==null&&typeof x==='object'&&!Array.isArray(x)
 /** Pure canonical proposal; no credentials, arbitrary roots or task effects. */
 export function planWindowsNativeCanaryProfile({
   platform=process.platform,roaming,sourceConfig,sourceHead,hostId,
-  corePort,httpsPort
+  corePort,httpsPort,tunnelProfile=LEGACY_TUNNEL
 }={}){
+  const selected=proposedOwnerProfile(tunnelProfile);
+  const named=selected!==LEGACY_TUNNEL;
   if(platform!=='win32'||typeof roaming!=='string'
     ||!/^[A-Za-z]:[\\/]/.test(roaming)
     ||path.win32.normalize(roaming)!==roaming
@@ -51,7 +64,7 @@ export function planWindowsNativeCanaryProfile({
   config.host='127.0.0.1';
   config.port=corePort;
   config.deviceName=hostId;
-  config.instance={profile:'default',isolated:true};
+  config.instance={profile:named?selected:'default',isolated:true};
   config.allowedRoots=[dir];
   config.requireTrustedIngress=true;
   config.autoUpdate={...config.autoUpdate,enabled:false};
@@ -63,13 +76,16 @@ export function planWindowsNativeCanaryProfile({
   config.auditLog=path.win32.join(dir,'audit.jsonl');
   config.runtimeState=path.win32.join(dir,'mcp-runtime.json');
   config.nativeOwnerService={schema:'rc012-windows-owner-canary-v1',
-    tunnelProfile:'chatgpt-remote-commander',httpsPort,sourceHead};
+    tunnelProfile:selected,httpsPort,sourceHead};
   const bytes=JSON.stringify(config,null,2)+'\n';
   if(Buffer.byteLength(bytes,'utf8')>131072)
     fail('RC012_WIN_CANARY_PROFILE_TOO_LARGE');
   return Object.freeze({schema:'rc012-win-owner-canary-profile-plan-v1',
     platform:'windows',sourceHead,ownerRoot,profilesRoot,dir,configPath,
     bytes,sha256:hash(bytes),corePort,httpsPort,
+    // Named proposals are pure metadata only until a profile-bound native
+    // Task, owner enrollment and transition contract have been qualified.
+    profileBoundTaskRequired:named,
     ownerConsentGranted:false,workerGrantIssued:false,
     nativeTaskRegistered:false,mainChatCutover:false});
 }
@@ -87,6 +103,7 @@ async function available(portNumber){
  * checked again before an atomic no-overwrite owner-local profile write. */
 export async function stageWindowsNativeCanaryProfile({
   corePort,httpsPort,sourceHead,sourceConfig,hostId=os.hostname(),
+  tunnelProfile=LEGACY_TUNNEL,
   verifyWitness=observeWindowsActivationWitness,
   readRoaming=resolveWindowsNativeOwnerRoamingDirectory,
   ensurePrivate=ensureWindowsMonitorDirectories,
@@ -95,6 +112,10 @@ export async function stageWindowsNativeCanaryProfile({
 }={}){
   if(process.platform!=='win32')
     fail('RC012_WIN_CANARY_PLATFORM_REQUIRED');
+  // Do not silently substitute the legacy account for a named request, and
+  // never publish a candidate that the installed Task cannot bind exactly.
+  if(proposedOwnerProfile(tunnelProfile)!==LEGACY_TUNNEL)
+    fail('RC012_WIN_CANARY_PROFILE_BOUND_TASK_REQUIRED');
   // This is a source-side provisioning step, not an installer effect or a
   // public Core endpoint. Refuse fabricated source identity and dirty inputs.
   const repo=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../..');
