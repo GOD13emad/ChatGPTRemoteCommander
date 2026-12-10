@@ -14,6 +14,8 @@ import {createNativeOsAdapter}
   from './native-os-adapters.mjs';
 import {createNativeFileJournal}
   from './native-journal.mjs';
+import {assertWindowsCanaryUpgradeSafe}
+  from './native-canary-upgrade-gate-windows.mjs';
 import {createDependencyPlan,discoverProviderTargets,verifyStagedProviderArtifacts,resolveNativeOsPrerequisites,verifyNodeVendorProvenance,readBoundedNativeEvidence} from './dependency-plan.mjs';
 
 import {publicGitHubBackoffStore} from './managed-updates.mjs';
@@ -417,6 +419,12 @@ export async function nativeCli(argv=process.argv.slice(2)){
         ||proof.rollbackSha256!==input.previous.sha256)
       ||fresh&&proof.rollbackTarget!=='NATIVE_ABSENCE')
       fail('UNIVERSAL_NATIVE_PROVENANCE_MISMATCH');
+    // Only AFTER independent source/provenance validation can an upgrade
+    // reach Canary admission. Never mask a missing signed rollback pin.
+    // A read-only --plan is not owner approval or permission for an effect.
+    await assertWindowsCanaryUpgradeSafe({
+      platform:os,installationKind:input.installationKind
+    });
   }
   const journal=mode==='plan'?undefined:createNativeFileJournal();
   const result=await executeNativeTransaction({
