@@ -113,8 +113,11 @@ def run():
                 raise RuntimeError("local fixture command failed: " + str(result.returncode))
             return result.stdout
 
-        def convert(args):
-            return command([pandoc, "--sandbox", *args])
+        def convert(args, *, sandbox=True):
+            # Pandoc 3.1.x sandbox also denies its own DOCX/ODT writer assets.
+            # Fixed synthetic fixture writers may read bundled templates; AST
+            # re-reads remain sandboxed. No user-supplied input is accepted.
+            return command([pandoc, *(["--sandbox"] if sandbox else []), *args])
 
         def ast(fmt, path):
             return ast_math(convert(["-f", fmt, "-t", "json", str(path)]))
@@ -131,8 +134,8 @@ def run():
         lo_dir.mkdir()
         ld = lo_dir / "engineering.docx"
 
-        convert(["-f", "markdown", "-t", "docx", "-o", str(direct), str(md)])
-        convert(["-f", "markdown", "-t", "odt", "-o", str(source), str(md)])
+        convert(["-f", "markdown", "-t", "docx", "-o", str(direct), str(md)], sandbox=False)
+        convert(["-f", "markdown", "-t", "odt", "-o", str(source), str(md)], sandbox=False)
         source_hash = sha(source)
         with zipfile.ZipFile(source) as archive:
             members = [n for n in archive.namelist()
@@ -140,7 +143,7 @@ def run():
         formula_text = "".join("".join(read_member(source, m).itertext()) for m in members)
         checks["input_has_formula"] = len(members) == 1 and FORMULA in formula_text
 
-        convert(["-f", "odt", "-t", "docx", "-o", str(pd), str(source)])
+        convert(["-f", "odt", "-t", "docx", "-o", str(pd), str(source)], sandbox=False)
         command([str(lo), "-env:UserInstallation=" + (p / "lo-profile").as_uri(),
                  "--headless", "--nologo", "--nodefault", "--norestore",
                  "--nofirststartwizard", "--convert-to", "docx", "--outdir",
