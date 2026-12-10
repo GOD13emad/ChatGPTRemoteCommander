@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import {randomUUID} from 'node:crypto';
+import {ensureWindowsMonitorDirectories} from '../src/browser-companion-windows-private.mjs';
 import {spawnSync} from 'node:child_process';
 import {mergeExplicitOwnerGuiPolicy} from '../src/owner-gui-policy.mjs';
 
@@ -49,13 +51,19 @@ test('invalid or unauthorized policy fails closed before any overlay',()=>{
   }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
 
-test('native primary policy merger transmits only opted-in observation fields',()=>{
-  const root=tmp();
+test('native primary policy merger transmits only opted-in observation fields',async()=>{
+  const root=process.platform==='win32'
+    ?path.join(os.homedir(),'rc-owner-gui-qa-'+randomUUID())
+    :tmp();
   try {
+    if(process.platform==='win32'){
+      assert.equal(fs.existsSync(root),false);
+      await ensureWindowsMonitorDirectories([root],{create:true});
+    }
     const key=path.join(root,'auth.key');fs.writeFileSync(key,'a'.repeat(64),{mode:0o600});
-    const af=path.join(root,'active.json'),lf=path.join(root,'local.json'),out=path.join(root,'merged.json');
-    fs.writeFileSync(af,JSON.stringify(active()));
-    fs.writeFileSync(lf,JSON.stringify(sample(key)));
+    const af=path.join(root,'active.json'),lf=path.join(root,'local.json'),out=path.join(root,'owner-policy-effective-qa.json');
+    fs.writeFileSync(af,JSON.stringify(active()),{mode:0o600});
+    fs.writeFileSync(lf,JSON.stringify(sample(key)),{mode:0o600});
     const run=spawnSync(process.execPath,['tools/merge-primary-policy.mjs','--active',af,'--local',lf,'--output',out],{encoding:'utf8'});
     assert.equal(run.status,0,run.stderr);
     const receipt=JSON.parse(run.stdout);
@@ -66,7 +74,7 @@ test('native primary policy merger transmits only opted-in observation fields',(
     assert.equal(merged.runtimeState,'existing-runtime');
     assert.ok(!JSON.stringify(receipt).includes('a'.repeat(64)));
     const bad=sample(key);bad.ownerGuiDelegation.mode='takeover';
-    fs.writeFileSync(lf,JSON.stringify(bad));
+    fs.writeFileSync(lf,JSON.stringify(bad),{mode:0o600});
     const reject=spawnSync(process.execPath,['tools/merge-primary-policy.mjs','--active',af,'--local',lf,'--output',out],{encoding:'utf8'});
     assert.notEqual(reject.status,0);
     assert.equal(JSON.parse(fs.readFileSync(out)).ownerGuiDelegation.authFile,key,'rejected mutation must preserve prior output');
