@@ -117,19 +117,25 @@ export function resolveWindowsEnrolledPairPaths({roaming,profile}={}){
     ||profile.includes('..'))
     fail('RC012_WINDOWS_NO_GRANT_PROFILE_NOT_ENROLLED');
   const leaf=profile==='chatgpt-remote-commander'?'default':profile;
-  const selected=path.win32.join(pairRoot,leaf);
-  let stat;
-  try{stat=fs.lstatSync(selected);}
-  catch(error){
+  // Resolve only one existing direct child of the canonical pair parent.
+  // Never probe a caller-selected pathname before private-root verification.
+  let selectedEntry;
+  try{
+    canonicalDirectory(ownerRoot);
+    canonicalDirectory(pairRoot);
+    selectedEntry=fs.readdirSync(pairRoot,{withFileTypes:true})
+      .find(entry=>entry.name.toLowerCase()===leaf.toLowerCase()
+        &&ID.test(entry.name)&&!entry.name.includes('..')
+        &&entry.isDirectory()&&!entry.isSymbolicLink());
+  }catch(error){
     if(error?.code==='ENOENT')
       fail('RC012_WINDOWS_NO_GRANT_PROFILE_NOT_ENROLLED');
     throw error;
   }
-  if(!stat.isDirectory()||stat.isSymbolicLink())
+  if(!selectedEntry)
     fail('RC012_WINDOWS_NO_GRANT_PROFILE_NOT_ENROLLED');
-  return Object.freeze({
-    ownerRoot,pairRoot,pairDir:path.win32.join(pairRoot,leaf)
-  });
+  const pairDir=path.win32.join(pairRoot,selectedEntry.name);
+  return Object.freeze({ownerRoot,pairRoot,pairDir});
 }
 
 /** All operational callbacks deny, even after pair-session J01 approval. */
