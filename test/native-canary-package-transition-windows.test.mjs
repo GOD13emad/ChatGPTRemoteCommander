@@ -421,3 +421,42 @@ test('absent owner Canary listeners beyond 90s still deny without spoofing a PAS
     assert.equal((await import('node:fs')).existsSync(control.backup),true);
   }finally{control.cleanup();}
 });
+
+test('rollback recovery of a running owner Task uses monotonic callable clock',async()=>{
+  const {control,injections}=await simulatedOwnerCanary();
+  try{
+    const s=await prepareWindowsCanaryPackageTransition({
+      installedVersion:'0.12.0-dev.8',...injections,
+      now:()=>1000,
+      sleep:async()=>{throw Error('UNEXPECTED_SLEEP_AFTER_READY');}
+    });
+    await s.prepareRollbackRecovery();
+    assert.equal(control.running,false);
+    assert.equal(control.head,OLD);
+    assert.ok(control.stopScript?.includes('Stop-ScheduledTask'));
+  }finally{control.cleanup();}
+});
+test('rollback recovery refuses a foreign running owner process without stopping Task',async()=>{
+  const {control,injections}=await simulatedOwnerCanary();
+  try{
+    let prepared=false;
+    const originalProcess=injections.inspectProcess;
+    const s=await prepareWindowsCanaryPackageTransition({
+      installedVersion:'0.12.0-dev.8',...injections,
+      now:()=>1000,
+      inspectProcess:()=>{
+        if(!prepared)return originalProcess();
+        throw Object.assign(Error('RC012_TEST_UNTRUSTED_RUNNING_OWNER_PROCESS'),{
+          code:'RC012_CANARY_TRANSITION_STARTUP_PROCESS_UNTRUSTED'
+        });
+      }
+    });
+    prepared=true;
+    await assert.rejects(s.prepareRollbackRecovery(),{
+      code:'RC012_CANARY_TRANSITION_STARTUP_PROCESS_UNTRUSTED'
+    });
+    assert.equal(control.running,true);
+    assert.equal(control.stopScript,null);
+    assert.equal(control.head,OLD);
+  }finally{control.cleanup();}
+});

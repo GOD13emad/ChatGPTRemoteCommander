@@ -299,8 +299,8 @@ export async function prepareWindowsCanaryPackageTransition({
     },
     async prepareRollbackRecovery(){
       if(done)fail('RC012_CANARY_TRANSITION_ALREADY_FINAL');
-      const now=inspectTask();
-      if(now.schedulerRunning===true){
+      const taskState=inspectTask();
+      if(taskState.schedulerRunning===true){
         const active=await inspectBinding();
         const observed=await waitForCanaryProcess(active,inspectProcess,sleep,now);
         suspended=true;
