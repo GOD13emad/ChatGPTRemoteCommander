@@ -260,7 +260,11 @@ foreach($name in @('owner-tunnel-trust.json','server.key','client.crt','server.c
 });
 
 test('existing primary alias and arbitrary independently enrolled profiles resolve without account hardcoding',{skip:process.platform!=='win32'},()=>{
- const dir=fsForSourceOnly.mkdtempSync(path.join(os.tmpdir(),'rc-native-profile-'));
+ // GitHub-hosted Windows TEMP can point to an alias/junction. Exercise only
+ // the canonical fixture root: the production resolver must still reject an
+ // untrusted alias rather than weakening the native owner's directory proof.
+ const tempDir=fsForSourceOnly.mkdtempSync(path.join(os.tmpdir(),'rc-native-profile-'));
+ const dir=fsForSourceOnly.realpathSync.native(tempDir);
  const ownerRoot=path.join(dir,'ChatGPTRemoteCommander');
  const pairRoot=path.join(ownerRoot,'private-pair');
  try{
@@ -279,5 +283,5 @@ test('existing primary alias and arbitrary independently enrolled profiles resol
        {code:'RC012_WINDOWS_NO_GRANT_PROFILE_NOT_ENROLLED'},name);
    // Directory discovery returns NO proof of credential, grant, or chat identity.
    assert.deepEqual(Object.keys(research).sort(),['ownerRoot','pairDir','pairRoot']);
- }finally{fsForSourceOnly.rmSync(dir,{recursive:true,force:true});}
+ }finally{fsForSourceOnly.rmSync(tempDir,{recursive:true,force:true});}
 });
