@@ -156,6 +156,7 @@ test('V1-07 enrollment, exact action, grant revision and revocation compose with
     });
     assert.equal(grant.status,'ACTIVE');
     assert.equal(grant.revision,1);
+    f.state.now=Date.now(); // fresh synthetic owner trust
     const envelope=await f.authority.registerWorker({privateKey:identity.pair.privateKey});
     assert.equal(envelope.claims.workerId,identity.workerId);
     assert.equal(envelope.claims.grantRevision,grant.revision);
@@ -234,6 +235,7 @@ test('V1-01 denies worker calls when the exact worker grant, base route grant, o
       expiresAtMs:f.state.now+110_000
     });
     await f.addBaseGrants();await f.addWorkerGrants(identity.context);
+    f.state.now=Date.now(); // fresh synthetic owner trust
     await f.authority.registerWorker({privateKey:identity.pair.privateKey});
     const request={workerId:identity.workerId,
       invocation:{tool:'read_text',arguments:{path:'README.md'}}};
@@ -255,6 +257,7 @@ test('V1-01 denies worker calls when the exact worker grant, base route grant, o
         expiresAtMs:fresh.state.now+110_000
       });
       await fresh.addBaseGrants();await fresh.addWorkerGrants(id.context);
+      fresh.state.now=Date.now(); // fresh synthetic owner trust
       await fresh.authority.registerWorker({privateKey:id.pair.privateKey});
       fresh.state.route={...fresh.state.route,target:{kind:'workflow-root',id:'root-b'}};
       await assert.rejects(fresh.authority.authorizeWorker({
@@ -274,6 +277,7 @@ test('V1-01 owner binding rotation invalidates the old signed worker epoch and o
       expiresAtMs:f.state.now+110_000
     });
     await f.addBaseGrants();await f.addWorkerGrants(identity.context);
+    f.state.now=Date.now(); // fresh synthetic owner trust
     await f.authority.registerWorker({privateKey:identity.pair.privateKey});
     f.state.bindingId='f'.repeat(64);
     const result=await f.authority.authorizeWorker({
