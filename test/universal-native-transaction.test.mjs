@@ -105,6 +105,65 @@ test('native install failure with candidate present triggers verified exact roll
   assert.equal(f.getVersion(),'0.12.0-dev.8');
   assert.ok(f.events.includes('ROLLBACK_VERIFIED'));
 });
+test('native failures are classified before rollback with bounded secret-free journal evidence',async()=>{
+  const cases=[
+    {code:'RC012_CANARY_TRANSITION_NATIVE_WITNESS_DENIED',
+      expected:'NATIVE_EFFECT:RC012_CANARY_TRANSITION_NATIVE_WITNESS_DENIED'},
+    {code:'RC012_CANARY_TRANSITION_PRIVATE_SECRET_AAAAA',
+      expected:'NATIVE_EFFECT:UNCLASSIFIED_NATIVE_ERROR'}
+  ];
+  for(const sample of cases){
+    const root=fs.mkdtempSync(path.join(os.homedir(),'rc-universal-native-qa-'));
+    try{
+      const f=fixture('windows'),dir=path.join(root,'journal');
+      const originalInstall=f.adapter.install;
+      f.adapter.install=async(...args)=>{
+        await originalInstall(...args);
+        throw Object.assign(Error('PRIVATE_AUTH_TOKEN=not-for-logs'),{code:sample.code});
+      };
+      await assert.rejects(executeNativeTransaction({
+        action:'apply',...f,journal:createNativeFileJournal({directory:dir})
+      }),{code:'UNIVERSAL_NATIVE_EFFECT_FAILED_ROLLED_BACK'});
+      assert.deepEqual(f.invocations,['install','restore']);
+      const raw=fs.readFileSync(path.join(dir,'events.jsonl'),'utf8');
+      const events=raw.trim().split('\n').map(JSON.parse);
+      const stages=events.map(x=>x.stage);
+      const at=stages.indexOf('NATIVE_EFFECT_FAILURE_CLASSIFIED');
+      assert.ok(at>stages.indexOf('NATIVE_EFFECT_STARTED'));
+      assert.ok(at<stages.indexOf('ROLLBACK_STARTED'));
+      assert.equal(events[at].summary.reason,sample.expected);
+      assert.equal(events.find(x=>x.stage==='ROLLBACK_VERIFIED').summary.reason,
+        sample.expected.split(':')[1]);
+      assert.equal(raw.includes('PRIVATE_AUTH_TOKEN'),false);
+      assert.equal(raw.includes('PRIVATE_SECRET_AAAAA'),false);
+      assert.equal(fs.existsSync(path.join(dir,'install.lock')),false);
+    }finally{fs.rmSync(root,{recursive:true,force:true});}
+  }
+});
+test('post-effect verification failure records its distinct phase before rollback',async()=>{
+  const root=fs.mkdtempSync(path.join(os.homedir(),'rc-universal-native-qa-'));
+  try{
+    const f=fixture('windows'),dir=path.join(root,'journal');
+    const originalVerify=f.adapter.verify;
+    let first=true;
+    f.adapter.verify=async(...args)=>{
+      if(first){first=false;throw Object.assign(Error('PRIVATE_PATH=C:/Users/owner'),
+        {code:'UNIVERSAL_NATIVE_POST_EFFECT_VERIFICATION_FAILED'});}
+      return originalVerify(...args);
+    };
+    await assert.rejects(executeNativeTransaction({
+      action:'apply',...f,journal:createNativeFileJournal({directory:dir})
+    }),{code:'UNIVERSAL_NATIVE_EFFECT_FAILED_ROLLED_BACK'});
+    const raw=fs.readFileSync(path.join(dir,'events.jsonl'),'utf8');
+    const events=raw.trim().split('\n').map(JSON.parse);
+    const classified=events.find(x=>x.stage==='NATIVE_EFFECT_FAILURE_CLASSIFIED');
+    assert.equal(classified.summary.reason,
+      'POST_EFFECT_VERIFY:UNIVERSAL_NATIVE_POST_EFFECT_VERIFICATION_FAILED');
+    assert.ok(events.findIndex(x=>x.stage==='NATIVE_EFFECT_FAILURE_CLASSIFIED')
+      <events.findIndex(x=>x.stage==='ROLLBACK_STARTED'));
+    assert.equal(raw.includes('PRIVATE_PATH='),false);
+  }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
 test('failed verification + failed rollback is retained as unresolved, never called PASS',async()=>{
   const f=fixture();
   f.setMode('wrong-postcheck');
@@ -586,7 +645,7 @@ test('unverified owner Canary recovery retains a real exclusive journal lock',as
     const stages=fs.readFileSync(path.join(directory,'events.jsonl'),'utf8')
       .trim().split('\n').map(line=>JSON.parse(line).stage);
     assert.deepEqual(stages,['INTENT_COMMITTED','NATIVE_EFFECT_STARTED',
-      'NEEDS_MANUAL_RECONCILIATION']);
+      'NATIVE_EFFECT_FAILURE_CLASSIFIED','NEEDS_MANUAL_RECONCILIATION']);
     await assert.rejects(createNativeFileJournal({directory}).claim('a'.repeat(64)),
       {code:'UNIVERSAL_NATIVE_INSTALL_LOCK_BUSY'});
   }finally{fs.rmSync(root,{recursive:true,force:true})}

@@ -30,6 +30,71 @@ const PRODUCT='ChatGPTRemoteCommander';
 const fail=(code)=>{throw Object.assign(new Error(code),{code});};
 const assert=(condition,code)=>{if(!condition)fail(code);};
 const sha=value=>createHash('sha256').update(value).digest('hex');
+// Persist only source-defined failure identifiers, never OS messages, paths,
+// external error.code strings, private receipts, or native command output.
+// One bounded phase/code pair is journaled before rollback can obscure
+// the first failure. Unknown codes always collapse to one static label.
+const DIAGNOSTIC_NATIVE_FAILURE_CODES=new Set([
+  'NATIVE_CONNECTION_POST_EFFECT_UNVERIFIED',
+  'NATIVE_CONNECTION_PRE_EFFECT_DRIFT',
+  'NATIVE_CONNECTION_ROLLBACK_UNVERIFIED',
+  'RC012_CANARY_TRANSITION_ALREADY_FINAL',
+  'RC012_CANARY_TRANSITION_BACKUP_COLLISION',
+  'RC012_CANARY_TRANSITION_BACKUP_DRIFT',
+  'RC012_CANARY_TRANSITION_BACKUP_UNVERIFIED',
+  'RC012_CANARY_TRANSITION_CAS_MISMATCH',
+  'RC012_CANARY_TRANSITION_CONCURRENT_CONFIG_CHANGE',
+  'RC012_CANARY_TRANSITION_CONFIG_CHANGED',
+  'RC012_CANARY_TRANSITION_CONFIG_UNTRUSTED',
+  'RC012_CANARY_TRANSITION_FILE_UNTRUSTED',
+  'RC012_CANARY_TRANSITION_INPUT_UNTRUSTED',
+  'RC012_CANARY_TRANSITION_INSTALLED_SOURCE_DRIFT',
+  'RC012_CANARY_TRANSITION_INSTALLED_SOURCE_MISSING',
+  'RC012_CANARY_TRANSITION_NATIVE_ADAPTER_REQUIRED',
+  'RC012_CANARY_TRANSITION_NATIVE_WITNESS_DENIED',
+  'RC012_CANARY_TRANSITION_NEW_BINDING_DENIED',
+  'RC012_CANARY_TRANSITION_ORPHAN_IDENTITY_DRIFT',
+  'RC012_CANARY_TRANSITION_ORPHAN_OWNER_CONFIG',
+  'RC012_CANARY_TRANSITION_ORPHAN_RECONCILE_UNVERIFIED',
+  'RC012_CANARY_TRANSITION_OWNER_BINDING_UNQUALIFIED',
+  'RC012_CANARY_TRANSITION_OWNER_CONFIG_ALIAS',
+  'RC012_CANARY_TRANSITION_OWNER_TASK_CHANGED',
+  'RC012_CANARY_TRANSITION_OWNER_TASK_UNQUALIFIED',
+  'RC012_CANARY_TRANSITION_OWNER_WINDOWS_REQUIRED',
+  'RC012_CANARY_TRANSITION_PINNED_PROCESS_REQUIRED',
+  'RC012_CANARY_TRANSITION_POST_INSTALL_UNVERIFIED',
+  'RC012_CANARY_TRANSITION_READBACK_INVALID',
+  'RC012_CANARY_TRANSITION_RECOVERY_AMBIGUOUS',
+  'RC012_CANARY_TRANSITION_RECOVERY_COLLISION',
+  'RC012_CANARY_TRANSITION_RECOVERY_CONFIG_DRIFT',
+  'RC012_CANARY_TRANSITION_RECOVERY_INVALID',
+  'RC012_CANARY_TRANSITION_RECOVERY_PACKAGE_CHANGED',
+  'RC012_CANARY_TRANSITION_RECOVERY_UNVERIFIED',
+  'RC012_CANARY_TRANSITION_RECOVERY_WITNESS_DENIED',
+  'RC012_CANARY_TRANSITION_REPLACE_FAILED',
+  'RC012_CANARY_TRANSITION_REPLACE_NOT_VERIFIED',
+  'RC012_CANARY_TRANSITION_SOURCE_HEAD_DRIFT',
+  'RC012_CANARY_TRANSITION_SOURCE_PIN_AMBIGUOUS',
+  'RC012_CANARY_TRANSITION_SOURCE_PIN_INVALID',
+  'RC012_CANARY_TRANSITION_STARTUP_LISTENERS_NOT_VERIFIED',
+  'RC012_CANARY_TRANSITION_STARTUP_PROCESS_UNTRUSTED',
+  'RC012_CANARY_TRANSITION_TASK_ACTION_INVALID',
+  'RC012_CANARY_TRANSITION_TASK_CHANGED_DURING_STOP',
+  'RC012_CANARY_TRANSITION_TASK_EFFECT_UNVERIFIED',
+  'RC012_CANARY_TRANSITION_TASK_NOT_READY',
+  'RC012_CANARY_TRANSITION_TASK_NOT_RUNNING',
+  'RC012_CANARY_TRANSITION_TASK_NOT_SUSPENDED',
+  'RC012_CANARY_TRANSITION_TASK_STATE_UNVERIFIED',
+  'RC012_CANARY_TRANSITION_UNRESOLVED_RECOVERY_PRESENT',
+  'UNIVERSAL_NATIVE_NSIS_EFFECT_FAILED',
+  'UNIVERSAL_NATIVE_POST_EFFECT_VERIFICATION_FAILED',
+]);
+function classifiedNativeFailure(error){
+  const code=error?.code;
+  return typeof code==='string'&&DIAGNOSTIC_NATIVE_FAILURE_CODES.has(code)
+    ?code:'UNCLASSIFIED_NATIVE_ERROR';
+}
+
 const required=['inspect','snapshot','install','verify','restore'];
 const CONNECTION_BASELINE_SCHEMA='rc-native-connection-baseline-v1';
 const CONNECTION_PROOF_SCHEMA='rc-native-connection-proof-v1';
@@ -310,7 +375,7 @@ export async function executeNativeTransaction({
     await journal.write('INTENT_COMMITTED',{
       transactionId:plan.transactionId,action,version:desiredVersion
     });
-    let primaryError,routeEffectStarted=false;
+    let primaryError,routeEffectStarted=false,phase='NATIVE_EFFECT';
     const nativeEffectNeeded=!(routeBaseline&&atCandidate);
     try{
       if(nativeEffectNeeded){
@@ -324,12 +389,14 @@ export async function executeNativeTransaction({
         await journal.write('NATIVE_PACKAGE_REUSED',{action:'apply',
           version:desiredVersion});
       }
+      phase='POST_EFFECT_VERIFY';
       const after=exactSnapshot(await adapter.verify(primary,plan));
       assert(after.version===desiredVersion&&compatibleObserved(after,spec)
         &&after.registeredInstallCount===(desiredVersion===null?0:1)
         &&sameRuntime(before,after),
         'UNIVERSAL_NATIVE_POST_EFFECT_VERIFICATION_FAILED');
       if(routeBaseline){
+        phase='ROUTE_EFFECT';
         // A route that drifted DURING package installation may already be
         // owned by another transaction. Do not roll back its package behind
         // that route: preserve the native lock for owner reconciliation.
@@ -367,6 +434,11 @@ export async function executeNativeTransaction({
       });
     }catch(error){
       primaryError=error;
+      // Preserve a bounded, allowlisted diagnosis before owner recovery.
+      // Never use message/stack or dynamic raw error codes as journal data.
+      await journal.write('NATIVE_EFFECT_FAILURE_CLASSIFIED',{
+        action,reason:phase+':'+classifiedNativeFailure(error)
+      });
       // Owner Canary recovery is a separate protected runtime invariant.
       // An unchanged NSIS version or generic process digest cannot prove it.
       // Do not release the journal lock or replay an uncertain package effect.
@@ -425,7 +497,7 @@ export async function executeNativeTransaction({
           &&restored.registeredInstallCount===before.registeredInstallCount
           &&sameRuntime(before,restored),
           'UNIVERSAL_NATIVE_ROLLBACK_VERIFICATION_FAILED');
-        await journal.write('ROLLBACK_VERIFIED',{reason:primaryError?.code||'NATIVE_FAILURE'});
+        await journal.write('ROLLBACK_VERIFIED',{reason:classifiedNativeFailure(primaryError)});
       }catch{
         await journal.write('NEEDS_MANUAL_RECONCILIATION',{
           action,reason:'ROLLBACK_UNVERIFIED'
