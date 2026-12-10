@@ -228,9 +228,11 @@ test('native Windows owner-policy stage refuses collision without leaking paths'
   const root=await privateFixture(t,'rc-primary-policy-native-stage-');
   const file=path.join(root,'.owner-policy-effective-qa.json.tmp-'+randomUUID());
   const {writeWindowsOwnerPolicyStage}=await import('../src/windows-owner-policy-stage.mjs');
+  const originalEntries=fs.readdirSync(root).sort();
   assert.throws(()=>writeWindowsOwnerPolicyStage(file,Buffer.alloc(8388609)),
     /PRIMARY_POLICY_OUTPUT_UNTRUSTED/);
-  assert.equal(fs.existsSync(file),false,'oversized input must not create a stage');
+  assert.deepEqual(fs.readdirSync(root).sort(),originalEntries,
+    'oversized input must not allocate any new file in the owner-private root');
   const bytes=Buffer.from('{"owner":"user","payload":"bounded"}');
   writeWindowsOwnerPolicyStage(file,bytes);
   await ensureWindowsMonitorDirectories([root],{create:false,ownerFiles:[file]});
