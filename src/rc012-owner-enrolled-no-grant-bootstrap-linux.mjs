@@ -23,7 +23,7 @@ import {deriveV101PrivatePairSessionHandle}
 
 const ID=/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const fail=code=>{throw Object.assign(new Error(code),{code});};
-function privateDirectory(dir,uid){
+export function privateDirectory(dir,uid){
   const deny=()=>fail('RC012_OWNER_BOOTSTRAP_DIRECTORY_NOT_PRIVATE');
   if(typeof dir!=='string'||!path.isAbsolute(dir)||dir!==path.resolve(dir)
     ||dir.length>4096||!Number.isSafeInteger(uid)||uid<1)deny();
