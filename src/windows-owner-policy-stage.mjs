@@ -1,6 +1,6 @@
 // Windows owner-policy atomic stage: one native handle with exact user SID.
 // Parent-root identity is checked before invoking this helper. No promotion.
-import { execFileSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 const POWERSHELL="C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe";
 const RECEIPT='RC_OWNER_POLICY_STAGE_CREATED_PRIVATE';
 const SCRIPT=String.raw`
@@ -76,14 +76,17 @@ export function writeWindowsOwnerPolicyStage(file,bytes){
     ||bytes.length<2||bytes.length>8388608)
     throw Error('PRIMARY_POLICY_OUTPUT_UNTRUSTED');
   try{
-    const out=execFileSync(POWERSHELL,['-NoLogo','-NoProfile',
+    const result=spawnSync(POWERSHELL,['-NoLogo','-NoProfile',
       '-NonInteractive','-Command',SCRIPT],{
       input:bytes,encoding:'utf8',windowsHide:true,timeout:45000,
-      maxBuffer:4096,env:{...process.env,
+      // Never echo or embed native stderr, SID or local path on failure.
+      stdio:['pipe','pipe','pipe'],maxBuffer:4096,env:{...process.env,
         RC_OWNER_POLICY_STAGE_PATH:file,
         RC_OWNER_POLICY_STAGE_BYTES:String(bytes.length)}
     });
-    if(out!==RECEIPT)throw Error('NATIVE_RECEIPT_INVALID');
+    if(result.error||result.signal||result.status!==0
+      ||result.stderr!==''||result.stdout!==RECEIPT)
+      throw Error('NATIVE_RECEIPT_INVALID');
   }catch{
     // Do not surface stderr, SIDs, paths or control-plane bytes.
     // Unknown stage outcome is retained for owner-only recovery.
