@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import {createHash} from 'node:crypto';
-import {createNativeWindowsOwnerService} from './native-production-windows.mjs';
+import {createNativeWindowsOwnerService,windowsOwnerCanaryTaskName} from './native-production-windows.mjs';
 import {proposedOwnerProfile} from './native-owner-canary-profile-windows.mjs';
 import {readInstalledWindowsCanary,inspectWindowsNativeOwnerCanary,
   inspectWindowsCanaryProcess}
@@ -149,7 +149,7 @@ function taskAction(runPowerShell,action,ports=[],proof=null,binding=null){
     fail('RC012_CANARY_TRANSITION_PINNED_PROCESS_REQUIRED');
   const lines=[
     "$ErrorActionPreference='Stop'",
-    "$name='ChatGPTRemoteCommander-Unified-NativeOwner-v012'",
+    "$name='"+windowsOwnerCanaryTaskName(profile)+"'",
     "$task=Get-ScheduledTask -TaskName $name -TaskPath '\\' -ErrorAction Stop",
     "$owner=[Security.Principal.WindowsIdentity]::GetCurrent().User",
     "if($null -eq $owner -or $task.Principal.RunLevel -ne 'Limited'){throw 'RC012_CANARY_TRANSITION_OWNER_TASK_CHANGED'}",

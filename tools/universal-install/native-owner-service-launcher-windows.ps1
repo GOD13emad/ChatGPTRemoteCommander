@@ -36,7 +36,8 @@ $manifestPath=Join-Path $core 'source-manifest.json'
 $exe=Join-Path $install 'Remote Commander.exe'
 $entry=Join-Path $core 'src\server-v0.3.mjs'
 $bootstrap=Join-Path $core 'src\rc012-owner-native-scoped-canary-bootstrap-windows.mjs'
-$configPath=Join-Path $roaming 'ChatGPTRemoteCommander\unified-profiles\default\config.json'
+$profileDir=if($TunnelProfile -ceq 'chatgpt-remote-commander'){'default'}else{$TunnelProfile}
+$configPath=Join-Path (Join-Path $roaming 'ChatGPTRemoteCommander\unified-profiles') ($profileDir+'\config.json')
 # No aliases/reparse files or ambiguous aliases may execute through the Task.
 foreach($target in @($expectedScript,$manifestPath,$exe,$entry,$bootstrap,$configPath)){
   $item=Get-Item -LiteralPath $target -Force -ErrorAction Stop

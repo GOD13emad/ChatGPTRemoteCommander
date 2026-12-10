@@ -12,7 +12,7 @@ import {
 } from '../tools/universal-install/native-owner-canary-profile-windows.mjs';
 import {
   WINDOWS_OWNER_TASK_NAME, WINDOWS_TASK_SNAPSHOT_SCHEMA,
-  windowsOwnerCanaryTaskDefinition,createNativeWindowsOwnerService,
+  windowsOwnerCanaryTaskDefinition,windowsOwnerCanaryTaskName,createNativeWindowsOwnerService,
   inspectWindowsCanaryTaskProfile
 } from '../tools/universal-install/native-production-windows.mjs';
 import {
@@ -85,7 +85,9 @@ test('named owner Canary proposals preserve exact identity without any activatio
     assert.equal(c.requireTrustedIngress,true);
     assert.equal(c.powerMode.enabled,false);
     assert.equal(c.autoUpdate.enabled,false);
-    assert.equal(p.dir,plan().dir,'never derive a different owner path from the name');
+    assert.notEqual(p.dir,plan().dir,'named technical account has an isolated path');
+    assert.equal(p.dir,path.win32.join(p.profilesRoot,name));
+    assert.equal(p.configPath,path.win32.join(p.dir,'config.json'));
     assert.equal(p.profileBoundTaskRequired,true);
     assert.equal(p.nativeTaskRegistered,false);
     assert.equal(p.ownerConsentGranted,false);
@@ -136,14 +138,17 @@ test('named Windows task plans require an exact owner-account argument and deny 
     const d=windowsOwnerCanaryTaskDefinition({
       platform:'win32',home,powershell:ps,tunnelProfile:name
     });
-    assert.equal(d.taskName,WINDOWS_OWNER_TASK_NAME);
+    assert.equal(d.taskName,WINDOWS_OWNER_TASK_NAME+'-'+name);
     assert.ok(d.arguments.endsWith(' -TunnelProfile '+name));
     assert.equal(d.runLevel,'Limited');
     assert.equal(d.taskRegistrationAuthorized,false);
-    const state={...taskSnapshot(),arguments:d.arguments};
+    const state={...taskSnapshot(),taskName:d.taskName,arguments:d.arguments};
     const observed=createNativeWindowsOwnerService({
       platform:'win32',home,powershell:ps,tunnelProfile:name,
-      queryTask:()=>state
+      queryTask:expectedTaskName=>{
+        assert.equal(expectedTaskName,d.taskName);
+        return state;
+      }
     }).read();
     assert.equal(observed.scope,'REGISTERED_READ_ONLY_CANARY');
     assert.equal(observed.runtimeVerified,false);
@@ -153,6 +158,32 @@ test('named Windows task plans require an exact owner-account argument and deny 
     });
   }
 });
+test('two technical accounts have distinct profile roots and Task identities; cross-profile adoption denied',()=>{
+  const a=plan({tunnelProfile:'Emad'}),b=plan({tunnelProfile:'MMZ'});
+  assert.notEqual(a.dir.toLowerCase(),b.dir.toLowerCase());
+  assert.notEqual(a.configPath.toLowerCase(),b.configPath.toLowerCase());
+  assert.notEqual(windowsOwnerCanaryTaskName('Emad'),windowsOwnerCanaryTaskName('MMZ'));
+  assert.equal(windowsOwnerCanaryTaskName(),WINDOWS_OWNER_TASK_NAME);
+  const emad=windowsOwnerCanaryTaskDefinition({
+    platform:'win32',home,powershell:ps,tunnelProfile:'Emad'
+  });
+  const mmz=windowsOwnerCanaryTaskDefinition({
+    platform:'win32',home,powershell:ps,tunnelProfile:'MMZ'
+  });
+  const owned={...taskSnapshot(),taskName:emad.taskName,arguments:emad.arguments};
+  assert.equal(createNativeWindowsOwnerService({
+    platform:'win32',home,powershell:ps,tunnelProfile:'Emad',
+    queryTask:()=>owned
+  }).read().scope,'REGISTERED_READ_ONLY_CANARY');
+  assert.throws(()=>createNativeWindowsOwnerService({
+    platform:'win32',home,powershell:ps,tunnelProfile:'MMZ',
+    queryTask:()=>owned
+  }).read(),{code:'RC012_WINDOWS_OWNER_TASK_IDENTITY_NOT_QUALIFIED'});
+  assert.notEqual(emad.taskName,mmz.taskName);
+  assert.equal(emad.taskRegistrationAuthorized,false);
+  assert.equal(mmz.mainMcpCutover,false);
+});
+
 test('named owner Canary staging denies before any filesystem or witness callback',{
   skip:process.platform!=='win32'
 },async()=>{

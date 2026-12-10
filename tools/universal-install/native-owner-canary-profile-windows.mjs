@@ -58,7 +58,7 @@ export function planWindowsNativeCanaryProfile({
     fail('RC012_WIN_CANARY_PROFILE_INPUT_UNTRUSTED');
   const ownerRoot=path.win32.join(roaming,'ChatGPTRemoteCommander');
   const profilesRoot=path.win32.join(ownerRoot,'unified-profiles');
-  const dir=path.win32.join(profilesRoot,'default');
+  const dir=path.win32.join(profilesRoot,named?selected:'default');
   const configPath=path.win32.join(dir,'config.json');
   const config=JSON.parse(JSON.stringify(sourceConfig));
   config.host='127.0.0.1';
