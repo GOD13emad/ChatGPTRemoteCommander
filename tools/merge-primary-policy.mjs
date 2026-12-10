@@ -168,7 +168,7 @@ const readPolicyInput = (file, role) => JSON.parse(
 const active = readPolicyInput(args.active, 'ACTIVE');
 const local = readPolicyInput(args.local, 'LOCAL');
 const result = mergeExplicitOwnerRunnerPolicy(active, local);
-const ownerGui = mergeExplicitOwnerGuiPolicy(result.config, local);
+const ownerGui = await mergeExplicitOwnerGuiPolicy(result.config, local);
 const outputText = JSON.stringify(ownerGui.config, null, 2) + '\n';
 await atomicWrite(args.output, outputText);
 console.log(JSON.stringify({

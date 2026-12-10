@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import os from 'node:os';
+import fs from 'node:fs';
 import { createOwnerGuiReadOnlyProxy } from '../src/gui-owner-delegation.mjs';
 import {createWorkspaceTargetTools,workspaceOwnerRequestContext} from '../src/workspace-target-tools.mjs';
 
@@ -16,7 +17,7 @@ const make = ({ status = primary, handler = () => ({ enabled: true, available: t
   const captured = [];
   const proxy = createOwnerGuiReadOnlyProxy({
     config: cfg(), primaryStatus: status,
-    readFileImpl: async () => secret,
+    policyAdmissionImpl:async()=>({}), readFileImpl: async () => secret,
     fetchImpl: async (url, request) => {
       captured.push({ url, request, rpc: JSON.parse(request.body) });
       return { status: code, text: async () => JSON.stringify({
@@ -88,7 +89,7 @@ test('validated status/lease pass through and image content preserves contract',
   assert.deepEqual((await lease.proxy.execute('gui_session_begin',{mode:'observe'},{requestId:'existing-lease-test-1'})).value,{ok:true,lease:'xyz',mode:'observe'});
   const calls=[];
   const imageProxy=createOwnerGuiReadOnlyProxy({
-    config:cfg(), primaryStatus:primary, readFileImpl:async()=>authorized(),
+    config:cfg(), primaryStatus:primary, policyAdmissionImpl:async()=>({}), readFileImpl:async()=>authorized(),
     fetchImpl:async(_url,opts)=>{
       calls.push(JSON.parse(opts.body).params.name);
       return {status:200,text:async()=>JSON.stringify({
@@ -107,12 +108,12 @@ test('validated status/lease pass through and image content preserves contract',
 });
 test('malformed JSON and downstream errors are generic', async () => {
   const p=createOwnerGuiReadOnlyProxy({
-    config:cfg(),primaryStatus:primary,readFileImpl:async()=>authorized(),
+    config:cfg(),primaryStatus:primary,policyAdmissionImpl:async()=>({}), readFileImpl:async()=>authorized(),
     fetchImpl:async()=>({status:200,text:async()=>'<html>bad</html>'})
   });
   await assert.rejects(()=>p.execute('gui_status'),/INVALID_RESPONSE/);
   const q=createOwnerGuiReadOnlyProxy({
-    config:cfg(),primaryStatus:primary,readFileImpl:async()=>authorized(),
+    config:cfg(),primaryStatus:primary,policyAdmissionImpl:async()=>({}), readFileImpl:async()=>authorized(),
     fetchImpl:async()=>({status:200,text:async()=>JSON.stringify({jsonrpc:'2.0',id:1,result:{isError:true}})})
   });
   await assert.rejects(()=>q.execute('gui_status'),/RPC_REJECTED/);
@@ -136,7 +137,7 @@ test('observe lease forwards a stable, distinct mutation correlation without cre
 test('workspace list delegates owner observation with one request identity and always ends lease',async()=>{
   const forwarded=[];
   const proxy=createOwnerGuiReadOnlyProxy({
-    config:cfg(),primaryStatus:primary,readFileImpl:async()=>authorized(),
+    config:cfg(),primaryStatus:primary,policyAdmissionImpl:async()=>({}), readFileImpl:async()=>authorized(),
     fetchImpl:async(_url,options)=>{
       const input=JSON.parse(options.body).params;
       forwarded.push(input);
@@ -164,4 +165,30 @@ test('workspace list delegates owner observation with one request identity and a
   assert.match(forwarded[1].arguments.requestId,/^ogui-[a-f0-9]{48}$/);
   assert.match(forwarded[3].arguments.requestId,/^ogui-[a-f0-9]{48}$/);
   assert.notEqual(forwarded[1].arguments.requestId,forwarded[3].arguments.requestId);
+});
+
+test('runtime rechecks real private owner credential after mode changes',async t=>{
+  if(process.platform!=='linux')return t.skip('Linux private-file mode negative');
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc-gui-runtime-auth-'));
+  try{
+    const key=path.join(root,'auth.key');
+    fs.writeFileSync(key,'a'.repeat(64),{mode:0o600});
+    let reads=0,requests=0;
+    const config={...cfg(),ownerGuiDelegation:{enabled:true,port:48837,authFile:key}};
+    const proxy=createOwnerGuiReadOnlyProxy({config,primaryStatus:primary,
+      readFileImpl:async()=>{reads++;return authorized();},
+      fetchImpl:async()=>{
+        requests++;
+        return {status:200,text:async()=>JSON.stringify({jsonrpc:'2.0',id:1,
+          result:{isError:false,structuredContent:{enabled:true,available:true}}})};
+      }
+    });
+    assert.equal((await proxy.execute('gui_status')).handled,true);
+    assert.equal(reads,1);assert.equal(requests,1);
+    fs.chmodSync(key,0o644);
+    await assert.rejects(()=>proxy.execute('gui_status'),
+      /OWNER_GUI_POLICY_AUTH_ACCESS_UNTRUSTED/);
+    assert.equal(reads,1,'insecure credential must never be read');
+    assert.equal(requests,1,'insecure credential must never be forwarded');
+  }finally{fs.rmSync(root,{recursive:true,force:true});}
 });

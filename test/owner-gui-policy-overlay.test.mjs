@@ -12,18 +12,18 @@ const active = () => ({powerMode:{guiControl:{enabled:true,allowMouse:true,allow
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(),'rc-owner-overlay-'));
 const sample = (file) => ({ownerGuiDelegation:{enabled:true,port:48837,authFile:file}});
 
-test('no owner policy stays absent despite Full Power and GUI enabled',()=>{
-  const x=mergeExplicitOwnerGuiPolicy(active(),{powerMode:{enabled:true}});
+test('no owner policy stays absent despite Full Power and GUI enabled',async()=>{
+  const x=await mergeExplicitOwnerGuiPolicy(active(),{powerMode:{enabled:true}});
   assert.equal(x.merged,false);
   assert.equal(x.config.ownerGuiDelegation,undefined);
 });
 
-test('explicit observe-only local policy preserves all unrelated active configuration',()=>{
+test('explicit observe-only local policy preserves all unrelated active configuration',async()=>{
   const root=tmp();
   try {
     const secret=path.join(root,'auth.key');fs.writeFileSync(secret,'a'.repeat(64),{mode:0o600});
     const baseline=active(),local=sample(secret);
-    const x=mergeExplicitOwnerGuiPolicy(baseline,local);
+    const x=await mergeExplicitOwnerGuiPolicy(baseline,local);
     assert.equal(x.merged,true);
     assert.deepEqual(x.config.ownerGuiDelegation,{enabled:true,port:48837,authFile:secret});
     assert.equal(x.config.runtimeState,'existing-runtime');
@@ -33,7 +33,7 @@ test('explicit observe-only local policy preserves all unrelated active configur
   }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
 
-test('invalid or unauthorized policy fails closed before any overlay',()=>{
+test('invalid or unauthorized policy fails closed before any overlay',async()=>{
   const root=tmp();
   try {
     const key=path.join(root,'auth.key');fs.writeFileSync(key,'a'.repeat(64),{mode:0o600});
@@ -44,10 +44,10 @@ test('invalid or unauthorized policy fails closed before any overlay',()=>{
       {ownerGuiDelegation:{enabled:true,port:48837,authFile:key,mode:'takeover'}},
       {ownerGuiDelegation:{enabled:false,authFile:key}}
     ];
-    for(const c of candidates)assert.throws(()=>mergeExplicitOwnerGuiPolicy(active(),c),/OWNER_GUI_POLICY_/);
-    const disabled=mergeExplicitOwnerGuiPolicy(active(),{ownerGuiDelegation:{enabled:false}});
+    for(const c of candidates)await assert.rejects(()=>mergeExplicitOwnerGuiPolicy(active(),c),/OWNER_GUI_POLICY_/);
+    const disabled=await mergeExplicitOwnerGuiPolicy(active(),{ownerGuiDelegation:{enabled:false}});
     assert.deepEqual(disabled.config.ownerGuiDelegation,{enabled:false});
-    assert.throws(()=>mergeExplicitOwnerGuiPolicy({powerMode:{guiControl:{enabled:false}}},sample(key)),/CORE_GUI_DISABLED/);
+    await assert.rejects(()=>mergeExplicitOwnerGuiPolicy({powerMode:{guiControl:{enabled:false}}},sample(key)),/CORE_GUI_DISABLED/);
   }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
 
@@ -79,4 +79,48 @@ test('native primary policy merger transmits only opted-in observation fields',a
     assert.notEqual(reject.status,0);
     assert.equal(JSON.parse(fs.readFileSync(out)).ownerGuiDelegation.authFile,key,'rejected mutation must preserve prior output');
   }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
+test('Linux owner GUI credential admission rejects public file, shared parent and aliases',async t=>{
+  if(process.platform!=='linux')return t.skip('Linux Unix-mode owner contract');
+  const root=tmp();
+  try{
+    const key=path.join(root,'auth.key');
+    fs.writeFileSync(key,'a'.repeat(64),{mode:0o600});
+    const policy=sample(key);
+    assert.equal((await mergeExplicitOwnerGuiPolicy(active(),policy)).merged,true);
+    fs.chmodSync(key,0o644);
+    await assert.rejects(()=>mergeExplicitOwnerGuiPolicy(active(),policy),/AUTH_ACCESS_UNTRUSTED/);
+    fs.chmodSync(key,0o600);
+    fs.chmodSync(root,0o755);
+    await assert.rejects(()=>mergeExplicitOwnerGuiPolicy(active(),policy),/AUTH_ACCESS_UNTRUSTED/);
+    fs.chmodSync(root,0o700);
+    const alias=path.join(root,'alias.key');
+    fs.symlinkSync(key,alias);
+    await assert.rejects(()=>mergeExplicitOwnerGuiPolicy(active(),sample(alias)),/AUTH_PATH_UNTRUSTED|AUTH_NOT_REGULAR/);
+    fs.unlinkSync(alias);
+    const hardlink=path.join(root,'hard.key');
+    fs.linkSync(key,hardlink);
+    await assert.rejects(()=>mergeExplicitOwnerGuiPolicy(active(),policy),/AUTH_NOT_REGULAR/);
+    fs.unlinkSync(hardlink);
+    assert.equal((await mergeExplicitOwnerGuiPolicy(active(),policy)).merged,true);
+  }finally{fs.chmodSync(root,0o700);fs.rmSync(root,{recursive:true,force:true});}
+});
+
+test('Windows native owner GUI credential admission rejects public ACL',async t=>{
+  if(process.platform!=='win32')return t.skip('Windows native SID/DACL only');
+  const root=path.join(os.homedir(),'rc-owner-gui-acl-qa-'+randomUUID());
+  assert.equal(fs.existsSync(root),false);
+  await ensureWindowsMonitorDirectories([root],{create:true});
+  try {
+    const key=path.join(root,'auth.key');
+    fs.writeFileSync(key,'a'.repeat(64),{mode:0o600});
+    assert.equal((await mergeExplicitOwnerGuiPolicy(active(),sample(key))).merged,true);
+    const result=spawnSync('icacls.exe',[key,'/grant','*S-1-1-0:(R)'],{
+      encoding:'utf8',windowsHide:true,timeout:10000
+    });
+    assert.equal(result.status,0,'synthetic ACL mutation must complete');
+    await assert.rejects(()=>mergeExplicitOwnerGuiPolicy(active(),sample(key)),
+      /OWNER_GUI_POLICY_AUTH_ACCESS_UNTRUSTED/);
+  } finally {fs.rmSync(root,{recursive:true,force:true});}
 });

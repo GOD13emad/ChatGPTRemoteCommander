@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
+import { mergeExplicitOwnerGuiPolicy } from './owner-gui-policy.mjs';
 
 const TOOL_NAMES = new Set([
   'gui_status', 'gui_session_begin', 'gui_session_end', 'gui_screenshot',
@@ -11,7 +12,8 @@ const AUTH_PATTERN = /^[a-f0-9]{64}$/;
 const REQUEST_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 
 export function createOwnerGuiReadOnlyProxy({
-  config, primaryStatus, fetchImpl = globalThis.fetch, readFileImpl = readFile
+  config, primaryStatus, fetchImpl = globalThis.fetch, readFileImpl = readFile,
+  policyAdmissionImpl = mergeExplicitOwnerGuiPolicy
 }) {
   const policy = config?.ownerGuiDelegation;
   if (policy?.enabled !== true) return null;
@@ -24,6 +26,9 @@ export function createOwnerGuiReadOnlyProxy({
   const base = `http://127.0.0.1:${port}`;
   const timeoutMs = 4000;
   async function rpc(tool, args) {
+    // Admission may have been bypassed by a direct config load or changed
+    // since start. Check owner-only auth-file access on EVERY delegated RPC.
+    await policyAdmissionImpl(config,{ownerGuiDelegation:policy});
     const secret = (await readFileImpl(authFile, 'utf8')).trim();
     if (!AUTH_PATTERN.test(secret)) throw Error('OWNER_GUI_CREDENTIAL_INVALID');
     const response = await fetchImpl(`${base}/mcp`, {
