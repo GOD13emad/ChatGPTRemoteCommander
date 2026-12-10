@@ -287,14 +287,36 @@ const sameWindowsPath=(a,b)=>{
     &&path.win32.normalize(raw).toLowerCase()===path.win32.normalize(b).toLowerCase();
 };
 
+// Only a single, native Task Scheduler XML root with its exact namespace
+// can prove ownership of an already-registered task. A substring in an
+// unrelated attribute or a foreign namespace is not authority.
+function hasNativeTaskXmlRoot(xml) {
+  const match=/^\uFEFF?\s*(?:<\?xml\s+[^?<>]*\?>\s*)?<Task(?=\s|>)([^<>]*)>[\s\S]*<\/Task>\s*$/.exec(xml);
+  if(!match||xmlTags(xml,'Task')!==1
+    ||(xml.match(/<\/Task\s*>/g)??[]).length!==1)return false;
+  const attributes=match[1];
+  const pattern=/\s+([A-Za-z_][\w:.-]*)\s*=\s*(?:"([^"<>&]*)"|'([^'<>&]*)')/g;
+  const parsed=[...attributes.matchAll(pattern)];
+  if(parsed.map(m=>m[0]).join('')!==attributes)return false;
+  const names=new Set();
+  for(const entry of parsed) {
+    if(names.has(entry[1]))return false;
+    names.add(entry[1]);
+  }
+  const namespaces=parsed.filter(m=>m[1]==='xmlns'||m[1].startsWith('xmlns:'));
+  // Child xmlns rebindings change the identity of otherwise unprefixed
+  // scheduler elements. Fail closed unless the root has the sole declaration.
+  if ((xml.match(/\s+xmlns(?::[A-Za-z_][\w.-]*)?\s*=/g)??[]).length!==1)return false;
+  return namespaces.length===1 && namespaces[0][1]==='xmlns' &&
+    (namespaces[0][2]??namespaces[0][3])==='http://schemas.microsoft.com/windows/2004/02/mit/task';
+}
 // A registered task is not rewritten merely because this installer was
 // invoked again. Accept only the EXACT current user, action and schedule;
 // custom/legacy task actions still demand separate owner reconciliation.
 export function isExactOwnerWindowsStageTask({
   xml,ownerSid,nodeBinary,runner
 }={}){
-  if(typeof xml!=='string'||xml.length>128*1024||!xml.includes(
-    'http://schemas.microsoft.com/windows/2004/02/mit/task')
+  if(typeof xml!=='string'||xml.length>128*1024||!hasNativeTaskXmlRoot(xml)
     ||typeof ownerSid!=='string'||!/^S-1-5-(?:[0-9]+-)*[0-9]+$/.test(ownerSid)
     ||xmlTags(xml,'Principal')!==1||xmlTags(xml,'Exec')!==1
     ||xmlTags(xml,'Actions')!==1||xmlTags(xml,'ComHandler')!==0
