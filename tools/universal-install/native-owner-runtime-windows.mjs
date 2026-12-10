@@ -109,7 +109,7 @@ const PS=String.raw`$ErrorActionPreference='Stop'
 param([int]$CorePort,[int]$ProtectedPort,
       [string]$Exe,[string]$Entrypoint,[string]$Launcher)
 function One([int]$port) {
- $items=@(Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction Stop)
+ $items=@(Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue)
  if($items.Count -ne 1 -or $items[0].LocalAddress -ne '127.0.0.1') {throw 'LISTENER_MISMATCH'}
  return $items[0]
 }

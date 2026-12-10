@@ -236,3 +236,58 @@ test('unverified orphan process witness blocks Task effect before package mutati
     assert.equal(control.head,OLD);
   }finally{control.cleanup();}
 });
+
+test('owner Task Running becomes verified only after pinned listeners appear',async()=>{
+  const {control,injections}=await simulatedOwnerCanary();
+  try{
+    const originalProcess=injections.inspectProcess;
+    let reads=0,retries=0;
+    const session=await prepareWindowsCanaryPackageTransition({
+      installedVersion:'0.12.0-dev.8',...injections,
+      inspectProcess:()=>{
+        reads++;
+        if(reads===2||reads===3)
+          throw Object.assign(Error('RC_NATIVE_CANARY_PROCESS_UNVERIFIED_LISTENER_MISMATCH'),
+            {code:'RC_NATIVE_CANARY_PROCESS_UNVERIFIED_LISTENER_MISMATCH'});
+        return originalProcess();
+      },
+      sleep:async()=>{retries++;}
+    });
+    assert.equal(reads,1);
+    await session.suspend();
+    control.setPackage('0.12.0-dev.9',NEW);
+    const receipt=await session.complete({version:'0.12.0-dev.9',
+      expectedHead:NEW});
+    assert.equal(receipt.nativeCanaryRebound,true);
+    assert.equal(control.running,true);
+    assert.equal(control.head,NEW);
+    assert.equal(retries,2);
+    assert.equal(reads,4);
+  }finally{control.cleanup();}
+});
+test('foreign Canary owner process is never treated as a startup delay',async()=>{
+  const {control,injections}=await simulatedOwnerCanary();
+  try{
+    const originalProcess=injections.inspectProcess;
+    let reads=0,retries=0;
+    const session=await prepareWindowsCanaryPackageTransition({
+      installedVersion:'0.12.0-dev.8',...injections,
+      inspectProcess:()=>{
+        reads++;
+        if(reads===2)
+          throw Object.assign(Error('RC_NATIVE_CANARY_PROCESS_UNVERIFIED_OWNER_MISMATCH'),
+            {code:'RC_NATIVE_CANARY_PROCESS_UNVERIFIED_OWNER_MISMATCH'});
+        return originalProcess();
+      },
+      sleep:async()=>{retries++;}
+    });
+    await session.suspend();
+    control.setPackage('0.12.0-dev.9',NEW);
+    await assert.rejects(session.complete({version:'0.12.0-dev.9',
+      expectedHead:NEW}),
+      {code:'RC_NATIVE_CANARY_PROCESS_UNVERIFIED_OWNER_MISMATCH'});
+    assert.equal(retries,0);
+    assert.equal(reads,2);
+    assert.equal(control.head,NEW);
+  }finally{control.cleanup();}
+});
