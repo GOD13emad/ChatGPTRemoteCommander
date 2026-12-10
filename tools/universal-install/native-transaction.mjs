@@ -367,6 +367,15 @@ export async function executeNativeTransaction({
       });
     }catch(error){
       primaryError=error;
+      // Owner Canary recovery is a separate protected runtime invariant.
+      // An unchanged NSIS version or generic process digest cannot prove it.
+      // Do not release the journal lock or replay an uncertain package effect.
+      if(error?.code==='RC012_CANARY_TRANSITION_RECOVERY_UNVERIFIED'){
+        await journal.write('NEEDS_MANUAL_RECONCILIATION',{
+          action,reason:'CANARY_RECOVERY_UNVERIFIED'
+        });
+        throw error;
+      }
       // The exact route was externally changed before our route effect.
       // No automatic package rollback is safe until that drift is reconciled.
       if(error?.code==='NATIVE_CONNECTION_ROUTE_DRIFT_RECONCILE')

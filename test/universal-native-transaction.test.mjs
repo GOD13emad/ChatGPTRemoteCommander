@@ -537,3 +537,57 @@ test('native journal rejects malformed or unrelated activation baseline digest',
   assert.equal(fs.existsSync(path.join(root,'install.lock')),false);
  }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
+
+test('Windows Canary recovery uncertainty retains native journal and avoids false NO_CHANGE',async()=>{
+  for(const observed of ['baseline','candidate']){
+    const f=fixture('windows');
+    const unresolved=Object.assign(new Error('RC012_CANARY_TRANSITION_RECOVERY_UNVERIFIED'),
+      {code:'RC012_CANARY_TRANSITION_RECOVERY_UNVERIFIED'});
+    f.adapter.install=async()=>{
+      f.invocations.push('install');
+      if(observed==='candidate')f.setVersion(f.input.candidate.version);
+      throw unresolved;
+    };
+    await assert.rejects(executeNativeTransaction({action:'apply',...f}),
+      {code:'RC012_CANARY_TRANSITION_RECOVERY_UNVERIFIED'});
+    assert.deepEqual(f.invocations,['install'],
+      'uncertain Canary state must not trigger a second package effect');
+    assert.ok(f.events.includes('NEEDS_MANUAL_RECONCILIATION'),
+      'native journal must retain unresolved recovery for owner reconciliation');
+    assert.equal(f.events.includes('NO_CHANGE_VERIFIED'),false);
+    assert.equal(f.events.includes('ROLLBACK_VERIFIED'),false);
+    assert.equal(f.events.at(-1),'close');
+  }
+});
+test('failed NSIS with independently recovered owner Canary may still close cleanly',async()=>{
+  const f=fixture('windows');
+  f.adapter.install=async()=>{f.invocations.push('install');
+    throw new Error('NSIS_FAILED_BEFORE_PACKAGE_SWAP_CANARY_RECOVERED')};
+  await assert.rejects(executeNativeTransaction({action:'apply',...f}),
+    {code:'UNIVERSAL_NATIVE_EFFECT_FAILED_BASELINE_PRESERVED'});
+  assert.deepEqual(f.invocations,['install']);
+  assert.ok(f.events.includes('NO_CHANGE_VERIFIED'));
+  assert.equal(f.events.includes('NEEDS_MANUAL_RECONCILIATION'),false);
+});
+
+test('unverified owner Canary recovery retains a real exclusive journal lock',async()=>{
+  const root=fs.mkdtempSync(path.join(os.homedir(),'rc-canary-unresolved-qa-'));
+  try{
+    const f=fixture('windows'),directory=path.join(root,'journal');
+    f.adapter.install=async()=>{throw Object.assign(
+      new Error('Canary owner Task restoration failed'),
+      {code:'RC012_CANARY_TRANSITION_RECOVERY_UNVERIFIED'}
+    )};
+    await assert.rejects(executeNativeTransaction({
+      action:'apply',...f,journal:createNativeFileJournal({directory})
+    }),{code:'RC012_CANARY_TRANSITION_RECOVERY_UNVERIFIED'});
+    const lock=path.join(directory,'install.lock');
+    assert.equal(fs.existsSync(lock),true);
+    const stages=fs.readFileSync(path.join(directory,'events.jsonl'),'utf8')
+      .trim().split('\n').map(line=>JSON.parse(line).stage);
+    assert.deepEqual(stages,['INTENT_COMMITTED','NATIVE_EFFECT_STARTED',
+      'NEEDS_MANUAL_RECONCILIATION']);
+    await assert.rejects(createNativeFileJournal({directory}).claim('a'.repeat(64)),
+      {code:'UNIVERSAL_NATIVE_INSTALL_LOCK_BUSY'});
+  }finally{fs.rmSync(root,{recursive:true,force:true})}
+});
