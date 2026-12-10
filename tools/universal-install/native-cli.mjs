@@ -14,6 +14,8 @@ import {createNativeOsAdapter}
   from './native-os-adapters.mjs';
 import {createNativeFileJournal}
   from './native-journal.mjs';
+import {assertWindowsCanaryUpgradeSafe}
+  from './native-canary-upgrade-gate-windows.mjs';
 import {createDependencyPlan,discoverProviderTargets,verifyStagedProviderArtifacts,resolveNativeOsPrerequisites,verifyNodeVendorProvenance,readBoundedNativeEvidence} from './dependency-plan.mjs';
 
 import {publicGitHubBackoffStore} from './managed-updates.mjs';
@@ -369,6 +371,12 @@ export async function nativeCli(argv=process.argv.slice(2)){
   const os=process.platform==='win32'?'windows':process.platform;
   if(input.platform!==os)
     fail('UNIVERSAL_NATIVE_CLI_PLATFORM_MISMATCH');
+  // Prevent a package-only Windows NSIS transaction from orphaning the
+  // owner-enrolled read-only Canary through a stale sourceHead/Task.
+  // This is read-only and runs BEFORE owner approval or any native effect.
+  await assertWindowsCanaryUpgradeSafe({
+    platform:os,installationKind:input.installationKind
+  });
   const adapter=createNativeOsAdapter({
     platform:os,architecture:process.arch
   });
