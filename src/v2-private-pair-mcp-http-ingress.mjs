@@ -241,8 +241,21 @@ export function createV2PrivatePairMcpIngress({
   // PID/socket/owner verification at Core bootstrap, NOT an MCP parameter.
   // Expiry can never authorize a host tool, native J01, or owner binding.
   let discoveryExpiry=startupOwnerTransportProof?.expiresAtMs??0;
-  // Bound abandoned native startup witnesses independently of HTTP deadlines.
+  // One OS observation per owner-pinned startup window, even if HTTP times out.
   let startupNativeObservationPending=false;
+  // The pinned client retries an MCP probe after a ~33s backoff. A completed
+  // *full* native owner/PID/socket observation can renew an in-memory,
+  // metadata-only lease for exactly one retry window. Never reuse this lease
+  // for tools/call, owner binding, Worker grants or host effects.
+  const ownerPairAttested=value=>value?.authenticated===true
+    &&value.peerType==='owner-pinned-private-tunnel-mtls'
+    &&value.sessionSource==='native-owner-private-pair';
+  function renewReadOnlyMetadataLease(witness){
+    if(!ownerPairAttested(witness))return;
+    const at=now();
+    if(Number.isSafeInteger(at)&&at>0)
+      discoveryExpiry=Math.max(discoveryExpiry,at+45000);
+  }
   const catalog=snapshotTrustedCatalog(trustedToolCatalog);
   if(catalog.length>0&&typeof ownerStack?.nativeSessionBindings?.resolveNativeRoute!=='function')
     fail('V2_PRIVATE_MCP_CANONICAL_ROUTE_REQUIRED');
@@ -326,12 +339,15 @@ export function createV2PrivatePairMcpIngress({
           if(startupNativeObservationPending){
             json(res,401,{error:'trusted_transport_required'});return;
           }
-          // Reserve capacity until the native promise truly settles. The
-          // 900 ms HTTP deadline must not permit parallel 10s OS probes.
+          // Preserve the single-flight guard after the 900ms response:
+          // abandoned HTTP probes must not launch parallel native OS checks.
           startupNativeObservationPending=true;
           const observed=Promise.resolve()
             .then(()=>attestTransport(req))
-            .catch(()=>null)
+            .then(witness=>{
+              renewReadOnlyMetadataLease(witness);
+              return witness;
+            },()=>null)
             .finally(()=>{startupNativeObservationPending=false;});
           let timeout=null;
           const identity=await Promise.race([
@@ -340,9 +356,7 @@ export function createV2PrivatePairMcpIngress({
               timeout=setTimeout(()=>resolve(null),900);
             })
           ]).finally(()=>{if(timeout!==null)clearTimeout(timeout);});
-          if(identity?.authenticated!==true
-            ||identity.peerType!=='owner-pinned-private-tunnel-mtls'
-            ||identity.sessionSource!=='native-owner-private-pair'){
+          if(!ownerPairAttested(identity)){
             json(res,401,{error:'trusted_transport_required'});return;
           }
           // A fast, fully attested initialize uses the ordinary protocol
@@ -355,9 +369,7 @@ export function createV2PrivatePairMcpIngress({
         }
       }
       const attested=await attestTransport(req);
-      if(attested?.authenticated!==true
-        ||attested.peerType!=='owner-pinned-private-tunnel-mtls'
-        ||attested.sessionSource!=='native-owner-private-pair'){
+      if(!ownerPairAttested(attested)){
         // A TLS-authenticated exact leaf can receive an authentication DENIAL
         // for startup initialize while the native witness is not ready.
         // Tunnel-client v0.0.15 treats 401 as reachable/authentication required,
@@ -377,9 +389,7 @@ export function createV2PrivatePairMcpIngress({
       }
       // Refresh only the short-lived metadata lease after an independently
       // successful FULL native attestation. Do not reuse it for tools/call.
-      const current=now();
-      if(Number.isSafeInteger(current))
-        discoveryExpiry=Math.max(discoveryExpiry,current+9000);
+      renewReadOnlyMetadataLease(attested);
       const message=parsedStartup??await payload(req,maxBodyBytes);
       const id=(typeof message.id==='string'&&message.id.length<=256)
         ||Number.isSafeInteger(message.id)?message.id:null;

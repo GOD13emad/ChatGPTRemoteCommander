@@ -980,6 +980,55 @@ test('slow native startup observer fails closed within client deadline',async()=
   sessionSource:'native-owner-private-pair'});}
 });
 
+// One 33-second control-plane retry after a two-second startup deadline must
+// be able to read protocol metadata using an independently COMPLETED native
+// owner witness. All actions keep their per-request full native attestation.
+test('late full native witness enables pinned retry metadata, not operations',async()=>{
+  let clock=Date.now(),finish,attests=0,binds=0,effects=0;
+  const pending=new Promise(resolve=>{finish=resolve;});
+  const valid={authenticated:true,
+    peerType:'owner-pinned-private-tunnel-mtls',
+    sessionSource:'native-owner-private-pair'};
+  const ingress=createV2PrivatePairMcpIngress({
+    now:()=>clock,isPinnedBootstrapPeer:()=>true,
+    attestTransport:async()=>{attests++;return attests===1?pending:{authenticated:false};},
+    resolveTrustedConversation:async()=>{throw Error('MUST_NOT_RESOLVE_CHAT');},
+    ownerStack:{requestOwnerBinding:async()=>{binds++;}},
+    operationGate:{execute:async()=>{effects++;}}
+  });
+  const init=envelope('initialize',{protocolVersion:'2025-11-25',
+    capabilities:{},clientInfo:{name:'retry-probe',version:'1'}});
+  const first=response();
+  await ingress.handle(makeRequest(init),first);
+  assert.equal(first.status,401,'the original slow probe must fail closed');
+  assert.equal(attests,1);
+  finish(valid);
+  await new Promise(resolve=>setImmediate(resolve));
+  clock+=34000;
+  const discover=modernMessage('server/discover');
+  const later=response();
+  await ingress.handle(makeRequest(discover,modernOptions(discover)),later);
+  assert.equal(later.status,200,'the 33-second retry uses only metadata lease');
+  const listing=modernMessage('tools/list');
+  const list=response();
+  await ingress.handle(makeRequest(listing,modernOptions(listing)),list);
+  assert.equal(list.status,200);
+  assert.equal(attests,1,'metadata retry must not repeat slow OS observation');
+  const operation=response();
+  await ingress.handle(makeRequest(tool('v2_private_status',{})),operation);
+  assert.equal(operation.status,403,'even diagnostic tool needs fresh full attestation');
+  assert.equal(attests,2);
+  clock+=11001;
+  const expired=response();
+  await ingress.handle(makeRequest(discover,modernOptions(discover)),expired);
+  assert.equal(expired.status,403,'retry lease expires, fail closed');
+  assert.equal(attests,3);
+  const alien=response();
+  await ingress.handle(makeRequest(discover,{...modernOptions(discover),authorized:false}),alien);
+  assert.equal(alien.status,403,'invalid mTLS cannot use metadata lease');
+  assert.equal(binds,0);assert.equal(effects,0);
+});
+
 test('fast trusted pinned initialize retains success, unpinned still denied',async()=>{
  const authorized={authenticated:true,peerType:'owner-pinned-private-tunnel-mtls',
   sessionSource:'native-owner-private-pair'};
@@ -1038,7 +1087,8 @@ test('short-lived native startup witness accelerates metadata, never host tools'
  const denied=response();await alien.handle(makeRequest(init),denied);
  assert.equal(denied.status,403,'unpinned TLS leaf cannot use startup witness');
 });
-
+// Preserve the independently verified PR #936 single-flight fix (0e6adc75):
+// an abandoned 900ms HTTP deadline may not multiply 10s native OS observers.
 test('simultaneous pinned startup requests keep at most one unresolved native attestor',async()=>{
  let nativeCalls=0,ownerCalls=0,effects=0,settle;
  const stalled=new Promise(resolve=>{settle=resolve;});
