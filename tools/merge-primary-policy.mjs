@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { ensureWindowsMonitorDirectories } from '../src/browser-companion-windows-private.mjs';
+import { writeWindowsOwnerPolicyStage } from '../src/windows-owner-policy-stage.mjs';
 import { mergeExplicitOwnerRunnerPolicy } from '../src/project-runner-config.mjs';
 import { mergeExplicitOwnerGuiPolicy } from '../src/owner-gui-policy.mjs';
 import { readPinnedConfigInputSync, readPinnedFileSync } from '../src/pinned-file-read-sync.mjs';
@@ -107,17 +108,30 @@ async function atomicWrite(file,text){
   const temp=path.join(before.parent,'.'+path.basename(file)+'.tmp-'+randomUUID());
   let fd,created;
   try{
-    fd=fs.openSync(temp,fs.constants.O_WRONLY|fs.constants.O_CREAT
-      |fs.constants.O_EXCL|(fs.constants.O_NOFOLLOW??0),0o600);
-    created=fs.fstatSync(fd,{bigint:true});
-    if(!created.isFile()||created.nlink!==1n)outputDeny();
-    for(let offset=0;offset<bytes.length;){
-      const n=fs.writeSync(fd,bytes,offset,bytes.length-offset,null);
-      if(!Number.isSafeInteger(n)||n<=0)outputDeny();
-      offset+=n;
+    if(process.platform==='win32'){
+      // Windows process tokens can choose a group as default file owner,
+      // which the native exact-user ACL verifier correctly refuses.
+      // Create/write in one native CREATE_NEW handle with explicit user SID.
+      writeWindowsOwnerPolicyStage(temp,bytes);
+      fd=fs.openSync(temp,fs.constants.O_RDONLY
+        |(fs.constants.O_NOFOLLOW??0));
+      created=fs.fstatSync(fd,{bigint:true});
+      if(!created.isFile()||created.nlink!==1n
+        ||created.size!==BigInt(bytes.length))outputDeny();
+      fs.closeSync(fd);fd=undefined;
+    }else{
+      fd=fs.openSync(temp,fs.constants.O_WRONLY|fs.constants.O_CREAT
+        |fs.constants.O_EXCL|(fs.constants.O_NOFOLLOW??0),0o600);
+      created=fs.fstatSync(fd,{bigint:true});
+      if(!created.isFile()||created.nlink!==1n)outputDeny();
+      for(let offset=0;offset<bytes.length;){
+        const n=fs.writeSync(fd,bytes,offset,bytes.length-offset,null);
+        if(!Number.isSafeInteger(n)||n<=0)outputDeny();
+        offset+=n;
+      }
+      fs.fsyncSync(fd);
+      fs.closeSync(fd);fd=undefined;
     }
-    fs.fsyncSync(fd);
-    fs.closeSync(fd);fd=undefined;
     verifyOutputSnapshot(file,before);
     const staged=fs.lstatSync(temp,{bigint:true});
     if(!staged.isFile()||staged.isSymbolicLink()||staged.nlink!==1n
