@@ -95,10 +95,17 @@ def assert_browser_executable(pid, declared_name):
             try:
                 if os.fstat(process_fd).st_uid != os.geteuid():
                     fail("OWNER_UID_MISMATCH")
-                executable = os.readlink("exe", dir_fd=process_fd)
-                # The mapped executable inode (not the caller-supplied path)
-                # must be system-owned and not group/other writable.
-                executable_stat = os.stat("exe", dir_fd=process_fd)
+                # One O_PATH FD pins the exact mapped executable inode.
+                # Separate procfs readlink/stat lookups could observe
+                # different binaries if the PID executes again between them.
+                executable_fd = os.open(
+                    "exe", os.O_PATH | os.O_CLOEXEC, dir_fd=process_fd)
+                try:
+                    executable = os.readlink(
+                        f"/proc/self/fd/{executable_fd}")
+                    executable_stat = os.fstat(executable_fd)
+                finally:
+                    os.close(executable_fd)
             finally:
                 os.close(process_fd)
         finally:
