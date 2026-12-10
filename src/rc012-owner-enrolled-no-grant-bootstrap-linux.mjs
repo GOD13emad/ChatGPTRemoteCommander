@@ -36,6 +36,30 @@ function privateFile(p,uid,maxBytes=65536){
     fail('RC012_OWNER_BOOTSTRAP_FILE_NOT_PRIVATE');
   return readPinnedFileSync(p,maxBytes,s,'RC012_OWNER_BOOTSTRAP_FILE_NOT_PRIVATE').toString('utf8');
 }
+// Turn a caller-selected profile ID into a directory entry discovered inside
+// the independently owner-private Core profile namespace. Never interpolate
+// the untrusted ID into a filesystem lookup: the final pathname is composed
+// only from an on-disk entry that passed owner-private root admission.
+export function resolveOwnerPrivateCoreConfigDirectory({home,profileId,uid}={}){
+  if(process.platform!=='linux'||typeof home!=='string'||!path.isAbsolute(home)
+    ||typeof profileId!=='string'||!ID.test(profileId)
+    ||!Number.isSafeInteger(uid)||uid<0)
+    fail('RC012_OWNER_BOOTSTRAP_SCOPE_REQUIRED');
+  const profilesRoot=path.join(home,'.local','state',
+    'chatgpt-remote-commander','profiles');
+  privateDirectory(profilesRoot,uid);
+  const candidates=fs.readdirSync(profilesRoot,{withFileTypes:true})
+    .filter(entry=>entry.isDirectory()&&!entry.isSymbolicLink()
+      &&entry.name===profileId);
+  if(candidates.length!==1)
+    fail('RC012_OWNER_BOOTSTRAP_DIRECTORY_NOT_PRIVATE');
+  const dir=path.join(profilesRoot,candidates[0].name);
+  if(path.dirname(dir)!==profilesRoot)
+    fail('RC012_OWNER_BOOTSTRAP_DIRECTORY_NOT_PRIVATE');
+  privateDirectory(dir,uid);
+  return dir;
+}
+
 const denied=async()=>fail('RC012_OWNER_BOOTSTRAP_NO_GRANT');
 
 /**
@@ -102,9 +126,7 @@ export async function createOwnerPrivatePairBootstrap({profileId,configSha256}={
     ||path.relative(home,os.homedir())!=='')
     fail('RC012_OWNER_BOOTSTRAP_HOME_UNTRUSTED');
   const selected=selectOwnerEnrollmentProfile({home,requested,ownerUid:uid});
-  const configDir=path.join(home,'.local','state','chatgpt-remote-commander',
-    'profiles',profileId);
-  privateDirectory(configDir,uid);
+  const configDir=resolveOwnerPrivateCoreConfigDirectory({home,profileId,uid});
   // The environment only confirms the exact trusted owner file; never
   // pass it as the actual file path to open.
   const configPath=path.join(configDir,'config.json');
