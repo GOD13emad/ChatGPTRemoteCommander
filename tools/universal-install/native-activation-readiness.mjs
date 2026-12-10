@@ -5,6 +5,8 @@ import {createNativeOsAdapter} from './native-os-adapters.mjs';
 import {createNativeLinuxProductionService} from './native-production-systemd.mjs';
 import {observeLinuxActivationWitness} from './native-activation-witness.mjs';
 import {createNativeWindowsOwnerService} from './native-production-windows.mjs';
+import {inspectWindowsNativeOwnerCanary,WINDOWS_CANARY_ATTESTATION_SCHEMA}
+  from './native-owner-runtime-windows.mjs';
 
 export const NATIVE_READINESS_SCHEMA='rc012-native-activation-readiness-v1';
 const VERSION=/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-dev\.[1-9]\d*)?$/;
@@ -13,7 +15,7 @@ const SHA=/^[a-f0-9]{64}$/;
 function reason(error,fallback){
   const c=error?.code;
   return typeof c==='string' &&
-    /^(?:RC012|UNIVERSAL)_([A-Z0-9]+_){1,14}[A-Z0-9]{1,60}$/.test(c)
+    /^(?:RC012|UNIVERSAL|RC_NATIVE|NATIVE_CONNECTION|CONNECTION)_([A-Z0-9]+_){1,14}[A-Z0-9]{1,60}$/.test(c)
     ?c:fallback;
 }
 function validPackage(p){
@@ -26,7 +28,7 @@ function validPackage(p){
 }
 // These are separate deployment lanes, not interchangeable global blockers.
 // No upstream consumer may use the privileged lane to reject a package-only
-// install or a non-privileged (Tier-A) ingress migration. The actual owner
+// install or a non-privileged (client connection) ingress migration. The actual owner
 // release, current-chat and J01 proofs must still be observed by their own
 // native authorities; this read-only diagnostic cannot issue any of them.
 const lane=blockers=>Object.freeze({ready:blockers.length===0,
@@ -47,13 +49,13 @@ export function partitionNativeDeploymentReadiness({
   const packageUpgrade=lane([
     'independentPublisherAndRollbackAdmissionRequired','nativeOwnerConsentRequired']);
   const nativeCanary=lane(canary);
-  const mainChatTierA=lane([...canary,
+  const clientConnection=lane([...canary,
     'independentPublisherAndRollbackAdmissionRequired',
     'nativeOwnerConsentRequired',
     'authenticatedCurrentChatIngressRequired',
     'mainChatConnectorCutoverRequired']);
-  const privilegedTools=lane([...mainChatTierA.blockers,'signedWorkerGrantRequired']);
-  return Object.freeze({packageUpgrade,nativeCanary,mainChatTierA,privilegedTools});
+  const privilegedTools=lane([...clientConnection.blockers,'signedWorkerGrantRequired']);
+  return Object.freeze({packageUpgrade,nativeCanary,clientConnection,privilegedTools});
 }
 
 /**
@@ -66,6 +68,7 @@ export async function inspectNativeActivationReadiness({
   packageFactory=createNativeOsAdapter,
   linuxServiceFactory=createNativeLinuxProductionService,
   windowsServiceFactory=createNativeWindowsOwnerService,
+  windowsCanaryProbe=inspectWindowsNativeOwnerCanary,
   witnessProbe=observeLinuxActivationWitness
 }={}){
   if(!['windows','linux'].includes(platform))
@@ -88,6 +91,7 @@ export async function inspectNativeActivationReadiness({
   let witnessReason=platform==='windows'?'RC012_NATIVE_WINDOWS_WITNESS_STATUS_NOT_QUALIFIED':null;
   let windowsOwnerTaskRegistered=false;
   if(platform==='windows'){
+    let candidateTaskRunning=false;
     try{
       const task=windowsServiceFactory().read();
       if(task?.scope==='NOT_INSTALLED'&&task.taskRegistered===false){
@@ -106,13 +110,43 @@ export async function inspectNativeActivationReadiness({
         serviceState='REGISTERED_READ_ONLY_CANARY';
         serviceReason='RC012_WINDOWS_OWNER_TASK_RUNTIME_NOT_VERIFIED';
         windowsOwnerTaskRegistered=true;
+        candidateTaskRunning=task.schedulerRunning===true;
       }else throw Error('RC012_READINESS_WINDOWS_TASK_STATE_UNTRUSTED');
     }catch(error){
       serviceState='UNKNOWN';
       serviceReason=reason(error,'RC012_WINDOWS_OWNER_TASK_OBSERVATION_UNAVAILABLE');
     }
-    // A TaskScheduler entry alone is NOT verified live Core, TLS, J01 or grant.
-    nativeCandidateServiceObserved=false;
+    // Task registration is NOT sufficient. A single pinned real-process
+    // observer composes package source, owner SID, parent launcher, HTTP,
+    // pinned mTLS, native Tunnel witness and legacy-route retention.
+    if(candidateTaskRunning&&packageIntegrityVerified){
+      try{
+        const proof=await windowsCanaryProbe();
+        if(proof?.schema!==WINDOWS_CANARY_ATTESTATION_SCHEMA
+          ||proof.platform!=='windows'
+          ||proof.scope!=='OWNER_PINNED_READ_ONLY_CANARY'
+          ||proof.installedVersion!==installedVersion
+          ||typeof proof.profile!=='string'||!TUNNEL.test(proof.profile)
+          ||proof.nativeOwnerProcessVerified!==true
+          ||proof.legacyCoreProtected!==true
+          ||proof.trustedOwnerTunnelVerified!==true
+          ||proof.pinnedPrivateIngressVerified!==true
+          ||proof.currentClientConnectionVerified!==false
+          ||proof.workerGrantIssued!==false
+          ||proof.ownerConsentGranted!==false
+          ||proof.mainRouteChanged!==false)
+          throw Error('RC_NATIVE_CANARY_ATTESTATION_UNTRUSTED');
+        nativeCandidateServiceObserved=true;
+        legacyCoreProtected=true;
+        tunnelProfile=proof.profile;
+        witnessState='VERIFIED';witnessReason=null;
+        serviceState='OWNER_PINNED_READ_ONLY_CANARY';serviceReason=null;
+      }catch(error){
+        witnessState='UNVERIFIED';
+        witnessReason=reason(error,'RC012_WINDOWS_NATIVE_CANARY_NOT_QUALIFIED');
+        serviceReason=reason(error,'RC012_WINDOWS_NATIVE_CANARY_NOT_QUALIFIED');
+      }
+    }
   }
   if(platform==='linux'){
     try{

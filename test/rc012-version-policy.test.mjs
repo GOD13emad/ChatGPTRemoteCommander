@@ -58,7 +58,7 @@ test('native build and runtime identities are exactly pinned and old stable is d
     lockRootVersion:version, runtimeVersion:version,
     train:{...manifest, sourceVersion:version}});
   assert.equal(verifyBuildIdentity(same(manifest.sourceVersion)).buildIntent, 'development-no-promote');
-  assert.throws(() => verifyBuildIdentity(same('0.12.0')), /RC012_NATIVE_BUILD_IDENTITY_DENIED/);
+  assert.throws(() => verifyBuildIdentity(same('0.12.0')), /NATIVE_BUILD_IDENTITY_DENIED/);
   const stable = same('0.12.1');
   stable.train.nativeBuildIntent = 'stable-version-no-promote';
   assert.deepEqual(verifyBuildIdentity(stable), {version:'0.12.1', buildIntent:'stable-version-no-promote',

@@ -10,7 +10,7 @@ import os from 'node:os';
 import {randomUUID,createHash} from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
 import {assertWindowsHostLeaseStorage,
-  createV012WindowsPrivateLeaseDatabase} from './v012-windows-host-global-lease-acl.mjs';
+  createV012WindowsPrivateLeaseDatabase} from './windows-host-global-lease-acl.mjs';
 
 const HOST=/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const ID=/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;

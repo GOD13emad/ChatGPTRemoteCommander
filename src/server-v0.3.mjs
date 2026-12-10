@@ -1,7 +1,7 @@
 import http from 'node:http';
 import {CORE_VERSION as VERSION} from './runtime-version.mjs';
 import { legacyPrivilegedMcpQuarantine, rejectLegacyPrivilegedMcp } from './full-access-http-quarantine.mjs';
-import {resolveV012PrivateMutationArguments} from './v012-private-mutation-identity.mjs';
+import {resolveV012PrivateMutationArguments} from './private-mutation-identity.mjs';
 import { probeWindowsAdministrator } from './windows-admin-token.mjs';
 import { createAccessStatusReader } from './full-access-status.mjs';
 import { effectivePowerMode, hasEffectiveFullFilesystem } from './effective-power-mode.mjs';
@@ -374,7 +374,10 @@ if (config.durableWorkflows?.enabled === true) {
 // module. A listening TLS socket means transport wiring, NOT J01 acceptance.
 let protectedPrivateRuntime=null;
 let protectedIngressFailure=null;
-if(ownerBootstrapModule){
+let protectedIngressRecovery=null;
+let protectedIngressRecoveryStopped=false;
+async function tryStartProtectedPrivateRuntime(){
+  if(!ownerBootstrapModule||protectedIngressRecoveryStopped)return false;
   let candidate=null,nativeHostLease=null;
   try{
     if(!path.isAbsolute(ownerBootstrapModule))
@@ -408,13 +411,13 @@ if(ownerBootstrapModule){
     // ingress remains fail-closed if native ACL/ownership checks reject it.
     if(Object.hasOwn(options.security,'nativeHostLeaseDirectory')){
       const {createV012OwnerNativeHostLease}=await import(
-        './v012-owner-native-host-lease-bootstrap.mjs');
+        './owner-native-host-lease-bootstrap.mjs');
       nativeHostLease=await createV012OwnerNativeHostLease({
         directory:options.security.nativeHostLeaseDirectory,
         hostId:options.identity?.hostId
       });
       const {createV012SharedPhysicalRootFence}=await import(
-        './v012-shared-physical-root-fence.mjs');
+        './shared-physical-root-fence.mjs');
       protectedPhysicalRootFence=createV012SharedPhysicalRootFence({
         nativeHostLease,hostId:options.identity?.hostId,allowedRoots:roots,
         // The resolver must be supplied by the pinned native owner module,
@@ -426,7 +429,7 @@ if(ownerBootstrapModule){
     // Load only for an explicitly configured owner bootstrap. STANDARD fixture
     // copies of the Core never need this optional protected module.
     const {createV012PrivateCoreRuntime,allowlistedNativeOwnerSessionOptions}=
-      await import('./v012-private-core-runtime.mjs');
+      await import('./private-core-runtime.mjs');
     candidate=createV012PrivateCoreRuntime({
       ...options,
       // Never accept a caller-provided nativeHostLease implementation;
@@ -470,15 +473,40 @@ if(ownerBootstrapModule){
       }
     });
     await candidate.start();
+    if(protectedIngressRecoveryStopped){
+      await candidate.close().catch(()=>{});
+      return false;
+    }
     protectedPrivateRuntime=candidate;
+    protectedIngressFailure=null;
+    return true;
   }catch(error){
     protectedPhysicalRootFence=null;
     await candidate?.close().catch(()=>{});
-    // A bootstrap failure must not leave a second open native lease handle.
+    // An unsuccessful bootstrap never keeps a native lease or route handle.
     try{nativeHostLease?.close();}catch{}
-    protectedIngressFailure=error?.code??'V012_PRIVATE_BOOTSTRAP_FAILED';
-    console.error('V012_PRIVATE_INGRESS_BOOTSTRAP_FAILED',protectedIngressFailure);
+    const code=error?.code??'V012_PRIVATE_BOOTSTRAP_FAILED';
+    if(protectedIngressFailure!==code)
+      console.error('V012_PRIVATE_INGRESS_BOOTSTRAP_FAILED',code);
+    protectedIngressFailure=code;
+    return false;
   }
+}
+if(ownerBootstrapModule){
+  if(process.platform==='win32'
+    &&process.env.RC012_OWNER_BOOTSTRAP_SCOPE==='OWNER_PINNED_READ_ONLY_CANARY'){
+    const {createProtectedIngressRecovery}=await import('./private-ingress-recovery.mjs');
+    protectedIngressRecovery=createProtectedIngressRecovery({
+      attempt:tryStartProtectedPrivateRuntime,
+      // Retry ONLY a transient missing owner-Tunnel process; never retry a
+      // changed PIN, ACL, certificate, principal, port or owner approval.
+      shouldRetry:()=>protectedIngressFailure===
+        'RC012_WINDOWS_NATIVE_OBSERVER_PROCESS_UNAVAILABLE',
+      onUnexpectedError:error=>console.error(
+        'V012_PRIVATE_INGRESS_RECOVERY_INTERNAL',error?.code??'UNEXPECTED')
+    });
+    await protectedIngressRecovery.start();
+  }else await tryStartProtectedPrivateRuntime();
 }
 function protectedIngressStatus(){
   const wired=protectedPrivateRuntime?.status?.phase==='LISTENING';
@@ -1152,13 +1180,15 @@ const ownerLocalDevRequested=ownerLocalDevSetting?.enabled===true;
 let ownerLocalDevIpc=null;
 // Both protected runtime and local development socket need inode-safe cleanup.
 let stopProtectedCore=null;
-if (protectedPrivateRuntime || ownerLocalDevRequested) {
+if (protectedPrivateRuntime || ownerLocalDevRequested || ownerBootstrapModule) {
   let stopping = false;
   let requestedExitCode=0;
   stopProtectedCore = async (exitCode=0) => {
     if(exitCode!==0)requestedExitCode=1;
     if (stopping) return;
     stopping = true;
+    protectedIngressRecoveryStopped=true;
+    protectedIngressRecovery?.stop();
     const watchdog = setTimeout(() => {
       console.error('V012_PROTECTED_CORE_SHUTDOWN_TIMEOUT');
       process.exit(1);

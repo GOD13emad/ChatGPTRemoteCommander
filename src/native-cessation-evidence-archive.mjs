@@ -7,7 +7,7 @@ import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
 import {normalizeNativeCessationExpected,encodeNativeCessationCertificateClaims,
-  verifyNativeCessationCertificate} from './v012-native-cessation-certificate.mjs';
+  verifyNativeCessationCertificate} from './native-cessation-certificate.mjs';
 const sha=x=>createHash('sha256').update(x).digest('hex');
 const fail=code=>{throw Object.assign(new Error(code),{code});};
 const DB='v012-native-cessation-evidence.sqlite';

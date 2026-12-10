@@ -11,7 +11,7 @@ import {snapshotJ01GrantPayload,snapshotJ01ExpectedContext,
 import {createJ01WebAuthnVerifier,j01WebAuthnChallenge}
   from './gui-j01-webauthn-verifier.mjs';
 import {createV012J01AtomicNonceJournal}
-  from './v012-j01-atomic-nonce-journal.mjs';
+  from './owner-authorization-nonce-journal.mjs';
 
 const MAX_PENDING=32;
 const MAX_PENDING_MS=30_000;

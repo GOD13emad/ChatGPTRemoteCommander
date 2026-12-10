@@ -648,12 +648,12 @@ export function assessMigration(facts){
 const NATIVE_V012_RUNTIME_FILES=Object.freeze([
  'runtime/node','tunnel/native-tunnel-launch.sh','tunnel/tunnel-client',
  'native-config-preflight.mjs','app/src/server-v0.3.mjs',
- 'app/src/v012-private-core-runtime.mjs',
+ 'app/src/private-core-runtime.mjs',
  'app/src/v2-private-pair-mcp-http-ingress.mjs',
  'app/src/v2-private-tunnel-https-gateway.mjs',
  'app/src/v2-private-pair-operation-gate.mjs',
  'app/src/v2-private-signed-worker-grant-adapter.mjs',
- 'app/src/v101-private-pair-native-owner-stack.mjs',
+ 'app/src/private-pair-native-owner-stack.mjs',
  'app/src/native-owner-session-provider-linux.mjs',
  'app/src/native-tunnel-attestor.mjs',
  'app/package.json'

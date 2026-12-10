@@ -13,7 +13,7 @@ import {createV012OwnerGrantAdminWindows,WINDOWS_OWNER_ADMIN_DESCRIPTOR,
   readLiveV012OwnerAdminChannel,
   publishWindowsOwnerAdminDescriptorNoReplace,
   classifyWindowsOwnerChannelProbeError}
-  from '../src/v012-owner-grant-admin-windows.mjs';
+  from '../src/owner-grant-admin-windows.mjs';
 
 const winTest=process.platform==='win32'?test:test.skip;
 const owner='a'.repeat(64);
@@ -434,7 +434,7 @@ winTest('forced child Core termination leaves an inert descriptor; new owner cha
   const root=await privateFixtureRoot(t,'rc012-owner-admin-fixture-');
   await ensureWindowsMonitorDirectories([root],{create:true});
   const script=path.join(root,'disposable-child-core.mjs');
-  const sourceURL=new URL('../src/v012-owner-grant-admin-windows.mjs',import.meta.url).href;
+  const sourceURL=new URL('../src/owner-grant-admin-windows.mjs',import.meta.url).href;
   const code=[
     'import {createV012OwnerGrantAdminWindows} from '+JSON.stringify(sourceURL)+';',
     'const owner='+JSON.stringify(owner)+';',

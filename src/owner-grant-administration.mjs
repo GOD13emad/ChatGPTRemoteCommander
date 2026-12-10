@@ -5,7 +5,7 @@
 // worker/owner identity, target, tool, or grant expiry is accepted.
 import {isProxy} from 'node:util/types';
 import {deriveWorkerId} from './worker-identity-authority.mjs';
-import {deriveV101PrivatePairSessionHandle} from './v101-private-pair-native-owner-stack.mjs';
+import {deriveV101PrivatePairSessionHandle} from './private-pair-native-owner-stack.mjs';
 import {normalizeV2Route} from './v2-routing-contract.mjs';
 
 const HEX=/^[a-f0-9]{64}$/;

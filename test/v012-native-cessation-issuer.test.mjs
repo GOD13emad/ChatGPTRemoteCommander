@@ -4,8 +4,8 @@ import {generateKeyPairSync,createHash,randomUUID} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
 import {runContainedProjectCommand,processContainmentAvailable,
   serializeProcessCessationProof} from '../src/process-containment.mjs';
-import {issueObservedNativeCessationCertificate as issue} from '../src/v012-native-cessation-issuer.mjs';
-import {verifyNativeCessationCertificate as verify} from '../src/v012-native-cessation-certificate.mjs';
+import {issueObservedNativeCessationCertificate as issue} from '../src/native-cessation-issuer.mjs';
+import {verifyNativeCessationCertificate as verify} from '../src/native-cessation-certificate.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -44,7 +44,7 @@ test('issuer accepts only observed native cessation and exact pinned admission, 
     const recovery={packet,expected,publicKeyPem:key.publicKey.export({format:'pem',type:'spki'})};
     const probe=()=>{
       const child=spawnSync(process.execPath,['--input-type=module','-e',
-        "import fs from 'node:fs';import {verifyNativeCessationCertificate as verify} from './src/v012-native-cessation-certificate.mjs';"+
+        "import fs from 'node:fs';import {verifyNativeCessationCertificate as verify} from './src/native-cessation-certificate.mjs';"+
         "const r=verify(JSON.parse(fs.readFileSync(process.argv[1],'utf8')));console.log(r?'RECOVERY_VERIFIED':'RECOVERY_DENIED');",
         recoveryFile],{cwd:path.resolve(import.meta.dirname,'..'),encoding:'utf8',timeout:10000});
       assert.equal(child.status,0,child.stderr);

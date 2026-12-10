@@ -8,7 +8,7 @@ import path from 'node:path';
 import {
   NATIVE_CESSATION_CERTIFICATE_DOMAIN,encodeNativeCessationCertificateClaims,
   verifyNativeCessationCertificate
-} from '../src/v012-native-cessation-certificate.mjs';
+} from '../src/native-cessation-certificate.mjs';
 const sha=x=>createHash('sha256').update(x).digest('hex');
 const now=1780000000000;
 function fixture(provider='systemd-service-exit-type-cgroup'){
@@ -79,7 +79,7 @@ test('synthetic pinned public certificate is verifiable in a fresh OS process',(
     fs.writeFileSync(file,JSON.stringify({packet:f.packet,expected:f.expected,
       publicKeyPem:f.publicKeyPem,now}),{mode:0o600,flag:'wx'});
     const child=spawnSync(process.execPath,['--input-type=module','-e',
-      "import fs from 'node:fs';import {verifyNativeCessationCertificate as verify} from './src/v012-native-cessation-certificate.mjs';const r=verify(JSON.parse(fs.readFileSync(process.argv[1],'utf8')));console.log(r?'FIXTURE_VERIFIED':'DENIED');if(!r)process.exitCode=1;",
+      "import fs from 'node:fs';import {verifyNativeCessationCertificate as verify} from './src/native-cessation-certificate.mjs';const r=verify(JSON.parse(fs.readFileSync(process.argv[1],'utf8')));console.log(r?'FIXTURE_VERIFIED':'DENIED');if(!r)process.exitCode=1;",
       file],{cwd:path.resolve(import.meta.dirname,'..'),encoding:'utf8',timeout:10000});
     assert.equal(child.status,0,child.stderr);
     assert.match(child.stdout,/FIXTURE_VERIFIED/);

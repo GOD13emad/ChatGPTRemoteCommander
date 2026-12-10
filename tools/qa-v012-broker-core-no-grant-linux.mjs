@@ -14,7 +14,7 @@ import {readLinuxOwnerTunnelPin,resolvePinnedOwnerTunnelDirectory,
   selectOwnerEnrollmentProfile}
   from '../src/linux-private-tunnel-owner-pin.mjs';
 import {createV012PrivateCoreRuntime}
-  from '../src/v012-private-core-runtime.mjs';
+  from '../src/private-core-runtime.mjs';
 import {readBoundHostConfiguration}
   from '../src/file-write-guard.mjs';
 

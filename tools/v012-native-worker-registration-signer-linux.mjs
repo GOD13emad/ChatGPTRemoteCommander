@@ -15,17 +15,17 @@ import {readLinuxOwnerTunnelPin,resolvePinnedOwnerTunnelDirectory,
 import {createLinuxSignedBrokerTransport}
   from '../src/linux-native-tunnel-broker-client.mjs';
 import {createLinuxOwnerWorkerKeyEvidence}
-  from '../src/v012-owner-worker-key-evidence-linux.mjs';
+  from '../src/owner-worker-key-evidence-linux.mjs';
 import {createSystemdWorkerKeyProvider,createSystemdCredentialDirectoryLoader}
   from '../src/native-worker-key-provider-linux.mjs';
 import {inspectOwnerWorkerKeyCapsule}
   from './provision-owner-worker-key-linux.mjs';
 import {signV012NativeWorkerEnrollment}
-  from '../src/v012-native-worker-registration-signer.mjs';
+  from '../src/native-worker-registration-signer.mjs';
 import {resolveLinuxNativeOwnerWitnessPaths}
   from '../src/linux-native-owner-witness-paths.mjs';
 import {ownerApprovedProductionPolicyDigest}
-  from '../src/v012-owner-signer-approved-policy-linux.mjs';
+  from '../src/owner-signer-approved-policy-linux.mjs';
 
 const PROFILE=/^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/;
 const fail=code=>{throw Object.assign(new Error(code),{code});};

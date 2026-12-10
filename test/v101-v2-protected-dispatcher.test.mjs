@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {createV101V2ProtectedDispatcherFactory} from '../src/v101-v2-protected-dispatcher.mjs';
+import {createV101V2ProtectedDispatcherFactory} from '../src/protected-dispatcher.mjs';
 import {createV2CandidateMcpDispatcher} from '../src/v2-mcp-workflow-dispatcher.mjs';
 
 const token='SYNTHETIC_SIGNED_JWT_QA_ONLY_123456789';

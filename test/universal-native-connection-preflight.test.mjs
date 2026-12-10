@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import path from 'node:path';
-import {inspectNativeTierAPreflight}
-  from '../tools/universal-install/native-tier-a-preflight.mjs';
+import {inspectConnectionPreflight}
+  from '../tools/universal-install/native-connection-preflight.mjs';
 
 const H=x=>x.repeat(64),PROFILE='chatgpt-remote-commander';
 const checkedPort=53202,sourcePort=47831;
@@ -60,9 +60,9 @@ function fixtures(platform='linux'){
 for(const platform of ['linux','windows']){
   test(`${platform}: read-only exact owner Tunnel plan + authenticated native Witness`,async()=>{
     const f=fixtures(platform);
-    const r=await inspectNativeTierAPreflight({profile:PROFILE,
+    const r=await inspectConnectionPreflight({profile:PROFILE,
       protectedPort:checkedPort,...f});
-    assert.equal(r.schema,'rc012-native-tier-a-preflight-v1');
+    assert.equal(r.schema,'rc-native-connection-preflight-v1');
     assert.equal(r.profile,PROFILE);
     assert.equal(r.originalChatBindingSha256,H('a'));
     assert.equal(r.targetChatBindingSha256,H('b'));
@@ -78,7 +78,7 @@ for(const platform of ['linux','windows']){
     assert.equal(r.nativePackageApplied,false);
     assert.equal(r.currentChatConnectorVerified,false);
     assert.equal(r.protectedIngressG01Admitted,false);
-    assert.equal(r.tierAReady,false);
+    assert.equal(r.connectionReady,false);
     assert.equal(r.workerGrantIssued,false);
     assert.ok(r.blockers.includes('authenticatedCurrentChatIngressRequired'));
     assert.ok(r.blockers.includes('independentPublisherAndRollbackAdmissionRequired'));
@@ -94,9 +94,9 @@ for(const platform of ['linux','windows']){
     for(const variant of ['plan-secret','plan-not-static','plan-same-target',
       'plan-wrong-profile','plan-already-cutover']){
       const f=fixtures(platform);f.setVariant(variant);
-      await assert.rejects(inspectNativeTierAPreflight({profile:PROFILE,
+      await assert.rejects(inspectConnectionPreflight({profile:PROFILE,
         protectedPort:checkedPort,...f}),
-        {code:'RC012_TIER_A_PREFLIGHT_PROFILE_UNTRUSTED'});
+        {code:'CONNECTION_PREFLIGHT_PROFILE_UNTRUSTED'});
       assert.equal(f.calls.some(x=>x.type==='witness'),false);
     }
   });
@@ -105,9 +105,9 @@ for(const platform of ['linux','windows']){
     for(const variant of ['wrong-profile','unauthenticated','worker',
       'claimed-cutover','claimed-owner-consent','wrong-http']){
       const f=fixtures(platform);f.setVariant(variant);
-      await assert.rejects(inspectNativeTierAPreflight({profile:PROFILE,
+      await assert.rejects(inspectConnectionPreflight({profile:PROFILE,
         protectedPort:checkedPort,...f}),
-        {code:'RC012_TIER_A_PREFLIGHT_WITNESS_UNVERIFIED'});
+        {code:'CONNECTION_PREFLIGHT_WITNESS_UNVERIFIED'});
     }
   });
 }
@@ -118,11 +118,11 @@ test('reject malformed profile/port/platform before owner file reads or network'
     ['.',checkedPort,'linux'],[PROFILE,NaN,'windows']
   ]){
     const f=fixtures('linux');
-    await assert.rejects(inspectNativeTierAPreflight({
+    await assert.rejects(inspectConnectionPreflight({
       profile,protectedPort,platform,planProbe:f.planProbe,
       linuxWitnessProbe:f.linuxWitnessProbe,
       windowsWitnessProbe:f.windowsWitnessProbe
-    }),{code:'RC012_TIER_A_PREFLIGHT_INPUT_INVALID'});
+    }),{code:'CONNECTION_PREFLIGHT_INPUT_INVALID'});
     assert.equal(f.calls.length,0);
   }
 });
@@ -130,11 +130,11 @@ test('new read-only CLI refuses malformed arguments without effect',()=>{
   const root=path.dirname(fileURLToPath(import.meta.url));
   const script=path.join(root,'..','tools','universal-install','native-cli.mjs');
   for(const args of [
-    ['--tier-a-preflight'],['--tier-a-preflight','../other','53202'],
-    ['--tier-a-preflight','chatgpt-remote-commander','0'],
-    ['--tier-a-preflight','chatgpt-remote-commander','65536'],
-    ['--tier-a-preflight','chatgpt-remote-commander','53202','--gui-approval'],
-    ['--tier-a-preflight','chatgpt-remote-commander','53202','--apply']
+    ['--connection-preflight'],['--connection-preflight','../other','53202'],
+    ['--connection-preflight','chatgpt-remote-commander','0'],
+    ['--connection-preflight','chatgpt-remote-commander','65536'],
+    ['--connection-preflight','chatgpt-remote-commander','53202','--gui-approval'],
+    ['--connection-preflight','chatgpt-remote-commander','53202','--apply']
   ]){
     const r=spawnSync(process.execPath,[script,...args],{
       encoding:'utf8',timeout:6000,maxBuffer:16384});

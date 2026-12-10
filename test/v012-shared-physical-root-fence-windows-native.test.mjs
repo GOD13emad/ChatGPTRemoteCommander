@@ -9,9 +9,9 @@ import {fileURLToPath} from 'node:url';
 import {ensureWindowsMonitorDirectories}
   from '../src/browser-companion-windows-private.mjs';
 import {createV012WindowsHostGlobalOperationLease}
-  from '../src/v012-host-global-operation-lease.mjs';
+  from '../src/host-global-operation-lease.mjs';
 import {createV012SharedPhysicalRootFence}
-  from '../src/v012-shared-physical-root-fence.mjs';
+  from '../src/shared-physical-root-fence.mjs';
 import {WorkflowStore} from '../src/workflow-store.mjs';
 
 // Native Windows two-PROCESS test. There are no user session, live grant,

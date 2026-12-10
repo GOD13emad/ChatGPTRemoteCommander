@@ -771,3 +771,58 @@ test('packaged Electron add-on catalog uses physical resources and preserves exa
  assert.match(reader,/fs\.fstatSync\(fd\)/);
  assert.match(reader,/receipt\.sha256!==createHash\('sha256'\)\.update\(raw\)\.digest\('hex'\)/);
 });
+
+
+test('build metadata accepts future trains without version-coded source changes',()=>{
+  const {verifyBuildIdentity}=require('../packaging/unified/native-build-identity.cjs');
+  const current=JSON.parse(fs.readFileSync(path.join(repo,'docs/release-train-0.12.json'),'utf8'));
+  const next={...current,train:'0.13',targetPrerelease:'0.13.0',
+    firstStable:'0.13.1',sourceVersion:'0.13.0-dev.7'};
+  const common={
+    coreVersion:'0.13.0-dev.7',guiVersion:'0.13.0-dev.7',
+    lockVersion:'0.13.0-dev.7',lockRootVersion:'0.13.0-dev.7',
+    runtimeVersion:'0.13.0-dev.7',train:next
+  };
+  assert.deepEqual(verifyBuildIdentity(common),{
+    version:'0.13.0-dev.7',buildIntent:'development-no-promote',
+    publicationApproved:false,installationApproved:false
+  });
+  const stable={...next,sourceVersion:'0.13.1',
+    nativeBuildIntent:'stable-version-no-promote'};
+  assert.deepEqual(verifyBuildIdentity({
+    ...common,coreVersion:'0.13.1',guiVersion:'0.13.1',
+    lockVersion:'0.13.1',lockRootVersion:'0.13.1',
+    runtimeVersion:'0.13.1',train:stable
+  }),{version:'0.13.1',buildIntent:'stable-version-no-promote',
+    publicationApproved:false,installationApproved:false});
+  for(const changed of [
+    {...common,coreVersion:'0.13.0-dev.0'},
+    {...common,train:{...next,train:'0.12'}},
+    {...common,train:{...next,firstStable:'0.13.0'}},
+    {...common,train:{...next,publishApproved:true}},
+    {...common,train:{...next,sourceVersion:'0.13.0-dev.6'}}
+  ])assert.throws(()=>verifyBuildIdentity(changed),/NATIVE_BUILD_IDENTITY_DENIED/);
+});
+
+test('product package excludes non-runtime test and QA source files',()=>{
+  const {isPackagedRuntimeFile}=require('../packaging/unified/native-build-identity.cjs');
+  const list=spawnSync('git',['ls-files','tools'],{
+    cwd:repo,encoding:'utf8',timeout:10000
+  });
+  assert.equal(list.status,0);
+  const files=list.stdout.split(/\r?\n/).filter(Boolean);
+  const excluded=files.filter(file=>!isPackagedRuntimeFile(file));
+  assert.equal(excluded.length,19);
+  assert.ok(excluded.some(file=>file.endsWith('/pilot-cli.test.mjs')));
+  assert.ok(excluded.some(file=>file.endsWith('/test.mjs')));
+  assert.ok(excluded.some(file=>file.endsWith('/test-installed-ingress-10.py')));
+  assert.ok(excluded.some(file=>file.includes('/qa-')));
+  for(const file of [
+    'tools/universal-install/native-cli.mjs',
+    'tools/universal-install/native-transaction.mjs',
+    'tools/commander-transfer-mesh/pilot-cli.mjs',
+    'src/server-v0.3.mjs','config.json'
+  ])assert.equal(isPackagedRuntimeFile(file),true,file);
+  for(const file of ['/src/escape','tools/../secrets','tools\\test.mjs',''])
+    assert.throws(()=>isPackagedRuntimeFile(file),/NATIVE_BUILD_IDENTITY_DENIED/);
+});

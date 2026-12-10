@@ -5,7 +5,7 @@ import {createV2CandidateMcpDispatcher} from './v2-mcp-workflow-dispatcher.mjs';
 import {normalizeV2Route} from './v2-routing-contract.mjs';
 import {
   createV101G1LoopbackRuntime,createV101G1PrivateTunnelRuntime
-} from './v101-g1-loopback-runtime.mjs';
+} from './loopback-runtime.mjs';
 
 const SESSION=/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const TRANSPORTS=Object.freeze({

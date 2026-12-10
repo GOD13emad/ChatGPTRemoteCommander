@@ -33,9 +33,13 @@ const READ_ONLY_QUERIES=Object.freeze({
   '--activation-witness-status':'activationWitness',
   '--activation-service-status':'activationService',
   '--activation-readiness':'activationReadiness',
-  '--tier-a-preflight':'tierAPreflight',
-  '--tier-a-ingress-check':'tierAIngress',
-  '--tier-a-qualification':'tierAQualification',
+  '--connection-preflight':'connectionPreflight',
+  '--connection-ingress':'connectionIngress',
+  '--connection-status':'connectionStatus',
+  // Compatibility with pre-unification native diagnostics; no separate implementation.
+  '--tier-a-preflight':'connectionPreflight',
+  '--tier-a-ingress-check':'connectionIngress',
+  '--tier-a-qualification':'connectionStatus',
   '--publication-status':'publicationStatus',
   '--dependency-verify-node-vendor':'dependencyVendor',
   '--dependency-verify-staged':'dependencyStaged',
@@ -81,9 +85,9 @@ export function nativeApprovalDescription(plan,{action='apply'}={}){
     :plan.candidate.version;
   if(typeof destination!=='string'||!destination)
     fail('UNIVERSAL_NATIVE_APPROVAL_TARGET_INVALID');
-  const withRoute=plan.tierACutoverRequested===true;
+  const withRoute=plan.connectionMigrationRequested===true;
   const scope=withRoute
-    ?'PACKAGE + OWNER-PINNED TIER-A CHAT ROUTE (NO J01)'
+    ?'PACKAGE + OWNER-PINNED CLIENT CONNECTION CHAT ROUTE (NO J01)'
     :'NATIVE PACKAGE ONLY (NO CHAT ROUTE)';
   let pinnedRoute='';
   if(withRoute){
@@ -91,7 +95,7 @@ export function nativeApprovalDescription(plan,{action='apply'}={}){
     if(typeof from!=='string'||typeof to!=='string'
       ||!(/^[a-f0-9]{64}$/).test(from)||!(/^[a-f0-9]{64}$/).test(to)
       ||from===to)
-      fail('UNIVERSAL_NATIVE_TIER_A_APPROVAL_BINDING_UNQUALIFIED');
+      fail('NATIVE_CONNECTION_APPROVAL_BINDING_UNQUALIFIED');
     // Full 256-bit digests are part of the approval transaction identity;
     // short display fingerprints keep the native one-click UI readable.
     pinnedRoute='\nPinned main ChatGPT binding: '+
@@ -102,8 +106,8 @@ export function nativeApprovalDescription(plan,{action='apply'}={}){
 }
 export function windowsGuiApprovalScript(plan,action='apply'){
   // Do not interpolate untrusted manifest values into PowerShell instructions.
-  const withRoute=plan.tierACutoverRequested===true;
-  const message=(withRoute?'ChatGPT Commander - package + Tier-A main route\n'
+  const withRoute=plan.connectionMigrationRequested===true;
+  const message=(withRoute?'ChatGPT Commander - package + client connection main route\n'
     :'ChatGPT Commander - package only\n')+
     nativeApprovalDescription(plan,{action})+'\nTransaction: '+plan.transactionId+
     (withRoute
@@ -140,7 +144,7 @@ export function windowsGuiApprovalScript(plan,action='apply'){
     "$label.SetBounds(20,15,605,188)",
     "$label.Text=$message",
     "$approve=New-Object System.Windows.Forms.Button",
-    "$approve.Text='"+(withRoute?'Approve package + Tier-A route':'Approve package only')+"'",
+    "$approve.Text='"+(withRoute?'Approve package + client connection route':'Approve package only')+"'",
     "$approve.SetBounds(240,215,220,36)",
     "$approve.DialogResult=[System.Windows.Forms.DialogResult]::Yes",
     "$decline=New-Object System.Windows.Forms.Button",
@@ -234,8 +238,8 @@ export async function nativeApproval(plan,{
     const seat=ownerSeatResolver();
     // Show the exact package scope. Never obtain consent from a redirected
     // stdin, an environment boolean, a fake pin, or an external IPC message.
-    const withRoute=plan.tierACutoverRequested===true;
-    const prompt=(withRoute?'Commander native package + Tier-A main chat route\n'
+    const withRoute=plan.connectionMigrationRequested===true;
+    const prompt=(withRoute?'Commander native package + client connection main chat route\n'
       :'Commander native package only\n')+
       nativeApprovalDescription(plan,{action})+'\nTransaction: '+plan.transactionId+
       (withRoute
@@ -258,10 +262,10 @@ export async function nativeApproval(plan,{
   const rl=createInterface({input:process.stdin,output:process.stdout});
   try{
     // Read-only display contains no credentials and cannot be used for Worker.
-    console.error((plan.tierACutoverRequested===true
-      ?'Package + Tier-A native ':'Package-only native ')+plan.platform+' '+
+    console.error((plan.connectionMigrationRequested===true
+      ?'Package + client connection native ':'Package-only native ')+plan.platform+' '+
       nativeApprovalDescription(plan,{action})+
-      (plan.tierACutoverRequested===true
+      (plan.connectionMigrationRequested===true
         ?' (AUTHENTICATED CHAT WITNESS REQUIRED; NO J01).'
         :' (NO TUNNEL CUTOVER).'));
     console.error('Type EXACT transaction ID to approve the displayed scope:');
@@ -316,52 +320,22 @@ export async function nativeCli(argv=process.argv.slice(2)){
     const {inspectNativeActivationReadiness}=await import('./native-activation-readiness.mjs');
     return inspectNativeActivationReadiness();
   }
-  if(readOnly==='tierAPreflight'){
-    // A precise, single, READ-ONLY owner-native plan. No user-provided
-    // file/cert path, arbitrary probe or JSON approval is accepted.
+  if(['connectionPreflight','connectionIngress','connectionStatus'].includes(readOnly)){
+    // One profile/port contract for all read-only connection observations.
     if(argv.length!==3||typeof argv[1]!=='string'
       ||!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(argv[1])
       ||['.','..'].includes(argv[1])
-      ||typeof argv[2]!=='string'
-      ||!/^[1-9][0-9]{3,4}$/.test(argv[2])
+      ||typeof argv[2]!=='string'||!/^[1-9][0-9]{3,4}$/.test(argv[2])
       ||Number(argv[2])<1024||Number(argv[2])>65535)
       fail('UNIVERSAL_NATIVE_CLI_ARGUMENTS_INVALID');
-    const {inspectNativeTierAPreflight}=await import('./native-tier-a-preflight.mjs');
-    return inspectNativeTierAPreflight({
-      profile:argv[1],protectedPort:Number(argv[2])
-    });
-  }
-  if(readOnly==='tierAIngress'){
-    // Only the existing OS owner/private-pair profile may be selected.
-    // No target URL, path, cert, key, backend override or action arguments.
-    if(argv.length!==3||typeof argv[1]!=='string'
-      ||!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(argv[1])
-      ||['.','..'].includes(argv[1])
-      ||typeof argv[2]!=='string'
-      ||!/^[1-9][0-9]{3,4}$/.test(argv[2])
-      ||Number(argv[2])<1024||Number(argv[2])>65535)
-      fail('UNIVERSAL_NATIVE_CLI_ARGUMENTS_INVALID');
-    const {inspectNativeTierAReadOnlyIngress}
-      =await import('./native-tier-a-ingress-observer.mjs');
-    return inspectNativeTierAReadOnlyIngress({
-      profile:argv[1],protectedPort:Number(argv[2])
-    });
-  }
-  if(readOnly==='tierAQualification'){
-    // Both independent owner-native proofs MUST refer to one exact profile
-    // and one exact protected port. No bypass or synthetic positive flag.
-    if(argv.length!==3||typeof argv[1]!=='string'
-      ||!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(argv[1])
-      ||['.','..'].includes(argv[1])
-      ||typeof argv[2]!=='string'
-      ||!/^[1-9][0-9]{3,4}$/.test(argv[2])
-      ||Number(argv[2])<1024||Number(argv[2])>65535)
-      fail('UNIVERSAL_NATIVE_CLI_ARGUMENTS_INVALID');
-    const {qualifyNativeTierAReadOnly}
-      =await import('./native-tier-a-preflight.mjs');
-    return qualifyNativeTierAReadOnly({
-      profile:argv[1],protectedPort:Number(argv[2])
-    });
+    const args={profile:argv[1],protectedPort:Number(argv[2])};
+    const {inspectConnectionPreflight,inspectConnectionStatus}=
+      await import('./native-connection-preflight.mjs');
+    const {inspectConnectionIngress}=await import('./native-connection-ingress.mjs');
+    const observe={connectionPreflight:inspectConnectionPreflight,
+      connectionIngress:inspectConnectionIngress,connectionStatus:inspectConnectionStatus};
+    const result=await observe[readOnly](args);
+    return result;
   }
   // Trusted owner GH CLI, explicit immutable repository ID and tag; read-only.
   // A publication observation is NOT a grant, install, approval or cutover.

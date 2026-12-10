@@ -14,16 +14,16 @@ import {inspectWindowsEnrolledOwnerPair}
 import {deriveWorkerId} from './worker-identity-authority.mjs';
 import {normalizeV2Route} from './v2-routing-contract.mjs';
 import {createV012NativeOwnerWorkerSecurityFactory}
-  from './v012-native-owner-worker-security-factory.mjs';
+  from './native-owner-worker-security-factory.mjs';
 import {createV012OwnerGrantAdministration}
-  from './v012-owner-grant-administration.mjs';
+  from './owner-grant-administration.mjs';
 import {createWindowsOwnerWorkerKeyEvidence,createWindowsOwnerDpapiWorkerReader}
-  from './v012-owner-worker-key-evidence-windows.mjs';
+  from './owner-worker-key-evidence-windows.mjs';
 import {createWindowsPersistedOwnerPairResolver}
-  from './v012-owner-persistent-pair-windows.mjs';
+  from './owner-persistent-pair-windows.mjs';
 import {createV012OwnerProductionOperationRoute,
   createV012OwnerProductionRouteVerifier,v012ProductionTargetForTool}
-  from './v012-production-operation-route.mjs';
+  from './production-operation-route.mjs';
 
 const ID=/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const HEX=/^[a-f0-9]{64}$/;

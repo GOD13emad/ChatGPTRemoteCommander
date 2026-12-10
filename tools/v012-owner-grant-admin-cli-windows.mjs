@@ -10,7 +10,7 @@ import {createWindowsNativeOwnerSessionProvider,
   resolveWindowsNativeOwnerRoamingDirectory}
   from '../src/native-owner-session-provider-windows.mjs';
 import {readLiveV012OwnerAdminChannel}
-  from '../src/v012-owner-grant-admin-windows.mjs';
+  from '../src/owner-grant-admin-windows.mjs';
 
 const fail=code=>{throw Object.assign(new Error(code),{code});};
 const ACTIONS=Object.freeze({

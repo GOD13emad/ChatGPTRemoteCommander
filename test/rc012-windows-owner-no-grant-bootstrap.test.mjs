@@ -1,9 +1,12 @@
 import fsForSourceOnly from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
 // Windows NO_GRANT owner-pair bootstrap source QA: pure boundary tests.
 // No GUI, native owner approval, secrets, Tunnel or installed Core is used.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  resolveWindowsEnrolledPairPaths,
   assertWindowsNoGrantOwnerPairScope,
   createWindowsNoGrantSecurity,
   createOwnerPrivatePairBootstrap
@@ -147,9 +150,9 @@ test('bootstrap reads core-attested host identity rather than untrusted config p
  assert.match(moduleSource,/trustedCoreHostId/);
  assert.match(coreSource,/trustedCoreHostId:config\.deviceName/);
  assert.match(coreSource,/trustedCoreBindAddress:config\.host/);
- assert.match(moduleSource,/case 'chatgpt-remote-commander'/);
- assert.match(moduleSource,/case 'MMZ'/);
- assert.match(moduleSource,/case 'saeed-emad'/);
+ assert.match(moduleSource,/const leaf=profile==='chatgpt-remote-commander'/);
+ assert.match(moduleSource,/PROFILE_NOT_ENROLLED/);
+ assert.doesNotMatch(moduleSource,/case 'MMZ'|case 'saeed-emad'/);
 });
 function requireFsForSourceOnly(){return fsForSourceOnly;}
 
@@ -254,4 +257,27 @@ foreach($name in @('owner-tunnel-trust.json','server.key','client.crt','server.c
   }finally{
     await rm(temp,{recursive:true,force:true});
   }
+});
+
+test('existing primary alias and arbitrary independently enrolled profiles resolve without account hardcoding',{skip:process.platform!=='win32'},()=>{
+ const dir=fsForSourceOnly.mkdtempSync(path.join(os.tmpdir(),'rc-native-profile-'));
+ const ownerRoot=path.join(dir,'ChatGPTRemoteCommander');
+ const pairRoot=path.join(ownerRoot,'private-pair');
+ try{
+   fsForSourceOnly.mkdirSync(path.join(pairRoot,'default'),{recursive:true});
+   fsForSourceOnly.mkdirSync(path.join(pairRoot,'owner-research-host'),{recursive:true});
+   fsForSourceOnly.mkdirSync(path.join(pairRoot,'another-authorized-account'),{recursive:true});
+    fsForSourceOnly.writeFileSync(path.join(pairRoot,'file-not-a-profile'),'INERT');
+   const primary=resolveWindowsEnrolledPairPaths({roaming:dir,profile:'chatgpt-remote-commander'});
+   assert.equal(primary.pairDir,path.join(pairRoot,'default'));
+   const research=resolveWindowsEnrolledPairPaths({roaming:dir,profile:'owner-research-host'});
+   assert.equal(research.pairDir,path.join(pairRoot,'owner-research-host'));
+   const second=resolveWindowsEnrolledPairPaths({roaming:dir,profile:'another-authorized-account'});
+   assert.equal(second.pairDir,path.join(pairRoot,'another-authorized-account'));
+   for(const name of ['default','missing-owner','file-not-a-profile','OWNER-RESEARCH-HOST','../other','.','..','invalid/owner','test..hidden'])
+     assert.throws(()=>resolveWindowsEnrolledPairPaths({roaming:dir,profile:name}),
+       {code:'RC012_WINDOWS_NO_GRANT_PROFILE_NOT_ENROLLED'},name);
+   // Directory discovery returns NO proof of credential, grant, or chat identity.
+   assert.deepEqual(Object.keys(research).sort(),['ownerRoot','pairDir','pairRoot']);
+ }finally{fsForSourceOnly.rmSync(dir,{recursive:true,force:true});}
 });

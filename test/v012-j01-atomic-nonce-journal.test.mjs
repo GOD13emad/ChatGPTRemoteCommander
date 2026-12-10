@@ -7,7 +7,7 @@ import {randomUUID,createHash} from 'node:crypto';
 import {canonicalJ01Grant} from '../src/gui-j01-owner-grant-verifier.mjs';
 import {V2GrantRegistry} from '../src/v2-grant-registry.mjs';
 import {createV012J01AtomicNonceJournal}
-  from '../src/v012-j01-atomic-nonce-journal.mjs';
+  from '../src/owner-authorization-nonce-journal.mjs';
 
 const RP='review.owner.example';
 const CRED=Buffer.alloc(32,47).toString('base64url');
@@ -481,7 +481,7 @@ test('four independent processes sharing one synthetic registry accept one nonce
   const claim=f.claim({signCount:0});
   const code=[
     "import {V2GrantRegistry} from "+JSON.stringify(new URL('../src/v2-grant-registry.mjs',import.meta.url).href)+";",
-    "import {createV012J01AtomicNonceJournal} from "+JSON.stringify(new URL('../src/v012-j01-atomic-nonce-journal.mjs',import.meta.url).href)+";",
+    "import {createV012J01AtomicNonceJournal} from "+JSON.stringify(new URL('../src/owner-authorization-nonce-journal.mjs',import.meta.url).href)+";",
     "const v=JSON.parse(process.argv[1]);",
     "const r=new V2GrantRegistry({directory:v.directory,authorizeAdministration:async()=>false,now:()=>v.now});",
     "try {const journal=createV012J01AtomicNonceJournal({grantRegistry:r,pinnedEnrollment:v.pin,now:()=>v.now});",

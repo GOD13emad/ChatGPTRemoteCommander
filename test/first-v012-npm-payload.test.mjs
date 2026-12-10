@@ -36,7 +36,7 @@ test('first 0.12 npm archive is one unified installable runtime without legacy a
     .requiredEmbeddedCoreFiles;
   for(const file of required) assert.ok(files.has(file),'missing 0.12 install authority: '+file);
   for(const file of [
-    'src/v012-private-core-runtime.mjs','src/v101-v2-protected-dispatcher.mjs',
+    'src/private-core-runtime.mjs','src/protected-dispatcher.mjs',
     'src/v2-mcp-http-ingress.mjs','src/server-v0.3.mjs',
     'tools/universal-install/native-cli.mjs','docs/release-train-0.12.json'
   ]) assert.ok(files.has(file),'missing integrated Core: '+file);

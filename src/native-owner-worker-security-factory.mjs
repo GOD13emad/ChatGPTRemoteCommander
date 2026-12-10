@@ -6,7 +6,7 @@
 import {createWorkerIdentityAuthority}
   from './worker-identity-authority.mjs';
 import {createV012PrivateNativeWorkerGrantAdapter}
-  from './v012-private-native-worker-adapter.mjs';
+  from './private-native-worker-adapter.mjs';
 
 const ID=/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const HASH=/^[a-f0-9]{64}$/;

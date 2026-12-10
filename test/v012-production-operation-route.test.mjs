@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {normalizeV2Route,assertV2CallerBinding} from '../src/v2-routing-contract.mjs';
-import {createV012OwnerProductionOperationRoute,createV012OwnerProductionRouteVerifier} from '../src/v012-production-operation-route.mjs';
+import {createV012OwnerProductionOperationRoute,createV012OwnerProductionRouteVerifier} from '../src/production-operation-route.mjs';
 import {WORKFLOW_TOOL_DEFINITIONS,PROJECT_ENGINE_TOOL_DEFINITIONS} from '../src/workflow-tools.mjs';
 const native=Object.freeze({
  hostId:'host1',profileId:'owner',principalId:'principal',conversationId:'pair-a',
@@ -78,7 +78,7 @@ test('invalid entropy and tool catalog fail closed',()=>{
 
 test('trusted production route verifier binds mutations and opaque read IDs',async()=>{
  const {createV012OwnerProductionRouteVerifier}=await import(
-  '../src/v012-production-operation-route.mjs');
+  '../src/production-operation-route.mjs');
  const verify=createV012OwnerProductionRouteVerifier({
   catalog,isMutation:tool=>tool==='run_shell'
  });

@@ -19,7 +19,7 @@ import {createLinuxSignedBrokerTransport}
 import {resolveLinuxNativeOwnerWitnessPaths}
   from './linux-native-owner-witness-paths.mjs';
 import {deriveV101PrivatePairSessionHandle}
-  from './v101-private-pair-native-owner-stack.mjs';
+  from './private-pair-native-owner-stack.mjs';
 
 const ID=/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const fail=code=>{throw Object.assign(new Error(code),{code});};

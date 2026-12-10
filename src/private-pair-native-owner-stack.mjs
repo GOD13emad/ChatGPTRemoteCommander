@@ -4,9 +4,9 @@
 import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {createWindowsV101OwnerSecurityStack}
-  from './v101-windows-owner-security-bootstrap.mjs';
+  from './owner-security-bootstrap-windows.mjs';
 import {createLinuxV101OwnerSecurityStack}
-  from './v101-linux-owner-security-bootstrap.mjs';
+  from './owner-security-bootstrap-linux.mjs';
 import {createV2PrivateOwnerSessionProofAuthority}
   from './v2-private-owner-session-proof.mjs';
 

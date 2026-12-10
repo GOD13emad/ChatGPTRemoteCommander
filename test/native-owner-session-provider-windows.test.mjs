@@ -10,7 +10,7 @@ import {createWindowsNativeOwnerSessionProvider,
 import {
   createWindowsV101OwnerSecurityStack,
   createWindowsV101V2CandidateHost
-} from '../src/v101-windows-owner-security-bootstrap.mjs';
+} from '../src/owner-security-bootstrap-windows.mjs';
 
 const SID='S-1-5-21-111-222-333-1001';
 const POWERSHELL='C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe';

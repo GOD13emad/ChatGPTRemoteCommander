@@ -6,7 +6,7 @@
 import {isProxy} from 'node:util/types';
 import {normalizeV2Route} from './v2-routing-contract.mjs';
 import {deriveV101PrivatePairSessionHandle}
-  from './v101-private-pair-native-owner-stack.mjs';
+  from './private-pair-native-owner-stack.mjs';
 
 const ID=/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const HASH=/^[a-f0-9]{64}$/;

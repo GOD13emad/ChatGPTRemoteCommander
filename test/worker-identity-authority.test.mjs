@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync } from 'node:crypto';
-import {signV012NativeWorkerEnrollment} from '../src/v012-native-worker-registration-signer.mjs';
+import {signV012NativeWorkerEnrollment} from '../src/native-worker-registration-signer.mjs';
 import {
   createWorkerIdentityAuthority, deriveWorkerId, verifyWorkerRegistration
 } from '../src/worker-identity-authority.mjs';

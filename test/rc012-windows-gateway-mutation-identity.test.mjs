@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {isWindowsOwnerProductionMutation as mut} from '../src/rc012-owner-native-production-bootstrap-windows.mjs';
-import {createV012OwnerProductionOperationRoute,createV012OwnerProductionRouteVerifier} from '../src/v012-production-operation-route.mjs';
+import {createV012OwnerProductionOperationRoute,createV012OwnerProductionRouteVerifier} from '../src/production-operation-route.mjs';
 const catalog=[{name:'system_status',annotations:{readOnlyHint:true}},{name:'workflow_status',annotations:{readOnlyHint:true}},{name:'operation_start',annotations:{readOnlyHint:false}},{name:'delivery_claim',annotations:{readOnlyHint:false}},{name:'workflow_note',annotations:{readOnlyHint:false}},{name:'workflow_run_start',annotations:{readOnlyHint:false}},{name:'run_shell',annotations:{readOnlyHint:false}},{name:'unannotated'}];
 const isMutation=tool=>mut(catalog,tool);
 const native={hostId:'host1',profileId:'owner',principalId:'principal',conversationId:'pair-a',operationId:'owner-bind',target:{kind:'desktop-seat',id:'current-owner'}};

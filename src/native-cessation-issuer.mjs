@@ -4,7 +4,7 @@
 import {createHash,createPublicKey,sign,KeyObject} from 'node:crypto';
 import {isTrustedProcessCessationProof,serializeProcessCessationProof} from './process-containment.mjs';
 import {NATIVE_CESSATION_CERTIFICATE_DOMAIN,encodeNativeCessationCertificateClaims,
-  normalizeNativeCessationExpected,verifyNativeCessationCertificate} from './v012-native-cessation-certificate.mjs';
+  normalizeNativeCessationExpected,verifyNativeCessationCertificate} from './native-cessation-certificate.mjs';
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 const terminal=new Set(['SUCCEEDED','FAILED','TIMED_OUT','CANCELLED']);
 export function issueObservedNativeCessationCertificate({

@@ -243,12 +243,12 @@ test('single native Linux package must contain the actual v0.12 protected Core, 
  const files=[
   'runtime/node','tunnel/native-tunnel-launch.sh','tunnel/tunnel-client',
   'native-config-preflight.mjs','app/src/server-v0.3.mjs',
-  'app/src/v012-private-core-runtime.mjs',
+  'app/src/private-core-runtime.mjs',
   'app/src/v2-private-pair-mcp-http-ingress.mjs',
   'app/src/v2-private-tunnel-https-gateway.mjs',
   'app/src/v2-private-pair-operation-gate.mjs',
   'app/src/v2-private-signed-worker-grant-adapter.mjs',
-  'app/src/v101-private-pair-native-owner-stack.mjs',
+  'app/src/private-pair-native-owner-stack.mjs',
   'app/src/native-owner-session-provider-linux.mjs',
   'app/src/native-tunnel-attestor.mjs','app/package.json'
  ];
@@ -269,7 +269,7 @@ test('single native Linux package must contain the actual v0.12 protected Core, 
   fs.truncateSync(runtime,257*1024*1024);
   assert.equal(inspectLinuxNativeCorePayload(root),false);
   fs.truncateSync(runtime,125*1024*1024);
-  const probe=path.join(root,'app/src/v012-private-core-runtime.mjs');
+  const probe=path.join(root,'app/src/private-core-runtime.mjs');
   fs.unlinkSync(probe);
   assert.equal(inspectLinuxNativeCorePayload(root),false);
   // Ordinary Windows CI does not have SeCreateSymbolicLinkPrivilege;
