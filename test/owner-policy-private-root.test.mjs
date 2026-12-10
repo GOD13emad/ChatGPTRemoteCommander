@@ -305,3 +305,59 @@ test('R157 GitHub-hosted STANDARD account receives exact owner-only synthetic co
     <script.indexOf('if($childProcess.ExitCode -ne 0)',afterGrant),
     'cannot qualify a hosted standard-user run before owner-private input setup');
 });
+
+
+test('Windows PowerShell 7 owner-input ACL guard accepts private/readonly and denies writable inputs', {
+  skip:process.platform!=='win32'
+}, async t=>{
+  const update=fs.readFileSync(path.resolve(import.meta.dirname,'../auto-update-windows.ps1'),'utf8');
+  assert.match(update,/Get-Acl -LiteralPath \$target -ErrorAction Stop/,
+    'use cross-runtime native SID/DACL reader, not PS5-only instance extension');
+  const begin=update.indexOf('function Assert-OwnerPolicyInputNoForeignWrite(');
+  const end=update.indexOf('function Get-RoutePath(',begin);
+  assert.ok(begin>=0&&end>begin);
+  const code=[
+    "$ErrorActionPreference='Stop'",
+    update.slice(begin,end),
+    'Assert-OwnerPolicyInputNoForeignWrite $env:QA_OWNER_POLICY_FILE',
+    "Write-Output 'PS7_OWNER_POLICY_INPUT_ACCEPTED'"
+  ].join('\n');
+  const root=path.join(os.homedir(),'rc-ps7-ownerpolicy-input-'+randomUUID());
+  await ensureWindowsMonitorDirectories([root],{create:true});
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  const file=path.join(root,'native-input.json');
+  fs.writeFileSync(file,'{"marker":"synthetic"}',{mode:0o600});
+  const run=input=>spawnSync('pwsh.exe',
+    ['-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',
+      Buffer.from(code,'utf16le').toString('base64')],{
+      env:{...process.env,QA_OWNER_POLICY_FILE:input},
+      encoding:'utf8',timeout:15000,windowsHide:true
+    });
+  const grant=(target,rights)=>{
+    const result=spawnSync('icacls.exe',[target,'/grant','*S-1-1-0:'+rights],{
+      encoding:'utf8',timeout:10000,windowsHide:true
+    });
+    assert.equal(result.status,0,result.stderr||result.stdout);
+  };
+  const clean=run(file);
+  assert.equal(clean.status,0,clean.stderr||clean.stdout);
+  assert.match(clean.stdout,/PS7_OWNER_POLICY_INPUT_ACCEPTED/);
+  grant(file,'(R)');
+  const readonly=run(file);
+  assert.equal(readonly.status,0,
+    'foreign READ-only ACE must not invalidate owner policy on PS7');
+  grant(file,'(W)');
+  const writable=run(file);
+  assert.notEqual(writable.status,0,
+    'foreign WRITE ACE must fail closed on PS7');
+  assert.match(writable.stderr,/PRIMARY_POLICY_INPUT_ACL_UNTRUSTED/);
+  assert.ok(!writable.stderr.includes(file),'must not reveal owner path');
+  const second=path.join(root,'native-second.json');
+  fs.writeFileSync(second,'{"marker":"other"}',{mode:0o600});
+  assert.equal(run(second).status,0,'clean second file must be accepted');
+  grant(root,'(M)');
+  const parentWritable=run(second);
+  assert.notEqual(parentWritable.status,0,
+    'foreign-writable parent must fail closed on PS7');
+  assert.match(parentWritable.stderr,/PRIMARY_POLICY_INPUT_ACL_UNTRUSTED/);
+});

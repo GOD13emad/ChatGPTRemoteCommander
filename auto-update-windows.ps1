@@ -279,13 +279,10 @@ function Assert-OwnerPolicyInputNoForeignWrite([string]$File){
         ($target -eq $parent -and -not $node.PSIsContainer)){
         throw 'INPUT_NODE_UNTRUSTED'
       }
-      $acl=if($node.PSIsContainer){
-        ([IO.DirectoryInfo]::new($target)).GetAccessControl(
-          [Security.AccessControl.AccessControlSections]'Owner,Access')
-      }else{
-        ([IO.FileInfo]::new($target)).GetAccessControl(
-          [Security.AccessControl.AccessControlSections]'Owner,Access')
-      }
+      # PowerShell 7 does not expose the .NET ACL extension as an instance
+      # FileInfo/DirectoryInfo.GetAccessControl method. Get-Acl is native and
+      # preserves the same Windows SID/DACL evidence in both PS5 and PS7.
+      $acl=Get-Acl -LiteralPath $target -ErrorAction Stop
       if($trusted -notcontains
         $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value){
         throw 'INPUT_OWNER_UNTRUSTED'
