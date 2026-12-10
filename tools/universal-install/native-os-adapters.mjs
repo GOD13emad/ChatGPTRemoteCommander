@@ -258,6 +258,15 @@ export function linuxNativeRuntimeFingerprint(run,{requireInactiveForFresh=false
   }
   return shaOfRuntime(JSON.stringify({schema:3,active}));
 }
+// The NSIS package may still be the old version while the owner-limited
+// Canary is stopped. A general process fingerprint is not a Canary witness.
+export async function recoverWindowsCanaryOrDeny(canary){
+  if(typeof canary?.recoverUnchanged!=='function')
+    fail('RC012_CANARY_TRANSITION_RECOVERY_UNVERIFIED');
+  try{await canary.recoverUnchanged();}
+  catch{fail('RC012_CANARY_TRANSITION_RECOVERY_UNVERIFIED');}
+}
+
 /** Effects are internal methods; executeNativeTransaction supplies owner
  * approval, exclusive journal and pre/post-effect reconciliation. */
 export function createNativeOsAdapter({
@@ -424,7 +433,8 @@ export function createNativeOsAdapter({
     if(eligible){
       if(activeOwnerCanaryTransition){
         canary=activeOwnerCanaryTransition;
-        await canary.prepareRollbackRecovery();
+        try{await canary.prepareRollbackRecovery();}
+        catch{fail('RC012_CANARY_TRANSITION_RECOVERY_UNVERIFIED');}
       }else{
         const {prepareWindowsCanaryPackageTransition}=
           await import('./native-canary-package-transition-windows.mjs');
@@ -437,12 +447,10 @@ export function createNativeOsAdapter({
           activeOwnerCanaryTransition=canary;
           try{await canary.suspend();}
           catch(error){
-            // No NSIS launch yet. Recover a partially stopped owner Canary;
-            // leave exact evidence intact if its original state is uncertain.
-            try{
-              await canary.recoverUnchanged();
-              activeOwnerCanaryTransition=null;
-            }catch{/* Failed recovery is NOT a successful owner upgrade. */}
+            // No NSIS launch yet. A failed owner Task recovery must retain
+            // the transaction lock, even if the package version is unchanged.
+            await recoverWindowsCanaryOrDeny(canary);
+            activeOwnerCanaryTransition=null;
             throw error;
           }
         }
@@ -480,16 +488,17 @@ export function createNativeOsAdapter({
       }
     }catch(error){
       if(canary){
-        // If NSIS demonstrably never advanced, recover the original private
-        // Canary and owner Task before the shared transaction reconciles.
-        // An unknown/new package keeps recovery state for exact rollback.
-        try{
-          const now=await snapshot();
-          if(now.version===canary.originalVersion){
-            await canary.recoverUnchanged();
-            activeOwnerCanaryTransition=null;
-          }
-        }catch{/* Preserve the original effect error and retained evidence. */}
+        // An unreadable package state is unresolved; never translate it to
+        // NO_CHANGE_VERIFIED without the independent Canary recovery witness.
+        let now;
+        try{now=await snapshot();}
+        catch{fail('RC012_CANARY_TRANSITION_RECOVERY_UNVERIFIED');}
+        if(now.version===canary.originalVersion){
+          await recoverWindowsCanaryOrDeny(canary);
+          activeOwnerCanaryTransition=null;
+        }
+        // New/unknown package state retains the exact original transition
+        // for the shared transaction's one verified rollback attempt.
       }
       throw error;
     }
