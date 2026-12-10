@@ -16,6 +16,12 @@ const sha=b=>createHash('sha256').update(b).digest('hex');
 const eq=(a,b)=>typeof a==='string'&&typeof b==='string'&&
   path.win32.normalize(a).toLowerCase()===path.win32.normalize(b).toLowerCase();
 const q=s=>"'"+s.replaceAll("'","''")+"'";
+const SHA256_PS=[
+  "function Get-Rc012Sha256([string]$file){",
+  "  $stream=[IO.File]::Open($file,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)",
+  "  try{$digest=[Security.Cryptography.SHA256]::Create();try{return ([BitConverter]::ToString($digest.ComputeHash($stream))).Replace('-','').ToLowerInvariant()}finally{$digest.Dispose()}}finally{$stream.Dispose()}",
+  "}"
+];
 
 export function planWindowsNativeCanarySourcePin(bytes,fromHead,toHead){
   if(!Buffer.isBuffer(bytes)||bytes.length<64||bytes.length>131072||
@@ -198,14 +204,15 @@ function replacePinAtomic(file,before,after,runPowerShell){
   try{
     const lines=[
       "$ErrorActionPreference='Stop'",
+      ...SHA256_PS,
       "$old="+q(file),
       "$new="+q(pending),
       "$backup="+q(backup),
-      "if((Get-FileHash -LiteralPath $old -Algorithm SHA256).Hash.ToLowerInvariant() -cne '"+sha(before)+"'){throw 'RC012_CANARY_TRANSITION_CAS_MISMATCH'}",
+      "if((Get-Rc012Sha256 $old) -cne '"+sha(before)+"'){throw 'RC012_CANARY_TRANSITION_CAS_MISMATCH'}",
       "if(Test-Path -LiteralPath $backup){throw 'RC012_CANARY_TRANSITION_BACKUP_COLLISION'}",
       "[IO.File]::Replace($new,$old,$backup)",
-      "if((Get-FileHash -LiteralPath $old -Algorithm SHA256).Hash.ToLowerInvariant() -cne '"+sha(after)+"'){throw 'RC012_CANARY_TRANSITION_REPLACE_FAILED'}",
-      "if((Get-FileHash -LiteralPath $backup -Algorithm SHA256).Hash.ToLowerInvariant() -cne '"+sha(before)+"'){throw 'RC012_CANARY_TRANSITION_BACKUP_UNVERIFIED'}",
+      "if((Get-Rc012Sha256 $old) -cne '"+sha(after)+"'){throw 'RC012_CANARY_TRANSITION_REPLACE_FAILED'}",
+      "if((Get-Rc012Sha256 $backup) -cne '"+sha(before)+"'){throw 'RC012_CANARY_TRANSITION_BACKUP_UNVERIFIED'}",
       "[Console]::Out.Write('RC012_CANARY_PIN_REBOUND')"
     ];
     if(runPowerShell(lines.join('\n'),25000)!=='RC012_CANARY_PIN_REBOUND')
@@ -231,8 +238,9 @@ function restorePinFromBackup(file,originalSha,runPowerShell){
     fail('RC012_CANARY_TRANSITION_RECOVERY_COLLISION');
   const lines=[
     "$ErrorActionPreference='Stop'",
+    ...SHA256_PS,
     "[IO.File]::Replace("+q(backup)+","+q(file)+","+q(superseded)+")",
-    "if((Get-FileHash -LiteralPath "+q(file)+" -Algorithm SHA256).Hash.ToLowerInvariant() -cne '"+originalSha+"'){throw 'RC012_CANARY_TRANSITION_RECOVERY_INVALID'}",
+    "if((Get-Rc012Sha256 "+q(file)+") -cne '"+originalSha+"'){throw 'RC012_CANARY_TRANSITION_RECOVERY_INVALID'}",
     "[Console]::Out.Write('RC012_CANARY_PIN_RESTORED')"
   ];
   if(runPowerShell(lines.join('\n'),25000)!=='RC012_CANARY_PIN_RESTORED')

@@ -30,6 +30,11 @@ const PRODUCT='ChatGPTRemoteCommander';
 const fail=(code)=>{throw Object.assign(new Error(code),{code});};
 const assert=(condition,code)=>{if(!condition)fail(code);};
 const sha=value=>createHash('sha256').update(value).digest('hex');
+// Only fixed uppercase failure codes enter owner journal receipts; never paths,
+// child stderr, network responses, GUI strings or caller-provided secrets.
+const journalFailureCode=error=>typeof error?.code==='string'
+  &&/^[A-Z][A-Z0-9_]{2,100}$/.test(error.code)
+  ?error.code:'FAILED_VERIFICATION';
 const required=['inspect','snapshot','install','verify','restore'];
 const CONNECTION_BASELINE_SCHEMA='rc-native-connection-baseline-v1';
 const CONNECTION_PROOF_SCHEMA='rc-native-connection-proof-v1';
@@ -401,12 +406,16 @@ export async function executeNativeTransaction({
     });fail('UNIVERSAL_NATIVE_EFFECT_OUTCOME_UNKNOWN');}
     if(observed.version===before.version&&compatibleObserved(observed,spec)
       &&sameRuntime(before,observed)){
-      await journal.write('NO_CHANGE_VERIFIED',{action});
+      await journal.write('NO_CHANGE_VERIFIED',{
+        action,reason:journalFailureCode(primaryError)
+      });
       fail('UNIVERSAL_NATIVE_EFFECT_FAILED_BASELINE_PRESERVED');
     }
     if(action==='apply'&&observed.version===spec.candidate.version
       &&compatibleObserved(observed,spec)&&sameRuntime(before,observed)){
-      await journal.write('ROLLBACK_STARTED',{reason:'FAILED_VERIFICATION'});
+      await journal.write('ROLLBACK_STARTED',{
+        reason:journalFailureCode(primaryError)
+      });
       try{
         if(spec.installationKind==='fresh')
           await adapter.uninstall(spec.candidate,plan);
@@ -416,7 +425,9 @@ export async function executeNativeTransaction({
           &&restored.registeredInstallCount===before.registeredInstallCount
           &&sameRuntime(before,restored),
           'UNIVERSAL_NATIVE_ROLLBACK_VERIFICATION_FAILED');
-        await journal.write('ROLLBACK_VERIFIED',{reason:primaryError?.code||'NATIVE_FAILURE'});
+        await journal.write('ROLLBACK_VERIFIED',{
+          reason:journalFailureCode(primaryError)
+        });
       }catch{
         await journal.write('NEEDS_MANUAL_RECONCILIATION',{
           action,reason:'ROLLBACK_UNVERIFIED'

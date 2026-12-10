@@ -291,3 +291,75 @@ test('foreign Canary owner process is never treated as a startup delay',async()=
     assert.equal(control.head,NEW);
   }finally{control.cleanup();}
 });
+
+async function useRealWindowsPrivatePinEffect(injections){
+  const {spawnSync}=await import('node:child_process');
+  const originalRun=injections.runPowerShell;
+  let verifiedEffects=0;
+  injections.runPowerShell=(script,...rest)=>{
+    const forward=script.includes('[IO.File]::Replace($new,$old,$backup)');
+    const restore=script.includes('RC012_CANARY_PIN_RESTORED')
+      &&script.includes('[IO.File]::Replace(');
+    if(!forward&&!restore)return originalRun(script,...rest);
+    assert.ok(script.includes('function Get-Rc012Sha256('));
+    assert.ok(!script.includes('Get-FileHash'));
+    const exe='C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe';
+    const encoded=Buffer.from(script,'utf16le').toString('base64');
+    const p=spawnSync(exe,['-NoLogo','-NoProfile','-NonInteractive',
+      '-EncodedCommand',encoded],{
+      encoding:'utf8',windowsHide:true,timeout:25000,maxBuffer:16384
+    });
+    assert.equal(p.status,0,
+      'RC012_PRIVATE_PIN_REAL_WINDOWS_EFFECT_FAILED: '+String(p.stderr).slice(-600));
+    assert.equal(p.stdout.trim(),
+      forward?'RC012_CANARY_PIN_REBOUND':'RC012_CANARY_PIN_RESTORED');
+    verifiedEffects++;
+    return p.stdout.trim();
+  };
+  return ()=>verifiedEffects;
+}
+
+test('real Windows PowerShell atomically replaces a private owner-only source pin',{
+  skip:process.platform!=='win32'
+},async()=>{
+  const {control,injections}=await simulatedOwnerCanary();
+  try{
+    const effects=await useRealWindowsPrivatePinEffect(injections);
+    const s=await prepareWindowsCanaryPackageTransition({
+      installedVersion:'0.12.0-dev.8',...injections
+    });
+    await s.suspend();
+    control.setPackage('0.12.0-dev.9',NEW);
+    const result=await s.complete({version:'0.12.0-dev.9',expectedHead:NEW});
+    assert.equal(result.nativeCanaryRebound,true);
+    assert.equal(effects(),1);
+    assert.equal(control.head,NEW);
+    assert.equal(control.running,true);
+  }finally{control.cleanup();}
+});
+test('real Windows PowerShell restores exact private source pin after failed witness',{
+  skip:process.platform!=='win32'
+},async()=>{
+  const {control,injections}=await simulatedOwnerCanary();
+  try{
+    const effects=await useRealWindowsPrivatePinEffect(injections);
+    const s=await prepareWindowsCanaryPackageTransition({
+      installedVersion:'0.12.0-dev.8',...injections
+    });
+    await s.suspend();
+    control.setPackage('0.12.0-dev.9',NEW);
+    control.failNextBinding();
+    await assert.rejects(s.complete({version:'0.12.0-dev.9',
+      expectedHead:NEW}),/MCP_WITNESS_TEMP_FAIL/);
+    assert.equal(control.head,NEW);
+    assert.equal((await import('node:fs')).existsSync(control.backup),true);
+    await s.prepareRollbackRecovery();
+    assert.equal(control.head,OLD);
+    control.setPackage('0.12.0-dev.8',OLD);
+    const receipt=await s.complete({version:'0.12.0-dev.8',expectedHead:OLD});
+    assert.equal(receipt.nativeCanaryRebound,true);
+    assert.equal(control.running,true);
+    assert.equal(effects(),2);
+    assert.equal((await import('node:fs')).existsSync(control.backup),false);
+  }finally{control.cleanup();}
+});
