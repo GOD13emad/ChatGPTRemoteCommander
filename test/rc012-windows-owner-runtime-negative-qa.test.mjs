@@ -133,20 +133,21 @@ test('readiness cannot promote Windows task or spoofed witness into production',
   const r=await inspectNativeActivationReadiness({
     platform:'windows',packageFactory,
     windowsServiceFactory:()=>({read:()=>read(snapshot())}),
-    witnessProbe:async()=>{witnessCalled=true;return {authenticated:true,healthzStatus:200,readyzStatus:200};}
+    // Use the Windows probe contract, never a live owner-machine observation.
+    windowsCanaryProbe:async()=>{witnessCalled=true;return {authenticated:true,healthzStatus:200,readyzStatus:200};}
   });
   assert.equal(r.packageIntegrityVerified,true);
   assert.equal(r.windowsOwnerTaskRegistered,true);
   assert.equal(r.serviceState,'REGISTERED_READ_ONLY_CANARY');
   assert.equal(r.nativeCandidateServiceObserved,false);
   assert.equal(r.nativeHealthObserved,false);
-  assert.equal(r.witnessState,'NOT_YET_QUALIFIED');
+  assert.equal(r.witnessState,'UNVERIFIED');
   assert.equal(r.ownerConsentGranted,false);
   assert.equal(r.signedWorkerGrantVerified,false);
   assert.equal(r.productionActivationAuthorized,false);
   assert.equal(r.mainChatCutoverVerified,false);
   assert.equal(r.changesApplied,false);
-  assert.equal(witnessCalled,false);
+  assert.equal(witnessCalled,true);
   assert.ok(r.blockers.includes('nativeOwnerConsentRequired'));
 });
 
