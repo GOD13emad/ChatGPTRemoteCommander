@@ -14,14 +14,31 @@ import {fileURLToPath} from 'node:url';
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const cli=path.join(root,'tools/universal-install/native-cli.mjs');
 const osName=process.platform==='win32'?'windows':process.platform;
+// Node 22 emits an experimental node:sqlite warning on stderr after the
+// native CLI's structured JSON receipt. Silence ONLY ExperimentalWarning in
+// child test processes; preserve every other warning and production CLI output.
+const nativeCliTestNodeFlags=Number(process.versions.node.split('.')[0])===22
+  ?['--disable-warning=ExperimentalWarning']:[];
 function run(args,env=process.env,{timeoutMs=12000}={}){
-  const r=spawnSync(process.execPath,[cli,...args],{
+  const r=spawnSync(process.execPath,[...nativeCliTestNodeFlags,cli,...args],{
     encoding:'utf8',windowsHide:true,timeout:timeoutMs,
     maxBuffer:8192,env
   });
   assert.equal(r.error,undefined,String(r.error||''));
   return r;
 }
+test('Node 22 native CLI fixture hides only experimental SQLite warnings',()=>{
+  if(!nativeCliTestNodeFlags.length)return;
+  // This is a synthetic process, not an owner grant or deployment.
+  const probe=spawnSync(process.execPath,[...nativeCliTestNodeFlags,
+    '--input-type=module','-e',
+    "import 'node:sqlite'; process.emitWarning('NATIVE_CLI_OTHER_WARNING_SENTINEL')"
+  ],{encoding:'utf8',windowsHide:true,timeout:12000,maxBuffer:8192});
+  assert.equal(probe.error,undefined);
+  assert.equal(probe.status,0,probe.stderr);
+  assert.doesNotMatch(probe.stderr,/ExperimentalWarning/);
+  assert.match(probe.stderr,/NATIVE_CLI_OTHER_WARNING_SENTINEL/);
+});
 test('common native CLI rejects wrong argument shape before any external effect',()=>{
   for(const args of [
     ['--apply','--manifest','relative.json'],
