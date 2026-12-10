@@ -90,8 +90,7 @@ const DIAGNOSTIC_NATIVE_FAILURE_CODES=new Set([
   'UNIVERSAL_NATIVE_NSIS_EFFECT_FAILED',
   'UNIVERSAL_NATIVE_POST_EFFECT_VERIFICATION_FAILED',
 ]);
-function classifiedNativeFailure(error){
-  const code=error?.code;
+function classifiedNativeFailure(code){
   return typeof code==='string'&&DIAGNOSTIC_NATIVE_FAILURE_CODES.has(code)
     ?code:'FAILED_VERIFICATION';
 }
@@ -378,7 +377,7 @@ export async function executeNativeTransaction({
     await journal.write('INTENT_COMMITTED',{
       transactionId:plan.transactionId,action,version:desiredVersion
     });
-    let primaryError,routeEffectStarted=false,phase='NATIVE_EFFECT';
+    let primaryFailureReason='FAILED_VERIFICATION',routeEffectStarted=false,phase='NATIVE_EFFECT';
     const nativeEffectNeeded=!(routeBaseline&&atCandidate);
     try{
       if(nativeEffectNeeded){
@@ -436,16 +435,18 @@ export async function executeNativeTransaction({
         observedVersion:after.version,reversible:action==='apply'
       });
     }catch(error){
-      primaryError=error;
-      // Preserve a bounded, allowlisted diagnosis before owner recovery.
-      // Never use message/stack or dynamic raw error codes as journal data.
+      // A caller-controlled code getter may change or throw: read it once.
+      let primaryCode=null;
+      try{primaryCode=error?.code;}catch{}
+      primaryFailureReason=journalFailureCode(primaryCode);
+      // Persist bounded public phase and exact allowlisted code only.
       await journal.write('NATIVE_EFFECT_FAILURE_CLASSIFIED',{
-        action,reason:phase+':'+classifiedNativeFailure(error)
+        action,reason:phase+':'+primaryFailureReason
       });
       // Owner Canary recovery is a separate protected runtime invariant.
       // An unchanged NSIS version or generic process digest cannot prove it.
       // Do not release the journal lock or replay an uncertain package effect.
-      if(error?.code==='RC012_CANARY_TRANSITION_RECOVERY_UNVERIFIED'){
+      if(primaryCode==='RC012_CANARY_TRANSITION_RECOVERY_UNVERIFIED'){
         await journal.write('NEEDS_MANUAL_RECONCILIATION',{
           action,reason:'CANARY_RECOVERY_UNVERIFIED'
         });
@@ -453,7 +454,7 @@ export async function executeNativeTransaction({
       }
       // The exact route was externally changed before our route effect.
       // No automatic package rollback is safe until that drift is reconciled.
-      if(error?.code==='NATIVE_CONNECTION_ROUTE_DRIFT_RECONCILE')
+      if(primaryCode==='NATIVE_CONNECTION_ROUTE_DRIFT_RECONCILE')
         throw error;
       if(routeEffectStarted){
         try{
@@ -486,14 +487,14 @@ export async function executeNativeTransaction({
     if(observed.version===before.version&&compatibleObserved(observed,spec)
       &&sameRuntime(before,observed)){
       await journal.write('NO_CHANGE_VERIFIED',{
-        action,reason:journalFailureCode(primaryError)
+        action,reason:primaryFailureReason
       });
       fail('UNIVERSAL_NATIVE_EFFECT_FAILED_BASELINE_PRESERVED');
     }
     if(action==='apply'&&observed.version===spec.candidate.version
       &&compatibleObserved(observed,spec)&&sameRuntime(before,observed)){
       await journal.write('ROLLBACK_STARTED',{
-        reason:journalFailureCode(primaryError)
+        reason:primaryFailureReason
       });
       try{
         if(spec.installationKind==='fresh')
@@ -505,7 +506,7 @@ export async function executeNativeTransaction({
           &&sameRuntime(before,restored),
           'UNIVERSAL_NATIVE_ROLLBACK_VERIFICATION_FAILED');
         await journal.write('ROLLBACK_VERIFIED',{
-          reason:journalFailureCode(primaryError)
+          reason:primaryFailureReason
         });
       }catch{
         await journal.write('NEEDS_MANUAL_RECONCILIATION',{
