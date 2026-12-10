@@ -78,6 +78,7 @@ async function simulatedOwnerCanary(){
     get packageVersion(){return packageVersion;},
     get head(){return JSON.parse(fs.readFileSync(files.config)).nativeOwnerService.sourceHead;},
     get backup(){return path.join(root,'.native-owner-source-pin.rollback');},
+    stopScript:null,
     corruptConfig(){fs.appendFileSync(files.config,' ')},
     failNextBinding(){failBindingOnce=true},
     setPackage,
@@ -98,13 +99,20 @@ async function simulatedOwnerCanary(){
       if(failBindingOnce){failBindingOnce=false;throw Error('MCP_WITNESS_TEMP_FAIL');}
       const raw=fs.readFileSync(files.config);
       return {configPath:files.config,sourceHead:JSON.parse(raw).nativeOwnerService.sourceHead,
-        configSha256:H(raw),corePort:53201,protectedPort:53202};
+        configSha256:H(raw),corePort:53201,protectedPort:53202,
+        installedExecutable:'C:\\Owner\\remote-commander-unified\\Remote Commander.exe',
+        coreEntrypoint:'C:\\Owner\\remote-commander-unified\\resources\\core\\src\\server-v0.3.mjs'};
     },
+    inspectProcess:()=>({schema:'rc-native-owner-process-observation-v1',
+      pid:12345,startedAtMs:1720000000000,ownerVerified:true,
+      executableVerified:true,parentLauncherVerified:true,
+      sameOwnerProcessForBothPorts:true,loopbackOnly:true}),
     inspectWitness:async()=>({scope:'OWNER_PINNED_READ_ONLY_CANARY',
       nativeOwnerProcessVerified:true,legacyCoreProtected:true,
       installedVersion:packageVersion,sourceHead:packageHead}),
     runPowerShell:s=>{
       if(s.includes('Stop-ScheduledTask')){
+        control.stopScript=s;
         if(!running)throw Error('TEST_TASK_DOUBLE_STOP');
         running=false;return 'RC012_OWNER_TASK_STOPPED';
       }
@@ -141,6 +149,10 @@ test('signed owner package upgrade rebinds one source pin and restores only its 
     assert.equal(s.wasRunning,true);
     await s.suspend();
     assert.equal(control.running,false);
+    assert.match(control.stopScript,/Stop-Process -Id \$pinPid/);
+    assert.match(control.stopScript,/GetOwnerSid/);
+    assert.match(control.stopScript,/ToUnixTimeMilliseconds/);
+    assert.match(control.stopScript,/RC012_CANARY_TRANSITION_ORPHAN_IDENTITY_DRIFT/);
     control.setPackage('0.12.0-dev.9',NEW);
     const receipt=await s.complete({version:'0.12.0-dev.9',expectedHead:NEW});
     assert.equal(receipt.nativeCanaryRebound,true);
@@ -207,5 +219,20 @@ test('concurrent config write refuses owner-canary upgrade before source pin mut
       expectedHead:NEW}),{code:'RC012_CANARY_TRANSITION_CONCURRENT_CONFIG_CHANGE'});
     assert.equal(control.head,OLD);
     assert.equal(control.running,false);
+  }finally{control.cleanup();}
+});
+
+test('unverified orphan process witness blocks Task effect before package mutation',async()=>{
+  const {control,injections}=await simulatedOwnerCanary();
+  try{
+    const session=await prepareWindowsCanaryPackageTransition({
+      installedVersion:'0.12.0-dev.8',...injections,
+      inspectProcess:()=>({pid:12345,startedAtMs:1720000000000})
+    });
+    await assert.rejects(session.suspend(),
+      {code:'RC012_CANARY_TRANSITION_PINNED_PROCESS_REQUIRED'});
+    assert.equal(control.running,true);
+    assert.equal(control.stopScript,null);
+    assert.equal(control.head,OLD);
   }finally{control.cleanup();}
 });
