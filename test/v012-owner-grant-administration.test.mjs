@@ -439,6 +439,17 @@ test('renewal journal classifier redacts arbitrary error text and accepts exact 
   'UNCLASSIFIED');
  assert.equal(safeSignedWorkerRenewalFailureCode(new Error('private /tmp/file')),
   'UNCLASSIFIED');
+ // Regex-shaped user input is not an authoritative, enumerated error code.
+ for(const code of ["RC012_OWNER_PRIVATE_ACCESSKEY_123","V2_SESSION_SECRET_OWNER_123","WORKFLOW_PRIVATE_SECRET_123","WORKER_IDENTITY_USER_TOKEN_123","ERR_SQLITE_PRIVATE_PATH_123"]){
+   assert.equal(safeSignedWorkerRenewalFailureCode({code}),
+     'UNCLASSIFIED');
+ }
+ assert.equal(safeSignedWorkerRenewalFailureStage('SIGNED_REGISTER',
+   {code:'RC012_OWNER_PRIVATE_ACCESSKEY_123'}),
+   'UNCLASSIFIED_SIGNED_REGISTER');
+ assert.equal(safeSignedWorkerRenewalFailureCode({
+   get workerIdentityCode(){throw Error('private-key');}
+ }), 'UNCLASSIFIED');
 });
 
 test('renewal diagnostic stage classification never emits private error text',()=>{
