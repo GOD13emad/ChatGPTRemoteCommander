@@ -311,8 +311,10 @@ test('Windows PowerShell 7 owner-input ACL guard accepts private/readonly and de
   skip:process.platform!=='win32'
 }, async t=>{
   const update=fs.readFileSync(path.resolve(import.meta.dirname,'../auto-update-windows.ps1'),'utf8');
-  assert.match(update,/Get-Acl -LiteralPath \$target -ErrorAction Stop/,
-    'use cross-runtime native SID/DACL reader, not PS5-only instance extension');
+  assert.match(update,/if\(\$PSVersionTable\.PSVersion\.Major -lt 6\)/,
+    'PS5 native instance ACL contract remains enforced');
+  assert.match(update,/\[IO\.FileSystemAclExtensions\]::GetAccessControl\(/,
+    'PS7 static native ACL contract remains enforced');
   const begin=update.indexOf('function Assert-OwnerPolicyInputNoForeignWrite(');
   const end=update.indexOf('function Get-RoutePath(',begin);
   assert.ok(begin>=0&&end>begin);
