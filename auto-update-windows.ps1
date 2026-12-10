@@ -250,12 +250,84 @@ function Assert-OwnerPolicyParentNoForeignWrite([string]$Root) {
     }
   }
 }
+# Caller-selected owner-policy JSON must not be modifiable by foreign local
+# principals. A foreign READ ACE is permitted; a foreign WRITE ACE is not.
+# Use native Windows SID/DACL evidence before the private output stage.
+function Assert-OwnerPolicyInputNoForeignWrite([string]$File){
+  try{
+    if([string]::IsNullOrWhiteSpace($File) -or
+      $File -notmatch '^[A-Za-z]:\\' -or
+      -not [IO.Path]::GetFullPath($File).Equals($File,
+        [StringComparison]::OrdinalIgnoreCase)){
+      throw 'INVALID_INPUT_PATH'
+    }
+    $parent=[IO.Path]::GetDirectoryName($File)
+    $user=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    $trusted=@($user,'S-1-5-18','S-1-5-32-544')
+    $write=[Security.AccessControl.FileSystemRights]::WriteData -bor
+      [Security.AccessControl.FileSystemRights]::AppendData -bor
+      [Security.AccessControl.FileSystemRights]::WriteAttributes -bor
+      [Security.AccessControl.FileSystemRights]::WriteExtendedAttributes -bor
+      [Security.AccessControl.FileSystemRights]::Delete -bor
+      [Security.AccessControl.FileSystemRights]::DeleteSubdirectoriesAndFiles -bor
+      [Security.AccessControl.FileSystemRights]::ChangePermissions -bor
+      [Security.AccessControl.FileSystemRights]::TakeOwnership
+    foreach($target in @($parent,$File)){
+      $node=Get-Item -LiteralPath $target -Force -ErrorAction Stop
+      if(($node.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+        ($target -eq $File -and $node.PSIsContainer) -or
+        ($target -eq $parent -and -not $node.PSIsContainer)){
+        throw 'INPUT_NODE_UNTRUSTED'
+      }
+      # PowerShell 5.1 exposes the native FileInfo/DirectoryInfo instance
+      # ACL reader. PowerShell 7 exposes the same native SID/DACL evidence via
+      # the static .NET FileSystemAclExtensions API. Avoid module autoload.
+      $sections=[Security.AccessControl.AccessControlSections]'Owner,Access'
+      if($PSVersionTable.PSVersion.Major -lt 6){
+        if($node.PSIsContainer){
+          $acl=([IO.DirectoryInfo]::new($target)).GetAccessControl($sections)
+        }else{
+          $acl=([IO.FileInfo]::new($target)).GetAccessControl($sections)
+        }
+      }elseif($node.PSIsContainer){
+        $acl=[IO.FileSystemAclExtensions]::GetAccessControl(
+          [IO.DirectoryInfo]::new($target),$sections)
+      }else{
+        $acl=[IO.FileSystemAclExtensions]::GetAccessControl(
+          [IO.FileInfo]::new($target),$sections)
+      }
+      if($trusted -notcontains
+        $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value){
+        throw 'INPUT_OWNER_UNTRUSTED'
+      }
+      foreach($ace in $acl.GetAccessRules($true,$true,
+        [Security.Principal.SecurityIdentifier])){
+        if($ace.AccessControlType -eq 'Allow' -and
+          $trusted -notcontains $ace.IdentityReference.Value -and
+          (($ace.FileSystemRights -band $write) -ne 0)){
+          throw 'INPUT_FOREIGN_WRITE_ACCESS'
+        }
+      }
+    }
+  }catch{
+    # Never disclose filesystem paths, SIDs or inherited native exception text.
+    throw 'PRIMARY_POLICY_INPUT_ACL_UNTRUSTED'
+  }
+}
 function Get-RoutePath([string]$Profile){ Join-Path $RoutingRoot "$Profile.json" }
 function Read-Json([string]$Path){ Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json }
 function Merge-OwnerPolicyConfig([string]$Active,[string]$Canonical,[string]$Profile){
-  if(-not($Active -and (Test-Path -LiteralPath $Active -PathType Leaf))){return $Canonical}
+  if(-not($Active -and (Test-Path -LiteralPath $Active -PathType Leaf))){
+    if($Canonical -and (Test-Path -LiteralPath $Canonical -PathType Leaf)){
+      Assert-OwnerPolicyInputNoForeignWrite ([IO.Path]::GetFullPath($Canonical))
+    }
+    return $Canonical
+  }
   $activePath=[IO.Path]::GetFullPath($Active)
+  Assert-OwnerPolicyInputNoForeignWrite $activePath
   if(-not($Canonical -and (Test-Path -LiteralPath $Canonical -PathType Leaf))){return $activePath}
+  $canonicalPath=[IO.Path]::GetFullPath($Canonical)
+  Assert-OwnerPolicyInputNoForeignWrite $canonicalPath
   $mergeTool=Join-Path $PSScriptRoot 'tools\merge-primary-policy.mjs'
   if(-not(Test-Path -LiteralPath $mergeTool -PathType Leaf)){return $activePath}
   $safeProfile=if($Profile){$Profile}else{'default'}
@@ -283,14 +355,23 @@ function Merge-OwnerPolicyConfig([string]$Active,[string]$Canonical,[string]$Pro
 function Get-PrimaryConfig {
   $route=Get-RoutePath 'default'
   $local=Join-Path $InstallDir 'config.local.json'
-  if(Test-Path $route){
+  if(Test-Path -LiteralPath $route -PathType Leaf){
+    Assert-OwnerPolicyInputNoForeignWrite ([IO.Path]::GetFullPath($route))
     $r=Read-Json $route
     if($r.active.configPath -and (Test-Path -LiteralPath $r.active.configPath -PathType Leaf)){
       return (Merge-OwnerPolicyConfig ([string]$r.active.configPath) $local 'default')
     }
   }
-  if(Test-Path -LiteralPath $local -PathType Leaf){ return [IO.Path]::GetFullPath($local) }
-  return (Join-Path $InstallDir 'config.json')
+  if(Test-Path -LiteralPath $local -PathType Leaf){
+    $localPath=[IO.Path]::GetFullPath($local)
+    Assert-OwnerPolicyInputNoForeignWrite $localPath
+    return $localPath
+  }
+  $basePath=[IO.Path]::GetFullPath((Join-Path $InstallDir 'config.json'))
+  if(Test-Path -LiteralPath $basePath -PathType Leaf){
+    Assert-OwnerPolicyInputNoForeignWrite $basePath
+  }
+  return $basePath
 }
 function Invoke-Mcp([int]$Port,[string]$Name,[hashtable]$Arguments=@{}){
   $body=@{jsonrpc='2.0';id=1;method='tools/call';params=@{name=$Name;arguments=$Arguments;_meta=@{'io.modelcontextprotocol/protocolVersion'='2026-07-28';'io.modelcontextprotocol/clientCapabilities'=@{};'io.modelcontextprotocol/clientInfo'=@{name='remote-commander-updater';version='0.9.10'}}}}|ConvertTo-Json -Depth 20 -Compress

@@ -105,6 +105,65 @@ test('native install failure with candidate present triggers verified exact roll
   assert.equal(f.getVersion(),'0.12.0-dev.8');
   assert.ok(f.events.includes('ROLLBACK_VERIFIED'));
 });
+test('native failures are classified before rollback with bounded secret-free journal evidence',async()=>{
+  const cases=[
+    {code:'RC012_CANARY_TRANSITION_NATIVE_WITNESS_DENIED',
+      expected:'NATIVE_EFFECT:RC012_CANARY_TRANSITION_NATIVE_WITNESS_DENIED'},
+    {code:'RC012_CANARY_TRANSITION_PRIVATE_SECRET_AAAAA',
+      expected:'NATIVE_EFFECT:FAILED_VERIFICATION'}
+  ];
+  for(const sample of cases){
+    const root=fs.mkdtempSync(path.join(os.homedir(),'rc-universal-native-qa-'));
+    try{
+      const f=fixture('windows'),dir=path.join(root,'journal');
+      const originalInstall=f.adapter.install;
+      f.adapter.install=async(...args)=>{
+        await originalInstall(...args);
+        throw Object.assign(Error('PRIVATE_AUTH_TOKEN=not-for-logs'),{code:sample.code});
+      };
+      await assert.rejects(executeNativeTransaction({
+        action:'apply',...f,journal:createNativeFileJournal({directory:dir})
+      }),{code:'UNIVERSAL_NATIVE_EFFECT_FAILED_ROLLED_BACK'});
+      assert.deepEqual(f.invocations,['install','restore']);
+      const raw=fs.readFileSync(path.join(dir,'events.jsonl'),'utf8');
+      const events=raw.trim().split('\n').map(JSON.parse);
+      const stages=events.map(x=>x.stage);
+      const at=stages.indexOf('NATIVE_EFFECT_FAILURE_CLASSIFIED');
+      assert.ok(at>stages.indexOf('NATIVE_EFFECT_STARTED'));
+      assert.ok(at<stages.indexOf('ROLLBACK_STARTED'));
+      assert.equal(events[at].summary.reason,sample.expected);
+      assert.equal(events.find(x=>x.stage==='ROLLBACK_VERIFIED').summary.reason,
+        sample.expected.split(':')[1]);
+      assert.equal(raw.includes('PRIVATE_AUTH_TOKEN'),false);
+      assert.equal(raw.includes('PRIVATE_SECRET_AAAAA'),false);
+      assert.equal(fs.existsSync(path.join(dir,'install.lock')),false);
+    }finally{fs.rmSync(root,{recursive:true,force:true});}
+  }
+});
+test('post-effect verification failure records its distinct phase before rollback',async()=>{
+  const root=fs.mkdtempSync(path.join(os.homedir(),'rc-universal-native-qa-'));
+  try{
+    const f=fixture('windows'),dir=path.join(root,'journal');
+    const originalVerify=f.adapter.verify;
+    let first=true;
+    f.adapter.verify=async(...args)=>{
+      if(first){first=false;throw Object.assign(Error('PRIVATE_PATH=C:/Users/owner'),
+        {code:'UNIVERSAL_NATIVE_POST_EFFECT_VERIFICATION_FAILED'});}
+      return originalVerify(...args);
+    };
+    await assert.rejects(executeNativeTransaction({
+      action:'apply',...f,journal:createNativeFileJournal({directory:dir})
+    }),{code:'UNIVERSAL_NATIVE_EFFECT_FAILED_ROLLED_BACK'});
+    const raw=fs.readFileSync(path.join(dir,'events.jsonl'),'utf8');
+    const events=raw.trim().split('\n').map(JSON.parse);
+    const classified=events.find(x=>x.stage==='NATIVE_EFFECT_FAILURE_CLASSIFIED');
+    assert.equal(classified.summary.reason,
+      'POST_EFFECT_VERIFY:UNIVERSAL_NATIVE_POST_EFFECT_VERIFICATION_FAILED');
+    assert.ok(events.findIndex(x=>x.stage==='NATIVE_EFFECT_FAILURE_CLASSIFIED')
+      <events.findIndex(x=>x.stage==='ROLLBACK_STARTED'));
+    assert.equal(raw.includes('PRIVATE_PATH='),false);
+  }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
 test('failed verification + failed rollback is retained as unresolved, never called PASS',async()=>{
   const f=fixture();
   f.setMode('wrong-postcheck');
@@ -536,4 +595,187 @@ test('native journal rejects malformed or unrelated activation baseline digest',
   await j.close();
   assert.equal(fs.existsSync(path.join(root,'install.lock')),false);
  }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
+test('Windows Canary recovery uncertainty retains native journal and avoids false NO_CHANGE',async()=>{
+  for(const observed of ['baseline','candidate']){
+    const f=fixture('windows');
+    const unresolved=Object.assign(new Error('RC012_CANARY_TRANSITION_RECOVERY_UNVERIFIED'),
+      {code:'RC012_CANARY_TRANSITION_RECOVERY_UNVERIFIED'});
+    f.adapter.install=async()=>{
+      f.invocations.push('install');
+      if(observed==='candidate')f.setVersion(f.input.candidate.version);
+      throw unresolved;
+    };
+    await assert.rejects(executeNativeTransaction({action:'apply',...f}),
+      {code:'RC012_CANARY_TRANSITION_RECOVERY_UNVERIFIED'});
+    assert.deepEqual(f.invocations,['install'],
+      'uncertain Canary state must not trigger a second package effect');
+    assert.ok(f.events.includes('NEEDS_MANUAL_RECONCILIATION'),
+      'native journal must retain unresolved recovery for owner reconciliation');
+    assert.equal(f.events.includes('NO_CHANGE_VERIFIED'),false);
+    assert.equal(f.events.includes('ROLLBACK_VERIFIED'),false);
+    assert.equal(f.events.at(-1),'close');
+  }
+});
+test('failed NSIS with independently recovered owner Canary may still close cleanly',async()=>{
+  const f=fixture('windows');
+  f.adapter.install=async()=>{f.invocations.push('install');
+    throw new Error('NSIS_FAILED_BEFORE_PACKAGE_SWAP_CANARY_RECOVERED')};
+  await assert.rejects(executeNativeTransaction({action:'apply',...f}),
+    {code:'UNIVERSAL_NATIVE_EFFECT_FAILED_BASELINE_PRESERVED'});
+  assert.deepEqual(f.invocations,['install']);
+  assert.ok(f.events.includes('NO_CHANGE_VERIFIED'));
+  assert.equal(f.events.includes('NEEDS_MANUAL_RECONCILIATION'),false);
+});
+
+test('unverified owner Canary recovery retains a real exclusive journal lock',async()=>{
+  const root=fs.mkdtempSync(path.join(os.homedir(),'rc-canary-unresolved-qa-'));
+  try{
+    const f=fixture('windows'),directory=path.join(root,'journal');
+    f.adapter.install=async()=>{throw Object.assign(
+      new Error('Canary owner Task restoration failed'),
+      {code:'RC012_CANARY_TRANSITION_RECOVERY_UNVERIFIED'}
+    )};
+    await assert.rejects(executeNativeTransaction({
+      action:'apply',...f,journal:createNativeFileJournal({directory})
+    }),{code:'RC012_CANARY_TRANSITION_RECOVERY_UNVERIFIED'});
+    const lock=path.join(directory,'install.lock');
+    assert.equal(fs.existsSync(lock),true);
+    const stages=fs.readFileSync(path.join(directory,'events.jsonl'),'utf8')
+      .trim().split('\n').map(line=>JSON.parse(line).stage);
+    assert.deepEqual(stages,['INTENT_COMMITTED','NATIVE_EFFECT_STARTED',
+      'NATIVE_EFFECT_FAILURE_CLASSIFIED','NEEDS_MANUAL_RECONCILIATION']);
+    await assert.rejects(createNativeFileJournal({directory}).claim('a'.repeat(64)),
+      {code:'UNIVERSAL_NATIVE_INSTALL_LOCK_BUSY'});
+  }finally{fs.rmSync(root,{recursive:true,force:true})}
+});
+test('rollback journal retains only bounded native failure codes, never private messages',async()=>{
+  for(const [code,expected] of [
+    ['RC012_CANARY_TRANSITION_SOURCE_PIN_EFFECT_UNVERIFIED',
+      'RC012_CANARY_TRANSITION_SOURCE_PIN_EFFECT_UNVERIFIED'],
+    ['C:\\Users\\owner\\private-config.json','FAILED_VERIFICATION']
+  ]){
+    const f=fixture('windows'),written=[];
+    f.adapter.install=async()=>{
+      f.setVersion(f.input.candidate.version);
+      throw Object.assign(Error('Sensitive local path: '+code),{code});
+    };
+    const j={...f.journal,write:async(stage,data)=>{
+      written.push({stage,...data});
+      await f.journal.write(stage,data);
+    }};
+    await assert.rejects(executeNativeTransaction({
+      action:'apply',...f,journal:j
+    }),{code:'UNIVERSAL_NATIVE_EFFECT_FAILED_ROLLED_BACK'});
+    assert.equal(written.find(x=>x.stage==='ROLLBACK_STARTED')?.reason,expected);
+    assert.equal(written.find(x=>x.stage==='ROLLBACK_VERIFIED')?.reason,expected);
+    assert.ok(!JSON.stringify(written).includes('Sensitive local path'));
+    assert.equal(f.getVersion(),f.input.previous.version);
+  }
+});
+test('failed native effect before package change logs only sanitized denial',async()=>{
+  const f=fixture('windows'),written=[];
+  f.adapter.install=async()=>{
+    throw Object.assign(Error('Do not log private host settings'),{
+      code:'RC012_CANARY_TRANSITION_REPLACE_NOT_VERIFIED'
+    });
+  };
+  const j={...f.journal,write:async(stage,data)=>{
+    written.push({stage,...data});
+    await f.journal.write(stage,data);
+  }};
+  await assert.rejects(executeNativeTransaction({
+    action:'apply',...f,journal:j
+  }),{code:'UNIVERSAL_NATIVE_EFFECT_FAILED_BASELINE_PRESERVED'});
+  assert.equal(written.find(x=>x.stage==='NO_CHANGE_VERIFIED')?.reason,
+    'RC012_CANARY_TRANSITION_REPLACE_NOT_VERIFIED');
+  assert.ok(!JSON.stringify(written).includes('private host settings'));
+  assert.equal(f.getVersion(),f.input.previous.version);
+});
+
+test('journal never persists attacker-shaped uppercase codes, even with trusted-looking prefixes',async()=>{
+  for(const fakeSecret of [
+    'EXAMPLE_TOKEN_DO_NOT_PERSIST_XYZZY123456',
+    'RC012_CANARY_TRANSITION_EXAMPLE_SECRET_DO_NOT_LOG'
+  ]){
+    const f=fixture('windows'),written=[];
+    f.adapter.install=async()=>{
+      f.setVersion(f.input.candidate.version);
+      throw Object.assign(Error('untrusted boundary'),{code:fakeSecret});
+    };
+    const j={...f.journal,write:async(stage,data)=>{
+      written.push({stage,...data});
+      await f.journal.write(stage,data);
+    }};
+    await assert.rejects(executeNativeTransaction({
+      action:'apply',...f,journal:j
+    }),{code:'UNIVERSAL_NATIVE_EFFECT_FAILED_ROLLED_BACK'});
+    assert.equal(written.find(x=>x.stage==='ROLLBACK_STARTED')?.reason,'FAILED_VERIFICATION');
+    assert.equal(written.find(x=>x.stage==='ROLLBACK_VERIFIED')?.reason,'FAILED_VERIFICATION');
+    assert.equal(JSON.stringify(written).includes(fakeSecret),false);
+  }
+});
+
+test('journal snapshots an untrusted code getter once before rollback and never reads a secret return',async()=>{
+  const f=fixture('windows'),written=[];
+  let reads=0;
+  const e=Error('opaque synthetic');
+  Object.defineProperty(e,'code',{get(){
+    return ++reads===1
+      ?'RC012_CANARY_TRANSITION_REPLACE_NOT_VERIFIED'
+      :'EXAMPLE_TOKEN_SHOULD_NEVER_BE_READ_OR_JOURNALED';
+  }});
+  f.adapter.install=async()=>{
+    f.setVersion(f.input.candidate.version);
+    throw e;
+  };
+  const j={...f.journal,write:async(stage,data)=>{
+    written.push({stage,...data});
+    await f.journal.write(stage,data);
+  }};
+  await assert.rejects(executeNativeTransaction({action:'apply',...f,journal:j}),
+    {code:'UNIVERSAL_NATIVE_EFFECT_FAILED_ROLLED_BACK'});
+  assert.equal(written.find(x=>x.stage==='ROLLBACK_STARTED')?.reason,
+    'RC012_CANARY_TRANSITION_REPLACE_NOT_VERIFIED');
+  assert.equal(written.find(x=>x.stage==='ROLLBACK_VERIFIED')?.reason,
+    'RC012_CANARY_TRANSITION_REPLACE_NOT_VERIFIED');
+  assert.equal(reads,1,'snapshot error.code just once before rollback decisions');
+  assert.equal(JSON.stringify(written).includes('EXAMPLE_TOKEN'),false);
+});
+test('journal falls back to generic denial for a throwing code getter',async()=>{
+  const f=fixture('windows'),written=[];
+  const e=Error('untrusted accessor');
+  Object.defineProperty(e,'code',{get(){throw Error('SECRET_ACCESSOR_TRAP');}});
+  f.adapter.install=async()=>{
+    f.setVersion(f.input.candidate.version);
+    throw e;
+  };
+  const j={...f.journal,write:async(stage,data)=>{
+    written.push({stage,...data});
+    await f.journal.write(stage,data);
+  }};
+  await assert.rejects(executeNativeTransaction({action:'apply',...f,journal:j}),
+    {code:'UNIVERSAL_NATIVE_EFFECT_FAILED_ROLLED_BACK'});
+  assert.equal(written.find(x=>x.stage==='ROLLBACK_STARTED')?.reason,'FAILED_VERIFICATION');
+  assert.equal(written.find(x=>x.stage==='ROLLBACK_VERIFIED')?.reason,'FAILED_VERIFICATION');
+  assert.ok(!JSON.stringify(written).includes('SECRET_ACCESSOR_TRAP'));
+});
+
+test('an installer adapter cannot spoof route-drift to skip exact native rollback',async()=>{
+  const f=fixture('windows'),written=[];
+  f.adapter.install=async()=>{
+    f.setVersion(f.input.candidate.version);
+    throw Object.assign(Error('untrusted adapter synthetic'),{
+      code:'NATIVE_CONNECTION_ROUTE_DRIFT_RECONCILE'
+    });
+  };
+  const j={...f.journal,write:async(stage,data)=>{
+    written.push({stage,...data});
+    await f.journal.write(stage,data);
+  }};
+  await assert.rejects(executeNativeTransaction({action:'apply',...f,journal:j}),
+    {code:'UNIVERSAL_NATIVE_EFFECT_FAILED_ROLLED_BACK'});
+  assert.equal(f.getVersion(),f.input.previous.version);
+  assert.ok(written.some(x=>x.stage==='ROLLBACK_VERIFIED'));
 });
