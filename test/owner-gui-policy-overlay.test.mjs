@@ -7,9 +7,30 @@ import {randomUUID} from 'node:crypto';
 import {ensureWindowsMonitorDirectories} from '../src/browser-companion-windows-private.mjs';
 import {spawnSync} from 'node:child_process';
 import {mergeExplicitOwnerGuiPolicy} from '../src/owner-gui-policy.mjs';
+import {writeWindowsOwnerPolicyStage} from '../src/windows-owner-policy-stage.mjs';
 
 const active = () => ({powerMode:{guiControl:{enabled:true,allowMouse:true,allowKeyboard:true}},runtimeState:'existing-runtime'});
-const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(),'rc-owner-overlay-'));
+// The hosted Windows runner may have an aliased TMP root and an elevated
+// token whose default file owner is Administrators. Test the REAL strict
+// owner policy with its existing native user-owned CREATE_NEW primitive.
+const tmp = async () => {
+  if(process.platform!=='win32')
+    return fs.mkdtempSync(path.join(os.tmpdir(),'rc-owner-overlay-'));
+  const root=path.join(os.homedir(),'rc-owner-overlay-'+randomUUID());
+  assert.equal(fs.existsSync(root),false);
+  await ensureWindowsMonitorDirectories([root],{create:true});
+  return fs.realpathSync.native(root);
+};
+const ownerKey = root => {
+  if(process.platform==='win32'){
+    const key=path.join(root,'.owner-policy-effective-auth.json.tmp-'+randomUUID());
+    writeWindowsOwnerPolicyStage(key,Buffer.from('a'.repeat(64)));
+    return key;
+  }
+  const key=path.join(root,'auth.key');
+  fs.writeFileSync(key,'a'.repeat(64),{mode:0o600});
+  return key;
+};
 const sample = (file) => ({ownerGuiDelegation:{enabled:true,port:48837,authFile:file}});
 
 test('no owner policy stays absent despite Full Power and GUI enabled',async()=>{
@@ -19,9 +40,9 @@ test('no owner policy stays absent despite Full Power and GUI enabled',async()=>
 });
 
 test('explicit observe-only local policy preserves all unrelated active configuration',async()=>{
-  const root=tmp();
+  const root=await tmp();
   try {
-    const secret=path.join(root,'auth.key');fs.writeFileSync(secret,'a'.repeat(64),{mode:0o600});
+    const secret=ownerKey(root);
     const baseline=active(),local=sample(secret);
     const x=await mergeExplicitOwnerGuiPolicy(baseline,local);
     assert.equal(x.merged,true);
@@ -34,9 +55,9 @@ test('explicit observe-only local policy preserves all unrelated active configur
 });
 
 test('invalid or unauthorized policy fails closed before any overlay',async()=>{
-  const root=tmp();
+  const root=await tmp();
   try {
-    const key=path.join(root,'auth.key');fs.writeFileSync(key,'a'.repeat(64),{mode:0o600});
+    const key=ownerKey(root);
     const candidates=[
       {ownerGuiDelegation:{enabled:true,port:80,authFile:key}},
       {ownerGuiDelegation:{enabled:true,port:48837,authFile:'relative.txt'}},
@@ -52,15 +73,9 @@ test('invalid or unauthorized policy fails closed before any overlay',async()=>{
 });
 
 test('native primary policy merger transmits only opted-in observation fields',async()=>{
-  const root=process.platform==='win32'
-    ?path.join(os.homedir(),'rc-owner-gui-qa-'+randomUUID())
-    :tmp();
+  const root=await tmp();
   try {
-    if(process.platform==='win32'){
-      assert.equal(fs.existsSync(root),false);
-      await ensureWindowsMonitorDirectories([root],{create:true});
-    }
-    const key=path.join(root,'auth.key');fs.writeFileSync(key,'a'.repeat(64),{mode:0o600});
+    const key=ownerKey(root);
     const af=path.join(root,'active.json'),lf=path.join(root,'local.json'),out=path.join(root,'owner-policy-effective-qa.json');
     fs.writeFileSync(af,JSON.stringify(active()),{mode:0o600});
     fs.writeFileSync(lf,JSON.stringify(sample(key)),{mode:0o600});
@@ -83,7 +98,7 @@ test('native primary policy merger transmits only opted-in observation fields',a
 
 test('Linux owner GUI credential admission rejects public file, shared parent and aliases',async t=>{
   if(process.platform!=='linux')return t.skip('Linux Unix-mode owner contract');
-  const root=tmp();
+  const root=await tmp();
   try{
     const key=path.join(root,'auth.key');
     fs.writeFileSync(key,'a'.repeat(64),{mode:0o600});
@@ -109,12 +124,9 @@ test('Linux owner GUI credential admission rejects public file, shared parent an
 
 test('Windows native owner GUI credential admission rejects public ACL',async t=>{
   if(process.platform!=='win32')return t.skip('Windows native SID/DACL only');
-  const root=path.join(os.homedir(),'rc-owner-gui-acl-qa-'+randomUUID());
-  assert.equal(fs.existsSync(root),false);
-  await ensureWindowsMonitorDirectories([root],{create:true});
+  const root=await tmp();
   try {
-    const key=path.join(root,'auth.key');
-    fs.writeFileSync(key,'a'.repeat(64),{mode:0o600});
+    const key=ownerKey(root);
     assert.equal((await mergeExplicitOwnerGuiPolicy(active(),sample(key))).merged,true);
     const result=spawnSync('icacls.exe',[key,'/grant','*S-1-1-0:(R)'],{
       encoding:'utf8',windowsHide:true,timeout:10000
