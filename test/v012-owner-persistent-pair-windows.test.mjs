@@ -162,3 +162,29 @@ winTest('same-pair app restart rechecks and reuses the already enrolled epoch',a
   assert.deepEqual(one,two);
   assert.equal(one.bindingId,persistent.bindingId);
 });
+
+winTest('independent delayed Worker/Tunnel attestations must overlap within both short TTLs',async()=>{
+  // Deterministic logical delays: serial 25s+18s exceeds a 15s key
+  // witness TTL, while overlapping proofs finish within their own TTLs.
+  let elapsed=0;
+  const later=(cost,make)=>{
+    const started=elapsed;
+    return Promise.resolve().then(()=>{
+      const issued=started+cost;
+      elapsed=Math.max(elapsed,issued);
+      return make(stamp+issued);
+    });
+  };
+  const fx=fixture({
+    now:()=>stamp+elapsed,
+    getKey:()=>later(25000,at=>({
+      ...key,attestedAtMs:at,expiresAtMs:at+15000
+    })),
+    getTransport:()=>later(18000,at=>({
+      ...transport,lastPollAtMs:at,expiresAtMs:at+15000
+    }))
+  });
+  assert.deepEqual(await fx.resolver(request),persistent);
+  assert.equal(fx.probes.length,2);
+  assert.equal(elapsed,50000);
+});

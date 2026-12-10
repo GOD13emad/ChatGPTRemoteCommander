@@ -63,11 +63,14 @@ export function createWindowsPersistedOwnerPairResolver({
     const before=await resolveOwnerSidHash();
     if(before!==expectedOwnerSidHash)
       fail('RC012_WINDOWS_PERSISTENT_OWNER_CHANGED');
-    // Refresh the shorter-lived Tunnel witness AFTER potentially slow DPAPI
-    // Worker-key attestation. Both are still verified against the same owner
-    // and their independent expiries at the final decision clock.
-    const key=await resolveVerifiedWorkerKey();
-    const transport=await resolveTransportIdentity();
+    // Collect these independent, read-only proofs concurrently: a sequential
+    // Tunnel poll can consume the short expiry of an already-attested Worker
+    // key (and vice versa) without any change in the owner or credentials.
+    // The enclosing pre/post owner SID and the two independent expiry checks
+    // below remain mandatory; this never extends or overrides a witness TTL.
+    const [key,transport]=await Promise.all([
+      resolveVerifiedWorkerKey(),resolveTransportIdentity()
+    ]);
     const after=await resolveOwnerSidHash();
     const t=currentTime(now);
     if(after!==before||t<initial)

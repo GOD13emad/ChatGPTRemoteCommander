@@ -14,8 +14,7 @@ import {createNativeOsAdapter}
   from './native-os-adapters.mjs';
 import {createNativeFileJournal}
   from './native-journal.mjs';
-import {assertWindowsCanaryUpgradeSafe}
-  from './native-canary-upgrade-gate-windows.mjs';
+
 import {createDependencyPlan,discoverProviderTargets,verifyStagedProviderArtifacts,resolveNativeOsPrerequisites,verifyNodeVendorProvenance,readBoundedNativeEvidence} from './dependency-plan.mjs';
 
 import {publicGitHubBackoffStore} from './managed-updates.mjs';
@@ -422,6 +421,12 @@ export async function nativeCli(argv=process.argv.slice(2)){
     // Only AFTER independent source/provenance validation can an upgrade
     // reach Canary admission. Never mask a missing signed rollback pin.
     // A read-only --plan is not owner approval or permission for an effect.
+    // Load the OS Canary probe only after verified publisher/rollback
+    // provenance. A malformed CLI request must produce exactly one bounded
+    // JSON denial, even on Node 22 where loading the native SQLite transitive
+    // module emits an ExperimentalWarning on stderr.
+    const {assertWindowsCanaryUpgradeSafe}=await import(
+      './native-canary-upgrade-gate-windows.mjs');
     await assertWindowsCanaryUpgradeSafe({
       platform:os,installationKind:input.installationKind
     });
