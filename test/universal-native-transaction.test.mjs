@@ -604,3 +604,48 @@ test('journal never persists attacker-shaped uppercase codes, even with trusted-
     assert.equal(JSON.stringify(written).includes(fakeSecret),false);
   }
 });
+
+test('journal snapshots an untrusted code getter once before rollback and never reads a secret return',async()=>{
+  const f=fixture('windows'),written=[];
+  let reads=0;
+  const e=Error('opaque synthetic');
+  Object.defineProperty(e,'code',{get(){
+    return ++reads===1
+      ?'RC012_CANARY_TRANSITION_REPLACE_NOT_VERIFIED'
+      :'EXAMPLE_TOKEN_SHOULD_NEVER_BE_READ_OR_JOURNALED';
+  }});
+  f.adapter.install=async()=>{
+    f.setVersion(f.input.candidate.version);
+    throw e;
+  };
+  const j={...f.journal,write:async(stage,data)=>{
+    written.push({stage,...data});
+    await f.journal.write(stage,data);
+  }};
+  await assert.rejects(executeNativeTransaction({action:'apply',...f,journal:j}),
+    {code:'UNIVERSAL_NATIVE_EFFECT_FAILED_ROLLED_BACK'});
+  assert.equal(written.find(x=>x.stage==='ROLLBACK_STARTED')?.reason,
+    'RC012_CANARY_TRANSITION_REPLACE_NOT_VERIFIED');
+  assert.equal(written.find(x=>x.stage==='ROLLBACK_VERIFIED')?.reason,
+    'RC012_CANARY_TRANSITION_REPLACE_NOT_VERIFIED');
+  assert.equal(reads,1,'snapshot error.code just once before rollback decisions');
+  assert.equal(JSON.stringify(written).includes('EXAMPLE_TOKEN'),false);
+});
+test('journal falls back to generic denial for a throwing code getter',async()=>{
+  const f=fixture('windows'),written=[];
+  const e=Error('untrusted accessor');
+  Object.defineProperty(e,'code',{get(){throw Error('SECRET_ACCESSOR_TRAP');}});
+  f.adapter.install=async()=>{
+    f.setVersion(f.input.candidate.version);
+    throw e;
+  };
+  const j={...f.journal,write:async(stage,data)=>{
+    written.push({stage,...data});
+    await f.journal.write(stage,data);
+  }};
+  await assert.rejects(executeNativeTransaction({action:'apply',...f,journal:j}),
+    {code:'UNIVERSAL_NATIVE_EFFECT_FAILED_ROLLED_BACK'});
+  assert.equal(written.find(x=>x.stage==='ROLLBACK_STARTED')?.reason,'FAILED_VERIFICATION');
+  assert.equal(written.find(x=>x.stage==='ROLLBACK_VERIFIED')?.reason,'FAILED_VERIFICATION');
+  assert.ok(!JSON.stringify(written).includes('SECRET_ACCESSOR_TRAP'));
+});

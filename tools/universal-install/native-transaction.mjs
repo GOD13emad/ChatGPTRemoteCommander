@@ -52,8 +52,8 @@ const JOURNAL_PUBLIC_FAILURE_CODES=new Set([
   'UNIVERSAL_NATIVE_POST_EFFECT_VERIFICATION_FAILED',
   'EACCES','EPERM','ENOENT'
 ]);
-const journalFailureCode=error=>JOURNAL_PUBLIC_FAILURE_CODES.has(error?.code)
-  ?error.code:'FAILED_VERIFICATION';
+const journalFailureCode=code=>JOURNAL_PUBLIC_FAILURE_CODES.has(code)
+  ?code:'FAILED_VERIFICATION';
 const required=['inspect','snapshot','install','verify','restore'];
 const CONNECTION_BASELINE_SCHEMA='rc-native-connection-baseline-v1';
 const CONNECTION_PROOF_SCHEMA='rc-native-connection-proof-v1';
@@ -334,7 +334,7 @@ export async function executeNativeTransaction({
     await journal.write('INTENT_COMMITTED',{
       transactionId:plan.transactionId,action,version:desiredVersion
     });
-    let primaryError,routeEffectStarted=false;
+    let primaryFailureReason='FAILED_VERIFICATION',routeEffectStarted=false;
     const nativeEffectNeeded=!(routeBaseline&&atCandidate);
     try{
       if(nativeEffectNeeded){
@@ -390,10 +390,12 @@ export async function executeNativeTransaction({
         observedVersion:after.version,reversible:action==='apply'
       });
     }catch(error){
-      primaryError=error;
+      let primaryCode=null;
+      try{primaryCode=error?.code;}catch{}
+      primaryFailureReason=journalFailureCode(primaryCode);
       // The exact route was externally changed before our route effect.
       // No automatic package rollback is safe until that drift is reconciled.
-      if(error?.code==='NATIVE_CONNECTION_ROUTE_DRIFT_RECONCILE')
+      if(primaryCode==='NATIVE_CONNECTION_ROUTE_DRIFT_RECONCILE')
         throw error;
       if(routeEffectStarted){
         try{
@@ -426,14 +428,14 @@ export async function executeNativeTransaction({
     if(observed.version===before.version&&compatibleObserved(observed,spec)
       &&sameRuntime(before,observed)){
       await journal.write('NO_CHANGE_VERIFIED',{
-        action,reason:journalFailureCode(primaryError)
+        action,reason:primaryFailureReason
       });
       fail('UNIVERSAL_NATIVE_EFFECT_FAILED_BASELINE_PRESERVED');
     }
     if(action==='apply'&&observed.version===spec.candidate.version
       &&compatibleObserved(observed,spec)&&sameRuntime(before,observed)){
       await journal.write('ROLLBACK_STARTED',{
-        reason:journalFailureCode(primaryError)
+        reason:primaryFailureReason
       });
       try{
         if(spec.installationKind==='fresh')
@@ -445,7 +447,7 @@ export async function executeNativeTransaction({
           &&sameRuntime(before,restored),
           'UNIVERSAL_NATIVE_ROLLBACK_VERIFICATION_FAILED');
         await journal.write('ROLLBACK_VERIFIED',{
-          reason:journalFailureCode(primaryError)
+          reason:primaryFailureReason
         });
       }catch{
         await journal.write('NEEDS_MANUAL_RECONCILIATION',{
