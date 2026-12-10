@@ -952,3 +952,89 @@ test('direct Core tool never opens first-time owner approval if no persisted enr
    error:'private_owner_admission_unavailable'
  });
 });
+
+// Regression: a native Windows owner/PID observation may take 10+ seconds;
+// the exact pinned legacy startup handshake must deny before the Tunnel
+// client's 2-second probe expires. It must NEVER grant discovery or effects.
+test('slow native startup observer fails closed within client deadline',async()=>{
+ let resolveLate,attestCalls=0,ownerCalls=0,effects=0;
+ const slow=new Promise(resolve=>{resolveLate=resolve;});
+ const ingress=createV2PrivatePairMcpIngress({
+  isPinnedBootstrapPeer:()=>true,
+  attestTransport:async()=>{attestCalls++;return slow;},
+  resolveTrustedConversation:async()=>{throw Error('MUST_NOT_RESOLVE_CHAT');},
+  ownerStack:{requestOwnerBinding:async()=>{ownerCalls++;}},
+  operationGate:{execute:async()=>{effects++;}}
+ });
+ const msg=envelope('initialize',{protocolVersion:'2025-11-25',
+  capabilities:{},clientInfo:{name:'bounded-probe',version:'1'}});
+ const res=response(),started=Date.now();
+ try{
+  await ingress.handle(makeRequest(msg),res);
+  assert.equal(res.status,401);
+  assert.deepEqual(JSON.parse(String(res.buffer)),{error:'trusted_transport_required'});
+  assert.ok(Date.now()-started<1900,'pinned native startup must deny before 2s client timeout');
+  assert.equal(attestCalls,1);
+  assert.equal(ownerCalls,0);assert.equal(effects,0);
+ }finally{resolveLate({authenticated:true,peerType:'owner-pinned-private-tunnel-mtls',
+  sessionSource:'native-owner-private-pair'});}
+});
+
+test('fast trusted pinned initialize retains success, unpinned still denied',async()=>{
+ const authorized={authenticated:true,peerType:'owner-pinned-private-tunnel-mtls',
+  sessionSource:'native-owner-private-pair'};
+ const config={
+  attestTransport:async()=>authorized,
+  resolveTrustedConversation:async()=>({source:'native-conversation-attested',sessionHandle:'chat1'}),
+  ownerStack:{requestOwnerBinding:async()=>{throw Error('MUST_NOT_BIND');}},
+  operationGate:{execute:async()=>{throw Error('MUST_NOT_EXECUTE');}}
+ };
+ const msg=envelope('initialize',{protocolVersion:'2025-11-25',capabilities:{},
+  clientInfo:{name:'healthy-probe',version:'1'}});
+ const ok=createV2PrivatePairMcpIngress({...config,isPinnedBootstrapPeer:()=>true});
+ const res=response();await ok.handle(makeRequest(msg),res);
+ assert.equal(res.status,200);
+ assert.equal(JSON.parse(String(res.buffer)).result.protocolVersion,'2025-11-25');
+ const denied=createV2PrivatePairMcpIngress({...config,
+  isPinnedBootstrapPeer:()=>false,attestTransport:async()=>({authenticated:false})});
+ const fail=response();await denied.handle(makeRequest(msg),fail);
+ assert.equal(fail.status,403);
+});
+
+// A real native startup witness can accelerate only the pinned mTLS client's
+// non-effectful MCP metadata; each operation still needs LIVE native proof.
+test('short-lived native startup witness accelerates metadata, never host tools',async()=>{
+ let clock=Date.now(),attests=0,ownerCalls=0,effects=0;
+ const config={
+  startupOwnerTransportProof:Object.freeze({expiresAtMs:clock+12000}),
+  now:()=>clock,isPinnedBootstrapPeer:()=>true,
+  attestTransport:async()=>{attests++;return {authenticated:false};},
+  resolveTrustedConversation:async()=>{throw Error('NOT_REACHED');},
+  ownerStack:{requestOwnerBinding:async()=>{ownerCalls++;}},
+  operationGate:{execute:async()=>{effects++;}}
+ };
+ const ingress=createV2PrivatePairMcpIngress(config);
+ const init=envelope('initialize',{protocolVersion:'2025-11-25',
+  capabilities:{},clientInfo:{name:'trusted-bootstrap',version:'1'}});
+ const ready=response();await ingress.handle(makeRequest(init),ready);
+ assert.equal(ready.status,200);
+ assert.equal(JSON.parse(String(ready.buffer)).result.protocolVersion,'2025-11-25');
+ const catalog=response();await ingress.handle(makeRequest(envelope('tools/list')),catalog);
+ assert.equal(catalog.status,200);
+ assert.deepEqual(JSON.parse(String(catalog.buffer)).result.tools.map(t=>t.name),
+  ['v2_private_status','v2_private_owner_bind','v2_workflow_step']);
+ assert.equal(attests,0,'metadata must not start a slow native observation');
+ const status=response();await ingress.handle(makeRequest(tool('v2_private_status',{})),status);
+ assert.equal(status.status,403);
+ assert.equal(attests,1,'even low-risk private status needs a NEW native observation');
+ const bind=response();await ingress.handle(makeRequest(tool('v2_private_owner_bind',{})),bind);
+ assert.equal(bind.status,403);assert.equal(attests,2);
+ clock+=12001;
+ const stale=response();await ingress.handle(makeRequest(init),stale);
+ assert.equal(stale.status,401,'expired bootstrap witness must not authenticate');
+ assert.equal(attests,3);
+ assert.equal(ownerCalls,0);assert.equal(effects,0);
+ const alien=createV2PrivatePairMcpIngress({...config,isPinnedBootstrapPeer:()=>false});
+ const denied=response();await alien.handle(makeRequest(init),denied);
+ assert.equal(denied.status,403,'unpinned TLS leaf cannot use startup witness');
+});

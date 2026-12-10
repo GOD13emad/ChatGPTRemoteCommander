@@ -294,6 +294,9 @@ export function createV012PrivateCoreRuntime({
         privateOwnerPair:{
           expectedTunnelIdHash:identity.expectedTunnelIdHash,
           expectedOwnerSidHash:identity.expectedOwnerSidHash,
+          ...(identity.startupOwnerTransportProof===undefined?{}:{
+            startupOwnerTransportProof:identity.startupOwnerTransportProof
+          }),
           resolveCurrentOwnerSidHash:readOwner,
           ownerStack:ingressOwnerStack,operationGate:gate,
           trustedToolCatalog:core.catalog,

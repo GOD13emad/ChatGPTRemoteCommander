@@ -327,7 +327,9 @@ export async function createOwnerPrivatePairBootstrap({
     port:pinned.port,
     identity:Object.freeze({
       hostId,profileId:tunnelProfileId,principalId,
-      expectedTunnelIdHash,expectedOwnerSidHash,resolveTransportIdentity
+      expectedTunnelIdHash,expectedOwnerSidHash,resolveTransportIdentity,
+      // A verified bootstrap proof is metadata-only and expires promptly.
+      startupOwnerTransportProof:pinned.identity.startupOwnerTransportProof
     }),
     tls:pinned.tls,
     security:Object.freeze({

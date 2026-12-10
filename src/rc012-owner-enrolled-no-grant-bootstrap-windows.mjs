@@ -282,6 +282,9 @@ export async function inspectWindowsEnrolledOwnerPair({
       principalId:'owner-not-enrolled',
       expectedTunnelIdHash:attested.tunnelIdHash,
       expectedOwnerSidHash:scope.expectedOwnerSidHash,
+      // OS-verified at native bootstrap; only an unexpired, mTLS-pinned
+      // read-only discovery lease may reuse it. Never authorize host effects.
+      startupOwnerTransportProof:attested,
       resolveTransportIdentity:observer.resolveTransportIdentity
     }),
     tls:Object.freeze({

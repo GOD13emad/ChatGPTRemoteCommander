@@ -1420,3 +1420,56 @@ test('PRIVATE TLS bootstrap returns 401 only for pinned initialize without nativ
     f.dispose();
   }
 });
+
+// Real TLS network boundary: an owner-verified, short-lived native bootstrap
+// observation may accelerate protocol metadata but never Native J01 or tools.
+test('pinned real TLS startup witness is metadata-only and expires fail-closed',async t=>{
+ let f;try{f=fixture();}catch{return t.skip('OpenSSL fixture generator unavailable');}
+ let server,clock=Date.now(),nativeChecks=0,ownerCalls=0,effects=0;
+ try{
+  const proof=Object.freeze({...tdata(clock),expiresAtMs:clock+12000});
+  const pair={
+   expectedTunnelIdHash:'a'.repeat(64),expectedOwnerSidHash:'b'.repeat(64),
+   startupOwnerTransportProof:proof,
+   resolveCurrentOwnerSidHash:async()=> 'b'.repeat(64),
+   resolveTrustedConversation:async()=>{throw Error('MUST_NOT_RESOLVE_CHAT');},
+   ownerStack:{requestOwnerBinding:async()=>{ownerCalls++;}},
+   operationGate:{execute:async()=>{effects++;}}
+  };
+  const config={
+   certificatePem:f.serverCert,privateKeyPem:f.serverKey,clientCaPem:f.ca,
+   expectedClientLeafDerSha256:f.clientSha,profileId:'emad',now:()=>clock,
+   resolveTransportIdentity:async()=>{nativeChecks++;return null;},
+   privateOwnerPair:pair
+  };
+  const badProof=Object.freeze({...proof,tunnelIdHash:'f'.repeat(64)});
+  assert.throws(()=>createV2CandidatePrivateTunnelHttpsGateway({...config,
+   privateOwnerPair:{...pair,startupOwnerTransportProof:badProof}}),
+   /V2_PRIVATE_PAIR_STARTUP_PROOF_UNTRUSTED/);
+  server=createV2CandidatePrivateTunnelHttpsGateway(config).createUnboundTlsServer();
+  await new Promise((resolve,reject)=>server.listen(0,'127.0.0.1',resolve).once('error',reject));
+  const port=server.address().port;
+  const rpc=(method,params={})=>({jsonrpc:'2.0',id:111,method,params});
+  const init=rpc('initialize',{protocolVersion:'2025-11-25',
+   capabilities:{},clientInfo:{name:'trusted-real-tls',version:'1'}});
+  const send=message=>privatePairRequest(port,f.clientCert,f.clientKey,message,{},f.ca);
+  const started=Date.now();
+  const initialized=await send(init);
+  assert.equal(initialized.status,200);
+  assert.equal(initialized.body.result.protocolVersion,'2025-11-25');
+  const listed=await send(rpc('tools/list'));
+  assert.equal(listed.status,200);
+  assert.ok(Date.now()-started<1800,'read-only TLS discovery must fit the 2s client probe');
+  assert.equal(nativeChecks,0,'native bootstrap witness already verified at Core start');
+  const owner=await send(rpc('tools/call',{name:'v2_private_owner_bind',arguments:{}}));
+  assert.equal(owner.status,403,'native J01 cannot reuse discovery-only evidence');
+  assert.equal(nativeChecks,1);assert.equal(ownerCalls,0);assert.equal(effects,0);
+  clock+=12001;
+  const stale=await send(init);
+  assert.equal(stale.status,401,'expired proof cannot authenticate a new session');
+  assert.equal(nativeChecks,2);
+ }finally{
+  if(server?.listening)await new Promise(resolve=>server.close(resolve));
+  f.dispose();
+ }
+});

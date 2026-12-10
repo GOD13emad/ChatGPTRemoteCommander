@@ -221,7 +221,7 @@ const TOOLS=Object.freeze([
 export function createV2PrivatePairMcpIngress({
   attestTransport,isPinnedBootstrapPeer=()=>false,resolveTrustedConversation,ownerStack,operationGate,
   trustedToolCatalog=[],validateToolInput,resolveTrustedToolRoute,
-  maxBodyBytes=65536
+  startupOwnerTransportProof=undefined,now=Date.now,maxBodyBytes=65536
 }={}){
   if(typeof attestTransport!=='function'||typeof isPinnedBootstrapPeer!=='function'
     ||typeof ownerStack?.requestOwnerBinding!=='function'
@@ -231,6 +231,16 @@ export function createV2PrivatePairMcpIngress({
     fail('V2_PRIVATE_MCP_TRUSTED_BOOTSTRAP_REQUIRED');
   if(typeof resolveTrustedConversation!=='function')
     fail('V2_PRIVATE_MCP_TRUSTED_CONVERSATION_REQUIRED');
+  if(typeof now!=='function'
+    ||(startupOwnerTransportProof!==undefined
+      &&(!startupOwnerTransportProof
+        ||typeof startupOwnerTransportProof!=='object'
+        ||!Number.isSafeInteger(startupOwnerTransportProof.expiresAtMs))))
+    fail('V2_PRIVATE_MCP_STARTUP_PROOF_INVALID');
+  // Metadata-only lease. Its original evidence came from a live native
+  // PID/socket/owner verification at Core bootstrap, NOT an MCP parameter.
+  // Expiry can never authorize a host tool, native J01, or owner binding.
+  let discoveryExpiry=startupOwnerTransportProof?.expiresAtMs??0;
   const catalog=snapshotTrustedCatalog(trustedToolCatalog);
   if(catalog.length>0&&typeof ownerStack?.nativeSessionBindings?.resolveNativeRoute!=='function')
     fail('V2_PRIVATE_MCP_CANONICAL_ROUTE_REQUIRED');
@@ -270,6 +280,68 @@ export function createV2PrivatePairMcpIngress({
       if(req.method!=='POST'){
         json(res,405,{error:'method_not_allowed'});return;
       }
+      // Native Windows process/owner witness observation can exceed the
+      // Tunnel client's 2-second startup probe. For the exact mTLS-pinned
+      // legacy initialize only, cap that observation and return a DENIAL
+      // (never a success) when it is slow. An effect or tool catalog still
+      // requires a complete native observation, with no deadline bypass.
+      let parsedStartup=null;
+      if(isPinnedBootstrapPeer(req)===true
+        &&header(req,'authorization')===null){
+        parsedStartup=await payload(req,maxBodyBytes);
+        const startupModern=classifyProtocol(req,parsedStartup);
+        const startupId=(Number.isSafeInteger(parsedStartup.id)
+          ||(typeof parsedStartup.id==='string'
+            &&parsedStartup.id.length<=256))?parsedStartup.id:null;
+        if(startupId!==null&&now()<discoveryExpiry){
+          // A fresh in-memory native owner witness plus the exact verified
+          // client mTLS leaf may serve protocol metadata WITHOUT an OS effect.
+          // Every tools/call still performs a NEW complete native attestation.
+          if(parsedStartup.method==='initialize'&&!startupModern){
+            json(res,200,rpc(startupId,{
+              protocolVersion:'2025-11-25',
+              capabilities:{tools:{listChanged:false}},serverInfo:SERVER_INFO
+            }));return;
+          }
+          if(parsedStartup.method==='tools/list'){
+            json(res,200,rpc(startupId,{
+              tools:availableTools,ttlMs:30000,cacheScope:'private'
+            },startupModern),262144);return;
+          }
+          if(parsedStartup.method==='server/discover'&&startupModern){
+            json(res,200,rpc(startupId,{
+              supportedVersions:[MODERN_VERSION,...LEGACY_VERSIONS],
+              capabilities:{tools:{listChanged:false}},
+              ttlMs:30000,cacheScope:'private'
+            },true));return;
+          }
+        }
+        if(parsedStartup.method==='initialize'
+          &&!classifyProtocol(req,parsedStartup)
+          &&(Number.isSafeInteger(parsedStartup.id)
+            ||(typeof parsedStartup.id==='string'
+              &&parsedStartup.id.length<=256))){
+          let timeout=null;
+          const identity=await Promise.race([
+            attestTransport(req),
+            new Promise(resolve=>{
+              timeout=setTimeout(()=>resolve(null),900);
+            })
+          ]).finally(()=>{if(timeout!==null)clearTimeout(timeout);});
+          if(identity?.authenticated!==true
+            ||identity.peerType!=='owner-pinned-private-tunnel-mtls'
+            ||identity.sessionSource!=='native-owner-private-pair'){
+            json(res,401,{error:'trusted_transport_required'});return;
+          }
+          // A fast, fully attested initialize uses the ordinary protocol
+          // metadata path. No catalog, owner binding or Worker grant here.
+          json(res,200,rpc(parsedStartup.id,{
+            protocolVersion:'2025-11-25',
+            capabilities:{tools:{listChanged:false}},
+            serverInfo:SERVER_INFO
+          }));return;
+        }
+      }
       const attested=await attestTransport(req);
       if(attested?.authenticated!==true
         ||attested.peerType!=='owner-pinned-private-tunnel-mtls'
@@ -282,7 +354,7 @@ export function createV2PrivatePairMcpIngress({
         if(isPinnedBootstrapPeer(req)===true){
           let startup=false;
           try{
-            const probe=await payload(req,maxBodyBytes);
+            const probe=parsedStartup??await payload(req,maxBodyBytes);
             startup=probe.method==='initialize'&&!classifyProtocol(req,probe)
               &&(Number.isSafeInteger(probe.id)
                 ||(typeof probe.id==='string'&&probe.id.length<=256));
@@ -291,7 +363,12 @@ export function createV2PrivatePairMcpIngress({
         }
         noteDenial('TUNNEL_ATTESTATION_REJECTED');json(res,403,{error:'trusted_transport_required'});return;
       }
-      const message=await payload(req,maxBodyBytes);
+      // Refresh only the short-lived metadata lease after an independently
+      // successful FULL native attestation. Do not reuse it for tools/call.
+      const current=now();
+      if(Number.isSafeInteger(current))
+        discoveryExpiry=Math.max(discoveryExpiry,current+9000);
+      const message=parsedStartup??await payload(req,maxBodyBytes);
       const id=(typeof message.id==='string'&&message.id.length<=256)
         ||Number.isSafeInteger(message.id)?message.id:null;
       rpcId=id;
