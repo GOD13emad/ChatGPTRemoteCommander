@@ -363,3 +363,61 @@ test('real Windows PowerShell restores exact private source pin after failed wit
     assert.equal((await import('node:fs')).existsSync(control.backup),false);
   }finally{control.cleanup();}
 });
+
+test('slow owner Task startup beyond 25s succeeds only after verified pinned listeners',async()=>{
+  const {control,injections}=await simulatedOwnerCanary();
+  try{
+    const originalProcess=injections.inspectProcess;
+    let reads=0,monotonicMs=1000;
+    const s=await prepareWindowsCanaryPackageTransition({
+      installedVersion:'0.12.0-dev.8',...injections,
+      now:()=>monotonicMs,
+      sleep:async()=>{monotonicMs+=5000;},
+      inspectProcess:()=>{
+        reads++;
+        if(reads>=2&&reads<=7)
+          throw Object.assign(Error('RC_NATIVE_CANARY_PROCESS_UNVERIFIED_LISTENER_MISMATCH'),{
+            code:'RC_NATIVE_CANARY_PROCESS_UNVERIFIED_LISTENER_MISMATCH'
+          });
+        return originalProcess();
+      }
+    });
+    await s.suspend();
+    control.setPackage('0.12.0-dev.9',NEW);
+    const result=await s.complete({version:'0.12.0-dev.9',expectedHead:NEW});
+    assert.equal(result.nativeCanaryRebound,true);
+    assert.ok(monotonicMs-1000>25000,'the old 25s bound would reject this real startup class');
+    assert.equal(reads,8);
+    assert.equal(control.head,NEW);
+    assert.equal(control.running,true);
+  }finally{control.cleanup();}
+});
+test('absent owner Canary listeners beyond 90s still deny without spoofing a PASS',async()=>{
+  const {control,injections}=await simulatedOwnerCanary();
+  try{
+    const originalProcess=injections.inspectProcess;
+    let beforeStartup=true,monotonicMs=1000;
+    const s=await prepareWindowsCanaryPackageTransition({
+      installedVersion:'0.12.0-dev.8',...injections,
+      now:()=>monotonicMs,
+      sleep:async()=>{monotonicMs+=15000;},
+      inspectProcess:()=>{
+        if(beforeStartup)return originalProcess();
+        throw Object.assign(Error('RC_NATIVE_CANARY_PROCESS_UNVERIFIED_LISTENER_MISMATCH'),{
+          code:'RC_NATIVE_CANARY_PROCESS_UNVERIFIED_LISTENER_MISMATCH'
+        });
+      }
+    });
+    await s.suspend();
+    control.setPackage('0.12.0-dev.9',NEW);
+    beforeStartup=false;
+    await assert.rejects(s.complete({version:'0.12.0-dev.9',
+      expectedHead:NEW}),{
+      code:'RC012_CANARY_TRANSITION_STARTUP_LISTENERS_NOT_VERIFIED'
+    });
+    assert.ok(monotonicMs-1000>=90000);
+    assert.equal(control.head,NEW);
+    assert.equal(control.running,true);
+    assert.equal((await import('node:fs')).existsSync(control.backup),true);
+  }finally{control.cleanup();}
+});
