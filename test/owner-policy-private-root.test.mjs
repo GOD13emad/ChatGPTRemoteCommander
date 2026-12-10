@@ -282,3 +282,26 @@ test('Windows Get-PrimaryConfig fallback rejects shared writable route and polic
     'active owner-policy JSON must be checked even without local canonical input');
   assert.match(sharedActive.stderr,/PRIMARY_POLICY_INPUT_ACL_UNTRUSTED/);
 });
+
+
+test('R157 GitHub-hosted STANDARD account receives exact owner-only synthetic config before credential launch',()=>{
+  const script=fs.readFileSync(path.resolve(import.meta.dirname,
+    '../tools/run-r157-standard-user.ps1'),'utf8');
+  const definition=script.indexOf('function Protect-R157HostedScratchConfigInput {');
+  const afterGrant=script.indexOf('  foreach($grant in @(');
+  const admit=script.indexOf('Protect-R157HostedScratchConfigInput -Root $Root -InstallDir $InstallDir -OwnerSid $user.SID',afterGrant);
+  const child=script.indexOf('Start-Process -FilePath $pwsh -ArgumentList $arguments -Credential $credential',admit);
+  assert.ok(definition>=0&&afterGrant>definition&&admit>afterGrant&&child>admit,
+    'exact synthetic config owner admission is required before credential switch');
+  for(const guard of ['R157_HOSTED_DISPOSABLE_CONFIG_OWNER_UNTRUSTED',
+    "RUNNER_ENVIRONMENT -cne 'github-hosted'",
+    "RUNNER_TEMP 'remote-commander-updater-r157'",
+    "'config.json'",'SetAccessRuleProtection($true,$false)',
+    'Set-Acl -LiteralPath $target -AclObject $acl',
+    'CONFIG_BYTES_CHANGED','DACL_OWNER_NOT_BOUND','FOREIGN_WRITE']){
+    assert.ok(script.includes(guard),'R157 source-only fixture guard missing: '+guard);
+  }
+  assert.ok(script.indexOf('Protect-R157HostedScratchConfigInput -Root $Root',afterGrant)
+    <script.indexOf('if($childProcess.ExitCode -ne 0)',afterGrant),
+    'cannot qualify a hosted standard-user run before owner-private input setup');
+});
