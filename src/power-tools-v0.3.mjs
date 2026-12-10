@@ -823,6 +823,13 @@ const ro = { readOnlyHint: true, destructiveHint: false, openWorldHint: false };
 const additive = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
 const localDestructive = { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false };
 const openDestructive = { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true };
+// A mutable Core tool must advertise the same optional caller-generated retry
+// key required by the owner-pinned Native production route. The default local
+// API remains backward compatible; the route refuses missing keys in production.
+const ownerMutationRequestId = Object.freeze({
+  type: 'string', minLength: 1, maxLength: 128,
+  pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$'
+});
 const continuationInputSchema = {
   type: 'object',
   properties: {
@@ -856,7 +863,16 @@ export const powerToolDefinitions = [
   { name: 'read_terminal', description: 'Read a bounded page of buffered terminal stdout/stderr. By default consume=true advances session output cursors; use consume=false for a non-consuming observation. Default is 32 KiB per stream; maxChars is capped at 64 KiB. Optional waitMs long-polls for new output for at most 5 seconds. Use nextStdoutOffset/nextStderrOffset for absolute paging without skipping unread output.', inputSchema: { type: 'object', properties: { id: { type: 'string' }, consume: { type: 'boolean' }, stdoutOffset: { type: 'integer', minimum: 0 }, stderrOffset: { type: 'integer', minimum: 0 }, maxChars: { type: 'integer', minimum: 1, maximum: 65536 }, waitMs: { type: 'integer', minimum: 0, maximum: 5000 } }, required: ['id'], additionalProperties: false }, annotations: { ...ro, readOnlyHint: false } },
   { name: 'send_terminal', description: 'Send input to an explicitly interactive terminal session. One-shot command sessions reject input.', inputSchema: { type: 'object', properties: { id: { type: 'string' }, input: { type: 'string' }, newline: { type: 'boolean' } }, required: ['id', 'input'], additionalProperties: false }, annotations: openDestructive },
   { name: 'stop_terminal', description: 'Stop and optionally remove a persistent terminal session.', inputSchema: { type: 'object', properties: { id: { type: 'string' }, signal: { type: 'string' }, remove: { type: 'boolean' } }, required: ['id'], additionalProperties: false }, annotations: localDestructive }
-];
+].map(definition => definition.annotations?.readOnlyHint === true ? definition : ({
+  ...definition,
+  inputSchema: {
+    ...definition.inputSchema,
+    properties: {
+      ...definition.inputSchema.properties,
+      requestId: ownerMutationRequestId
+    }
+  }
+}));
 export async function prepareDeferredPowerMutation(ctx, name, input) {
   const cfg = power(ctx);
   if (name === 'copy_path' || name === 'move_path') {
