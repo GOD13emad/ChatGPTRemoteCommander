@@ -74,6 +74,7 @@ const DIAGNOSTIC_NATIVE_FAILURE_CODES=new Set([
   'RC012_CANARY_TRANSITION_REPLACE_FAILED',
   'RC012_CANARY_TRANSITION_REPLACE_NOT_VERIFIED',
   'RC012_CANARY_TRANSITION_SOURCE_HEAD_DRIFT',
+  'RC012_CANARY_TRANSITION_SOURCE_PIN_EFFECT_UNVERIFIED',
   'RC012_CANARY_TRANSITION_SOURCE_PIN_AMBIGUOUS',
   'RC012_CANARY_TRANSITION_SOURCE_PIN_INVALID',
   'RC012_CANARY_TRANSITION_STARTUP_LISTENERS_NOT_VERIFIED',
@@ -92,9 +93,11 @@ const DIAGNOSTIC_NATIVE_FAILURE_CODES=new Set([
 function classifiedNativeFailure(error){
   const code=error?.code;
   return typeof code==='string'&&DIAGNOSTIC_NATIVE_FAILURE_CODES.has(code)
-    ?code:'UNCLASSIFIED_NATIVE_ERROR';
+    ?code:'FAILED_VERIFICATION';
 }
 
+// Preserve owner-A caller semantics while admitting only explicit source-defined codes.
+const journalFailureCode=classifiedNativeFailure;
 const required=['inspect','snapshot','install','verify','restore'];
 const CONNECTION_BASELINE_SCHEMA='rc-native-connection-baseline-v1';
 const CONNECTION_PROOF_SCHEMA='rc-native-connection-proof-v1';
@@ -482,12 +485,16 @@ export async function executeNativeTransaction({
     });fail('UNIVERSAL_NATIVE_EFFECT_OUTCOME_UNKNOWN');}
     if(observed.version===before.version&&compatibleObserved(observed,spec)
       &&sameRuntime(before,observed)){
-      await journal.write('NO_CHANGE_VERIFIED',{action});
+      await journal.write('NO_CHANGE_VERIFIED',{
+        action,reason:journalFailureCode(primaryError)
+      });
       fail('UNIVERSAL_NATIVE_EFFECT_FAILED_BASELINE_PRESERVED');
     }
     if(action==='apply'&&observed.version===spec.candidate.version
       &&compatibleObserved(observed,spec)&&sameRuntime(before,observed)){
-      await journal.write('ROLLBACK_STARTED',{reason:'FAILED_VERIFICATION'});
+      await journal.write('ROLLBACK_STARTED',{
+        reason:journalFailureCode(primaryError)
+      });
       try{
         if(spec.installationKind==='fresh')
           await adapter.uninstall(spec.candidate,plan);
@@ -497,7 +504,9 @@ export async function executeNativeTransaction({
           &&restored.registeredInstallCount===before.registeredInstallCount
           &&sameRuntime(before,restored),
           'UNIVERSAL_NATIVE_ROLLBACK_VERIFICATION_FAILED');
-        await journal.write('ROLLBACK_VERIFIED',{reason:classifiedNativeFailure(primaryError)});
+        await journal.write('ROLLBACK_VERIFIED',{
+          reason:journalFailureCode(primaryError)
+        });
       }catch{
         await journal.write('NEEDS_MANUAL_RECONCILIATION',{
           action,reason:'ROLLBACK_UNVERIFIED'

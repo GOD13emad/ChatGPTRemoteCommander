@@ -110,7 +110,7 @@ test('native failures are classified before rollback with bounded secret-free jo
     {code:'RC012_CANARY_TRANSITION_NATIVE_WITNESS_DENIED',
       expected:'NATIVE_EFFECT:RC012_CANARY_TRANSITION_NATIVE_WITNESS_DENIED'},
     {code:'RC012_CANARY_TRANSITION_PRIVATE_SECRET_AAAAA',
-      expected:'NATIVE_EFFECT:UNCLASSIFIED_NATIVE_ERROR'}
+      expected:'NATIVE_EFFECT:FAILED_VERIFICATION'}
   ];
   for(const sample of cases){
     const root=fs.mkdtempSync(path.join(os.homedir(),'rc-universal-native-qa-'));
@@ -649,4 +649,47 @@ test('unverified owner Canary recovery retains a real exclusive journal lock',as
     await assert.rejects(createNativeFileJournal({directory}).claim('a'.repeat(64)),
       {code:'UNIVERSAL_NATIVE_INSTALL_LOCK_BUSY'});
   }finally{fs.rmSync(root,{recursive:true,force:true})}
+});
+test('rollback journal retains only bounded native failure codes, never private messages',async()=>{
+  for(const [code,expected] of [
+    ['RC012_CANARY_TRANSITION_SOURCE_PIN_EFFECT_UNVERIFIED',
+      'RC012_CANARY_TRANSITION_SOURCE_PIN_EFFECT_UNVERIFIED'],
+    ['C:\\Users\\owner\\private-config.json','FAILED_VERIFICATION']
+  ]){
+    const f=fixture('windows'),written=[];
+    f.adapter.install=async()=>{
+      f.setVersion(f.input.candidate.version);
+      throw Object.assign(Error('Sensitive local path: '+code),{code});
+    };
+    const j={...f.journal,write:async(stage,data)=>{
+      written.push({stage,...data});
+      await f.journal.write(stage,data);
+    }};
+    await assert.rejects(executeNativeTransaction({
+      action:'apply',...f,journal:j
+    }),{code:'UNIVERSAL_NATIVE_EFFECT_FAILED_ROLLED_BACK'});
+    assert.equal(written.find(x=>x.stage==='ROLLBACK_STARTED')?.reason,expected);
+    assert.equal(written.find(x=>x.stage==='ROLLBACK_VERIFIED')?.reason,expected);
+    assert.ok(!JSON.stringify(written).includes('Sensitive local path'));
+    assert.equal(f.getVersion(),f.input.previous.version);
+  }
+});
+test('failed native effect before package change logs only sanitized denial',async()=>{
+  const f=fixture('windows'),written=[];
+  f.adapter.install=async()=>{
+    throw Object.assign(Error('Do not log private host settings'),{
+      code:'RC012_CANARY_TRANSITION_REPLACE_NOT_VERIFIED'
+    });
+  };
+  const j={...f.journal,write:async(stage,data)=>{
+    written.push({stage,...data});
+    await f.journal.write(stage,data);
+  }};
+  await assert.rejects(executeNativeTransaction({
+    action:'apply',...f,journal:j
+  }),{code:'UNIVERSAL_NATIVE_EFFECT_FAILED_BASELINE_PRESERVED'});
+  assert.equal(written.find(x=>x.stage==='NO_CHANGE_VERIFIED')?.reason,
+    'RC012_CANARY_TRANSITION_REPLACE_NOT_VERIFIED');
+  assert.ok(!JSON.stringify(written).includes('private host settings'));
+  assert.equal(f.getVersion(),f.input.previous.version);
 });
