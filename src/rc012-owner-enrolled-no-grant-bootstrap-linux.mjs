@@ -24,10 +24,26 @@ import {deriveV101PrivatePairSessionHandle}
 const ID=/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const fail=code=>{throw Object.assign(new Error(code),{code});};
 function privateDirectory(dir,uid){
+  const deny=()=>fail('RC012_OWNER_BOOTSTRAP_DIRECTORY_NOT_PRIVATE');
+  if(typeof dir!=='string'||!path.isAbsolute(dir)||dir!==path.resolve(dir)
+    ||dir.length>4096||!Number.isSafeInteger(uid)||uid<1)deny();
+  // A private leaf is insufficient if an ancestor can be replaced by a
+  // foreign account. Accept only the standard root-owned sticky temp roots.
+  const parsed=path.parse(dir);
+  let cursor=parsed.root;
+  const components=dir.slice(parsed.root.length).split(path.sep).filter(Boolean);
+  for(const component of [null,...components]){
+    if(component!==null)cursor=path.join(cursor,component);
+    const st=fs.lstatSync(cursor);
+    const trustedSticky=st.uid===0&&(cursor==='/tmp'||cursor==='/var/tmp')
+      &&(st.mode&0o1000)!==0;
+    if(!st.isDirectory()||st.isSymbolicLink()
+      ||(st.uid!==uid&&st.uid!==0)
+      ||((st.mode&0o022)!==0&&!trustedSticky))deny();
+  }
   const s=fs.lstatSync(dir);
-  if(!s.isDirectory()||s.isSymbolicLink()||s.uid!==uid
-    ||(s.mode&0o077)!==0||fs.realpathSync.native(dir)!==dir)
-    fail('RC012_OWNER_BOOTSTRAP_DIRECTORY_NOT_PRIVATE');
+  if(s.uid!==uid||(s.mode&0o077)!==0||fs.realpathSync.native(dir)!==dir)
+    deny();
 }
 function privateFile(p,uid,maxBytes=65536){
   const s=fs.lstatSync(p,{bigint:true});
