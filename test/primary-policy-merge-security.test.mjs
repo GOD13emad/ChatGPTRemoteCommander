@@ -234,20 +234,37 @@ test('native Windows owner-policy stage refuses collision without leaking paths'
   const bytes=Buffer.from('{"owner":"user","payload":"bounded"}');
   writeWindowsOwnerPolicyStage(file,bytes);
   await ensureWindowsMonitorDirectories([root],{create:false,ownerFiles:[file]});
-  assert.deepEqual(fs.readFileSync(file),bytes);
-  assert.equal(fs.statSync(file).nlink,1);
-  // A native CREATE_NEW collision must not overwrite data or leak the local
-  // stage path/ACL through the node wrapper's inherited stderr.
-  const helper=path.resolve(import.meta.dirname,'../src/windows-owner-policy-stage.mjs');
-  const url=(await import('node:url')).pathToFileURL(helper).href;
-  const code='import {writeWindowsOwnerPolicyStage} from '+JSON.stringify(url)
-    +';try{writeWindowsOwnerPolicyStage('+JSON.stringify(file)
-    +',Buffer.from("{\\"overwrite\\":true}"));process.exitCode=2}'
-    +'catch(error){if(error?.code!=="PRIMARY_POLICY_OUTPUT_UNTRUSTED")process.exitCode=3}';
-  const deny=spawnSync(process.execPath,['--input-type=module','-e',code],{
-    encoding:'utf8',timeout:45000,windowsHide:true
-  });
-  assert.equal(deny.status,0,'existing stage must fail via generic refusal');
-  assert.equal(deny.stderr,'','native error details must never reach caller stderr');
-  assert.deepEqual(fs.readFileSync(file),bytes,'CREATE_NEW never overwrites stage');
+  // Keep the same opened inode for the before/after comparison. A second
+  // pathname read after a separate stat could observe an intervening swap.
+  const stageFd=fs.openSync(file,fs.constants.O_RDONLY
+    |(fs.constants.O_NOFOLLOW??0));
+  try{
+    const before=fs.fstatSync(stageFd,{bigint:true});
+    assert.equal(before.nlink,1n);
+    const readPinned=()=>{
+      const snapshot=Buffer.alloc(bytes.length);
+      const n=fs.readSync(stageFd,snapshot,0,snapshot.length,0);
+      assert.equal(n,snapshot.length,'read exact original stage bytes');
+      return snapshot;
+    };
+    assert.deepEqual(readPinned(),bytes);
+    // A native CREATE_NEW collision must not overwrite data or leak the local
+    // stage path/ACL through the node wrapper's inherited stderr.
+    const helper=path.resolve(import.meta.dirname,'../src/windows-owner-policy-stage.mjs');
+    const url=(await import('node:url')).pathToFileURL(helper).href;
+    const code='import {writeWindowsOwnerPolicyStage} from '+JSON.stringify(url)
+      +';try{writeWindowsOwnerPolicyStage('+JSON.stringify(file)
+      +',Buffer.from("{\\"overwrite\\":true}"));process.exitCode=2}'
+      +'catch(error){if(error?.code!=="PRIMARY_POLICY_OUTPUT_UNTRUSTED")process.exitCode=3}';
+    const deny=spawnSync(process.execPath,['--input-type=module','-e',code],{
+      encoding:'utf8',timeout:45000,windowsHide:true
+    });
+    assert.equal(deny.status,0,'existing stage must fail via generic refusal');
+    assert.equal(deny.stderr,'','native error details must never reach caller stderr');
+    const after=fs.fstatSync(stageFd,{bigint:true});
+    assert.equal(after.dev,before.dev,'native stage stays on same device');
+    assert.equal(after.ino,before.ino,'native stage retains pinned inode');
+    assert.equal(after.nlink,1n,'native stage remains singly linked');
+    assert.deepEqual(readPinned(),bytes,'CREATE_NEW never overwrites pinned stage');
+  }finally{fs.closeSync(stageFd)}
 });
