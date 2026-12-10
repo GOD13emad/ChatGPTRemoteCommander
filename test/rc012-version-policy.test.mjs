@@ -75,3 +75,15 @@ test('the real Windows owner Canary CAS regression is mandatory in both CI gates
   assert.match(workflow,/run:\s*node --test[^\r\n]*test\/native-canary-package-transition-windows\.test\.mjs/,
     'source-pinned NoPromote installer must run the same real Windows CAS tests');
 });
+
+test('source-pinned manual NoPromote workflow is SHA-isolated from later manual version bumps',()=>{
+  const workflow=readFileSync(join(root,'.github/workflows/unified-installer-pilot.yml'),'utf8');
+  const required="  group: unified-pilot-"+'$'+"{{ github.event_name == 'workflow_dispatch' && github.sha || github.ref }}";
+  assert.ok(workflow.includes(required),'manual NoPromote acceptance must be keyed by immutable triggering SHA');
+  assert.match(workflow,/cancel-in-progress:\s*true/,'latest PR cancellation remains active');
+  const group=(event,sha,ref)=>'unified-pilot-'+(event==='workflow_dispatch'?sha:ref);
+  assert.notEqual(group('workflow_dispatch','a'.repeat(40),'refs/heads/feat/x'),
+    group('workflow_dispatch','b'.repeat(40),'refs/heads/feat/x'));
+  assert.equal(group('pull_request','a'.repeat(40),'refs/pull/936/merge'),
+    group('pull_request','b'.repeat(40),'refs/pull/936/merge'));
+});
