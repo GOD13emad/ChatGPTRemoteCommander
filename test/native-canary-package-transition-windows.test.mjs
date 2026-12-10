@@ -460,3 +460,59 @@ test('rollback recovery refuses a foreign running owner process without stopping
     assert.equal(control.head,OLD);
   }finally{control.cleanup();}
 });
+
+test('unverified Windows pin replacement preserves pending stage and rejects recovery',async()=>{
+  const {control,injections}=await simulatedOwnerCanary();
+  try{
+    const originalRun=injections.runPowerShell;
+    injections.runPowerShell=script=>{
+      if(script.includes('[IO.File]::Replace($new,$old,$backup)'))
+        throw Error('SYNTHETIC_FAILED_PIN_REPLACE');
+      return originalRun(script);
+    };
+    const s=await prepareWindowsCanaryPackageTransition({
+      installedVersion:'0.12.0-dev.8',...injections
+    });
+    await s.suspend();
+    control.setPackage('0.12.0-dev.9',NEW);
+    await assert.rejects(s.complete({version:'0.12.0-dev.9',
+      expectedHead:NEW}),/SYNTHETIC_FAILED_PIN_REPLACE/);
+    const fs=(await import('node:fs')).default;
+    const path=(await import('node:path')).default;
+    const pending=path.join(control.root,'.native-owner-source-pin.pending');
+    const bytes=fs.readFileSync(pending);
+    assert.ok(bytes.length>64,'uncertain pending stage preserved');
+    assert.equal(control.head,OLD);
+    assert.equal(control.running,false);
+    await assert.rejects(s.prepareRollbackRecovery(),{
+      code:'RC012_CANARY_TRANSITION_RECOVERY_UNVERIFIED'
+    });
+    await assert.rejects(s.complete({version:'0.12.0-dev.9',
+      expectedHead:NEW}),{
+      code:'RC012_CANARY_TRANSITION_UNRESOLVED_RECOVERY_PRESENT'
+    });
+    assert.deepEqual(fs.readFileSync(pending),bytes);
+  }finally{control.cleanup();}
+});
+
+test('pre-existing pending stage is never overwritten by a new Canary pin',async()=>{
+  const {control,injections}=await simulatedOwnerCanary();
+  try{
+    const fs=(await import('node:fs')).default;
+    const path=(await import('node:path')).default;
+    const pending=path.join(control.root,'.native-owner-source-pin.pending');
+    fs.writeFileSync(pending,'FOREIGN_UNRESOLVED_STAGE');
+    const s=await prepareWindowsCanaryPackageTransition({
+      installedVersion:'0.12.0-dev.8',...injections
+    });
+    await s.suspend();
+    control.setPackage('0.12.0-dev.9',NEW);
+    await assert.rejects(s.complete({version:'0.12.0-dev.9',
+      expectedHead:NEW}),{
+      code:'RC012_CANARY_TRANSITION_UNRESOLVED_RECOVERY_PRESENT'
+    });
+    assert.equal(fs.readFileSync(pending,'utf8'),'FOREIGN_UNRESOLVED_STAGE');
+    assert.equal(control.head,OLD);
+    assert.equal(control.running,false);
+  }finally{control.cleanup();}
+});

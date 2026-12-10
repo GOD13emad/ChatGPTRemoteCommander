@@ -80,12 +80,35 @@ function installed(files,version,expectedHead=null){
   return manifest.head;
 }
 function privateFile(file){
-  const stat=fs.lstatSync(file);
-  if(!stat.isFile()||stat.isSymbolicLink()||stat.nlink!==1||
-    stat.size<64||stat.size>131072||
-    !eq(fs.realpathSync.native(file),file))
-    fail('RC012_CANARY_TRANSITION_FILE_UNTRUSTED');
-  return fs.readFileSync(file);
+  // Read only a pinned descriptor; never re-open a pathname after lstat.
+  const fd=fs.openSync(file,fs.constants.O_RDONLY);
+  try{
+    const stat=fs.fstatSync(fd,{bigint:true});
+    const leaf=fs.lstatSync(file,{bigint:true});
+    if(!stat.isFile()||!leaf.isFile()||leaf.isSymbolicLink()
+      ||stat.nlink!==1n||leaf.nlink!==1n||stat.size<64n
+      ||stat.size>131072n||stat.dev!==leaf.dev||stat.ino!==leaf.ino
+      ||!eq(fs.realpathSync.native(file),file))
+      fail('RC012_CANARY_TRANSITION_FILE_UNTRUSTED');
+    const bytes=fs.readFileSync(fd);
+    const after=fs.fstatSync(fd,{bigint:true});
+    const current=fs.lstatSync(file,{bigint:true});
+    if(bytes.length!==Number(stat.size)||after.size!==stat.size
+      ||after.dev!==stat.dev||after.ino!==stat.ino
+      ||current.dev!==stat.dev||current.ino!==stat.ino
+      ||!current.isFile()||current.nlink!==1n)
+      fail('RC012_CANARY_TRANSITION_FILE_UNTRUSTED');
+    return bytes;
+  }finally{fs.closeSync(fd);}
+}
+function denyResidualPending(file){
+  const pending=path.join(path.dirname(file),'.native-owner-source-pin.pending');
+  try{fs.lstatSync(pending);}
+  catch(error){
+    if(error?.code==='ENOENT')return;
+    fail('RC012_CANARY_TRANSITION_RECOVERY_UNVERIFIED');
+  }
+  fail('RC012_CANARY_TRANSITION_RECOVERY_UNVERIFIED');
 }
 function nativeTask(){
   const state=createNativeWindowsOwnerService().read();
@@ -197,13 +220,20 @@ function replacePinAtomic(file,before,after,runPowerShell){
   const dir=path.dirname(file);
   const pending=path.join(dir,'.native-owner-source-pin.pending');
   const backup=path.join(dir,'.native-owner-source-pin.rollback');
-  if(fs.existsSync(pending)||fs.existsSync(backup))
+  // Creation uses exclusive O_EXCL below; no racy pending-path pre-check.
+  if(fs.existsSync(backup))
     fail('RC012_CANARY_TRANSITION_UNRESOLVED_RECOVERY_PRESENT');
   if(sha(privateFile(file))!==sha(before))
     fail('RC012_CANARY_TRANSITION_CONCURRENT_CONFIG_CHANGE');
-  const fd=fs.openSync(pending,'wx',0o600);
+  let fd;
+  try{fd=fs.openSync(pending,'wx',0o600);}
+  catch(error){
+    if(error?.code==='EEXIST')
+      fail('RC012_CANARY_TRANSITION_UNRESOLVED_RECOVERY_PRESENT');
+    throw error;
+  }
   try{fs.writeSync(fd,after);fs.fsyncSync(fd);}finally{fs.closeSync(fd);}
-  try{
+  {
     const lines=[
       "$ErrorActionPreference='Stop'",
       ...SHA256_PS,
@@ -219,12 +249,9 @@ function replacePinAtomic(file,before,after,runPowerShell){
     ];
     if(runPowerShell(lines.join('\n'),25000)!=='RC012_CANARY_PIN_REBOUND')
       fail('RC012_CANARY_TRANSITION_REPLACE_NOT_VERIFIED');
-  }finally{
-    // Do not unlink the pending leaf on failure; another effect may own it.
-    if(!fs.existsSync(backup)&&fs.existsSync(pending)&&
-      sha(fs.readFileSync(pending))===sha(after))
-      fs.rmSync(pending);
   }
+  // An unconsumed pending stage is unresolved evidence; never
+  // hash-then-unlink the path after a failed native replacement.
   if(sha(privateFile(file))!==sha(after))
     fail('RC012_CANARY_TRANSITION_READBACK_INVALID');
   return backup;
@@ -299,6 +326,7 @@ export async function prepareWindowsCanaryPackageTransition({
     },
     async prepareRollbackRecovery(){
       if(done)fail('RC012_CANARY_TRANSITION_ALREADY_FINAL');
+      denyResidualPending(files.config);
       const taskState=inspectTask();
       if(taskState.schedulerRunning===true){
         const active=await inspectBinding();
@@ -354,6 +382,7 @@ export async function prepareWindowsCanaryPackageTransition({
     },
     async recoverUnchanged(){
       if(!suspended)return;
+      denyResidualPending(files.config);
       if(inspectInstalled(files,installedVersion)!==head)
         fail('RC012_CANARY_TRANSITION_RECOVERY_PACKAGE_CHANGED');
       restorePinFromBackup(files.config,sha(original),runPowerShell);
