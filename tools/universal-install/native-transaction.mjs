@@ -377,7 +377,8 @@ export async function executeNativeTransaction({
     await journal.write('INTENT_COMMITTED',{
       transactionId:plan.transactionId,action,version:desiredVersion
     });
-    let primaryFailureReason='FAILED_VERIFICATION',routeEffectStarted=false,phase='NATIVE_EFFECT';
+    let primaryFailureReason='FAILED_VERIFICATION',routeEffectStarted=false,
+      routeBaselineDriftObserved=false,phase='NATIVE_EFFECT';
     const nativeEffectNeeded=!(routeBaseline&&atCandidate);
     try{
       if(nativeEffectNeeded){
@@ -408,6 +409,7 @@ export async function executeNativeTransaction({
             &&current.candidateBindingSha256===routeBaseline.candidateBindingSha256,
             'NATIVE_CONNECTION_PRE_EFFECT_DRIFT');
         }catch{
+          routeBaselineDriftObserved=true;
           await journal.write('NEEDS_MANUAL_RECONCILIATION',{action:'apply',
             reason:'ROUTE_BASELINE_DRIFT'});
           fail('NATIVE_CONNECTION_ROUTE_DRIFT_RECONCILE');
@@ -454,7 +456,7 @@ export async function executeNativeTransaction({
       }
       // The exact route was externally changed before our route effect.
       // No automatic package rollback is safe until that drift is reconciled.
-      if(primaryCode==='NATIVE_CONNECTION_ROUTE_DRIFT_RECONCILE')
+      if(routeBaselineDriftObserved)
         throw error;
       if(routeEffectStarted){
         try{

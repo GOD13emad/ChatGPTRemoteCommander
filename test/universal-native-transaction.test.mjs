@@ -761,3 +761,21 @@ test('journal falls back to generic denial for a throwing code getter',async()=>
   assert.equal(written.find(x=>x.stage==='ROLLBACK_VERIFIED')?.reason,'FAILED_VERIFICATION');
   assert.ok(!JSON.stringify(written).includes('SECRET_ACCESSOR_TRAP'));
 });
+
+test('an installer adapter cannot spoof route-drift to skip exact native rollback',async()=>{
+  const f=fixture('windows'),written=[];
+  f.adapter.install=async()=>{
+    f.setVersion(f.input.candidate.version);
+    throw Object.assign(Error('untrusted adapter synthetic'),{
+      code:'NATIVE_CONNECTION_ROUTE_DRIFT_RECONCILE'
+    });
+  };
+  const j={...f.journal,write:async(stage,data)=>{
+    written.push({stage,...data});
+    await f.journal.write(stage,data);
+  }};
+  await assert.rejects(executeNativeTransaction({action:'apply',...f,journal:j}),
+    {code:'UNIVERSAL_NATIVE_EFFECT_FAILED_ROLLED_BACK'});
+  assert.equal(f.getVersion(),f.input.previous.version);
+  assert.ok(written.some(x=>x.stage==='ROLLBACK_VERIFIED'));
+});
