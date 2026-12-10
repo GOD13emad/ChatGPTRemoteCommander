@@ -267,13 +267,14 @@ test('existing primary alias and arbitrary independently enrolled profiles resol
    fsForSourceOnly.mkdirSync(path.join(pairRoot,'default'),{recursive:true});
    fsForSourceOnly.mkdirSync(path.join(pairRoot,'owner-research-host'),{recursive:true});
    fsForSourceOnly.mkdirSync(path.join(pairRoot,'another-authorized-account'),{recursive:true});
+    fsForSourceOnly.writeFileSync(path.join(pairRoot,'file-not-a-profile'),'INERT');
    const primary=resolveWindowsEnrolledPairPaths({roaming:dir,profile:'chatgpt-remote-commander'});
    assert.equal(primary.pairDir,path.join(pairRoot,'default'));
    const research=resolveWindowsEnrolledPairPaths({roaming:dir,profile:'owner-research-host'});
    assert.equal(research.pairDir,path.join(pairRoot,'owner-research-host'));
    const second=resolveWindowsEnrolledPairPaths({roaming:dir,profile:'another-authorized-account'});
    assert.equal(second.pairDir,path.join(pairRoot,'another-authorized-account'));
-   for(const name of ['default','missing-owner','../other','.','..','invalid/owner','test..hidden'])
+   for(const name of ['default','missing-owner','file-not-a-profile','OWNER-RESEARCH-HOST','../other','.','..','invalid/owner','test..hidden'])
      assert.throws(()=>resolveWindowsEnrolledPairPaths({roaming:dir,profile:name}),
        {code:'RC012_WINDOWS_NO_GRANT_PROFILE_NOT_ENROLLED'},name);
    // Directory discovery returns NO proof of credential, grant, or chat identity.
