@@ -98,6 +98,12 @@ test('owner-admin diagnostics retain only fixed codes and redact sensitive error
     'UNCLASSIFIED');
   assert.equal(safeWindowsOwnerAdminFailureCode({code:'OWNER_DENIED'}),
     'UNCLASSIFIED');
+  // Prefix-shaped attacker-controlled strings are not fixed machine codes.
+  for(const code of ['V2_PRIVATE_TOKEN_ABC123',
+    'RC012_OWNER_SECRET_ABC123','ERR_SQLITE_HOST_IDENTIFIER_ABC123',
+    'WORKER_IDENTITY_PRIVATE_ABC123']){
+    assert.equal(safeWindowsOwnerAdminFailureCode({code}),'UNCLASSIFIED');
+  }
 });
 
 test('Windows owner channel uncertain pipe probe codes never become ABSENT',()=>{
