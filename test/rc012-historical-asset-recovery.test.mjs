@@ -195,3 +195,14 @@ test('restoration selector performs no caller-directed disk access',()=>{
   assert.ok(windows?.includes('Get-FileHash'));
   assert.ok(windows?.includes('gh attestation verify'));
 });
+
+test('Phone J01 crypto-only QA is main/PR scoped; historical run branch remains an immutable fact'
+,()=>{
+ const yaml=readFileSync(new URL('../.github/workflows/rc012-phone-j01-credential-qa.yml',import.meta.url),'utf8');
+ assert.match(yaml,/push:\s*\n\s+branches:\s*\n\s+- main/);
+ assert.match(yaml,/pull_request:/);
+ assert.doesNotMatch(yaml,/feat\/rc012-phone-j01-credential-bridge-20261205/);
+ const originalHistoricalRun=custodianRun();
+ assert.equal(originalHistoricalRun.head_branch,'feat/rc012-phone-j01-credential-bridge-20261205');
+ assert.equal(verifyCustodian(originalHistoricalRun,custodianJobs(),copyArtifacts('linux'),'linux').source,'verified-copy');
+});
