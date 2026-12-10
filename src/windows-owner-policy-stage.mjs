@@ -15,28 +15,7 @@ if($size -lt 2 -or $size -gt 8388608 -or $p.Length -gt 4096 -or
 $actual=[IO.Path]::GetFullPath($p)
 if(-not $actual.Equals($p,[StringComparison]::OrdinalIgnoreCase) -or
   [IO.Path]::GetFileName($p) -notmatch
-  '^\.owner-policy-effective-[A-Za-z0-9][A-Za-z0-9._-]{0,63}\.json\.tmp-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}
-export function writeWindowsOwnerPolicyStage(file,bytes){
-  if(process.platform!=='win32'||typeof file!=='string'||!Buffer.isBuffer(bytes)
-    ||bytes.length<2||bytes.length>8388608)
-    throw Error('PRIMARY_POLICY_OUTPUT_UNTRUSTED');
-  try{
-    const out=execFileSync(POWERSHELL,['-NoLogo','-NoProfile',
-      '-NonInteractive','-Command',SCRIPT],{
-      input:bytes,encoding:'utf8',windowsHide:true,timeout:45000,
-      maxBuffer:4096,env:{...process.env,
-        RC_OWNER_POLICY_STAGE_PATH:file,
-        RC_OWNER_POLICY_STAGE_BYTES:String(bytes.length)}
-    });
-    if(out!==RECEIPT)throw Error('NATIVE_RECEIPT_INVALID');
-  }catch{
-    // Do not surface stderr, SIDs, paths or control-plane bytes.
-    // Unknown stage outcome is retained for owner-only recovery.
-    throw Object.assign(new Error('PRIMARY_POLICY_OUTPUT_UNTRUSTED'),
-      {code:'PRIMARY_POLICY_OUTPUT_UNTRUSTED'});
-  }
-}
-){
+  '^\.owner-policy-effective-[A-Za-z0-9][A-Za-z0-9._-]{0,63}\.json\.tmp-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'){
   throw 'STAGE_PATH_INVALID'
 }
 $parent=[IO.Path]::GetDirectoryName($p)
