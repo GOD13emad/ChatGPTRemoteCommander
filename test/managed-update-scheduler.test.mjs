@@ -289,6 +289,18 @@ test('existing Windows signed-stage task is accepted only with exact owner, acti
       'xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task" xmlns="https://attacker.invalid"')},
     {...exact,xml:xml.replace('xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task"',
       'xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task" xmlns:evil="https://attacker.invalid"')},
+    // A valid Microsoft root cannot authenticate descendants rebound to
+    // a foreign default XML namespace (Actions, trigger or principal).
+    {...exact,xml:xml.replace('<Actions Context="Author">',
+      '<Actions xmlns="https://attacker.invalid" Context="Author">')},
+    {...exact,xml:xml.replace('<Triggers>',
+      '<Triggers xmlns="https://attacker.invalid">')},
+    {...exact,xml:xml.replace('<Principals>',
+      '<Principals xmlns="https://attacker.invalid">')},
+    {...exact,xml:xml.replace('<Exec>',
+      '<Exec xmlns="https://attacker.invalid">')},
+    {...exact,xml:xml.replace('<TimeTrigger>',
+      '<TimeTrigger xmlns="https://attacker.invalid">')},
     {...exact,xml:xml.replace('<Task xmlns=', '<Other/><Task xmlns=')},
     {...exact,xml:xml.replace('</Task>', '</Task><Task xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task"></Task>')},
     {...exact,xml:xml.replace('<Task xmlns=', '<x:Task xmlns=')},

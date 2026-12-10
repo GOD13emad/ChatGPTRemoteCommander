@@ -304,6 +304,9 @@ function hasNativeTaskXmlRoot(xml) {
     names.add(entry[1]);
   }
   const namespaces=parsed.filter(m=>m[1]==='xmlns'||m[1].startsWith('xmlns:'));
+  // Child xmlns rebindings change the identity of otherwise unprefixed
+  // scheduler elements. Fail closed unless the root has the sole declaration.
+  if ((xml.match(/\s+xmlns(?::[A-Za-z_][\w.-]*)?\s*=/g)??[]).length!==1)return false;
   return namespaces.length===1 && namespaces[0][1]==='xmlns' &&
     (namespaces[0][2]??namespaces[0][3])==='http://schemas.microsoft.com/windows/2004/02/mit/task';
 }
