@@ -30,10 +30,29 @@ const PRODUCT='ChatGPTRemoteCommander';
 const fail=(code)=>{throw Object.assign(new Error(code),{code});};
 const assert=(condition,code)=>{if(!condition)fail(code);};
 const sha=value=>createHash('sha256').update(value).digest('hex');
-// Only fixed uppercase failure codes enter owner journal receipts; never paths,
-// child stderr, network responses, GUI strings or caller-provided secrets.
-const journalFailureCode=error=>typeof error?.code==='string'
-  &&/^[A-Z][A-Z0-9_]{2,100}$/.test(error.code)
+// Journal receipts are public diagnostics. Shape-checking a caller-owned
+// error.code is not enough: uppercase secrets can satisfy the pattern.
+// Admit only immutable, explicitly audited public error-code literals; other
+// errors retain their failure stage but never write attacker-controlled text.
+const JOURNAL_PUBLIC_FAILURE_CODES=new Set([
+  'RC012_CANARY_TRANSITION_SOURCE_PIN_EFFECT_UNVERIFIED',
+  'RC012_CANARY_TRANSITION_REPLACE_NOT_VERIFIED',
+  'RC012_CANARY_TRANSITION_CAS_MISMATCH',
+  'RC012_CANARY_TRANSITION_REPLACE_FAILED',
+  'RC012_CANARY_TRANSITION_BACKUP_UNVERIFIED',
+  'RC012_CANARY_TRANSITION_RECOVERY_INVALID',
+  'RC012_CANARY_TRANSITION_OWNER_TASK_CHANGED',
+  'RC012_CANARY_TRANSITION_TASK_EFFECT_UNVERIFIED',
+  'RC012_CANARY_TRANSITION_NATIVE_WITNESS_DENIED',
+  'RC012_CANARY_TRANSITION_INSTALLED_SOURCE_DRIFT',
+  'RC012_CANARY_TRANSITION_ORPHAN_IDENTITY_DRIFT',
+  'RC012_CANARY_TRANSITION_STARTUP_PROCESS_UNTRUSTED',
+  'UNIVERSAL_NATIVE_NSIS_EFFECT_FAILED',
+  'UNIVERSAL_NATIVE_ROLLBACK_VERIFICATION_FAILED',
+  'UNIVERSAL_NATIVE_POST_EFFECT_VERIFICATION_FAILED',
+  'EACCES','EPERM','ENOENT'
+]);
+const journalFailureCode=error=>JOURNAL_PUBLIC_FAILURE_CODES.has(error?.code)
   ?error.code:'FAILED_VERIFICATION';
 const required=['inspect','snapshot','install','verify','restore'];
 const CONNECTION_BASELINE_SCHEMA='rc-native-connection-baseline-v1';

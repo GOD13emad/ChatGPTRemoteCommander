@@ -581,3 +581,26 @@ test('failed native effect before package change logs only sanitized denial',asy
   assert.ok(!JSON.stringify(written).includes('private host settings'));
   assert.equal(f.getVersion(),f.input.previous.version);
 });
+
+test('journal never persists attacker-shaped uppercase codes, even with trusted-looking prefixes',async()=>{
+  for(const fakeSecret of [
+    'EXAMPLE_TOKEN_DO_NOT_PERSIST_XYZZY123456',
+    'RC012_CANARY_TRANSITION_EXAMPLE_SECRET_DO_NOT_LOG'
+  ]){
+    const f=fixture('windows'),written=[];
+    f.adapter.install=async()=>{
+      f.setVersion(f.input.candidate.version);
+      throw Object.assign(Error('untrusted boundary'),{code:fakeSecret});
+    };
+    const j={...f.journal,write:async(stage,data)=>{
+      written.push({stage,...data});
+      await f.journal.write(stage,data);
+    }};
+    await assert.rejects(executeNativeTransaction({
+      action:'apply',...f,journal:j
+    }),{code:'UNIVERSAL_NATIVE_EFFECT_FAILED_ROLLED_BACK'});
+    assert.equal(written.find(x=>x.stage==='ROLLBACK_STARTED')?.reason,'FAILED_VERIFICATION');
+    assert.equal(written.find(x=>x.stage==='ROLLBACK_VERIFIED')?.reason,'FAILED_VERIFICATION');
+    assert.equal(JSON.stringify(written).includes(fakeSecret),false);
+  }
+});
