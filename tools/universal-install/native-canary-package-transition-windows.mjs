@@ -5,7 +5,8 @@ import path from 'node:path';
 import os from 'node:os';
 import {createHash} from 'node:crypto';
 import {createNativeWindowsOwnerService} from './native-production-windows.mjs';
-import {readInstalledWindowsCanary,inspectWindowsNativeOwnerCanary}
+import {readInstalledWindowsCanary,inspectWindowsNativeOwnerCanary,
+  inspectWindowsCanaryProcess}
   from './native-owner-runtime-windows.mjs';
 
 const COMMIT=/^[a-f0-9]{40}$/;
@@ -92,10 +93,24 @@ async function ownerBinding(){
   try{return await readInstalledWindowsCanary();}
   catch{fail('RC012_CANARY_TRANSITION_OWNER_BINDING_UNQUALIFIED');}
 }
-function taskAction(runPowerShell,action,ports=[]){
+function taskAction(runPowerShell,action,ports=[],proof=null,binding=null){
   if(!['stop','start'].includes(action))
     fail('RC012_CANARY_TRANSITION_TASK_ACTION_INVALID');
   const start=action==='start';
+  const pinned=!start&&ports.length===2;
+  if(pinned&&(
+    !Number.isSafeInteger(ports[0])||!Number.isSafeInteger(ports[1])||
+    ports[0]!==binding?.corePort||ports[1]!==binding?.protectedPort||
+    !Number.isSafeInteger(proof?.pid)||proof.pid<1||
+    !Number.isSafeInteger(proof?.startedAtMs)||proof.startedAtMs<1||
+    proof?.schema!=='rc-native-owner-process-observation-v1'||
+    ['ownerVerified','executableVerified','parentLauncherVerified',
+      'sameOwnerProcessForBothPorts','loopbackOnly'].some(k=>proof[k]!==true)||
+    typeof binding?.installedExecutable!=='string'||
+    !path.win32.isAbsolute(binding.installedExecutable)||
+    typeof binding?.coreEntrypoint!=='string'||
+    !path.win32.isAbsolute(binding.coreEntrypoint)))
+    fail('RC012_CANARY_TRANSITION_PINNED_PROCESS_REQUIRED');
   const lines=[
     "$ErrorActionPreference='Stop'",
     "$name='ChatGPTRemoteCommander-Unified-NativeOwner-v012'",
@@ -114,10 +129,30 @@ function taskAction(runPowerShell,action,ports=[]){
     "$deadline=[DateTime]::UtcNow.AddSeconds(35)",
     "do{$observed=Get-ScheduledTask -TaskName $name -TaskPath '\\' -ErrorAction Stop;if([string]$observed.State -eq '"+(start?'Running':'Ready')+"'){break};Start-Sleep -Milliseconds 250}while([DateTime]::UtcNow -lt $deadline)",
     "if([string]$observed.State -ne '"+(start?'Running':'Ready')+"'){throw 'RC012_CANARY_TRANSITION_TASK_STATE_UNVERIFIED'}",
-    ...(!start&&ports.length===2?[
+    ...(pinned?[
       "$ports=@("+ports.map(x=>Number(x)).join(',')+")",
       "$listeners=@(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue|Where-Object {$ports -contains [int]$_.LocalPort})",
-      "if($listeners.Count -ne 0){throw 'RC012_CANARY_TRANSITION_ORPHAN_LISTENERS'}"
+      "if($listeners.Count -gt 0){",
+      "$pinPid="+proof.pid,
+      "$pinStartedAtMs="+proof.startedAtMs,
+      "$exactExe="+q(binding.installedExecutable),
+      "$exactCore="+q(binding.coreEntrypoint),
+      "$all=@(Get-NetTCPConnection -OwningProcess $pinPid -State Listen -ErrorAction SilentlyContinue)",
+      "$uniquePorts=@($all|ForEach-Object {$_.LocalPort}|Sort-Object -Unique)",
+      "if($listeners.Count -ne 2 -or $all.Count -ne 2 -or $uniquePorts.Count -ne 2 -or @($all|Where-Object {$_.LocalAddress -ne '127.0.0.1' -or $ports -notcontains [int]$_.LocalPort}).Count -ne 0 -or @($listeners|Where-Object {$_.OwningProcess -ne $pinPid -or $_.LocalAddress -ne '127.0.0.1'}).Count -ne 0){throw 'RC012_CANARY_TRANSITION_ORPHAN_IDENTITY_DRIFT'}",
+      "$proc=Get-CimInstance Win32_Process -Filter ('ProcessId='+$pinPid) -ErrorAction Stop",
+      "if($null -eq $proc -or $proc.Name -cne 'Remote Commander.exe'){throw 'RC012_CANARY_TRANSITION_ORPHAN_IDENTITY_DRIFT'}",
+      "$sid=Invoke-CimMethod -InputObject $proc -MethodName GetOwnerSid -ErrorAction Stop",
+      "if($sid.ReturnValue -ne 0 -or $sid.Sid -ne $owner.Value){throw 'RC012_CANARY_TRANSITION_ORPHAN_IDENTITY_DRIFT'}",
+      "$expectedCommand='\"'+$exactExe+'\" \"'+$exactCore+'\"'",
+      "if(-not [string]::Equals($proc.ExecutablePath,$exactExe,[StringComparison]::OrdinalIgnoreCase) -or -not [string]::Equals($proc.CommandLine.Trim(),$expectedCommand,[StringComparison]::OrdinalIgnoreCase) -or [long]([DateTimeOffset]$proc.CreationDate).ToUnixTimeMilliseconds() -ne $pinStartedAtMs){throw 'RC012_CANARY_TRANSITION_ORPHAN_IDENTITY_DRIFT'}",
+      "Stop-Process -Id $pinPid -Force -ErrorAction Stop",
+      "$end=[DateTime]::UtcNow.AddSeconds(12)",
+      "do{$alive=$null -ne (Get-Process -Id $pinPid -ErrorAction SilentlyContinue);$rebound=@(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue|Where-Object {$ports -contains [int]$_.LocalPort});if(-not $alive -and $rebound.Count -eq 0){break};Start-Sleep -Milliseconds 250}while([DateTime]::UtcNow -lt $end)",
+      "if($alive -or $rebound.Count -ne 0){throw 'RC012_CANARY_TRANSITION_ORPHAN_RECONCILE_UNVERIFIED'}",
+      "}",
+      "$taskAfter=Get-ScheduledTask -TaskName $name -TaskPath '\\' -ErrorAction Stop",
+      "if([string]$taskAfter.State -cne 'Ready'){throw 'RC012_CANARY_TRANSITION_TASK_CHANGED_DURING_STOP'}"
     ]:[]),
     "[Console]::Out.Write('RC012_OWNER_TASK_"+(start?'STARTED':'STOPPED')+"')"
   ];
@@ -191,7 +226,8 @@ function restorePinFromBackup(file,originalSha,runPowerShell){
 export async function prepareWindowsCanaryPackageTransition({
   installedVersion,runPowerShell,resolveFiles=ownerFiles,
   inspectTask=nativeTask,inspectBinding=ownerBinding,
-  inspectInstalled=installed,inspectWitness=inspectWindowsNativeOwnerCanary
+  inspectInstalled=installed,inspectWitness=inspectWindowsNativeOwnerCanary,
+  inspectProcess=inspectWindowsCanaryProcess
 }={}){
   if(typeof runPowerShell!=='function')
     fail('RC012_CANARY_TRANSITION_NATIVE_ADAPTER_REQUIRED');
@@ -211,20 +247,28 @@ export async function prepareWindowsCanaryPackageTransition({
   if(sha(original)!==binding.configSha256)
     fail('RC012_CANARY_TRANSITION_CONFIG_CHANGED');
   let current=original,wasRunning=task.schedulerRunning===true;
+  const originalProcess=wasRunning?inspectProcess(binding):null;
   let suspended=false,done=false;
   return Object.freeze({
     originalHead:head,originalVersion:installedVersion,
     wasRunning,sourceConfigSha256:sha(original),
     async suspend(){
       if(done)fail('RC012_CANARY_TRANSITION_ALREADY_FINAL');
-      if(wasRunning){suspended=true;taskAction(runPowerShell,'stop',[binding.corePort,binding.protectedPort]);}
+      if(wasRunning){
+        suspended=true;
+        taskAction(runPowerShell,'stop',
+          [binding.corePort,binding.protectedPort],originalProcess,binding);
+      }
     },
     async prepareRollbackRecovery(){
       if(done)fail('RC012_CANARY_TRANSITION_ALREADY_FINAL');
       const now=inspectTask();
       if(now.schedulerRunning===true){
-        taskAction(runPowerShell,'stop',[binding.corePort,binding.protectedPort]);
+        const active=await inspectBinding();
+        const observed=inspectProcess(active);
         suspended=true;
+        taskAction(runPowerShell,'stop',
+          [active.corePort,active.protectedPort],observed,active);
       }
       const backup=path.join(path.dirname(files.config),
         '.native-owner-source-pin.rollback');
