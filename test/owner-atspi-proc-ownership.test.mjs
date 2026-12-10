@@ -65,8 +65,10 @@ test('AT-SPI owner PID is admitted only via pinned no-follow procfs directory',{
 test('AT-SPI browser executable check binds to pinned proc inode, not app label or caller pathname',()=>{
   const text=fs.readFileSync(source,'utf8');
   assert.match(text,/with os\.scandir\(root_fd\) as entries:/);
-  assert.match(text,/os\.readlink\("exe", dir_fd=process_fd\)/);
-  assert.match(text,/os\.stat\("exe", dir_fd=process_fd\)/);
+  assert.match(text,/os\.open\([\s\S]*?"exe", os\.O_PATH \| os\.O_CLOEXEC, dir_fd=process_fd\)/);
+  assert.match(text,/os\.readlink\([\s\S]*?f"\/proc\/self\/fd\/\{executable_fd\}"\)/);
+  assert.match(text,/os\.fstat\(executable_fd\)/);
+  assert.doesNotMatch(text,/os\.stat\("exe", dir_fd=process_fd\)/);
   assert.match(text,/executable_stat\.st_uid != 0/);
   assert.match(text,/executable_stat\.st_mode & 0o022/);
   assert.doesNotMatch(text,/os\.stat\(executable\)/);
@@ -90,7 +92,8 @@ test('AT-SPI browser executable guard rejects spoofed owner application and allo
     'mod=importlib.util.module_from_spec(spec);spec.loader.exec_module(mod)',
     'pid=os.getpid()',
     'def deny(label,exe,uid,mode):',
-    '    with patch.object(mod.os,"readlink",return_value=exe),patch.object(mod.os,"stat",return_value=types.SimpleNamespace(st_uid=uid,st_mode=stat.S_IFREG|mode)):',
+    '    fake=[types.SimpleNamespace(st_uid=os.geteuid()),types.SimpleNamespace(st_uid=uid,st_mode=stat.S_IFREG|mode)]',
+    '    with patch.object(mod.os,"readlink",return_value=exe),patch.object(mod.os,"fstat",side_effect=fake):',
     '        try:mod.assert_browser_executable(pid,label)',
     '        except ValueError as exc:assert str(exc)=="ATSPI_BROWSER_EXECUTABLE_UNVERIFIED",str(exc)',
     '        else:raise AssertionError("spoof accepted: "+label+" / "+exe)',
@@ -102,7 +105,8 @@ test('AT-SPI browser executable guard rejects spoofed owner application and allo
     'deny("Google Chrome","relative/chrome",0,0o755)',
     'cases=[("Firefox","/usr/lib/firefox/firefox"),("Brave Browser","/opt/brave.com/brave/brave"),("Google Chrome","/opt/google/chrome/chrome"),("Chromium Browser","/usr/bin/chromium"),("Microsoft Edge","/opt/microsoft/msedge/msedge"),("Vivaldi","/opt/vivaldi/vivaldi-bin"),("Opera","/usr/lib/opera/opera")]',
     'for name,exe in cases:',
-    '    with patch.object(mod.os,"readlink",return_value=exe),patch.object(mod.os,"stat",return_value=types.SimpleNamespace(st_uid=0,st_mode=stat.S_IFREG|0o755)):',
+    '    fake=[types.SimpleNamespace(st_uid=os.geteuid()),types.SimpleNamespace(st_uid=0,st_mode=stat.S_IFREG|0o755)]',
+    '    with patch.object(mod.os,"readlink",return_value=exe),patch.object(mod.os,"fstat",side_effect=fake):',
     '        mod.assert_browser_executable(pid,name)',
     'print("ATSPI_EXECUTABLE_INODE_PROVENANCE_PASS")'
   ].join('\n');
