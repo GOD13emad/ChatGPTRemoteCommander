@@ -1,0 +1,291 @@
+// Owner-limited Native Canary migration during a signed, approved NSIS transaction.
+// Never creates a Task, J01/Worker grant, Tunnel binding or another Core.
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import {createHash} from 'node:crypto';
+import {createNativeWindowsOwnerService} from './native-production-windows.mjs';
+import {readInstalledWindowsCanary,inspectWindowsNativeOwnerCanary}
+  from './native-owner-runtime-windows.mjs';
+
+const COMMIT=/^[a-f0-9]{40}$/;
+const VERSION=/^\d+\.\d+\.\d+(?:-dev\.[1-9]\d*)?$/;
+const fail=code=>{throw Object.assign(Error(code),{code});};
+const sha=b=>createHash('sha256').update(b).digest('hex');
+const eq=(a,b)=>typeof a==='string'&&typeof b==='string'&&
+  path.win32.normalize(a).toLowerCase()===path.win32.normalize(b).toLowerCase();
+const q=s=>"'"+s.replaceAll("'","''")+"'";
+
+export function planWindowsNativeCanarySourcePin(bytes,fromHead,toHead){
+  if(!Buffer.isBuffer(bytes)||bytes.length<64||bytes.length>131072||
+    !COMMIT.test(fromHead??'')||!COMMIT.test(toHead??'')||
+    fromHead===toHead)
+    fail('RC012_CANARY_TRANSITION_INPUT_UNTRUSTED');
+  let config;
+  try{config=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));}
+  catch{fail('RC012_CANARY_TRANSITION_CONFIG_UNTRUSTED');}
+  if(!config||typeof config!=='object'||Array.isArray(config)||
+    config.nativeOwnerService?.schema!=='rc012-windows-owner-canary-v1'||
+    config.nativeOwnerService.sourceHead!==fromHead||
+    config.nativeOwnerService.tunnelProfile!=='chatgpt-remote-commander'||
+    config.requireTrustedIngress!==true||
+    config.instance?.profile!=='default'||config.instance?.isolated!==true||
+    config.powerMode?.enabled!==false||config.autoUpdate?.enabled!==false)
+    fail('RC012_CANARY_TRANSITION_CONFIG_UNTRUSTED');
+  const raw=bytes.toString('utf8');
+  // Precisely one 40-character pin in the owner's serialized config. This
+  // intentionally refuses ambiguous duplicate keys and unrelated matches.
+  if(raw.split(fromHead).length!==2||
+    (raw.match(/"sourceHead"\s*:\s*"[a-f0-9]{40}"/g)||[]).length!==1)
+    fail('RC012_CANARY_TRANSITION_SOURCE_PIN_AMBIGUOUS');
+  const updated=Buffer.from(raw.replace(fromHead,toHead),'utf8');
+  if(updated.length!==bytes.length||
+    JSON.parse(updated.toString('utf8')).nativeOwnerService.sourceHead!==toHead)
+    fail('RC012_CANARY_TRANSITION_SOURCE_PIN_INVALID');
+  return Object.freeze({originalSha256:sha(bytes),updatedSha256:sha(updated),
+    updatedBytes:updated});
+}
+
+function ownerFiles(){
+  const home=os.userInfo().homedir;
+  if(process.platform!=='win32'||!path.win32.isAbsolute(home))
+    fail('RC012_CANARY_TRANSITION_OWNER_WINDOWS_REQUIRED');
+  const base=path.win32.join(home,'AppData','Local','Programs',
+    'remote-commander-unified','resources','core');
+  return {
+    core:base,
+    manifest:path.win32.join(base,'source-manifest.json'),
+    package:path.win32.join(base,'package.json'),
+    config:path.win32.join(home,'AppData','Roaming',
+      'ChatGPTRemoteCommander','unified-profiles','default','config.json')
+  };
+}
+function installed(files,version,expectedHead=null){
+  let manifest,meta;
+  try{
+    manifest=JSON.parse(fs.readFileSync(files.manifest,'utf8'));
+    meta=JSON.parse(fs.readFileSync(files.package,'utf8'));
+  }catch{fail('RC012_CANARY_TRANSITION_INSTALLED_SOURCE_MISSING');}
+  if(!VERSION.test(version??'')||meta.version!==version||
+    manifest?.schema!==2||!COMMIT.test(manifest.head??'')||
+    (expectedHead!==null&&manifest.head!==expectedHead))
+    fail('RC012_CANARY_TRANSITION_INSTALLED_SOURCE_DRIFT');
+  return manifest.head;
+}
+function privateFile(file){
+  const stat=fs.lstatSync(file);
+  if(!stat.isFile()||stat.isSymbolicLink()||stat.nlink!==1||
+    stat.size<64||stat.size>131072||
+    !eq(fs.realpathSync.native(file),file))
+    fail('RC012_CANARY_TRANSITION_FILE_UNTRUSTED');
+  return fs.readFileSync(file);
+}
+function nativeTask(){
+  const state=createNativeWindowsOwnerService().read();
+  if(state.scope==='NOT_INSTALLED')return state;
+  if(state.scope!=='REGISTERED_READ_ONLY_CANARY'&&
+    state.scope!=='REGISTERED_DISABLED_INERT')
+    fail('RC012_CANARY_TRANSITION_OWNER_TASK_UNQUALIFIED');
+  return state;
+}
+async function ownerBinding(){
+  try{return await readInstalledWindowsCanary();}
+  catch{fail('RC012_CANARY_TRANSITION_OWNER_BINDING_UNQUALIFIED');}
+}
+function taskAction(runPowerShell,action,ports=[]){
+  if(!['stop','start'].includes(action))
+    fail('RC012_CANARY_TRANSITION_TASK_ACTION_INVALID');
+  const start=action==='start';
+  const lines=[
+    "$ErrorActionPreference='Stop'",
+    "$name='ChatGPTRemoteCommander-Unified-NativeOwner-v012'",
+    "$task=Get-ScheduledTask -TaskName $name -TaskPath '\\' -ErrorAction Stop",
+    "$owner=[Security.Principal.WindowsIdentity]::GetCurrent().User",
+    "if($null -eq $owner -or $task.Principal.RunLevel -ne 'Limited'){throw 'RC012_CANARY_TRANSITION_OWNER_TASK_CHANGED'}",
+    "try{$sid=([Security.Principal.NTAccount]::new([string]$task.Principal.UserId)).Translate([Security.Principal.SecurityIdentifier])}catch{throw 'RC012_CANARY_TRANSITION_OWNER_TASK_CHANGED'}",
+    "$expectedCore=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Programs\\remote-commander-unified\\resources\\core'",
+    "$launcher=Join-Path $expectedCore 'tools\\universal-install\\native-owner-service-launcher-windows.ps1'",
+    "$expectedArgs='-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -File \"'+$launcher+'\" -Mode Canary'",
+    "$a=@($task.Actions)",
+    "if($sid.Value -ne $owner.Value -or [string]$task.Principal.LogonType -notin @('Interactive','InteractiveToken') -or $a.Count -ne 1 -or $a[0].Execute -ine 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe' -or $a[0].Arguments -cne $expectedArgs -or $a[0].WorkingDirectory -ine $expectedCore -or $task.Settings.Enabled -ne $true -or $task.Settings.MultipleInstances -ne 'IgnoreNew'){throw 'RC012_CANARY_TRANSITION_OWNER_TASK_CHANGED'}",
+    start
+      ?"if($task.State -ne 'Ready'){throw 'RC012_CANARY_TRANSITION_TASK_NOT_READY'};Start-ScheduledTask -TaskName $name -TaskPath '\\' -ErrorAction Stop"
+      :"if($task.State -ne 'Running'){throw 'RC012_CANARY_TRANSITION_TASK_NOT_RUNNING'};Stop-ScheduledTask -TaskName $name -TaskPath '\\' -ErrorAction Stop",
+    "$deadline=[DateTime]::UtcNow.AddSeconds(35)",
+    "do{$observed=Get-ScheduledTask -TaskName $name -TaskPath '\\' -ErrorAction Stop;if([string]$observed.State -eq '"+(start?'Running':'Ready')+"'){break};Start-Sleep -Milliseconds 250}while([DateTime]::UtcNow -lt $deadline)",
+    "if([string]$observed.State -ne '"+(start?'Running':'Ready')+"'){throw 'RC012_CANARY_TRANSITION_TASK_STATE_UNVERIFIED'}",
+    ...(!start&&ports.length===2?[
+      "$ports=@("+ports.map(x=>Number(x)).join(',')+")",
+      "$listeners=@(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue|Where-Object {$ports -contains [int]$_.LocalPort})",
+      "if($listeners.Count -ne 0){throw 'RC012_CANARY_TRANSITION_ORPHAN_LISTENERS'}"
+    ]:[]),
+    "[Console]::Out.Write('RC012_OWNER_TASK_"+(start?'STARTED':'STOPPED')+"')"
+  ];
+  if(runPowerShell(lines.join('\n'),45000)!==
+    'RC012_OWNER_TASK_'+(start?'STARTED':'STOPPED'))
+    fail('RC012_CANARY_TRANSITION_TASK_EFFECT_UNVERIFIED');
+}
+function replacePinAtomic(file,before,after,runPowerShell){
+  const dir=path.dirname(file);
+  const pending=path.join(dir,'.native-owner-source-pin.pending');
+  const backup=path.join(dir,'.native-owner-source-pin.rollback');
+  if(fs.existsSync(pending)||fs.existsSync(backup))
+    fail('RC012_CANARY_TRANSITION_UNRESOLVED_RECOVERY_PRESENT');
+  if(sha(privateFile(file))!==sha(before))
+    fail('RC012_CANARY_TRANSITION_CONCURRENT_CONFIG_CHANGE');
+  const fd=fs.openSync(pending,'wx',0o600);
+  try{fs.writeSync(fd,after);fs.fsyncSync(fd);}finally{fs.closeSync(fd);}
+  try{
+    const lines=[
+      "$ErrorActionPreference='Stop'",
+      "$old="+q(file),
+      "$new="+q(pending),
+      "$backup="+q(backup),
+      "if((Get-FileHash -LiteralPath $old -Algorithm SHA256).Hash.ToLowerInvariant() -cne '"+sha(before)+"'){throw 'RC012_CANARY_TRANSITION_CAS_MISMATCH'}",
+      "if(Test-Path -LiteralPath $backup){throw 'RC012_CANARY_TRANSITION_BACKUP_COLLISION'}",
+      "[IO.File]::Replace($new,$old,$backup)",
+      "if((Get-FileHash -LiteralPath $old -Algorithm SHA256).Hash.ToLowerInvariant() -cne '"+sha(after)+"'){throw 'RC012_CANARY_TRANSITION_REPLACE_FAILED'}",
+      "if((Get-FileHash -LiteralPath $backup -Algorithm SHA256).Hash.ToLowerInvariant() -cne '"+sha(before)+"'){throw 'RC012_CANARY_TRANSITION_BACKUP_UNVERIFIED'}",
+      "[Console]::Out.Write('RC012_CANARY_PIN_REBOUND')"
+    ];
+    if(runPowerShell(lines.join('\n'),25000)!=='RC012_CANARY_PIN_REBOUND')
+      fail('RC012_CANARY_TRANSITION_REPLACE_NOT_VERIFIED');
+  }finally{
+    // Do not unlink the pending leaf on failure; another effect may own it.
+    if(!fs.existsSync(backup)&&fs.existsSync(pending)&&
+      sha(fs.readFileSync(pending))===sha(after))
+      fs.rmSync(pending);
+  }
+  if(sha(privateFile(file))!==sha(after))
+    fail('RC012_CANARY_TRANSITION_READBACK_INVALID');
+  return backup;
+}
+function restorePinFromBackup(file,originalSha,runPowerShell){
+  const dir=path.dirname(file);
+  const backup=path.join(dir,'.native-owner-source-pin.rollback');
+  if(!fs.existsSync(backup))return;
+  if(sha(privateFile(backup))!==originalSha)
+    fail('RC012_CANARY_TRANSITION_BACKUP_DRIFT');
+  const superseded=path.join(dir,'.native-owner-source-pin.superseded');
+  if(fs.existsSync(superseded))
+    fail('RC012_CANARY_TRANSITION_RECOVERY_COLLISION');
+  const lines=[
+    "$ErrorActionPreference='Stop'",
+    "[IO.File]::Replace("+q(backup)+","+q(file)+","+q(superseded)+")",
+    "if((Get-FileHash -LiteralPath "+q(file)+" -Algorithm SHA256).Hash.ToLowerInvariant() -cne '"+originalSha+"'){throw 'RC012_CANARY_TRANSITION_RECOVERY_INVALID'}",
+    "[Console]::Out.Write('RC012_CANARY_PIN_RESTORED')"
+  ];
+  if(runPowerShell(lines.join('\n'),25000)!=='RC012_CANARY_PIN_RESTORED')
+    fail('RC012_CANARY_TRANSITION_RECOVERY_INVALID');
+  if(sha(privateFile(file))!==originalSha)
+    fail('RC012_CANARY_TRANSITION_RECOVERY_INVALID');
+  if(sha(privateFile(superseded))===originalSha)
+    fail('RC012_CANARY_TRANSITION_RECOVERY_AMBIGUOUS');
+  fs.rmSync(superseded);
+}
+
+/**
+ * Called only inside the exact approved native-transaction's Windows adapter.
+ * A pre-enrolled owner Canary is never silently adopted as a new authority.
+ */
+export async function prepareWindowsCanaryPackageTransition({
+  installedVersion,runPowerShell,resolveFiles=ownerFiles,
+  inspectTask=nativeTask,inspectBinding=ownerBinding,
+  inspectInstalled=installed,inspectWitness=inspectWindowsNativeOwnerCanary
+}={}){
+  if(typeof runPowerShell!=='function')
+    fail('RC012_CANARY_TRANSITION_NATIVE_ADAPTER_REQUIRED');
+  const files=resolveFiles(),task=inspectTask();
+  if(task.scope==='NOT_INSTALLED'){
+    if(fs.existsSync(files.config))
+      fail('RC012_CANARY_TRANSITION_ORPHAN_OWNER_CONFIG');
+    return null;
+  }
+  const binding=await inspectBinding();
+  if(!eq(binding.configPath,files.config))
+    fail('RC012_CANARY_TRANSITION_OWNER_CONFIG_ALIAS');
+  const head=inspectInstalled(files,installedVersion);
+  if(binding.sourceHead!==head)
+    fail('RC012_CANARY_TRANSITION_SOURCE_HEAD_DRIFT');
+  const original=privateFile(files.config);
+  if(sha(original)!==binding.configSha256)
+    fail('RC012_CANARY_TRANSITION_CONFIG_CHANGED');
+  let current=original,wasRunning=task.schedulerRunning===true;
+  let suspended=false,done=false;
+  return Object.freeze({
+    originalHead:head,originalVersion:installedVersion,
+    wasRunning,sourceConfigSha256:sha(original),
+    async suspend(){
+      if(done)fail('RC012_CANARY_TRANSITION_ALREADY_FINAL');
+      if(wasRunning){suspended=true;taskAction(runPowerShell,'stop',[binding.corePort,binding.protectedPort]);}
+    },
+    async prepareRollbackRecovery(){
+      if(done)fail('RC012_CANARY_TRANSITION_ALREADY_FINAL');
+      const now=inspectTask();
+      if(now.schedulerRunning===true){
+        taskAction(runPowerShell,'stop',[binding.corePort,binding.protectedPort]);
+        suspended=true;
+      }
+      const backup=path.join(path.dirname(files.config),
+        '.native-owner-source-pin.rollback');
+      if(fs.existsSync(backup)){
+        restorePinFromBackup(files.config,sha(original),runPowerShell);
+        current=original;
+      }else if(sha(privateFile(files.config))!==sha(current)){
+        fail('RC012_CANARY_TRANSITION_RECOVERY_CONFIG_DRIFT');
+      }
+    },
+    async complete({version,expectedHead=null}={}){
+      if(done)fail('RC012_CANARY_TRANSITION_ALREADY_FINAL');
+      if(!suspended&&wasRunning)
+        fail('RC012_CANARY_TRANSITION_TASK_NOT_SUSPENDED');
+      const target=inspectInstalled(files,version,expectedHead);
+      const old=privateFile(files.config);
+      if(sha(old)!==sha(current))
+        fail('RC012_CANARY_TRANSITION_CONCURRENT_CONFIG_CHANGE');
+      let backup=null;
+      if(target!==JSON.parse(current.toString('utf8')).nativeOwnerService.sourceHead){
+        const transition=planWindowsNativeCanarySourcePin(current,
+          JSON.parse(current.toString('utf8')).nativeOwnerService.sourceHead,target);
+        backup=replacePinAtomic(files.config,current,transition.updatedBytes,runPowerShell);
+        current=transition.updatedBytes;
+      }
+      const updated=await inspectBinding();
+      if(updated.sourceHead!==target)
+        fail('RC012_CANARY_TRANSITION_NEW_BINDING_DENIED');
+      if(wasRunning){
+        taskAction(runPowerShell,'start');
+        // One independent pinned private-mTLS/owner witness, not mere port 200.
+        const observed=await inspectWitness();
+        if((observed?.scope!=='OWNER_PINNED_READ_ONLY_CANARY'||observed.nativeOwnerProcessVerified!==true||observed.legacyCoreProtected!==true||observed.installedVersion!==version||observed.sourceHead!==target))
+          fail('RC012_CANARY_TRANSITION_NATIVE_WITNESS_DENIED');
+      }
+      if(backup){
+        if(!fs.existsSync(backup)||sha(privateFile(backup))!==sha(old))
+          fail('RC012_CANARY_TRANSITION_BACKUP_DRIFT');
+        fs.rmSync(backup);
+      }
+      done=true; suspended=false;
+      return {nativeCanaryRebound:true,sourceHead:target,
+        ownerCanaryResumed:wasRunning,workerGrantIssued:false,
+        mainChatCutover:false};
+    },
+    async recoverUnchanged(){
+      if(!suspended)return;
+      if(inspectInstalled(files,installedVersion)!==head)
+        fail('RC012_CANARY_TRANSITION_RECOVERY_PACKAGE_CHANGED');
+      restorePinFromBackup(files.config,sha(original),runPowerShell);
+      if(sha(privateFile(files.config))!==sha(original))
+        fail('RC012_CANARY_TRANSITION_RECOVERY_CONFIG_DRIFT');
+      current=original;
+      if(wasRunning){
+        if(inspectTask().schedulerRunning!==true)
+          taskAction(runPowerShell,'start');
+        const observed=await inspectWitness();
+        if((observed?.scope!=='OWNER_PINNED_READ_ONLY_CANARY'||observed.nativeOwnerProcessVerified!==true||observed.legacyCoreProtected!==true||observed.installedVersion!==installedVersion||observed.sourceHead!==head))
+          fail('RC012_CANARY_TRANSITION_RECOVERY_WITNESS_DENIED');
+      }
+      suspended=false;done=true;
+    }
+  });
+}

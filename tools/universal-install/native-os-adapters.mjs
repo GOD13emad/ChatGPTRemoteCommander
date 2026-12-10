@@ -399,6 +399,10 @@ export function createNativeOsAdapter({
         ownerGrantIssued:false,existingTunnelModified:false
       }};
   }
+  // A single owner-Canary transition belongs to the same approved package
+  // transaction. Hold its recovery witness across a failed install and the
+  // transaction engine's exact previous-package restore; never replay effects.
+  let activeOwnerCanaryTransition=null;
   async function effect(artifact,plan){
     check(artifact?.version===plan?.candidate?.version
       ||artifact?.version===plan?.previous?.version,
@@ -410,7 +414,41 @@ export function createNativeOsAdapter({
       // root-owned, mode-0600 path. No second read of the owner-writable .deb.
       run('pkexec',['/usr/bin/python3','-I','-c',
         LINUX_PRIVILEGED_DPKG_STAGE,p,artifact.sha256],{timeoutMs:180000});
-    }else{
+      return;
+    }
+    // Real owner Windows only. Injected OS runners remain pure test fixtures.
+    // Fresh install cannot silently enroll or start another owner service.
+    const eligible=process.platform==='win32'&&run===defaultRun
+      &&plan?.installationKind==='upgrade';
+    let canary=null;
+    if(eligible){
+      if(activeOwnerCanaryTransition){
+        canary=activeOwnerCanaryTransition;
+        await canary.prepareRollbackRecovery();
+      }else{
+        const {prepareWindowsCanaryPackageTransition}=
+          await import('./native-canary-package-transition-windows.mjs');
+        const installed=await snapshot();
+        canary=await prepareWindowsCanaryPackageTransition({
+          installedVersion:installed.version,
+          runPowerShell:(script,timeoutMs)=>ps(script,run,{timeoutMs})
+        });
+        if(canary){
+          activeOwnerCanaryTransition=canary;
+          try{await canary.suspend();}
+          catch(error){
+            // No NSIS launch yet. Recover a partially stopped owner Canary;
+            // leave exact evidence intact if its original state is uncertain.
+            try{
+              await canary.recoverUnchanged();
+              activeOwnerCanaryTransition=null;
+            }catch{/* Failed recovery is NOT a successful owner upgrade. */}
+            throw error;
+          }
+        }
+      }
+    }
+    try{
       const script=[
         "$ErrorActionPreference='Stop'",
         "$identity=[Security.Principal.WindowsIdentity]::GetCurrent()",
@@ -426,6 +464,34 @@ export function createNativeOsAdapter({
       ].join('\n');
       check(ps(script,run,{timeoutMs:180000})==='NATIVE_NSIS_EXIT_ZERO',
         'UNIVERSAL_NATIVE_NSIS_EFFECT_FAILED');
+      if(canary){
+        // Source pinning is NOT G01 client ingress, J01 or a chat route switch.
+        // A real owner-pinned witness is required before reporting package PASS.
+        const receipt=await canary.complete({
+          version:artifact.version,
+          expectedHead:artifact.version===plan.candidate.version
+            ?plan.expectedCommit:null
+        });
+        check(receipt?.nativeCanaryRebound===true
+          &&receipt.mainChatCutover===false
+          &&receipt.workerGrantIssued===false,
+        'RC012_CANARY_TRANSITION_POST_INSTALL_UNVERIFIED');
+        activeOwnerCanaryTransition=null;
+      }
+    }catch(error){
+      if(canary){
+        // If NSIS demonstrably never advanced, recover the original private
+        // Canary and owner Task before the shared transaction reconciles.
+        // An unknown/new package keeps recovery state for exact rollback.
+        try{
+          const now=await snapshot();
+          if(now.version===canary.originalVersion){
+            await canary.recoverUnchanged();
+            activeOwnerCanaryTransition=null;
+          }
+        }catch{/* Preserve the original effect error and retained evidence. */}
+      }
+      throw error;
     }
   }
   async function uninstall(_artifact,plan){
