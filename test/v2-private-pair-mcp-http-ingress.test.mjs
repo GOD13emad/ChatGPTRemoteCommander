@@ -1038,3 +1038,34 @@ test('short-lived native startup witness accelerates metadata, never host tools'
  const denied=response();await alien.handle(makeRequest(init),denied);
  assert.equal(denied.status,403,'unpinned TLS leaf cannot use startup witness');
 });
+
+test('simultaneous pinned startup requests keep at most one unresolved native attestor',async()=>{
+ let nativeCalls=0,ownerCalls=0,effects=0,settle;
+ const stalled=new Promise(resolve=>{settle=resolve;});
+ const trusted={authenticated:true,peerType:'owner-pinned-private-tunnel-mtls',
+  sessionSource:'native-owner-private-pair'};
+ const ingress=createV2PrivatePairMcpIngress({
+  isPinnedBootstrapPeer:()=>true,
+  attestTransport:async()=>{nativeCalls++;return nativeCalls===1?stalled:trusted;},
+  resolveTrustedConversation:async()=>{throw Error('MUST_NOT_RESOLVE_CHAT');},
+  ownerStack:{requestOwnerBinding:async()=>{ownerCalls++;}},
+  operationGate:{execute:async()=>{effects++;}}
+ });
+ const init=envelope('initialize',{protocolVersion:'2025-11-25',
+  capabilities:{},clientInfo:{name:'concurrent-init-probe',version:'1'}});
+ try{
+  const statuses=await Promise.all(Array.from({length:5},async()=>{
+   const r=response();await ingress.handle(makeRequest(init),r);return r.status;
+  }));
+  assert.deepEqual(statuses,[401,401,401,401,401]);
+  assert.equal(nativeCalls,1,'timed-out HTTP requests must not multiply native work');
+  assert.equal(ownerCalls,0);assert.equal(effects,0);
+ }finally{
+  settle({authenticated:false});
+ }
+ await new Promise(resolve=>setImmediate(resolve));
+ const later=response();await ingress.handle(makeRequest(init),later);
+ assert.equal(later.status,200,'native admission must recover after pending work settles');
+ assert.equal(nativeCalls,2);
+ assert.equal(ownerCalls,0);assert.equal(effects,0);
+});

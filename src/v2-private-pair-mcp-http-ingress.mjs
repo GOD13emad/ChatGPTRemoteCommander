@@ -241,6 +241,8 @@ export function createV2PrivatePairMcpIngress({
   // PID/socket/owner verification at Core bootstrap, NOT an MCP parameter.
   // Expiry can never authorize a host tool, native J01, or owner binding.
   let discoveryExpiry=startupOwnerTransportProof?.expiresAtMs??0;
+  // Bound abandoned native startup witnesses independently of HTTP deadlines.
+  let startupNativeObservationPending=false;
   const catalog=snapshotTrustedCatalog(trustedToolCatalog);
   if(catalog.length>0&&typeof ownerStack?.nativeSessionBindings?.resolveNativeRoute!=='function')
     fail('V2_PRIVATE_MCP_CANONICAL_ROUTE_REQUIRED');
@@ -321,9 +323,19 @@ export function createV2PrivatePairMcpIngress({
           &&(Number.isSafeInteger(parsedStartup.id)
             ||(typeof parsedStartup.id==='string'
               &&parsedStartup.id.length<=256))){
+          if(startupNativeObservationPending){
+            json(res,401,{error:'trusted_transport_required'});return;
+          }
+          // Reserve capacity until the native promise truly settles. The
+          // 900 ms HTTP deadline must not permit parallel 10s OS probes.
+          startupNativeObservationPending=true;
+          const observed=Promise.resolve()
+            .then(()=>attestTransport(req))
+            .catch(()=>null)
+            .finally(()=>{startupNativeObservationPending=false;});
           let timeout=null;
           const identity=await Promise.race([
-            attestTransport(req),
+            observed,
             new Promise(resolve=>{
               timeout=setTimeout(()=>resolve(null),900);
             })
