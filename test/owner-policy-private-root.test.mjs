@@ -139,3 +139,67 @@ test('native protected policy child does not inherit foreign read access from ap
   assert.match(rejected.stderr,/PRIMARY_POLICY_OUTPUT_UNTRUSTED/);
   assert.equal(fs.existsSync(originalRootSink),false);
 });
+
+test('Windows owner policy merge rejects foreign-write input ACL before private stage',{
+  skip:process.platform!=='win32'
+},async t=>{
+  const update=fs.readFileSync(path.resolve(import.meta.dirname,'../auto-update-windows.ps1'),'utf8');
+  const rootGuard=update.indexOf('Assert-OwnerPolicyParentNoForeignWrite $StateRoot');
+  const first=update.indexOf('Assert-OwnerPolicyInputNoForeignWrite $activePath',rootGuard);
+  const second=update.indexOf('Assert-OwnerPolicyInputNoForeignWrite ([IO.Path]::GetFullPath($Canonical))',first);
+  const stage=update.indexOf('$privateTool=Join-Path',rootGuard);
+  assert.ok(rootGuard>=0&&first>rootGuard&&second>first&&stage>second,
+    'foreign-writable inputs must be rejected before native output stage');
+  const begin=update.indexOf('function Assert-OwnerPolicyInputNoForeignWrite(');
+  const end=update.indexOf('function Get-RoutePath(',begin);
+  assert.ok(begin>=0&&end>begin);
+  const block=update.slice(begin,end);
+  const scratch=path.join(os.homedir(),'rc-input-acl-test-'+randomUUID());
+  await ensureWindowsMonitorDirectories([scratch],{create:true});
+  t.after(()=>fs.rmSync(scratch,{recursive:true,force:true}));
+  const file=path.join(scratch,'synthetic-policy.json');
+  fs.writeFileSync(file,'{"marker":"synthetic"}',{mode:0o600});
+  const command=[
+    "$ErrorActionPreference='Stop'",block,
+    'Assert-OwnerPolicyInputNoForeignWrite $env:RC_OWNER_POLICY_QA_INPUT',
+    "Write-Output 'OWNER_INPUT_ACCEPTED'"
+  ].join('\n');
+  const run=(input=file)=>spawnSync(TRUSTED_WINDOWS_POWERSHELL,
+    ['-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',
+      Buffer.from(command,'utf16le').toString('base64')],{
+      env:{...process.env,RC_OWNER_POLICY_QA_INPUT:input},
+      encoding:'utf8',timeout:15000,windowsHide:true
+    });
+  const clean=run();
+  assert.equal(clean.status,0,clean.stderr||clean.stdout);
+  assert.match(clean.stdout,/OWNER_INPUT_ACCEPTED/);
+  const readOnly=spawnSync('icacls.exe',[file,'/grant','*S-1-1-0:(R)'],{
+    encoding:'utf8',timeout:10000,windowsHide:true
+  });
+  assert.equal(readOnly.status,0,readOnly.stderr||readOnly.stdout);
+  const sharedRead=run();
+  assert.equal(sharedRead.status,0,
+    'foreign READ access alone must not block trusted owner policy');
+  const changed=spawnSync('icacls.exe',[file,'/grant','*S-1-1-0:(W)'],{
+    encoding:'utf8',timeout:10000,windowsHide:true
+  });
+  assert.equal(changed.status,0,changed.stderr||changed.stdout);
+  const denied=run();
+  assert.notEqual(denied.status,0,'Everyone WRITE may not influence owner policy');
+  assert.match(denied.stderr,/PRIMARY_POLICY_INPUT_ACL_UNTRUSTED/);
+  assert.ok(!denied.stderr.includes(file),'native diagnostic must omit path');
+  const otherInput=path.join(scratch,'second-synthetic.json');
+  fs.writeFileSync(otherInput,'{"marker":"second"}',{mode:0o600});
+  const baselineParent=run(otherInput);
+  assert.equal(baselineParent.status,0,baselineParent.stderr||baselineParent.stdout);
+  const directoryChange=spawnSync('icacls.exe',
+    [scratch,'/grant','*S-1-1-0:(M)'],{
+      encoding:'utf8',timeout:10000,windowsHide:true
+    });
+  assert.equal(directoryChange.status,0,
+    directoryChange.stderr||directoryChange.stdout);
+  const parentDenied=run(otherInput);
+  assert.notEqual(parentDenied.status,0,
+    'a foreign-writable input parent may not authorize owner policy');
+  assert.match(parentDenied.stderr,/PRIMARY_POLICY_INPUT_ACL_UNTRUSTED/);
+});

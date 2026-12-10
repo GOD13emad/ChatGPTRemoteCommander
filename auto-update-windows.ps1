@@ -250,6 +250,60 @@ function Assert-OwnerPolicyParentNoForeignWrite([string]$Root) {
     }
   }
 }
+# Caller-selected owner-policy JSON must not be modifiable by foreign local
+# principals. A foreign READ ACE is permitted; a foreign WRITE ACE is not.
+# Use native Windows SID/DACL evidence before the private output stage.
+function Assert-OwnerPolicyInputNoForeignWrite([string]$File){
+  try{
+    if([string]::IsNullOrWhiteSpace($File) -or
+      $File -notmatch '^[A-Za-z]:\\' -or
+      -not [IO.Path]::GetFullPath($File).Equals($File,
+        [StringComparison]::OrdinalIgnoreCase)){
+      throw 'INVALID_INPUT_PATH'
+    }
+    $parent=[IO.Path]::GetDirectoryName($File)
+    $user=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    $trusted=@($user,'S-1-5-18','S-1-5-32-544')
+    $write=[Security.AccessControl.FileSystemRights]::WriteData -bor
+      [Security.AccessControl.FileSystemRights]::AppendData -bor
+      [Security.AccessControl.FileSystemRights]::WriteAttributes -bor
+      [Security.AccessControl.FileSystemRights]::WriteExtendedAttributes -bor
+      [Security.AccessControl.FileSystemRights]::Delete -bor
+      [Security.AccessControl.FileSystemRights]::DeleteSubdirectoriesAndFiles -bor
+      [Security.AccessControl.FileSystemRights]::ChangePermissions -bor
+      [Security.AccessControl.FileSystemRights]::TakeOwnership
+    foreach($target in @($parent,$File)){
+      $node=Get-Item -LiteralPath $target -Force -ErrorAction Stop
+      if(($node.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+        ($target -eq $File -and $node.PSIsContainer) -or
+        ($target -eq $parent -and -not $node.PSIsContainer)){
+        throw 'INPUT_NODE_UNTRUSTED'
+      }
+      $acl=if($node.PSIsContainer){
+        ([IO.DirectoryInfo]::new($target)).GetAccessControl(
+          [Security.AccessControl.AccessControlSections]'Owner,Access')
+      }else{
+        ([IO.FileInfo]::new($target)).GetAccessControl(
+          [Security.AccessControl.AccessControlSections]'Owner,Access')
+      }
+      if($trusted -notcontains
+        $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value){
+        throw 'INPUT_OWNER_UNTRUSTED'
+      }
+      foreach($ace in $acl.GetAccessRules($true,$true,
+        [Security.Principal.SecurityIdentifier])){
+        if($ace.AccessControlType -eq 'Allow' -and
+          $trusted -notcontains $ace.IdentityReference.Value -and
+          (($ace.FileSystemRights -band $write) -ne 0)){
+          throw 'INPUT_FOREIGN_WRITE_ACCESS'
+        }
+      }
+    }
+  }catch{
+    # Never disclose filesystem paths, SIDs or inherited native exception text.
+    throw 'PRIMARY_POLICY_INPUT_ACL_UNTRUSTED'
+  }
+}
 function Get-RoutePath([string]$Profile){ Join-Path $RoutingRoot "$Profile.json" }
 function Read-Json([string]$Path){ Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json }
 function Merge-OwnerPolicyConfig([string]$Active,[string]$Canonical,[string]$Profile){
@@ -261,6 +315,8 @@ function Merge-OwnerPolicyConfig([string]$Active,[string]$Canonical,[string]$Pro
   $safeProfile=if($Profile){$Profile}else{'default'}
   if(-not (Test-ProfileName $safeProfile)){throw 'PRIMARY_POLICY_PROFILE_UNTRUSTED'}
   Assert-OwnerPolicyParentNoForeignWrite $StateRoot
+  Assert-OwnerPolicyInputNoForeignWrite $activePath
+  Assert-OwnerPolicyInputNoForeignWrite ([IO.Path]::GetFullPath($Canonical))
   $privateTool=Join-Path $PSScriptRoot 'tools\owner-policy-private-root.mjs'
   if(-not (Test-Path -LiteralPath $privateTool -PathType Leaf)){
     throw 'PRIMARY_POLICY_PRIVATE_ROOT_HELPER_MISSING'
