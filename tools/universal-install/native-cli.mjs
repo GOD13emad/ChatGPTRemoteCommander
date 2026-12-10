@@ -371,12 +371,6 @@ export async function nativeCli(argv=process.argv.slice(2)){
   const os=process.platform==='win32'?'windows':process.platform;
   if(input.platform!==os)
     fail('UNIVERSAL_NATIVE_CLI_PLATFORM_MISMATCH');
-  // Prevent a package-only Windows NSIS transaction from orphaning the
-  // owner-enrolled read-only Canary through a stale sourceHead/Task.
-  // This is read-only and runs BEFORE owner approval or any native effect.
-  await assertWindowsCanaryUpgradeSafe({
-    platform:os,installationKind:input.installationKind
-  });
   const adapter=createNativeOsAdapter({
     platform:os,architecture:process.arch
   });
@@ -425,6 +419,12 @@ export async function nativeCli(argv=process.argv.slice(2)){
         ||proof.rollbackSha256!==input.previous.sha256)
       ||fresh&&proof.rollbackTarget!=='NATIVE_ABSENCE')
       fail('UNIVERSAL_NATIVE_PROVENANCE_MISMATCH');
+    // Only AFTER independent source/provenance validation can an upgrade
+    // reach Canary admission. Never mask a missing signed rollback pin.
+    // A read-only --plan is not owner approval or permission for an effect.
+    await assertWindowsCanaryUpgradeSafe({
+      platform:os,installationKind:input.installationKind
+    });
   }
   const journal=mode==='plan'?undefined:createNativeFileJournal();
   const result=await executeNativeTransaction({

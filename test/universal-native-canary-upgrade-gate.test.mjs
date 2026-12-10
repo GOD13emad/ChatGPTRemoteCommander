@@ -57,6 +57,7 @@ test('native CLI performs read-only Canary admission before package journal and 
   const gate=source.indexOf('await assertWindowsCanaryUpgradeSafe({');
   const journal=source.indexOf("const journal=mode==='plan'?undefined:createNativeFileJournal()");
   const effect=source.indexOf('await executeNativeTransaction({');
-  assert.ok(gate>0&&journal>gate&&effect>journal);
+  const provenance=source.lastIndexOf("fail('UNIVERSAL_NATIVE_PROVENANCE_MISMATCH')");
+  assert.ok(provenance>0&&gate>provenance&&journal>gate&&effect>journal);
   assert.match(source.slice(gate,journal),/installationKind:input\.installationKind/);
 });
