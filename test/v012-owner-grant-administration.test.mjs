@@ -13,7 +13,7 @@ import {createV012OwnerGrantAdministration,safeSignedWorkerRenewalFailureCode,sa
 
 const OWNER='a'.repeat(64),TUNNEL='b'.repeat(64),KEY='c'.repeat(64),
   DEVICE='d'.repeat(64),POLICY='e'.repeat(64);
-function fixture({withSigner=false,withPolicy=false,withAutoRenew=false}={}){
+function fixture({withSigner=false,withPolicy=false,withAutoRenew=false,withAtomic=false}={}){
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-owner-admin-fixture-'));
   const identity={hostId:'qa-host',profileId:'qa-profile',principalId:'qa-owner',
     expectedTunnelIdHash:TUNNEL,expectedOwnerSidHash:OWNER};
@@ -25,7 +25,8 @@ function fixture({withSigner=false,withPolicy=false,withAutoRenew=false}={}){
   const state={now:start,bound:true,consent:true,prompts:[],keyId:KEY,
     targetId:'system-status',ownerSidHash:OWNER,ownerExpiresAtMs:start+90000,
     keyTtlMs:80000,approvalDelayMs:0,onConsent:null,signerCalls:0,registrationCalls:0,
-    nativeBindingReads:0,postKeyOwnerReadAdvanceMs:0,
+    nativeBindingReads:0,atomicReads:0,atomicRouteChanged:false,
+    postKeyOwnerReadAdvanceMs:0,
     lastRegistrationExpiryMs:null};
   if(withAutoRenew)state.ownerExpiresAtMs=start+900000;
   const owner=()=>({
@@ -66,6 +67,23 @@ function fixture({withSigner=false,withPolicy=false,withAutoRenew=false}={}){
     now:()=>state.now,authorizeAdministration:administration});
   const ownerStack={
     nativeSessionBindings:nativeBindings,
+    ...(withAtomic?{
+      resolveOwnerContextAndRoute:async()=>{
+        if(!state.bound)throw Error('NOT_BOUND');
+        state.atomicReads++;
+        return Object.freeze({
+          ownerContext:Object.freeze({...owner(),tunnelIdHash:TUNNEL}),
+          nativeRoute:Object.freeze({
+            hostId:identity.hostId,profileId:identity.profileId,
+            principalId:identity.principalId,conversationId:pair,
+            operationId:'owner-bind',target:Object.freeze({
+              kind:'desktop-seat',
+              id:state.atomicRouteChanged&&state.atomicReads%2===0
+                ?'changed-seat':'current-owner'})
+          })
+        });
+      }
+    }:{}),
     resolveOwnerContext:async()=>({...owner(),tunnelIdHash:TUNNEL}),
     readCurrentOwnerSidHash:async()=>state.ownerSidHash,
     grantRegistry:grants
@@ -132,6 +150,28 @@ function fixture({withSigner=false,withPolicy=false,withAutoRenew=false}={}){
     close(){grants.close();fs.rmSync(root,{recursive:true,force:true});}
   };
 }
+
+test('batched native owner route and context recheck the same epoch before and after the operation',async()=>{
+  const f=fixture({withAtomic:true});
+  try{
+    const observed=await f.controller.inspect();
+    assert.equal(observed.nativeOwnerBound,true);
+    assert.equal(f.state.atomicReads,2,
+      'two independent native current() checks, not a cached grant');
+    assert.equal(f.state.nativeBindingReads,0,
+      'no redundant legacy J01 current() calls inside a trusted atomic snapshot');
+    f.state.atomicRouteChanged=true;
+    await assert.rejects(f.controller.inspect(),
+      {code:'V012_OWNER_GRANT_NATIVE_ROUTE_CHANGED'});
+    f.state.atomicRouteChanged=false;
+    f.state.bound=false;
+    await assert.rejects(f.controller.inspect(),/NOT_BOUND/);
+    f.state.bound=true;
+    f.state.ownerSidHash='9'.repeat(64);
+    await assert.rejects(f.controller.inspect(),
+      {code:'V012_OWNER_GRANT_OWNER_CHANGED'});
+  }finally{f.close();}
+});
 
 test('live J01 and fresh native owner consent are required for exact read-only canary',async()=>{
   const f=fixture();

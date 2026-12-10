@@ -153,6 +153,18 @@ export function createV101PrivatePairNativeOwnerStack({
         try{return await work;}
         finally{if(pendingPairBinding===work)pendingPairBinding=null;}
       },
+      // Exactly one internally re-attested J01 state owns both route and
+      // context. Never exposes a snapshot to the caller's MCP request.
+      async resolveOwnerContextAndRoute(sessionHandle){
+        if(closed)fail('V101_PRIVATE_OWNER_STACK_CLOSED');
+        const current=await stack.nativeSessionBindings
+          .resolveNativeOwnerEvidence(sessionHandle);
+        return Object.freeze({
+          ownerContext:Object.freeze({...current.ownerContext,
+            tunnelIdHash:expectedTunnelIdHash}),
+          nativeRoute:current.nativeRoute
+        });
+      },
       async resolveOwnerContext(sessionHandle){
         if(closed)fail('V101_PRIVATE_OWNER_STACK_CLOSED');
         const native=await stack.nativeSessionBindings.resolveNativeOwnerContext(sessionHandle);

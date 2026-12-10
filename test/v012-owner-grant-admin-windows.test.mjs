@@ -12,7 +12,7 @@ import {resolveWindowsNativeOwnerRoamingDirectory}
 import {createV012OwnerGrantAdminWindows,WINDOWS_OWNER_ADMIN_DESCRIPTOR,
   readLiveV012OwnerAdminChannel,
   publishWindowsOwnerAdminDescriptorNoReplace,
-  classifyWindowsOwnerChannelProbeError}
+  classifyWindowsOwnerChannelProbeError,safeWindowsOwnerAdminFailureCode}
   from '../src/owner-grant-admin-windows.mjs';
 
 const winTest=process.platform==='win32'?test:test.skip;
@@ -87,6 +87,19 @@ function request(channel,action,nonce,secret=channel.secret){
     client.once('error',reject);
   });
 }
+test('owner-admin diagnostics retain only fixed codes and redact sensitive errors',()=>{
+  assert.equal(safeWindowsOwnerAdminFailureCode({code:'V2_SESSION_PERSISTENT_GRANT_REVOKED'}),
+    'V2_SESSION_PERSISTENT_GRANT_REVOKED');
+  assert.equal(safeWindowsOwnerAdminFailureCode(new Error('RC012_WINDOWS_ADMIN_CLOSED')),
+    'RC012_WINDOWS_ADMIN_CLOSED');
+  assert.equal(safeWindowsOwnerAdminFailureCode({message:'sid=private-secret; token=xyz'}),
+    'UNCLASSIFIED');
+  assert.equal(safeWindowsOwnerAdminFailureCode({get code(){throw Error('private-key')}}),
+    'UNCLASSIFIED');
+  assert.equal(safeWindowsOwnerAdminFailureCode({code:'OWNER_DENIED'}),
+    'UNCLASSIFIED');
+});
+
 test('Windows owner channel uncertain pipe probe codes never become ABSENT',()=>{
   for(const code of ['EACCES','EPERM','EBUSY','ETIMEDOUT','ECONNRESET',undefined]){
     assert.equal(classifyWindowsOwnerChannelProbeError({code}),'UNCERTAIN');

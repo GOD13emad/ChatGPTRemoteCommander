@@ -18,6 +18,19 @@ const ID=/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const HEX64=/^[a-f0-9]{64}$/;
 const HEX32=/^[a-f0-9]{32}$/;
 const fail=code=>{throw Object.assign(new Error(code),{code});};
+// Diagnostic classifier for the SAME native owner Core: only fixed machine
+// codes and an enumerated stage may enter stderr. No request/secret/identity.
+export function safeWindowsOwnerAdminFailureCode(error){
+  try{
+    const code=error?.code??error?.message;
+    return typeof code==='string'
+      &&/^(?:V2_|V012_|NATIVE_OWNER_|RC012_|WORKER_IDENTITY_|ERR_SQLITE_)[A-Z0-9_]{1,80}$/.test(code)
+      ?code:'UNCLASSIFIED';
+  }catch{return 'UNCLASSIFIED';}
+}
+const OWNER_FAILURE_STAGES=new Set(['OWNER_PRECHECK','ADMIN_INSPECT',
+  'ADMIN_APPROVAL','ADMIN_REVOKE','WORKER_REGISTRATION','OWNER_POSTCHECK',
+  'RESPONSE_BUILD']);
 
 // The descriptor is created exclusively by this process and remains empty
 // while Windows pins its owner SID. An elevated token can otherwise assign
@@ -240,6 +253,16 @@ export function createV012OwnerGrantAdminWindows({
   let active=null,policyEpoch=0;
   // Mutating nonces must never be evicted to make room for read-only traffic.
   const peers=new Set(),recentMutations=new Map(),recentInspects=new Map();
+  let diagnosticBudget=12;
+  function reportOwnerAdminFailure(stage,error){
+    if(process.env.RC012_OWNER_BOOTSTRAP_SCOPE!=='OWNER_PINNED_OPERATIONS_V1'
+      ||diagnosticBudget<=0)return;
+    diagnosticBudget--;
+    const location=OWNER_FAILURE_STAGES.has(stage)?stage:'UNKNOWN_STAGE';
+    const reason=safeWindowsOwnerAdminFailureCode(error);
+    try{process.stderr.write('RC012_WINDOWS_ADMIN_FAILURE '+
+      location+' '+reason+'\n');}catch{}
+  }
   async function checkOwner(){
     if(await resolveOwnerSidHash()!==expectedOwnerSidHash)
       fail('RC012_WINDOWS_ADMIN_OWNER_CHANGED');
@@ -301,6 +324,7 @@ export function createV012OwnerGrantAdminWindows({
     }
     active=(async()=>{
       let policyApproved=false;
+      let stage='OWNER_PRECHECK';
       try{
         await checkOwner();
         // Mutations may commit before they throw or lose their reply.
@@ -312,6 +336,9 @@ export function createV012OwnerGrantAdminWindows({
         // existing signed-registration authority. Inspection/revocation remain available.
         if(approving&&typeof administration.registerSignedWorker!=='function')
           fail('RC012_WINDOWS_ADMIN_SIGNED_REGISTRATION_REQUIRED');
+        stage=request.action==='inspect'?'ADMIN_INSPECT':
+          request.action==='approve_persistent_owner_pair'
+            ?'ADMIN_APPROVAL':'ADMIN_REVOKE';
         const result=request.action==='inspect'
           ?await administration.inspect()
           :request.action==='approve_persistent_owner_pair'
@@ -325,10 +352,13 @@ export function createV012OwnerGrantAdminWindows({
           // This is the existing fixed, owner-approved controller operation.
           // It verifies the current binding, grant and signed enrollment itself;
           // no registration parameters or extra scopes come from the pipe.
+          stage='WORKER_REGISTRATION';
           registration=await administration.registerSignedWorker();
         }
+        stage='OWNER_POSTCHECK';
         await checkOwner();
         if(closed)fail('RC012_WINDOWS_ADMIN_CLOSED');
+        stage='RESPONSE_BUILD';
         const issuedAtMs=Date.now(),issuedMonotonicMs=performance.now();
         const response=request.action==='inspect'
           ?JSON.stringify({ok:true,
@@ -350,7 +380,8 @@ export function createV012OwnerGrantAdminWindows({
           ...(approving?{registrationExpiresAtMs:registration.expiresAtMs,issuedAtMs,issuedMonotonicMs}:{})}));
         if(!mutating)while(cache.size>8)cache.delete(cache.keys().next().value);
         socket.end(response+'\n');
-      }catch{
+      }catch(error){
+        reportOwnerAdminFailure(stage,error);
         // A committed policy is not a successful Worker registration. Keep
         // the nonce receipt and the existing explicit revocation path.
         const response=policyApproved

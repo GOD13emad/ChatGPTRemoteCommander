@@ -284,6 +284,16 @@ export function createV2NativeOwnerSessionBindings({
         });
       }catch{return null;}
     },
+    // One independently validated native owner epoch can supply both the
+    // immutable route and its owner context. Callers MUST take a fresh second
+    // snapshot after the work; this method never caches a security decision.
+    async resolveNativeOwnerEvidence(sessionHandle){
+      const {record}=await current(sessionHandle);
+      return Object.freeze({
+        ownerContext:ownerContext(record),
+        nativeRoute:record.route
+      });
+    },
     async resolveNativeOwnerContext(sessionHandle){
       const {record}=await current(sessionHandle);
       return ownerContext(record);

@@ -57,6 +57,27 @@ test('native owner binding projects a fresh binding epoch and OS owner SID hash'
 });
 
 
+test('one verified native snapshot returns context and route while preserving revocation checks',async()=>{
+  const f=fixture();
+  try{
+    const first=await f.bindings.bindTrusted('platform-proof');
+    const proof=await f.bindings.resolveNativeOwnerEvidence('qa-chat');
+    assert.equal(Object.isFrozen(proof),true);
+    assert.deepEqual(proof.ownerContext,{
+      source:'native-owner-attested',hostId:'qa-host',profileId:'qa-profile',
+      principalId:'qa-owner',conversationId:'qa-chat',
+      bindingId:first.bindingId,ownerSidHash:OWNER,
+      expiresAtMs:first.expiresAtMs
+    });
+    assert.equal(proof.nativeRoute.conversationId,'qa-chat');
+    assert.equal(proof.nativeRoute.target.id,'qa-seat');
+    f.state.seat='different-seat';
+    await assert.rejects(f.bindings.resolveNativeOwnerEvidence('qa-chat'),
+      {code:'V2_SESSION_TRUST_LOST'});
+    assert.equal(f.bindings.size,0);
+  }finally{f.close();}
+});
+
 test('native owner session binding resolves only the exact verified token digest',async()=>{
   const f=fixture();
   try{

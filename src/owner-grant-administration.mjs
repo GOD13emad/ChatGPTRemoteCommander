@@ -122,14 +122,45 @@ export function createV012OwnerGrantAdministration({
       throw error;
     }
   }
+  // Only the trusted native owner-stack factory supplies this atomic route
+  // plus owner-context projection. It still performs the FULL current J01,
+  // persistent grant, OS seat, DPAPI and Tunnel verification on EACH call.
+  // Never reuse a snapshot across actions, and independently sample again
+  // after determining the exact permitted route.
+  function projectOwnerAndRoute(batch){
+    if(!batch||Object.getPrototypeOf(batch)!==Object.prototype
+      ||Object.keys(batch).sort().join(',')!=='nativeRoute,ownerContext'
+      ||!Object.isFrozen(batch))
+      fail('V012_OWNER_GRANT_BATCH_UNTRUSTED');
+    const context=batch.ownerContext;
+    if(!context||Object.getPrototypeOf(context)!==Object.prototype
+      ||!Object.isFrozen(context)
+      ||Object.keys(context).sort().join(',')!==
+        [...OWNER_FIELDS,'tunnelIdHash'].sort().join(','))
+      fail('V012_OWNER_GRANT_BATCH_UNTRUSTED');
+    const owner=exact(Object.fromEntries(OWNER_FIELDS.map(field=>{
+      const descriptor=Object.getOwnPropertyDescriptor(context,field);
+      if(!descriptor?.enumerable||!Object.hasOwn(descriptor,'value'))
+        fail('V012_OWNER_GRANT_BATCH_UNTRUSTED');
+      return [field,descriptor.value];
+    })),OWNER_FIELDS);
+    return Object.freeze({owner,context,
+      route:normalizeV2Route(batch.nativeRoute)});
+  }
   async function evidence(){
     const t=clock();
     const beforeSid=await evidenceRead('OWNER_SID_PRE',
       ()=>ownerStack.readCurrentOwnerSidHash());
     if(beforeSid!==identity.expectedOwnerSidHash)fail('V012_OWNER_GRANT_OWNER_CHANGED');
-    const before=exact(await evidenceRead('OWNER_BINDING_PRE',
-      ()=>ownerStack.nativeSessionBindings.resolveNativeOwnerContext(pair)),
-      OWNER_FIELDS);
+    const atomic=typeof ownerStack.resolveOwnerContextAndRoute==='function';
+    const initial=atomic
+      ?projectOwnerAndRoute(await evidenceRead('OWNER_BINDING_PRE',
+        ()=>ownerStack.resolveOwnerContextAndRoute(pair)))
+      :null;
+    const before=initial?initial.owner:
+      exact(await evidenceRead('OWNER_BINDING_PRE',
+        ()=>ownerStack.nativeSessionBindings.resolveNativeOwnerContext(pair)),
+        OWNER_FIELDS);
     if(before.source!=='native-owner-attested'
       ||before.hostId!==identity.hostId||before.profileId!==identity.profileId
       ||before.principalId!==identity.principalId||before.conversationId!==pair
@@ -141,17 +172,29 @@ export function createV012OwnerGrantAdministration({
     // the short-lived Worker/Tunnel witness. The Worker attestor itself
     // rechecks the OS owner SID and pinned Tunnel after reading DPAPI.
     // Keep the same strict expiry, owner, route and binding comparisons.
-    const [context,routeRaw]=await Promise.all([
-      evidenceRead('OWNER_CONTEXT',()=>ownerStack.resolveOwnerContext(pair)),
-      evidenceRead('OWNER_ROUTE',()=>ownerStack.nativeSessionBindings.resolveNativeRoute(pair))
-    ]);
+    // In production one verified read binds route and context to the SAME
+    // native epoch; legacy/fixture owners retain their old independent path.
+    const [context,routeRaw]=initial?[initial.context,initial.route]:
+      await Promise.all([
+        evidenceRead('OWNER_CONTEXT',()=>ownerStack.resolveOwnerContext(pair)),
+        evidenceRead('OWNER_ROUTE',()=>ownerStack.nativeSessionBindings.resolveNativeRoute(pair))
+      ]);
     const route=normalizeV2Route(await evidenceRead('CANARY_ROUTE',
       ()=>resolvePinnedCanaryRoute(Object.freeze({
         nativeRoute:routeRaw,ownerContext:before,
         tool:'system_status',arguments:Object.freeze({})}))));
-    const after=exact(await evidenceRead('OWNER_BINDING_POST',
-      ()=>ownerStack.nativeSessionBindings.resolveNativeOwnerContext(pair)),
-      OWNER_FIELDS);
+    const final=atomic
+      ?projectOwnerAndRoute(await evidenceRead('OWNER_BINDING_POST',
+        ()=>ownerStack.resolveOwnerContextAndRoute(pair)))
+      :null;
+    const after=final?final.owner:
+      exact(await evidenceRead('OWNER_BINDING_POST',
+        ()=>ownerStack.nativeSessionBindings.resolveNativeOwnerContext(pair)),
+        OWNER_FIELDS);
+    // The independently re-attested route cannot silently change target,
+    // owner, account or session between the two security snapshots.
+    if(final&&JSON.stringify(initial.route)!==JSON.stringify(final.route))
+      fail('V012_OWNER_GRANT_NATIVE_ROUTE_CHANGED');
     const afterSid=await evidenceRead('OWNER_SID_POST',
       ()=>ownerStack.readCurrentOwnerSidHash());
     const key=exact(await evidenceRead('WORKER_KEY',
