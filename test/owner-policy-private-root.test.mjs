@@ -144,12 +144,14 @@ test('Windows owner policy merge rejects foreign-write input ACL before private 
   skip:process.platform!=='win32'
 },async t=>{
   const update=fs.readFileSync(path.resolve(import.meta.dirname,'../auto-update-windows.ps1'),'utf8');
-  const rootGuard=update.indexOf('Assert-OwnerPolicyParentNoForeignWrite $StateRoot');
-  const first=update.indexOf('Assert-OwnerPolicyInputNoForeignWrite $activePath',rootGuard);
-  const second=update.indexOf('Assert-OwnerPolicyInputNoForeignWrite ([IO.Path]::GetFullPath($Canonical))',first);
+  const mergeStart=update.indexOf('function Merge-OwnerPolicyConfig(');
+  const first=update.indexOf('Assert-OwnerPolicyInputNoForeignWrite $activePath',mergeStart);
+  const second=update.indexOf('Assert-OwnerPolicyInputNoForeignWrite $canonicalPath',first);
+  const rootGuard=update.indexOf('Assert-OwnerPolicyParentNoForeignWrite $StateRoot',second);
   const stage=update.indexOf('$privateTool=Join-Path',rootGuard);
-  assert.ok(rootGuard>=0&&first>rootGuard&&second>first&&stage>second,
-    'foreign-writable inputs must be rejected before native output stage');
+  assert.ok(mergeStart>=0&&first>mergeStart&&second>first
+    &&rootGuard>second&&stage>rootGuard,
+    'all owner policy inputs must be proven before native output stage');
   const begin=update.indexOf('function Assert-OwnerPolicyInputNoForeignWrite(');
   const end=update.indexOf('function Get-RoutePath(',begin);
   assert.ok(begin>=0&&end>begin);
@@ -202,4 +204,81 @@ test('Windows owner policy merge rejects foreign-write input ACL before private 
   assert.notEqual(parentDenied.status,0,
     'a foreign-writable input parent may not authorize owner policy');
   assert.match(parentDenied.stderr,/PRIMARY_POLICY_INPUT_ACL_UNTRUSTED/);
+});
+
+test('Windows Get-PrimaryConfig fallback rejects shared writable route and policy files',{
+  skip:process.platform!=='win32'
+},async t=>{
+  const update=fs.readFileSync(path.resolve(import.meta.dirname,'../auto-update-windows.ps1'),'utf8');
+  const begin=update.indexOf('function Assert-OwnerPolicyInputNoForeignWrite(');
+  const end=update.indexOf('function Invoke-Mcp(',begin);
+  assert.ok(begin>=0&&end>begin,'extract native owner-policy input and selector functions');
+  const source=update.slice(begin,end);
+  const root=path.join(os.homedir(),'rc-primary-input-admission-'+randomUUID());
+  await ensureWindowsMonitorDirectories([root],{create:true});
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  const app=path.join(root,'app'),routing=path.join(root,'routing');
+  await ensureWindowsMonitorDirectories([app,routing],{create:true});
+  const local=path.join(app,'config.local.json');
+  const base=path.join(app,'config.json');
+  const route=path.join(routing,'default.json');
+  const command=[
+    "$ErrorActionPreference='Stop'",
+    "$InstallDir=Join-Path $env:QA_PRIMARY_ROOT 'app'",
+    "$RoutingRoot=Join-Path $env:QA_PRIMARY_ROOT 'routing'",
+    "$StateRoot=Join-Path $env:QA_PRIMARY_ROOT 'state'",
+    source,
+    '$result=Get-PrimaryConfig',
+    'Write-Output ("QA_SELECTED="+[IO.Path]::GetFileName($result))'
+  ].join('\n');
+  const run=()=>spawnSync(TRUSTED_WINDOWS_POWERSHELL,
+    ['-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',
+      Buffer.from(command,'utf16le').toString('base64')],{
+      env:{...process.env,QA_PRIMARY_ROOT:root},
+      encoding:'utf8',timeout:15000,windowsHide:true
+    });
+  const grant=(target,rights)=>{
+    const result=spawnSync('icacls.exe',[target,'/grant','*S-1-1-0:'+rights],{
+      encoding:'utf8',timeout:10000,windowsHide:true
+    });
+    assert.equal(result.status,0,result.stderr||result.stdout);
+  };
+  fs.writeFileSync(local,'{"owner":"local"}',{mode:0o600});
+  const cleanLocal=run();
+  assert.equal(cleanLocal.status,0,cleanLocal.stderr||cleanLocal.stdout);
+  assert.match(cleanLocal.stdout,/QA_SELECTED=config.local.json/);
+  grant(local,'(W)');
+  const sharedLocal=run();
+  assert.notEqual(sharedLocal.status,0,'fallback cannot select foreign-writable local JSON');
+  assert.match(sharedLocal.stderr,/PRIMARY_POLICY_INPUT_ACL_UNTRUSTED/);
+  fs.rmSync(local);
+  fs.writeFileSync(base,'{"owner":"base"}',{mode:0o600});
+  const cleanBase=run();
+  assert.equal(cleanBase.status,0,cleanBase.stderr||cleanBase.stdout);
+  assert.match(cleanBase.stdout,/QA_SELECTED=config.json/);
+  grant(base,'(W)');
+  const sharedBase=run();
+  assert.notEqual(sharedBase.status,0,'fallback cannot select foreign-writable base JSON');
+  assert.match(sharedBase.stderr,/PRIMARY_POLICY_INPUT_ACL_UNTRUSTED/);
+  fs.rmSync(base);
+  fs.writeFileSync(local,'{"owner":"local-again"}',{mode:0o600});
+  fs.writeFileSync(route,'{"active":{}}',{mode:0o600});
+  const cleanRoute=run();
+  assert.equal(cleanRoute.status,0,cleanRoute.stderr||cleanRoute.stdout);
+  grant(route,'(W)');
+  const sharedRoute=run();
+  assert.notEqual(sharedRoute.status,0,'foreign-writable routing file must not be parsed');
+  assert.match(sharedRoute.stderr,/PRIMARY_POLICY_INPUT_ACL_UNTRUSTED/);
+  fs.rmSync(route);
+  fs.rmSync(local);
+  fs.writeFileSync(base,'{"owner":"active"}',{mode:0o600});
+  fs.writeFileSync(route,JSON.stringify({active:{configPath:base}}),{mode:0o600});
+  const cleanActive=run();
+  assert.equal(cleanActive.status,0,cleanActive.stderr||cleanActive.stdout);
+  assert.match(cleanActive.stdout,/QA_SELECTED=config.json/);
+  grant(base,'(W)');
+  const sharedActive=run();
+  assert.notEqual(sharedActive.status,0,
+    'active owner-policy JSON must be checked even without local canonical input');
+  assert.match(sharedActive.stderr,/PRIMARY_POLICY_INPUT_ACL_UNTRUSTED/);
 });

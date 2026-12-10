@@ -307,16 +307,22 @@ function Assert-OwnerPolicyInputNoForeignWrite([string]$File){
 function Get-RoutePath([string]$Profile){ Join-Path $RoutingRoot "$Profile.json" }
 function Read-Json([string]$Path){ Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json }
 function Merge-OwnerPolicyConfig([string]$Active,[string]$Canonical,[string]$Profile){
-  if(-not($Active -and (Test-Path -LiteralPath $Active -PathType Leaf))){return $Canonical}
+  if(-not($Active -and (Test-Path -LiteralPath $Active -PathType Leaf))){
+    if($Canonical -and (Test-Path -LiteralPath $Canonical -PathType Leaf)){
+      Assert-OwnerPolicyInputNoForeignWrite ([IO.Path]::GetFullPath($Canonical))
+    }
+    return $Canonical
+  }
   $activePath=[IO.Path]::GetFullPath($Active)
+  Assert-OwnerPolicyInputNoForeignWrite $activePath
   if(-not($Canonical -and (Test-Path -LiteralPath $Canonical -PathType Leaf))){return $activePath}
+  $canonicalPath=[IO.Path]::GetFullPath($Canonical)
+  Assert-OwnerPolicyInputNoForeignWrite $canonicalPath
   $mergeTool=Join-Path $PSScriptRoot 'tools\merge-primary-policy.mjs'
   if(-not(Test-Path -LiteralPath $mergeTool -PathType Leaf)){return $activePath}
   $safeProfile=if($Profile){$Profile}else{'default'}
   if(-not (Test-ProfileName $safeProfile)){throw 'PRIMARY_POLICY_PROFILE_UNTRUSTED'}
   Assert-OwnerPolicyParentNoForeignWrite $StateRoot
-  Assert-OwnerPolicyInputNoForeignWrite $activePath
-  Assert-OwnerPolicyInputNoForeignWrite ([IO.Path]::GetFullPath($Canonical))
   $privateTool=Join-Path $PSScriptRoot 'tools\owner-policy-private-root.mjs'
   if(-not (Test-Path -LiteralPath $privateTool -PathType Leaf)){
     throw 'PRIMARY_POLICY_PRIVATE_ROOT_HELPER_MISSING'
@@ -339,14 +345,23 @@ function Merge-OwnerPolicyConfig([string]$Active,[string]$Canonical,[string]$Pro
 function Get-PrimaryConfig {
   $route=Get-RoutePath 'default'
   $local=Join-Path $InstallDir 'config.local.json'
-  if(Test-Path $route){
+  if(Test-Path -LiteralPath $route -PathType Leaf){
+    Assert-OwnerPolicyInputNoForeignWrite ([IO.Path]::GetFullPath($route))
     $r=Read-Json $route
     if($r.active.configPath -and (Test-Path -LiteralPath $r.active.configPath -PathType Leaf)){
       return (Merge-OwnerPolicyConfig ([string]$r.active.configPath) $local 'default')
     }
   }
-  if(Test-Path -LiteralPath $local -PathType Leaf){ return [IO.Path]::GetFullPath($local) }
-  return (Join-Path $InstallDir 'config.json')
+  if(Test-Path -LiteralPath $local -PathType Leaf){
+    $localPath=[IO.Path]::GetFullPath($local)
+    Assert-OwnerPolicyInputNoForeignWrite $localPath
+    return $localPath
+  }
+  $basePath=[IO.Path]::GetFullPath((Join-Path $InstallDir 'config.json'))
+  if(Test-Path -LiteralPath $basePath -PathType Leaf){
+    Assert-OwnerPolicyInputNoForeignWrite $basePath
+  }
+  return $basePath
 }
 function Invoke-Mcp([int]$Port,[string]$Name,[hashtable]$Arguments=@{}){
   $body=@{jsonrpc='2.0';id=1;method='tools/call';params=@{name=$Name;arguments=$Arguments;_meta=@{'io.modelcontextprotocol/protocolVersion'='2026-07-28';'io.modelcontextprotocol/clientCapabilities'=@{};'io.modelcontextprotocol/clientInfo'=@{name='remote-commander-updater';version='0.9.10'}}}}|ConvertTo-Json -Depth 20 -Compress
