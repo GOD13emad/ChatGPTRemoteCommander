@@ -17,6 +17,7 @@ import {windowsNativePowerShell}
   from './signed-native-provenance.mjs';
 import {inspectConnectionStatus}
   from './native-connection-preflight.mjs';
+import {proposedOwnerProfile} from './native-owner-canary-profile-windows.mjs';
 
 export const WINDOWS_CANARY_ATTESTATION_SCHEMA='rc-native-owner-canary-attestation-v1';
 const SHA=/^[a-f0-9]{64}$/;
@@ -71,10 +72,15 @@ export async function readInstalledWindowsCanary({
     fail('RC_NATIVE_CANARY_CONFIG_INVALID');
   }
   const opts=config?.nativeOwnerService;
+  let coreProfile;
+  try {
+    const id=proposedOwnerProfile(opts?.tunnelProfile);
+    coreProfile=id==='chatgpt-remote-commander'?'default':id;
+  }catch{fail('RC_NATIVE_CANARY_CONFIG_NOT_QUALIFIED');}
   if(manifest?.schema!==2||!COMMIT.test(manifest.head??'')
     ||!Number.isSafeInteger(manifest.count)||manifest.count<100
     ||!config||config.host!=='127.0.0.1'
-    ||config.instance?.profile!=='default'||config.instance?.isolated!==true
+    ||config.instance?.profile!==coreProfile||config.instance?.isolated!==true
     ||config.requireTrustedIngress!==true
     ||config.powerMode?.enabled!==false
     ||config.autoUpdate?.enabled!==false
@@ -198,7 +204,7 @@ function exactProcess(x,y){
     &&x.startedAtMs===y.startedAtMs;
 }
 export async function inspectWindowsNativeOwnerCanary({
-  readTask=()=>createNativeWindowsOwnerService().read(),
+  readTask=profile=>createNativeWindowsOwnerService({tunnelProfile:profile}).read(),
   readProfile=readInstalledWindowsCanary,
   observeProcess=inspectWindowsCanaryProcess,
   qualifyTransport=inspectConnectionStatus,
@@ -206,17 +212,17 @@ export async function inspectWindowsNativeOwnerCanary({
 }={}){
   if(process.platform!=='win32')
     fail('RC_NATIVE_CANARY_WINDOWS_REQUIRED');
-  const task=readTask();
-  if(task?.scope!=='REGISTERED_READ_ONLY_CANARY'
-    ||task.taskRegistered!==true||task.ownerBound!==true
-    ||task.schedulerRunning!==true||task.runtimeVerified!==false
-    ||task.changesApplied!==false)
-    fail('RC_NATIVE_CANARY_OWNER_TASK_NOT_READY');
   const binding=await readProfile();
   if(binding?.schema!=='rc-native-owner-canary-installed-binding-v1'
     ||binding.platform!=='windows'||!PROFILE.test(binding.profile)
     ||!SHA.test(binding.configSha256)||!COMMIT.test(binding.sourceHead))
     fail('RC_NATIVE_CANARY_INSTALLED_BINDING_UNVERIFIED');
+  const task=readTask(binding.profile);
+  if(task?.scope!=='REGISTERED_READ_ONLY_CANARY'
+    ||task.taskRegistered!==true||task.ownerBound!==true
+    ||task.schedulerRunning!==true||task.runtimeVerified!==false
+    ||task.changesApplied!==false)
+    fail('RC_NATIVE_CANARY_OWNER_TASK_NOT_READY');
   const before=await observeProcess(binding);
   const [canary,transport]=await Promise.all([
     readHealth(binding.corePort),
@@ -225,7 +231,7 @@ export async function inspectWindowsNativeOwnerCanary({
   ]);
   if(!canary||canary.ok!==true||!VERSION.test(canary.version??'')
     ||canary.configSha256!==binding.configSha256
-    ||canary.instance?.profile!=='default'
+    ||canary.instance?.profile!==(binding.profile==='chatgpt-remote-commander'?'default':binding.profile)
     ||canary.instance?.isolated!==true
     ||canary.privilegedLegacyHttpQuarantined!==true
     ||canary.access?.configuredTier!=='STANDARD'
@@ -250,7 +256,7 @@ export async function inspectWindowsNativeOwnerCanary({
   const after=await observeProcess(binding);
   if(!exactProcess(before,after))
     fail('RC_NATIVE_CANARY_PROCESS_CHANGED_DURING_OBSERVATION');
-  const observedTask=readTask();
+  const observedTask=readTask(binding.profile);
   if(observedTask?.scope!=='REGISTERED_READ_ONLY_CANARY'
     ||observedTask.schedulerRunning!==true
     ||observedTask.ownerBound!==true)

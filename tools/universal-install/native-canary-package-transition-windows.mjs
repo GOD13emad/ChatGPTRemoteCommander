@@ -4,7 +4,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import {createHash} from 'node:crypto';
-import {createNativeWindowsOwnerService} from './native-production-windows.mjs';
+import {createNativeWindowsOwnerService,windowsOwnerCanaryTaskName} from './native-production-windows.mjs';
+import {proposedOwnerProfile} from './native-owner-canary-profile-windows.mjs';
 import {readInstalledWindowsCanary,inspectWindowsNativeOwnerCanary,
   inspectWindowsCanaryProcess}
   from './native-owner-runtime-windows.mjs';
@@ -31,12 +32,15 @@ export function planWindowsNativeCanarySourcePin(bytes,fromHead,toHead){
   let config;
   try{config=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));}
   catch{fail('RC012_CANARY_TRANSITION_CONFIG_UNTRUSTED');}
+  let ownerProfile;
+  try{ownerProfile=proposedOwnerProfile(config?.nativeOwnerService?.tunnelProfile);}
+  catch{fail('RC012_CANARY_TRANSITION_CONFIG_UNTRUSTED');}
+  const coreProfile=ownerProfile==='chatgpt-remote-commander'?'default':ownerProfile;
   if(!config||typeof config!=='object'||Array.isArray(config)||
     config.nativeOwnerService?.schema!=='rc012-windows-owner-canary-v1'||
     config.nativeOwnerService.sourceHead!==fromHead||
-    config.nativeOwnerService.tunnelProfile!=='chatgpt-remote-commander'||
     config.requireTrustedIngress!==true||
-    config.instance?.profile!=='default'||config.instance?.isolated!==true||
+    config.instance?.profile!==coreProfile||config.instance?.isolated!==true||
     config.powerMode?.enabled!==false||config.autoUpdate?.enabled!==false)
     fail('RC012_CANARY_TRANSITION_CONFIG_UNTRUSTED');
   const raw=bytes.toString('utf8');
@@ -110,8 +114,8 @@ function denyResidualPending(file){
   }
   fail('RC012_CANARY_TRANSITION_RECOVERY_UNVERIFIED');
 }
-function nativeTask(){
-  const state=createNativeWindowsOwnerService().read();
+function nativeTask(profile='chatgpt-remote-commander'){
+  const state=createNativeWindowsOwnerService({tunnelProfile:profile}).read();
   if(state.scope==='NOT_INSTALLED')return state;
   if(state.scope!=='REGISTERED_READ_ONLY_CANARY'&&
     state.scope!=='REGISTERED_DISABLED_INERT')
@@ -126,6 +130,9 @@ function taskAction(runPowerShell,action,ports=[],proof=null,binding=null){
   if(!['stop','start'].includes(action))
     fail('RC012_CANARY_TRANSITION_TASK_ACTION_INVALID');
   const start=action==='start';
+  let profile;
+  try{profile=proposedOwnerProfile(binding?.profile);}
+  catch{fail('RC012_CANARY_TRANSITION_PROFILE_UNQUALIFIED');}
   const pinned=!start&&ports.length===2;
   if(pinned&&(
     !Number.isSafeInteger(ports[0])||!Number.isSafeInteger(ports[1])||
@@ -142,14 +149,14 @@ function taskAction(runPowerShell,action,ports=[],proof=null,binding=null){
     fail('RC012_CANARY_TRANSITION_PINNED_PROCESS_REQUIRED');
   const lines=[
     "$ErrorActionPreference='Stop'",
-    "$name='ChatGPTRemoteCommander-Unified-NativeOwner-v012'",
+    "$name='"+windowsOwnerCanaryTaskName(profile)+"'",
     "$task=Get-ScheduledTask -TaskName $name -TaskPath '\\' -ErrorAction Stop",
     "$owner=[Security.Principal.WindowsIdentity]::GetCurrent().User",
     "if($null -eq $owner -or $task.Principal.RunLevel -ne 'Limited'){throw 'RC012_CANARY_TRANSITION_OWNER_TASK_CHANGED'}",
     "try{$sid=([Security.Principal.NTAccount]::new([string]$task.Principal.UserId)).Translate([Security.Principal.SecurityIdentifier])}catch{throw 'RC012_CANARY_TRANSITION_OWNER_TASK_CHANGED'}",
     "$expectedCore=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Programs\\remote-commander-unified\\resources\\core'",
     "$launcher=Join-Path $expectedCore 'tools\\universal-install\\native-owner-service-launcher-windows.ps1'",
-    "$expectedArgs='-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -File \"'+$launcher+'\" -Mode Canary'",
+    "$expectedArgs='-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -File \"'+$launcher+'\" -Mode Canary"+(profile==='chatgpt-remote-commander'?'':' -TunnelProfile '+profile)+"'",
     "$a=@($task.Actions)",
     "if($sid.Value -ne $owner.Value -or [string]$task.Principal.LogonType -notin @('Interactive','InteractiveToken') -or $a.Count -ne 1 -or $a[0].Execute -ine 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe' -or $a[0].Arguments -cne $expectedArgs -or $a[0].WorkingDirectory -ine $expectedCore -or $task.Settings.Enabled -ne $true -or $task.Settings.MultipleInstances -ne 'IgnoreNew'){throw 'RC012_CANARY_TRANSITION_OWNER_TASK_CHANGED'}",
     start
@@ -295,13 +302,22 @@ export async function prepareWindowsCanaryPackageTransition({
 }={}){
   if(typeof runPowerShell!=='function')
     fail('RC012_CANARY_TRANSITION_NATIVE_ADAPTER_REQUIRED');
-  const files=resolveFiles(),task=inspectTask();
+  const files=resolveFiles();
+  let requestedProfile='chatgpt-remote-commander';
+  if(fs.existsSync(files.config)){
+    try{requestedProfile=proposedOwnerProfile(
+      JSON.parse(privateFile(files.config).toString('utf8'))?.nativeOwnerService?.tunnelProfile);}
+    catch{fail('RC012_CANARY_TRANSITION_CONFIG_UNTRUSTED');}
+  }
+  const task=inspectTask(requestedProfile);
   if(task.scope==='NOT_INSTALLED'){
     if(fs.existsSync(files.config))
       fail('RC012_CANARY_TRANSITION_ORPHAN_OWNER_CONFIG');
     return null;
   }
   const binding=await inspectBinding();
+  if(binding.profile!==requestedProfile)
+    fail('RC012_CANARY_TRANSITION_PROFILE_CHANGED');
   if(!eq(binding.configPath,files.config))
     fail('RC012_CANARY_TRANSITION_OWNER_CONFIG_ALIAS');
   const head=inspectInstalled(files,installedVersion);
@@ -327,9 +343,11 @@ export async function prepareWindowsCanaryPackageTransition({
     async prepareRollbackRecovery(){
       if(done)fail('RC012_CANARY_TRANSITION_ALREADY_FINAL');
       denyResidualPending(files.config);
-      const taskState=inspectTask();
+      const taskState=inspectTask(binding.profile);
       if(taskState.schedulerRunning===true){
         const active=await inspectBinding();
+        if(active.profile!==binding.profile)
+          fail('RC012_CANARY_TRANSITION_PROFILE_CHANGED');
         const observed=await waitForCanaryProcess(active,inspectProcess,sleep,now);
         suspended=true;
         taskAction(runPowerShell,'stop',
@@ -360,10 +378,10 @@ export async function prepareWindowsCanaryPackageTransition({
         current=transition.updatedBytes;
       }
       const updated=await inspectBinding();
-      if(updated.sourceHead!==target)
+      if(updated.sourceHead!==target||updated.profile!==binding.profile)
         fail('RC012_CANARY_TRANSITION_NEW_BINDING_DENIED');
       if(wasRunning){
-        taskAction(runPowerShell,'start');
+        taskAction(runPowerShell,'start',[],null,updated);
         await waitForCanaryProcess(updated,inspectProcess,sleep,now);
         // One independent pinned private-mTLS/owner witness, not mere port 200.
         const observed=await inspectWitness();
@@ -390,9 +408,11 @@ export async function prepareWindowsCanaryPackageTransition({
         fail('RC012_CANARY_TRANSITION_RECOVERY_CONFIG_DRIFT');
       current=original;
       if(wasRunning){
-        if(inspectTask().schedulerRunning!==true)
-          taskAction(runPowerShell,'start');
+        if(inspectTask(binding.profile).schedulerRunning!==true)
+          taskAction(runPowerShell,'start',[],null,binding);
         const rebound=await inspectBinding();
+        if(rebound.profile!==binding.profile)
+          fail('RC012_CANARY_TRANSITION_PROFILE_CHANGED');
         await waitForCanaryProcess(rebound,inspectProcess,sleep,now);
         const observed=await inspectWitness();
         if((observed?.scope!=='OWNER_PINNED_READ_ONLY_CANARY'||observed.nativeOwnerProcessVerified!==true||observed.legacyCoreProtected!==true||observed.installedVersion!==installedVersion||observed.sourceHead!==head))

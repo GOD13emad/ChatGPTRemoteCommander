@@ -1,13 +1,21 @@
-// Read-only Windows owner-session Task Scheduler adapter. ONE fixed task
-// identity, ONE packaged Electron runtime and ZERO grants/elevation.
+// Read-only Windows owner-session Task Scheduler adapter. ONE Task per
+// verified technical profile, ONE packaged runtime and ZERO grants/elevation.
 // A registered task alone never proves a protected owner Core is running.
 import os from 'node:os';
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {windowsNativePowerShell} from './signed-native-provenance.mjs';
+import {proposedOwnerProfile} from './native-owner-canary-profile-windows.mjs';
 
 export const WINDOWS_OWNER_TASK_NAME='ChatGPTRemoteCommander-Unified-NativeOwner-v012';
 export const WINDOWS_OWNER_CANARY_ARG='-Mode Canary';
+// Preserve the original Task identity for legacy installs. Named technical
+// profiles use separate Task Scheduler identities; no display-name inference.
+export function windowsOwnerCanaryTaskName(tunnelProfile='chatgpt-remote-commander'){
+  const profile=proposedOwnerProfile(tunnelProfile);
+  return profile==='chatgpt-remote-commander'
+    ?WINDOWS_OWNER_TASK_NAME:WINDOWS_OWNER_TASK_NAME+'-'+profile;
+}
 export const WINDOWS_TASK_SNAPSHOT_SCHEMA='rc012-native-windows-owner-task-observation-v1';
 const FAIL=c=>{throw Object.assign(Error(c),{code:c});};
 const ownerCore=home=>path.win32.join(home,'AppData','Local','Programs',
@@ -27,8 +35,9 @@ const trustedHome=(home,platform)=>{
  * with a synthetic flag opens the GUI and is NOT a native owner service. */
 export function windowsOwnerCanaryTaskDefinition({
   platform=process.platform,home=os.userInfo().homedir,
-  powershell=windowsNativePowerShell()
+  powershell=windowsNativePowerShell(),tunnelProfile='chatgpt-remote-commander'
 }={}){
+  const profile=proposedOwnerProfile(tunnelProfile);
   const dir=trustedHome(home,platform);
   if(typeof powershell!=='string'||!path.win32.isAbsolute(powershell)
     ||powershell.includes('"')||powershell.includes('\0')||
@@ -36,14 +45,40 @@ export function windowsOwnerCanaryTaskDefinition({
     FAIL('RC012_WINDOWS_OWNER_TASK_POWERSHELL_UNTRUSTED');
   const launcher=ownerLauncher(dir);
   const arg='-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -File '
-    +'"'+launcher+'" '+WINDOWS_OWNER_CANARY_ARG;
+    +'"'+launcher+'" '+WINDOWS_OWNER_CANARY_ARG
+    +(profile==='chatgpt-remote-commander'?'':' -TunnelProfile '+profile);
   return Object.freeze({
     schema:'rc012-native-windows-owner-task-plan-v1',
-    taskName:WINDOWS_OWNER_TASK_NAME,taskPath:'\\',
+    taskName:windowsOwnerCanaryTaskName(profile),taskPath:'\\',
     execute:powershell,arguments:arg,workingDirectory:ownerCore(dir),
     principal:'CURRENT_NATIVE_OWNER',logonType:'Interactive',
     runLevel:'Limited',trigger:'CURRENT_OWNER_LOGON',
     multipleInstances:'IgnoreNew',
+    taskRegistrationAuthorized:false,liveCoreChanged:false,
+    workerGrantIssued:false,mainMcpCutover:false
+  });
+}
+/** Read-only compatibility check for an explicitly selected technical ID.
+ * Do not derive identity from the Windows account or display alias.
+ * This reports source compatibility, NOT the installed owner's task, signed
+ * package, authenticated session, enrollment or registration authority. */
+export function inspectWindowsCanaryTaskProfile({tunnelProfile,
+  coreProfile,taskProfile='chatgpt-remote-commander'}={}){
+  const desired=proposedOwnerProfile(tunnelProfile);
+  const observed=proposedOwnerProfile(taskProfile);
+  const legacy=desired==='chatgpt-remote-commander';
+  const coreMatches=coreProfile===(legacy?'default':desired);
+  const taskMatches=desired===observed;
+  const sourceCompatible=taskMatches&&coreMatches;
+  return Object.freeze({
+    tunnelProfile:desired,coreProfile,taskProfile:observed,
+    coreProfileMatches:coreMatches,taskProfileMatches:taskMatches,
+    status:!coreMatches?'CORE_PROFILE_MISMATCH'
+      :!taskMatches?'TASK_PROFILE_MISMATCH'
+      :legacy?'LEGACY_TASK_CONTRACT_COMPATIBLE'
+      :'NAMED_TASK_SOURCE_CONTRACT_COMPATIBLE',
+    currentTaskContractCompatible:sourceCompatible,
+    installedTaskVerified:false,
     taskRegistrationAuthorized:false,liveCoreChanged:false,
     workerGrantIssued:false,mainMcpCutover:false
   });
@@ -53,7 +88,7 @@ const samePath=(a,b)=>typeof a==='string'&&
   path.win32.normalize(a).toLowerCase()===path.win32.normalize(b).toLowerCase();
 
 // TaskScheduler is a native read-only observation, not an installer or
-// permission authority. The hardcoded name is NOT an input from MCP.
+// permission authority. The name is derived only from a validated technical ID.
 const OBSERVE=String.raw`$ErrorActionPreference='Stop'
 $name='ChatGPTRemoteCommander-Unified-NativeOwner-v012'
 $task=Get-ScheduledTask -TaskName $name -TaskPath '\' -ErrorAction SilentlyContinue
@@ -95,8 +130,12 @@ $data=[ordered]@{
 }
 $data | ConvertTo-Json -Compress -Depth 3
 `;
-function defaultTaskQuery(){
-  const encoded=Buffer.from(OBSERVE,'utf16le').toString('base64');
+function defaultTaskQuery(taskName=WINDOWS_OWNER_TASK_NAME){
+  // The template replaces exactly the static Task literal, with a name
+  // produced by windowsOwnerCanaryTaskName (not an MCP-supplied script).
+  const script=OBSERVE.replace(
+    "$name='"+WINDOWS_OWNER_TASK_NAME+"'","$name='"+taskName+"'");
+  const encoded=Buffer.from(script,'utf16le').toString('base64');
   const r=spawnSync(windowsNativePowerShell(),
     ['-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',encoded],
     {encoding:'utf8',windowsHide:true,timeout:14000,maxBuffer:16384});
@@ -109,13 +148,14 @@ function defaultTaskQuery(){
 }
 export function createNativeWindowsOwnerService({
   platform=process.platform,home=os.userInfo().homedir,
-  queryTask=defaultTaskQuery,powershell=windowsNativePowerShell()
+  queryTask=defaultTaskQuery,powershell=windowsNativePowerShell(),
+  tunnelProfile='chatgpt-remote-commander'
 }={}){
-  const definition=windowsOwnerCanaryTaskDefinition({platform,home,powershell});
+  const definition=windowsOwnerCanaryTaskDefinition({platform,home,powershell,tunnelProfile});
   if(typeof queryTask!=='function')
     FAIL('RC012_WINDOWS_OWNER_TASK_QUERY_REQUIRED');
   function read(){
-    const s=queryTask();
+    const s=queryTask(definition.taskName);
     if(!s||typeof s!=='object'||Array.isArray(s)||
       Object.getPrototypeOf(s)!==Object.prototype||
       s.schema!==WINDOWS_TASK_SNAPSHOT_SCHEMA||
@@ -135,7 +175,7 @@ export function createNativeWindowsOwnerService({
       'multipleInstances'];
     if(Object.keys(s).length!==fields.length||
       fields.some(key=>!Object.hasOwn(s,key))||
-      s.taskName!==WINDOWS_OWNER_TASK_NAME||
+      s.taskName!==definition.taskName||
       s.taskPath!=='\\'||!['Running','Ready','Disabled'].includes(s.state)||
       s.principalSidMatches!==true||
       !['Interactive','InteractiveToken'].includes(s.logonType)||

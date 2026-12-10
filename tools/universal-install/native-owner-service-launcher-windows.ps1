@@ -3,13 +3,19 @@
 # No install, Task registration, key provisioning, grant, UAC, or Tunnel switch.
 # Task Scheduler uses a limited Interactive owner token; Electron runs as Node.
 [CmdletBinding()]
-param([ValidateSet('Canary')][string]$Mode='Canary')
+param([ValidateSet('Canary')][string]$Mode='Canary',
+  [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$')][string]$TunnelProfile='chatgpt-remote-commander')
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 function Fail([string]$code){throw $code}
 if(-not [Runtime.InteropServices.RuntimeInformation]::IsOSPlatform(
   [Runtime.InteropServices.OSPlatform]::Windows)){Fail 'RC012_WIN_OWNER_LAUNCHER_WINDOWS_REQUIRED'}
 if($Mode -ne 'Canary'){Fail 'RC012_WIN_OWNER_LAUNCHER_SCOPE_DENIED'}
+if($TunnelProfile.Contains('..') -or $TunnelProfile -imatch '^(?:default|CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)' -or
+  $TunnelProfile.EndsWith('.') -or
+  ($TunnelProfile -ieq 'chatgpt-remote-commander' -and $TunnelProfile -cne 'chatgpt-remote-commander')){
+  Fail 'RC012_WIN_OWNER_LAUNCHER_PROFILE_INVALID'
+}
 $me=[Security.Principal.WindowsIdentity]::GetCurrent()
 if(-not $me.User){Fail 'RC012_WIN_OWNER_LAUNCHER_SESSION_REQUIRED'}
 $session=[Diagnostics.Process]::GetCurrentProcess().SessionId
@@ -30,7 +36,8 @@ $manifestPath=Join-Path $core 'source-manifest.json'
 $exe=Join-Path $install 'Remote Commander.exe'
 $entry=Join-Path $core 'src\server-v0.3.mjs'
 $bootstrap=Join-Path $core 'src\rc012-owner-native-scoped-canary-bootstrap-windows.mjs'
-$configPath=Join-Path $roaming 'ChatGPTRemoteCommander\unified-profiles\default\config.json'
+$profileDir=if($TunnelProfile -ceq 'chatgpt-remote-commander'){'default'}else{$TunnelProfile}
+$configPath=Join-Path (Join-Path $roaming 'ChatGPTRemoteCommander\unified-profiles') ($profileDir+'\config.json')
 # No aliases/reparse files or ambiguous aliases may execute through the Task.
 foreach($target in @($expectedScript,$manifestPath,$exe,$entry,$bootstrap,$configPath)){
   $item=Get-Item -LiteralPath $target -Force -ErrorAction Stop
@@ -66,8 +73,9 @@ $config=Get-Content -LiteralPath $configPath -Raw -Encoding UTF8|ConvertFrom-Jso
 $native=$config.nativeOwnerService
 $corePort=[int]$config.port
 $httpsPort=[int]$native.httpsPort
+$expectedCoreProfile=if($TunnelProfile -ceq 'chatgpt-remote-commander'){'default'}else{$TunnelProfile}
 if($config.host -cne '127.0.0.1' -or
-  ($null -ne $config.instance -and $config.instance.profile -cne 'default') -or
+  ($null -ne $config.instance -and $config.instance.profile -cne $expectedCoreProfile) -or
   # OS native DNS hostname matches Node os.hostname(): COMPUTERNAME/Environment
   # MachineName may be silently truncated to the 15-character NetBIOS alias.
   $config.deviceName -ine [System.Net.Dns]::GetHostName() -or
@@ -76,7 +84,7 @@ if($config.host -cne '127.0.0.1' -or
   $config.powerMode.enabled -ne $false -or
   $native.schema -cne 'rc012-windows-owner-canary-v1' -or
   $native.sourceHead -cne $manifest.head -or
-  $native.tunnelProfile -cne 'chatgpt-remote-commander' -or
+  $native.tunnelProfile -cne $TunnelProfile -or
   $corePort -lt 49152 -or $corePort -gt 65535 -or
   $httpsPort -lt 49152 -or $httpsPort -gt 65535 -or
   $httpsPort -eq $corePort){
@@ -86,7 +94,7 @@ $env:ELECTRON_RUN_AS_NODE='1'
 $env:REMOTE_COMMANDER_CONFIG=$configPath
 $env:REMOTE_COMMANDER_PRIVATE_BOOTSTRAP_MODULE=$bootstrap
 $env:RC012_OWNER_BOOTSTRAP_SCOPE='OWNER_PINNED_READ_ONLY_CANARY'
-$env:RC012_OWNER_TUNNEL_PROFILE='chatgpt-remote-commander'
+$env:RC012_OWNER_TUNNEL_PROFILE=$TunnelProfile
 $env:RC012_OWNER_PRIVATE_HTTPS_PORT=[string]$httpsPort
 $env:NODE_OPTIONS=''
 $env:COMMANDER_ONE_REQUIRE_TRUSTED_INGRESS='1'

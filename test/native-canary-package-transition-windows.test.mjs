@@ -14,6 +14,24 @@ function config(){
       httpsPort:53202}
   },null,2)+'\n');
 }
+test('named native source pin preserves exact Core/Tunnel account binding',()=>{
+  for(const name of ['Emad','Saeid','MMZ']){
+    const c=JSON.parse(config());
+    c.instance.profile=name;
+    c.nativeOwnerService.tunnelProfile=name;
+    const bytes=Buffer.from(JSON.stringify(c,null,2)+'\n');
+    const changed=planWindowsNativeCanarySourcePin(bytes,OLD,NEW);
+    assert.deepEqual(JSON.parse(changed.updatedBytes),{
+      ...c,nativeOwnerService:{...c.nativeOwnerService,sourceHead:NEW}
+    });
+    assert.equal(c.nativeOwnerService.sourceHead,OLD);
+    const wrong=Buffer.from(JSON.stringify({...c,
+      instance:{...c.instance,profile:'default'}},null,2)+'\n');
+    assert.throws(()=>planWindowsNativeCanarySourcePin(wrong,OLD,NEW),{
+      code:'RC012_CANARY_TRANSITION_CONFIG_UNTRUSTED'
+    });
+  }
+});
 test('Windows native canary upgrade is a one-field pinned owner migration',()=>{
   const bytes=config();
   const result=planWindowsNativeCanarySourcePin(bytes,OLD,NEW);
@@ -98,7 +116,7 @@ async function simulatedOwnerCanary(){
     inspectBinding:async()=>{
       if(failBindingOnce){failBindingOnce=false;throw Error('MCP_WITNESS_TEMP_FAIL');}
       const raw=fs.readFileSync(files.config);
-      return {configPath:files.config,sourceHead:JSON.parse(raw).nativeOwnerService.sourceHead,
+      return {configPath:files.config,profile:JSON.parse(raw).nativeOwnerService.tunnelProfile,sourceHead:JSON.parse(raw).nativeOwnerService.sourceHead,
         configSha256:H(raw),corePort:53201,protectedPort:53202,
         installedExecutable:'C:\\Owner\\remote-commander-unified\\Remote Commander.exe',
         coreEntrypoint:'C:\\Owner\\remote-commander-unified\\resources\\core\\src\\server-v0.3.mjs'};
