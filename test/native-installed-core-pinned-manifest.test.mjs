@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
-import {verifyInstalledCoreAgainstPinnedManifest}
+import {verifyInstalledCoreAgainstPinnedManifest,verifyCompiledCore}
   from '../tools/universal-install/native-core-integrity.mjs';
 
 const COMMIT='a'.repeat(40),TREE='b'.repeat(40);
@@ -43,6 +43,7 @@ test('independent source pin verifies exactly three installed Core files with na
       schema:'rc012-installed-core-local-pinned-manifest-v1',
       sourceCommit:COMMIT,sourceTree:TREE,filesVerified:3,
       manifestSha256:args.expectedManifestSha256,
+      mutableRuntimeExcludedFiles:0,mutableRuntimeBytesUnverified:false,
       installedCoreFileBytesVerified:true,
       trustedInstalledPackageIdentityVerified:false,
       publisherSignatureVerified:false,
@@ -145,5 +146,46 @@ test('oversized installed file is rejected before buffering or hashing it',()=>{
       64*1024*1024+1);
     assert.throws(()=>verifyInstalledCoreAgainstPinnedManifest(args),
       /NATIVE_CORE_FILE_SIZE_INVALID/);
+  });
+});
+
+test('real Windows-style var/mcp-runtime.json is excluded only for installed-byte checks',()=>{
+  withFixture(({args,coreRoot,sourceManifest})=>{
+    const mutable=path.join(coreRoot,'var','mcp-runtime.json');
+    fs.mkdirSync(path.dirname(mutable));
+    fs.writeFileSync(mutable,'{"state":"runtime-only"}\n');
+    const result=verifyInstalledCoreAgainstPinnedManifest(args);
+    assert.equal(result.filesVerified,3);
+    assert.equal(result.mutableRuntimeExcludedFiles,1);
+    assert.equal(result.mutableRuntimeBytesUnverified,true);
+    assert.equal(result.trustedInstalledPackageIdentityVerified,false);
+    assert.equal(result.currentChatConnectorVerified,false);
+    // The CI package extractor remains strictly immutable, without exceptions.
+    assert.throws(()=>verifyCompiledCore({
+      coreRoot,sourceManifest,expectedCommit:COMMIT
+    }),/NATIVE_CORE_UNLISTED_FILE/);
+  });
+});
+
+test('unexpected neighbor in the mutable runtime directory is still denied',()=>{
+  withFixture(({args,coreRoot})=>{
+    const runtime=path.join(coreRoot,'var');
+    fs.mkdirSync(runtime);
+    fs.writeFileSync(path.join(runtime,'mcp-runtime.json'),'{}');
+    fs.writeFileSync(path.join(runtime,'unrecognized.json'),'{}');
+    assert.throws(()=>verifyInstalledCoreAgainstPinnedManifest(args),
+      /NATIVE_CORE_UNLISTED_FILE/);
+  });
+});
+
+test('oversized runtime state is rejected without reading its contents',()=>{
+  withFixture(({args,coreRoot})=>{
+    const runtime=path.join(coreRoot,'var');
+    fs.mkdirSync(runtime);
+    const file=path.join(runtime,'mcp-runtime.json');
+    fs.writeFileSync(file,'{}');
+    fs.truncateSync(file,16385);
+    assert.throws(()=>verifyInstalledCoreAgainstPinnedManifest(args),
+      /NATIVE_CORE_MUTABLE_RUNTIME_INVALID/);
   });
 });

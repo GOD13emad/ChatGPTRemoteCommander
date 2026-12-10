@@ -24,7 +24,7 @@ function safeRelative(file) {
       /^[A-Za-z0-9._+@-]+$/.test(bit)) && !PRIVATE.test(file);
 }
 
-function verifyCompiledCoreFromBytes({ coreRoot, expectedManifestBytes, expectedCommit }) {
+function verifyCompiledCoreFromBytes({ coreRoot, expectedManifestBytes, expectedCommit, allowMutableRuntimeState=false }) {
   check(typeof coreRoot === 'string' && path.isAbsolute(coreRoot) &&
     Buffer.isBuffer(expectedManifestBytes) &&
     SHA40.test(expectedCommit), 'NATIVE_CORE_BAD_ARGUMENTS');
@@ -54,7 +54,7 @@ function verifyCompiledCoreFromBytes({ coreRoot, expectedManifestBytes, expected
     check(expected.has(required), 'NATIVE_CORE_REQUIRED_SOURCE_MISSING');
   }
 
-  let checked = 0, totalBytes=0;
+  let checked = 0, totalBytes=0, mutableExcluded=0;
   const seen = new Set();
   function inspect(directory, prefix = '') {
     const entries = fs.readdirSync(directory, { withFileTypes: true });
@@ -71,6 +71,14 @@ function verifyCompiledCoreFromBytes({ coreRoot, expectedManifestBytes, expected
         check(entry.isFile() && stat.isFile() && stat.nlink === 1n,
           'NATIVE_CORE_UNEXPECTED_FILE_TYPE');
         if (relative === 'source-manifest.json' && prefix === '') continue;
+        // One exact mutable owner Runtime state file is outside the source manifest.
+        // Never hash it as signed code or trust its unverified contents.
+        if (allowMutableRuntimeState && relative === 'var/mcp-runtime.json'
+          && !expected.has(relative)) {
+          check(stat.isFile() && stat.nlink===1n && stat.size>=0n
+            && stat.size<=16384n,'NATIVE_CORE_MUTABLE_RUNTIME_INVALID');
+          mutableExcluded++;continue;
+        }
         check(expected.has(relative), 'NATIVE_CORE_UNLISTED_FILE');
         check(!seen.has(relative), 'NATIVE_CORE_DUPLICATE_FILE');
         // Bound memory use for an untrusted installed tree before allocating a buffer.
@@ -88,6 +96,7 @@ function verifyCompiledCoreFromBytes({ coreRoot, expectedManifestBytes, expected
   check(checked === manifest.count, 'NATIVE_CORE_MISSING_FILE');
   return Object.freeze({ status: 'COMPILED_NATIVE_CORE_HASH_PASS',
     commit: manifest.head, tree: manifest.tree, files: checked,
+    ...(allowMutableRuntimeState?{mutableRuntimeExcludedFiles:mutableExcluded}:{}),
     publisherSignatureVerified: false, liveInstallationVerified: false });
 }
 
@@ -149,7 +158,7 @@ export function verifyInstalledCoreAgainstPinnedManifest({
   check(digest===expectedManifestSha256,
     'NATIVE_CORE_MANIFEST_OWNER_PIN_MISMATCH');
   const matched=verifyCompiledCoreFromBytes({
-    coreRoot:installed,expectedManifestBytes:bytes,expectedCommit
+    coreRoot:installed,expectedManifestBytes:bytes,expectedCommit,allowMutableRuntimeState:true
   });
   check(samePath(fs.realpathSync.native(independent),independent)
     &&samePath(fs.realpathSync.native(installed),installed),
@@ -158,6 +167,8 @@ export function verifyInstalledCoreAgainstPinnedManifest({
     schema:'rc012-installed-core-local-pinned-manifest-v1',
     sourceCommit:matched.commit,sourceTree:matched.tree,
     filesVerified:matched.files,manifestSha256:digest,
+    mutableRuntimeExcludedFiles:matched.mutableRuntimeExcludedFiles,
+    mutableRuntimeBytesUnverified:matched.mutableRuntimeExcludedFiles>0,
     installedCoreFileBytesVerified:true,
     trustedInstalledPackageIdentityVerified:false,
     publisherSignatureVerified:false,
