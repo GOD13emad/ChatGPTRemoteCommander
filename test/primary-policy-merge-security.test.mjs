@@ -222,3 +222,32 @@ test('owner-policy output rejects aliases, hardlinks, shared directories and arb
   assert.equal(fs.existsSync(valid),false);
   assert.equal(fs.readFileSync(victim,'utf8'),'{"marker":"never overwrite"}');
 });
+
+test('native Windows owner-policy stage refuses collision without leaking paths',async t=>{
+  if(process.platform!=='win32')return t.skip('Windows native ACL only');
+  const root=await privateFixture(t,'rc-primary-policy-native-stage-');
+  const file=path.join(root,'.owner-policy-effective-qa.json.tmp-'+randomUUID());
+  const {writeWindowsOwnerPolicyStage}=await import('../src/windows-owner-policy-stage.mjs');
+  assert.throws(()=>writeWindowsOwnerPolicyStage(file,Buffer.alloc(8388609)),
+    /PRIMARY_POLICY_OUTPUT_UNTRUSTED/);
+  assert.equal(fs.existsSync(file),false,'oversized input must not create a stage');
+  const bytes=Buffer.from('{"owner":"user","payload":"bounded"}');
+  writeWindowsOwnerPolicyStage(file,bytes);
+  await ensureWindowsMonitorDirectories([root],{create:false,ownerFiles:[file]});
+  assert.deepEqual(fs.readFileSync(file),bytes);
+  assert.equal(fs.statSync(file).nlink,1);
+  // A native CREATE_NEW collision must not overwrite data or leak the local
+  // stage path/ACL through the node wrapper's inherited stderr.
+  const helper=path.resolve(import.meta.dirname,'../src/windows-owner-policy-stage.mjs');
+  const url=(await import('node:url')).pathToFileURL(helper).href;
+  const code='import {writeWindowsOwnerPolicyStage} from '+JSON.stringify(url)
+    +';try{writeWindowsOwnerPolicyStage('+JSON.stringify(file)
+    +',Buffer.from("{\\"overwrite\\":true}"));process.exitCode=2}'
+    +'catch(error){if(error?.code!=="PRIMARY_POLICY_OUTPUT_UNTRUSTED")process.exitCode=3}';
+  const deny=spawnSync(process.execPath,['--input-type=module','-e',code],{
+    encoding:'utf8',timeout:45000,windowsHide:true
+  });
+  assert.equal(deny.status,0,'existing stage must fail via generic refusal');
+  assert.equal(deny.stderr,'','native error details must never reach caller stderr');
+  assert.deepEqual(fs.readFileSync(file),bytes,'CREATE_NEW never overwrites stage');
+});
