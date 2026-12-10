@@ -5,18 +5,18 @@ import path from 'node:path';
 import {createV2OwnerPinnedPrivatePairAttestor}
   from './v2-private-tunnel-mtls-attestor.mjs';
 import {createV101PrivatePairNativeOwnerStack}
-  from './v101-private-pair-native-owner-stack.mjs';
+  from './private-pair-native-owner-stack.mjs';
 import {createV2PrivateSignedWorkerGrantAdapter}
   from './v2-private-signed-worker-grant-adapter.mjs';
 import {createV2PrivatePairOperationGate}
   from './v2-private-pair-operation-gate.mjs';
 import {createV101G1PrivatePairRuntime}
-  from './v101-g1-loopback-runtime.mjs';
+  from './loopback-runtime.mjs';
 import {validateJsonSchema} from './schema-validator.mjs';
-import {createV012OwnerGrantAdminUnix} from './v012-owner-grant-admin-unix.mjs';
-import {createV012OwnerGrantAdminWindows} from './v012-owner-grant-admin-windows.mjs';
+import {createV012OwnerGrantAdminUnix} from './owner-grant-admin-unix.mjs';
+import {createV012OwnerGrantAdminWindows} from './owner-grant-admin-windows.mjs';
 import {createV012PrivateIngressOwnerRouteAdapter}
-  from './v012-private-ingress-owner-route-adapter.mjs';
+  from './private-ingress-owner-route-adapter.mjs';
 
 const fail=code=>{throw Object.assign(new Error(code),{code});};
 const ID=/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;

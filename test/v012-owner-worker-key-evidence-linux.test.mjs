@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {createLinuxOwnerWorkerKeyEvidence}
-  from '../src/v012-owner-worker-key-evidence-linux.mjs';
+  from '../src/owner-worker-key-evidence-linux.mjs';
 const OWNER='a'.repeat(64),CLIENT='b'.repeat(64),KEY='c'.repeat(64);
 function fixture(){
   const home=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-key-evidence-fixture-'));

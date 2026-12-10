@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {generateKeyPairSync} from 'node:crypto';
 import {signV012NativeWorkerEnrollment}
-  from '../src/v012-native-worker-registration-signer.mjs';
+  from '../src/native-worker-registration-signer.mjs';
 import {verifyWorkerRegistration} from '../src/worker-identity-authority.mjs';
 const now=1780000000000;
 const intent=()=>({

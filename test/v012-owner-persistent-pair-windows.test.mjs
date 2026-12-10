@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {deriveWorkerId} from '../src/worker-identity-authority.mjs';
 import {createWindowsPersistedOwnerPairResolver}
-  from '../src/v012-owner-persistent-pair-windows.mjs';
+  from '../src/owner-persistent-pair-windows.mjs';
 const winTest=process.platform==='win32'?test:test.skip;
 const stamp=Date.parse('2026-12-06T15:00:00.000Z');
 const ids=Object.freeze({

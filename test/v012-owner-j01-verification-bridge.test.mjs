@@ -7,9 +7,9 @@ import path from 'node:path';
 import {generateKeyPairSync,createHash,sign} from 'node:crypto';
 import {V2GrantRegistry} from '../src/v2-grant-registry.mjs';
 import {createV012J01AtomicNonceJournal}
-  from '../src/v012-j01-atomic-nonce-journal.mjs';
+  from '../src/owner-authorization-nonce-journal.mjs';
 import {createV012OwnerJ01VerificationBridge}
-  from '../src/v012-owner-j01-verification-bridge.mjs';
+  from '../src/owner-authorization-verification-bridge.mjs';
 
 const RP='review.owner.example';
 const CRED=Buffer.alloc(32,5).toString('base64url');

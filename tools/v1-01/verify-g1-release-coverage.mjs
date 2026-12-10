@@ -30,11 +30,11 @@ export const G1_MODULES=Object.freeze([
   'src/native-owner-session-provider-linux.mjs',
   'src/native-owner-session-provider-windows.mjs',
   'src/native-owner-session-windows.ps1',
-  'src/v101-linux-owner-security-bootstrap.mjs',
-  'src/v101-windows-owner-security-bootstrap.mjs',
-  'src/v101-g1-loopback-runtime.mjs',
-  'src/v101-g1-canonical-workflow-runtime.mjs',
-  'src/v101-private-tunnel-owner-host.mjs',
+  'src/owner-security-bootstrap-linux.mjs',
+  'src/owner-security-bootstrap-windows.mjs',
+  'src/loopback-runtime.mjs',
+  'src/canonical-workflow-runtime.mjs',
+  'src/private-tunnel-owner-host.mjs',
   'src/v2-private-tunnel-https-gateway.mjs',
   'src/v2-private-tunnel-mtls-attestor.mjs',
   'src/v2-platform-session-proof.mjs',
@@ -43,7 +43,7 @@ export const G1_MODULES=Object.freeze([
   'src/full-access-protected-router-bridge.mjs',
   'src/gui-j01-owner-grant-verifier.mjs',
   'src/gui-j01-webauthn-verifier.mjs',
-  'src/v101-v2-protected-dispatcher.mjs',
+  'src/protected-dispatcher.mjs',
   'src/v2-authorized-operation.mjs',
   'src/v2-caller-assertion.mjs',
   'src/v2-direct-mtls-attestor.mjs',
@@ -125,7 +125,7 @@ export function assessG1ReleaseBundle({root,minimumVersion='0.11.0-dev.23',platf
     if(!bytes||digest(bytes)!==expected)
       return denied('G1_TRUST_ASSET_NOT_PINNED',{version,asset:relative});
   }
-  const adapter=safeFile(root,'src/v101-v2-protected-dispatcher.mjs');
+  const adapter=safeFile(root,'src/protected-dispatcher.mjs');
   if(digest(adapter)!==V101_ACCEPTED_ADAPTER_SHA256)
     return denied('V101_ADAPTER_NOT_PINNED',{version});
   for(const [relative,expected] of Object.entries(J01_VERIFIER_SHA256)){

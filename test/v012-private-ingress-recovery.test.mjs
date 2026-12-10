@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createProtectedIngressRecovery} from '../src/v012-private-ingress-recovery.mjs';
+import {createProtectedIngressRecovery} from '../src/private-ingress-recovery.mjs';
 
 function fixture(attempt,shouldRetry=()=>true){
   const pending=[],cancelled=[];

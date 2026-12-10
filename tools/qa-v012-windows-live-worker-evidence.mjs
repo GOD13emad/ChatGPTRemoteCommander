@@ -11,7 +11,7 @@ import {createWindowsNativeOwnerTunnelObserver}
   from '../src/windows-native-owner-tunnel-observer.mjs';
 import {createWindowsOwnerDpapiWorkerReader,
   createWindowsOwnerWorkerKeyEvidence}
-  from '../src/v012-owner-worker-key-evidence-windows.mjs';
+  from '../src/owner-worker-key-evidence-windows.mjs';
 
 const fail=code=>{throw Object.assign(new Error(code),{code});};
 let phase='INITIAL';

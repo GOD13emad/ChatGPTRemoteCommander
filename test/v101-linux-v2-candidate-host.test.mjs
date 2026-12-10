@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {createLinuxV101V2CandidateHost} from '../src/v101-linux-owner-security-bootstrap.mjs';
+import {createLinuxV101V2CandidateHost} from '../src/owner-security-bootstrap-linux.mjs';
 
 const route=Object.freeze({
   hostId:'linux-host',profileId:'emad',principalId:'owner-1',

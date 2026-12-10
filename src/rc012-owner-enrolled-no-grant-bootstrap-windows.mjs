@@ -15,7 +15,7 @@ import {createWindowsNativeOwnerSessionProvider,
 import {createWindowsNativeOwnerTunnelObserver}
   from './windows-native-owner-tunnel-observer.mjs';
 import {deriveV101PrivatePairSessionHandle}
-  from './v101-private-pair-native-owner-stack.mjs';
+  from './private-pair-native-owner-stack.mjs';
 import {ensureWindowsMonitorDirectories}
   from './browser-companion-windows-private.mjs';
 
@@ -108,13 +108,25 @@ export function resolveWindowsEnrolledPairPaths({roaming,profile}={}){
     fail('RC012_WINDOWS_NO_GRANT_OWNER_ROOT_REQUIRED');
   const ownerRoot=path.win32.join(roaming,'ChatGPTRemoteCommander');
   const pairRoot=path.win32.join(ownerRoot,'private-pair');
-  let leaf;
-  switch(profile){
-    case 'chatgpt-remote-commander':leaf='default';break;
-    case 'MMZ':leaf='MMZ';break;
-    case 'saeed-emad':leaf='saeed-emad';break;
-    default:fail('RC012_WINDOWS_NO_GRANT_PROFILE_NOT_ENROLLED');
+  // Any separately enrolled owner profile is allowed. No account names or
+  // customer machines are hard-coded; one canonical historical first-party
+  // alias is retained for existing installations only. Profile selection is
+  // NOT proof of PIN, SID, DACL, certificate, Worker or current ChatGPT.
+  if(typeof profile!=='string'||!ID.test(profile)
+    ||profile==='default'||profile==='.'||profile==='..'
+    ||profile.includes('..'))
+    fail('RC012_WINDOWS_NO_GRANT_PROFILE_NOT_ENROLLED');
+  const leaf=profile==='chatgpt-remote-commander'?'default':profile;
+  const selected=path.win32.join(pairRoot,leaf);
+  let stat;
+  try{stat=fs.lstatSync(selected);}
+  catch(error){
+    if(error?.code==='ENOENT')
+      fail('RC012_WINDOWS_NO_GRANT_PROFILE_NOT_ENROLLED');
+    throw error;
   }
+  if(!stat.isDirectory()||stat.isSymbolicLink())
+    fail('RC012_WINDOWS_NO_GRANT_PROFILE_NOT_ENROLLED');
   return Object.freeze({
     ownerRoot,pairRoot,pairDir:path.win32.join(pairRoot,leaf)
   });

@@ -11,7 +11,7 @@ import {readPinnedFileSync} from './pinned-file-read-sync.mjs';
 import {createWindowsDpapiWorkerKeyProvider}
   from './native-worker-key-provider-windows.mjs';
 import {signV012NativeWorkerEnrollment}
-  from './v012-native-worker-registration-signer.mjs';
+  from './native-worker-registration-signer.mjs';
 import {normalizeV2Route} from './v2-routing-contract.mjs';
 import {ensureWindowsMonitorDirectories}
   from './browser-companion-windows-private.mjs';

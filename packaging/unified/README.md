@@ -133,13 +133,13 @@ Windows/Linux runners. An owner-host `--apply` through this new Coordinator,
 clean-machine native fresh install/uninstall acceptance, full Fleet Cutover, and J01/Worker-enabled Stable **remain separate, unaccepted
 gates**; never infer these from the source or read-only tests.
 
-## One owner-approved package + Tier-A route transaction (source-qualified only)
+## One owner-approved package + client connection route transaction (source-qualified only)
 
 The shared `native-transaction.mjs` now supports an optional **trusted
-owner-native Tier-A adapter** in the **same exclusive native Journal and owner
+owner-native client connection adapter** in the **same exclusive native Journal and owner
 approval**. Its package-only default, native OS adapters and verified rollback
 semantics are unchanged. J01 and Signed Worker remain a *separate privileged
-capability*, not a blanket installation or authenticated Tier-A route gate.
+capability*, not a blanket installation or authenticated client connection route gate.
 
 - An uninstalled/older approved native package follows package effect, native
   verification, authenticated current-ChatGPT route activation and route
@@ -148,7 +148,7 @@ capability*, not a blanket installation or authenticated Tier-A route gate.
 - If the target package version is **already installed** but its installed
   contents have no independent source/release identity proof, a **route-only**
   plan or apply fails closed with
-  `UNIVERSAL_NATIVE_TIER_A_INSTALLED_PAYLOAD_IDENTITY_UNVERIFIED` before owner
+  `NATIVE_CONNECTION_INSTALLED_PAYLOAD_IDENTITY_UNVERIFIED` before owner
   approval, journal claim or any ChatGPT route effect. Matching version,
   self-asserted adapter fields, Windows FileVersion and local dpkg verification
   do not bind installed payload bytes to the publisher-approved artifact.
@@ -161,7 +161,7 @@ capability*, not a blanket installation or authenticated Tier-A route gate.
   current-chat witness or unverified restoration retains the lock for explicit
   reconciliation; it must not be "recovered" by another blind install.
 - The owner consent description distinguishes package-only from combined
-  package+Tier-A scope. Both the original binding SHA-256 **and the exact
+  package+client connection scope. Both the original binding SHA-256 **and the exact
   precomputed target binding SHA-256** (from the owner-private, read-only
   `plan-owner-private-tunnel-cutover.mjs`) are bound into the SAME
   transaction/owner approval. Forward verification must observe the exact
@@ -171,7 +171,7 @@ capability*, not a blanket installation or authenticated Tier-A route gate.
   full digests bind the approval. No model-provided `approved:true` can
   substitute for owner-native consent.
 
-**Read-only, host-owned single Tier-A readiness command:** The same universal
+**Read-only, host-owned single client connection readiness command:** The same universal
 CLI can now combine the **existing** exact owner-private Tunnel planner and the
 **existing** independently authenticated OS-native Tunnel Witness into ONE
 safe observation before attempting any main ChatGPT binding change. Pinned
@@ -180,7 +180,7 @@ ordinary/mutable OAuth discovery configuration is never treated as accepted
 static-mTLS cutover input.
 
 ```bash
-node tools/universal-install/native-cli.mjs --tier-a-preflight chatgpt-remote-commander 52934
+node tools/universal-install/native-cli.mjs --connection-preflight chatgpt-remote-commander 52934
 ```
 
 On an installed Windows owner, replace the port with that owner's independently
@@ -197,7 +197,7 @@ and independent authenticated native Witness/healthz/readyz.
 candidate do NOT prove the running Tunnel uses the planned YAML or that the
 current ChatGPT connector can call the future protected MCP endpoint. Output
 therefore deliberately includes `activeMainRouteBindingVerified:false`,
-`currentChatConnectorVerified:false`, `tierAReady:false`,
+`currentChatConnectorVerified:false`, `connectionReady:false`,
 `ownerConsentGranted:false` and the real unresolved publisher/current-chat
 admission blockers. It has no install, GUI, Tunnel reload, key export,
 network mutation, J01 or clean-up effect. A valid plan is **not** release
@@ -212,7 +212,7 @@ diagnostic. Unlike a bare `GET /health` (which is deliberately 404) or
 trusted private-session resolver without requesting an action grant.
 
 ```bash
-node tools/universal-install/native-cli.mjs --tier-a-ingress-check chatgpt-remote-commander 53202
+node tools/universal-install/native-cli.mjs --connection-ingress chatgpt-remote-commander 53202
 ```
 
 This optional read-only check selects only the current OS owner's pinned
@@ -227,16 +227,16 @@ unexpected tool response or any indicated Worker/owner action FAIL CLOSED.
 The entire operation is a single authenticated read-only POST with no GUI,
 tunnel reconfiguration, package effect or elevation.
 
-**Single qualified native Tier-A candidate gate (recommended before any
+**Single qualified native client connection candidate gate (recommended before any
 owner-approved route change):**
 
 ```bash
-node tools/universal-install/native-cli.mjs --tier-a-qualification chatgpt-remote-commander 52933
+node tools/universal-install/native-cli.mjs --connection-status chatgpt-remote-commander 52933
 ```
 
 This one source-owned command runs the read-only existing
-`--tier-a-preflight` exact owner Tunnel plan and existing
-`--tier-a-ingress-check` *against the same owner profile and exact
+`--connection-preflight` exact owner Tunnel plan and existing
+`--connection-ingress` *against the same owner profile and exact
 protected port*. It first independently checks the owner-pinned
 `tunnel-client` and static-mTLS target configuration hash, then verifies
 the **actual listening** owner-pinned mTLS server and the authenticated
@@ -251,7 +251,7 @@ Passing this combined gate means **owner-private candidate transport
 qualified**, not an authorized `CURRENT_CHAT_CUTOVER`. The output still
 asserts `authenticatedCurrentChatConnectorVerified:false`,
 `mainChatCutoverVerified:false`, `ownerConsentGranted:false` and
-`tierAReady:false`. It cannot replace ChatGPT's independent connector
+`connectionReady:false`. It cannot replace ChatGPT's independent connector
 observation, a signed stable Release/rollback, or an OS native grant.
 
 **Linux Wayland owner-native Witness (read-only; no native approval):**
@@ -276,14 +276,14 @@ authentication of this ChatGPT *conversation* or proof the active main Tunnel
 has cut over. Even after an HTTP 200 diagnostic, output keeps
 `authenticatedCurrentChatConnectorVerified:false`,
 `mainChatCutoverVerified:false`, `ownerConsentGranted:false` and
-`tierAReady:false`. The current ChatGPT connector and signed release/rollback
+`connectionReady:false`. The current ChatGPT connector and signed release/rollback
 gates remain independent. Due to the exact Windows owner CIM/token/TCP witness
 per request, the diagnostic may currently take over ten seconds; no cached
 native identity or weaker approval is substituted for speed.
 
 **Acceptance boundary:** These are host-independent, source-level transaction
 and injected-adapter test contracts, **not an owner-host Cutover**. The official
-`native-cli.mjs --apply` still deliberately supplies **no live Tier-A route
+`native-cli.mjs --apply` still deliberately supplies **no live client connection route
 adapter**. There is not yet a qualified owner-native adapter that can jointly
 prove the original owner-selected Tunnel, protected ingress, exact new active
 binding and **current ChatGPT connector**. Until that is present, the live

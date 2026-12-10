@@ -2,9 +2,9 @@
 // V2 HTTPS endpoint. Never binds on import, reuses no plaintext legacy /mcp,
 // and cannot authorize FULL_ACCESS or a ChatGPT conversation by itself.
 // Trusted OAuth, native owner, dispatcher and TLS callbacks are local-only.
-import {createWindowsV101V2CandidateHost} from './v101-windows-owner-security-bootstrap.mjs';
-import {createLinuxV101V2CandidateHost} from './v101-linux-owner-security-bootstrap.mjs';
-import {createV101PrivateTunnelOwnerHost} from './v101-private-tunnel-owner-host.mjs';
+import {createWindowsV101V2CandidateHost} from './owner-security-bootstrap-windows.mjs';
+import {createLinuxV101V2CandidateHost} from './owner-security-bootstrap-linux.mjs';
+import {createV101PrivateTunnelOwnerHost} from './private-tunnel-owner-host.mjs';
 import {createV2CandidatePrivateTunnelHttpsGateway} from './v2-private-tunnel-https-gateway.mjs';
 
 const fail=code=>{throw Object.assign(new Error(code),{code});};

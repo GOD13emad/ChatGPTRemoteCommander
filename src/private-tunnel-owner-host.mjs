@@ -3,9 +3,9 @@
 // No automatic listener, tunnel-client launch, OAuth provisioning or OS grants.
 import path from 'node:path';
 import {createV2PlatformSessionProofAuthority} from './v2-platform-session-proof.mjs';
-import {createWindowsV101OwnerSecurityStack} from './v101-windows-owner-security-bootstrap.mjs';
-import {createLinuxV101OwnerSecurityStack} from './v101-linux-owner-security-bootstrap.mjs';
-import {createV101V2ProtectedDispatcherFactory} from './v101-v2-protected-dispatcher.mjs';
+import {createWindowsV101OwnerSecurityStack} from './owner-security-bootstrap-windows.mjs';
+import {createLinuxV101OwnerSecurityStack} from './owner-security-bootstrap-linux.mjs';
+import {createV101V2ProtectedDispatcherFactory} from './protected-dispatcher.mjs';
 import {createV2CandidatePrivateTunnelHttpsGateway} from './v2-private-tunnel-https-gateway.mjs';
 
 export function createV101PrivateTunnelOwnerHost({

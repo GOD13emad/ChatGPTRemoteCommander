@@ -7,9 +7,9 @@ import {V2GrantRegistry} from '../src/v2-grant-registry.mjs';
 import {createNativeOwnerAdministrationAuthorizer}
   from '../src/native-owner-administration-authorizer.mjs';
 import {deriveV101PrivatePairSessionHandle}
-  from '../src/v101-private-pair-native-owner-stack.mjs';
+  from '../src/private-pair-native-owner-stack.mjs';
 import {createV012OwnerGrantAdministration,safeSignedWorkerRenewalFailureCode,safeSignedWorkerRenewalFailureStage}
-  from '../src/v012-owner-grant-administration.mjs';
+  from '../src/owner-grant-administration.mjs';
 
 const OWNER='a'.repeat(64),TUNNEL='b'.repeat(64),KEY='c'.repeat(64),
   DEVICE='d'.repeat(64),POLICY='e'.repeat(64);

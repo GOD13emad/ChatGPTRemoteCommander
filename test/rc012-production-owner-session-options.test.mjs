@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {allowlistedNativeOwnerSessionOptions} from '../src/v012-private-core-runtime.mjs';
+import {allowlistedNativeOwnerSessionOptions} from '../src/private-core-runtime.mjs';
 
 const HELLO='OWNER_PINNED_OPERATIONS_V1';
 const production=()=>({

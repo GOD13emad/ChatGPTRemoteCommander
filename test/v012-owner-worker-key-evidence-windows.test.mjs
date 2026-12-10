@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {createWindowsOwnerWorkerKeyEvidence,createWindowsOwnerDpapiWorkerReader}
-  from '../src/v012-owner-worker-key-evidence-windows.mjs';
+  from '../src/owner-worker-key-evidence-windows.mjs';
 const winTest=process.platform==='win32'?test:test.skip;
 const stamp=Date.parse('2026-12-06T15:00:00Z');
 const sha=x=>createHash('sha256').update(x).digest('hex');

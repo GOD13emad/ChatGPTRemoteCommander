@@ -14,9 +14,15 @@ const stage=path.join(dir,'.stage');
 // disposable source-transaction QA helper; never create a second live install.
 const unifiedContract=JSON.parse(fs.readFileSync(
   path.join(repo,'installer/universal-install-contract.json'),'utf8'));
+// Release metadata determines the train. A new version must not need a
+// developer to edit JavaScript release-selection logic.
+const declaredVersion=JSON.parse(fs.readFileSync(
+  path.join(repo,'package.json'),'utf8')).version;
+const declaredTrain=/^((?:0|[1-9]\d*)\.(?:0|[1-9]\d*))\./
+  .exec(declaredVersion)?.[1];
 if(unifiedContract.schema!=='rc-unified-installer-v1' ||
    unifiedContract.product!=='ChatGPTRemoteCommander' ||
-   unifiedContract.sourceTrain!=='0.12' ||
+   unifiedContract.sourceTrain!==declaredTrain ||
    unifiedContract.nativeCandidateRoot!=='packaging/unified' ||
    unifiedContract.qaTransactionHelper!=='tools/universal-install/engine.mjs' ||
    unifiedContract.nativeInstallAuthority!=='tools/universal-install/native-cli.mjs' ||
@@ -92,6 +98,21 @@ function walk(root, rel=''){
 }
 walk(core);
 entries.sort();
+// The product installer contains runtime code, not source QA entrypoints.
+// This pruning changes only the derived, disposable build directory; the
+// canonical source and its Git provenance remain intact.
+const developmentOnly=entries.filter(rel=>!buildIdentity.isPackagedRuntimeFile(rel));
+for(const rel of developmentOnly){
+  const at=path.join(core,rel),st=fs.lstatSync(at);
+  if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1)
+    throw Error('NATIVE_BUILD_RESOURCE_UNTRUSTED');
+  fs.unlinkSync(at);
+}
+if(developmentOnly.length){
+  const retained=entries.filter(rel=>buildIdentity.isPackagedRuntimeFile(rel));
+  entries.length=0;
+  entries.push(...retained);
+}
 // The SOURCE archive owns file bytes. Normalize derived staging permissions
 // before Electron / native dpkg packaging, independent of host umask.
 for(const rel of entries){

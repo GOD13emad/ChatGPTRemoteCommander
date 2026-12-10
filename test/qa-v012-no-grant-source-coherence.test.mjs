@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {createV012PrivateCoreRuntime} from '../src/v012-private-core-runtime.mjs';
+import {createV012PrivateCoreRuntime} from '../src/private-core-runtime.mjs';
 import {assertOwnerPairEnrollmentScope,createOwnerPrivatePairBootstrap}
   from '../src/rc012-owner-enrolled-no-grant-bootstrap-linux.mjs';
 
@@ -42,7 +42,7 @@ test('private native worker registration uses only the Core-owned durable Workfl
 test('no-grant owner native canary uses the EXACT checkout Core runtime, never installed dev.12',()=>{
   assert.equal(typeof createV012PrivateCoreRuntime,'function');
   const src=fs.readFileSync(core,'utf8');
-  assert.match(src,/from '\.\.\/src\/v012-private-core-runtime\.mjs';/);
+  assert.match(src,/from '\.\.\/src\/private-core-runtime\.mjs';/);
   assert.doesNotMatch(src,/from '\/usr\/lib\/chatgpt-remote-commander\/app\/src\//);
   assert.match(src,/RC012_CORE_BROKER_QA_SCOPE[^\n]+NO_EFFECTS/);
   assert.match(src,/RC012_NATIVE_OWNER_J01_PAIR_BIND_PROBE/);

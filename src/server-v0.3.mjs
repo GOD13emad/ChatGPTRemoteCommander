@@ -1,7 +1,7 @@
 import http from 'node:http';
 import {CORE_VERSION as VERSION} from './runtime-version.mjs';
 import { legacyPrivilegedMcpQuarantine, rejectLegacyPrivilegedMcp } from './full-access-http-quarantine.mjs';
-import {resolveV012PrivateMutationArguments} from './v012-private-mutation-identity.mjs';
+import {resolveV012PrivateMutationArguments} from './private-mutation-identity.mjs';
 import { probeWindowsAdministrator } from './windows-admin-token.mjs';
 import { createAccessStatusReader } from './full-access-status.mjs';
 import { effectivePowerMode, hasEffectiveFullFilesystem } from './effective-power-mode.mjs';
@@ -411,13 +411,13 @@ async function tryStartProtectedPrivateRuntime(){
     // ingress remains fail-closed if native ACL/ownership checks reject it.
     if(Object.hasOwn(options.security,'nativeHostLeaseDirectory')){
       const {createV012OwnerNativeHostLease}=await import(
-        './v012-owner-native-host-lease-bootstrap.mjs');
+        './owner-native-host-lease-bootstrap.mjs');
       nativeHostLease=await createV012OwnerNativeHostLease({
         directory:options.security.nativeHostLeaseDirectory,
         hostId:options.identity?.hostId
       });
       const {createV012SharedPhysicalRootFence}=await import(
-        './v012-shared-physical-root-fence.mjs');
+        './shared-physical-root-fence.mjs');
       protectedPhysicalRootFence=createV012SharedPhysicalRootFence({
         nativeHostLease,hostId:options.identity?.hostId,allowedRoots:roots,
         // The resolver must be supplied by the pinned native owner module,
@@ -429,7 +429,7 @@ async function tryStartProtectedPrivateRuntime(){
     // Load only for an explicitly configured owner bootstrap. STANDARD fixture
     // copies of the Core never need this optional protected module.
     const {createV012PrivateCoreRuntime,allowlistedNativeOwnerSessionOptions}=
-      await import('./v012-private-core-runtime.mjs');
+      await import('./private-core-runtime.mjs');
     candidate=createV012PrivateCoreRuntime({
       ...options,
       // Never accept a caller-provided nativeHostLease implementation;
@@ -495,7 +495,7 @@ async function tryStartProtectedPrivateRuntime(){
 if(ownerBootstrapModule){
   if(process.platform==='win32'
     &&process.env.RC012_OWNER_BOOTSTRAP_SCOPE==='OWNER_PINNED_READ_ONLY_CANARY'){
-    const {createProtectedIngressRecovery}=await import('./v012-private-ingress-recovery.mjs');
+    const {createProtectedIngressRecovery}=await import('./private-ingress-recovery.mjs');
     protectedIngressRecovery=createProtectedIngressRecovery({
       attempt:tryStartProtectedPrivateRuntime,
       // Retry ONLY a transient missing owner-Tunnel process; never retry a

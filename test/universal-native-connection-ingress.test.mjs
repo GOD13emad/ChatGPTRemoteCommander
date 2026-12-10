@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {verifyReadOnlyPrivateStatusResponse,inspectNativeTierAReadOnlyIngress}
-  from '../tools/universal-install/native-tier-a-ingress-observer.mjs';
+import {verifyReadOnlyPrivateStatusResponse,inspectConnectionIngress}
+  from '../tools/universal-install/native-connection-ingress.mjs';
 
 const BODY=Object.freeze({
   status:'AUTHENTICATED_PRIVATE_PAIR',
@@ -43,17 +43,17 @@ test('transport is NOT authenticated by HTTP success or an unrelated server',()=
         type:'text',text:JSON.stringify(BODY)}]}
     }))}
   ])assert.throws(()=>verifyReadOnlyPrivateStatusResponse(sample),
-    {code:'RC012_TIER_A_INGRESS_RESPONSE_NOT_VERIFIED'});
+    {code:'CONNECTION_INGRESS_RESPONSE_NOT_VERIFIED'});
 });
 test('cannot forge owner status, permissions, session or tool execution',()=>{
   for(const field of Object.keys(BODY)){
     const wrong={...BODY,[field]:typeof BODY[field]==='boolean'?!BODY[field]:'forged'};
     assert.throws(()=>verifyReadOnlyPrivateStatusResponse(reply(wrong)),
-      {code:'RC012_TIER_A_INGRESS_RESPONSE_NOT_VERIFIED'},field);
+      {code:'CONNECTION_INGRESS_RESPONSE_NOT_VERIFIED'},field);
   }
   for(const details of [null,{},[],{...BODY,extra:'secret'}]){
     assert.throws(()=>verifyReadOnlyPrivateStatusResponse(reply(details)),
-      {code:'RC012_TIER_A_INGRESS_RESPONSE_NOT_VERIFIED'});
+      {code:'CONNECTION_INGRESS_RESPONSE_NOT_VERIFIED'});
   }
 });
 test('native private-pair probe denies wrong platform or unscoped profile before IO',async()=>{
@@ -65,19 +65,19 @@ test('native private-pair probe denies wrong platform or unscoped profile before
     {profile:'chatgpt-remote-commander',protectedPort:NaN},
     {profile:'chatgpt-remote-commander',protectedPort:53202,
       platform:'darwin'}
-  ])await assert.rejects(inspectNativeTierAReadOnlyIngress(query),
-    {code:'RC012_TIER_A_INGRESS_INPUT_INVALID'});
+  ])await assert.rejects(inspectConnectionIngress(query),
+    {code:'CONNECTION_INGRESS_INPUT_INVALID'});
 });
 test('CLI rejects injection, effect flags and malformed arguments before native probe',()=>{
   const script=path.join(path.dirname(fileURLToPath(import.meta.url)),
     '..','tools','universal-install','native-cli.mjs');
   for(const args of [
-    ['--tier-a-ingress-check'],
-    ['--tier-a-ingress-check','../other','53202'],
-    ['--tier-a-ingress-check','chatgpt-remote-commander','0'],
-    ['--tier-a-ingress-check','chatgpt-remote-commander','65536'],
-    ['--tier-a-ingress-check','chatgpt-remote-commander','53202','--apply'],
-    ['--tier-a-ingress-check','chatgpt-remote-commander','53202','--gui-approval']
+    ['--connection-ingress'],
+    ['--connection-ingress','../other','53202'],
+    ['--connection-ingress','chatgpt-remote-commander','0'],
+    ['--connection-ingress','chatgpt-remote-commander','65536'],
+    ['--connection-ingress','chatgpt-remote-commander','53202','--apply'],
+    ['--connection-ingress','chatgpt-remote-commander','53202','--gui-approval']
   ]){
     const r=spawnSync(process.execPath,[script,...args],{
       encoding:'utf8',timeout:6000,maxBuffer:16384});

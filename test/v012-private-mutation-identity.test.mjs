@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {resolveV012PrivateMutationArguments} from '../src/v012-private-mutation-identity.mjs';
-import {createV012OwnerProductionOperationRoute} from '../src/v012-production-operation-route.mjs';
+import {resolveV012PrivateMutationArguments} from '../src/private-mutation-identity.mjs';
+import {createV012OwnerProductionOperationRoute} from '../src/production-operation-route.mjs';
 const native={hostId:'h',profileId:'p',principalId:'i',conversationId:'pair',
  operationId:'owner-bind',target:{kind:'desktop-seat',id:'current-owner'}};
 const owner={source:'native-owner-attested',hostId:'h',profileId:'p',

@@ -6,7 +6,7 @@ import path from 'node:path';
 import { createHash, generateKeyPairSync } from 'node:crypto';
 import { V2GrantRegistry } from '../src/v2-grant-registry.mjs';
 import { createV101ProtectedRouterBridge } from '../src/full-access-protected-router-bridge.mjs';
-import { createV101WorkerIdentityGrantAdapter } from '../src/v101-worker-identity-grant-adapter.mjs';
+import { createV101WorkerIdentityGrantAdapter } from '../src/worker-identity-grant-adapter.mjs';
 import { createWorkerIdentityAuthority, deriveWorkerId } from '../src/worker-identity-authority.mjs';
 import { WorkflowStore } from '../src/workflow-store.mjs';
 import { createWorkflowStoreWorkerIdentityRegistry } from '../src/worker-identity-store.mjs';

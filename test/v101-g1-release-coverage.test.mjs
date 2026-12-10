@@ -19,7 +19,7 @@ function fixture(){
   for(const relative of G1_MODULES){
     const dest=path.join(root,relative);
     fs.mkdirSync(path.dirname(dest),{recursive:true});
-    if(relative==='src/v101-v2-protected-dispatcher.mjs'||Object.hasOwn(J01_VERIFIER_SHA256,relative)){
+    if(relative==='src/protected-dispatcher.mjs'||Object.hasOwn(J01_VERIFIER_SHA256,relative)){
       fs.copyFileSync(path.join(base,relative),dest);
     }else{
       fs.writeFileSync(dest,'// source coverage fixture, not production runtime\n');
@@ -36,7 +36,7 @@ const assess=(root,platform='linux')=>assessG1ReleaseBundle({root,
   minimumVersion:'0.11.0-dev.23',platform});
 test('exact V1-01 adapter digest is pinned to independently reviewed source',()=>{
   const actual=createHash('sha256').update(
-    fs.readFileSync(path.join(base,'src/v101-v2-protected-dispatcher.mjs'))
+    fs.readFileSync(path.join(base,'src/protected-dispatcher.mjs'))
   ).digest('hex');
   assert.equal(actual,V101_ACCEPTED_ADAPTER_SHA256);
   assert.match(V102_ACCEPTED_WIN_JOB_SHA256,/^[a-f0-9]{64}$/);
@@ -67,15 +67,15 @@ test('release omitting one V2 or owner adapter module is always blocked',()=>{
     for(const relative of [
       'src/native-owner-session-provider-windows.mjs',
       'src/native-owner-session-windows.ps1',
-      'src/v101-windows-owner-security-bootstrap.mjs',
-      'src/v101-g1-loopback-runtime.mjs',
-      'src/v101-g1-canonical-workflow-runtime.mjs',
-      'src/v101-private-tunnel-owner-host.mjs',
+      'src/owner-security-bootstrap-windows.mjs',
+      'src/loopback-runtime.mjs',
+      'src/canonical-workflow-runtime.mjs',
+      'src/private-tunnel-owner-host.mjs',
       'src/v2-private-tunnel-https-gateway.mjs',
       'src/v2-private-tunnel-mtls-attestor.mjs',
       'src/v2-mcp-http-ingress.mjs','src/v2-oauth-jwks.mjs',
       'src/v2-native-owner-session-bindings.mjs',
-      'src/v101-v2-protected-dispatcher.mjs',
+      'src/protected-dispatcher.mjs',
       'src/gui-j01-owner-grant-verifier.mjs',
       'src/gui-j01-webauthn-verifier.mjs'
     ]){
@@ -92,10 +92,10 @@ test('release omitting one V2 or owner adapter module is always blocked',()=>{
 test('modified owner adapter and backwards version are rejected',()=>{
   const root=fixture();
   try{
-    const adapter=path.join(root,'src/v101-v2-protected-dispatcher.mjs');
+    const adapter=path.join(root,'src/protected-dispatcher.mjs');
     fs.appendFileSync(adapter,'\n// altered after acceptance\n');
     assert.equal(assess(root).code,'V101_ADAPTER_NOT_PINNED');
-    fs.copyFileSync(path.join(base,'src/v101-v2-protected-dispatcher.mjs'),adapter);
+    fs.copyFileSync(path.join(base,'src/protected-dispatcher.mjs'),adapter);
     fs.writeFileSync(path.join(root,'package.json'),
       JSON.stringify({name:'old-release',version:'0.11.0-dev.15'}));
     assert.equal(assess(root).code,'DOWNGRADE_OR_STALE_RELEASE');

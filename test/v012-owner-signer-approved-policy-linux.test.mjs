@@ -7,7 +7,7 @@ import {createHash} from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
 import {generateKeyPairSync} from 'node:crypto';
 import {deriveWorkerId} from '../src/worker-identity-authority.mjs';
-import {ownerApprovedProductionPolicyDigest} from '../src/v012-owner-signer-approved-policy-linux.mjs';
+import {ownerApprovedProductionPolicyDigest} from '../src/owner-signer-approved-policy-linux.mjs';
 const hash=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
 function fixture(){
  const home=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-signer-approval-'));
@@ -37,7 +37,7 @@ function fixture(){
  writable.close();
  return {home,profile,uid,evidence,intent,dbFile,expected:digest};
 }
-test('native signer independently verifies exact live owner-approved policy and rejects changed inputs',async()=>{
+test('native signer independently verifies exact live owner-approved policy and rejects changed inputs',{skip:process.platform!=='linux'},async()=>{
  const f=fixture();
  try{
   assert.equal(await ownerApprovedProductionPolicyDigest(f),f.expected);
@@ -48,7 +48,7 @@ test('native signer independently verifies exact live owner-approved policy and 
   await assert.rejects(ownerApprovedProductionPolicyDigest(f),{code:'RC012_NATIVE_SIGNER_POLICY_NOT_OWNER_APPROVED'});
  }finally{fs.rmSync(f.home,{recursive:true,force:true});}
 });
-test('native signer denies absent registry or untrusted policy store permissions',async()=>{
+test('native signer denies absent registry or untrusted policy store permissions',{skip:process.platform!=='linux'},async()=>{
  const f=fixture();
  try{fs.chmodSync(f.dbFile,0o644);await assert.rejects(ownerApprovedProductionPolicyDigest(f),{code:'RC012_NATIVE_SIGNER_POLICY_NOT_OWNER_APPROVED'});}
  finally{fs.rmSync(f.home,{recursive:true,force:true});}

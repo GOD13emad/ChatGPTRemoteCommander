@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {createV101PrivatePairNativeOwnerStack,deriveV101PrivatePairSessionHandle}
-  from '../src/v101-private-pair-native-owner-stack.mjs';
+  from '../src/private-pair-native-owner-stack.mjs';
 import {createV012OwnerPairBindingRoute}
   from '../src/rc012-owner-enrolled-no-grant-bootstrap-linux.mjs';
 

@@ -1,15 +1,20 @@
-// Compose the Windows owner-token J01 stack. No listener, elevation or grant
-// is created without a separately trusted ChatGPT/OAuth route and native consent.
 import path from 'node:path';
 import {V2GrantRegistry} from './v2-grant-registry.mjs';
 import {createV2NativeOwnerSessionBindings} from './v2-native-owner-session-bindings.mjs';
-import {createWindowsNativeOwnerSessionProvider} from './native-owner-session-provider-windows.mjs';
+import {createLinuxNativeOwnerSessionProvider} from './native-owner-session-provider-linux.mjs';
 import {createNativeOwnerAdministrationAuthorizer} from './native-owner-administration-authorizer.mjs';
 import {createV2PlatformSessionProofAuthority} from './v2-platform-session-proof.mjs';
 import {createV2CandidateDirectHttpsGateway} from './v2-mcp-http-ingress.mjs';
-import {createV101V2ProtectedDispatcherFactory} from './v101-v2-protected-dispatcher.mjs';
+import {createV101V2ProtectedDispatcherFactory} from './protected-dispatcher.mjs';
 
-export function createWindowsV101OwnerSecurityStack({
+/**
+ * Compose Linux native owner identity/session, visible consent and the existing
+ * V2 grant registry. The caller must still supply independently trusted
+ * platform-session attestation and canonical owner-route resolution.
+ * This factory opens no HTTP listener, performs no enrollment and elevates no OS
+ * privileges; the returned owner binding remains short-lived/in-memory.
+ */
+export function createLinuxV101OwnerSecurityStack({
   directory,attestPlatformSession,resolveOwnerRoute,now=Date.now,
   ownerSessionOptions={},nativeBindingTtlMs=300000,
   resolvePersistentPairBinding=null
@@ -23,8 +28,8 @@ export function createWindowsV101OwnerSecurityStack({
     ||nativeBindingTtlMs<1000||nativeBindingTtlMs>3600000
     ||(resolvePersistentPairBinding!==null
       &&typeof resolvePersistentPairBinding!=='function'))
-    throw new TypeError('V101_WINDOWS_OWNER_STACK_BOOTSTRAP_REQUIRED');
-  const ownerSession=createWindowsNativeOwnerSessionProvider(ownerSessionOptions);
+    throw new TypeError('V101_LINUX_OWNER_STACK_BOOTSTRAP_REQUIRED');
+  const ownerSession=createLinuxNativeOwnerSessionProvider(ownerSessionOptions);
   const nativeSessionBindings=createV2NativeOwnerSessionBindings({
     attestPlatformSession,resolveOwnerRoute,
     observedNativeSession:ownerSession.observedNativeSession,
@@ -56,12 +61,18 @@ export function createWindowsV101OwnerSecurityStack({
   }
 }
 
+
 /**
- * Direct HTTPS/OpenAI-mTLS composition only: the caller MUST inject genuine
- * server TLS credentials, verified OAuth issuer and session/owner route,
- * canonical dispatcher and exact invocation policy. Opens no port.
+ * Compose the Linux V1-01 owner/session/grant stack with the candidate direct
+ * OpenAI-mTLS MCP gateway. OAuth verification, principal mapping, canonical
+ * route resolution, exact argument policy, server certificate/key and the
+ * canonical V2 dispatcher remain trusted host dependencies.
+ *
+ * This factory opens no listener and performs no enrollment. The first valid
+ * protected tool call must pass OAuth verification, then receive explicit
+ * native Linux owner consent before its token/session binding is created.
  */
-export function createWindowsV101V2CandidateHost({
+export function createLinuxV101V2CandidateHost({
   directory,resource,authorizationServers,scopes,
   certificatePem,privateKeyPem,hostId,profileId,issuer,audience,
   verifyAccessToken,resolvePrincipal,resolveOwnerRoute,
@@ -73,19 +84,17 @@ export function createWindowsV101V2CandidateHost({
     ||typeof resource!=='string'||audience!==resource
     ||typeof issuer!=='string'||!Array.isArray(authorizationServers)
     ||!authorizationServers.includes(issuer)
-    ||!Array.isArray(effectiveScopes)
-    ||!effectiveScopes.includes('commander.workflow')
-    ||typeof verifyAccessToken!=='function'
-    ||typeof resolvePrincipal!=='function'
+    ||!Array.isArray(effectiveScopes)||!effectiveScopes.includes('commander.workflow')
+    ||typeof verifyAccessToken!=='function'||typeof resolvePrincipal!=='function'
     ||typeof resolveOwnerRoute!=='function'
     ||typeof authorizeExactInvocation!=='function'
-    ||typeof createTrustedDispatcher!=='function'
-    ||typeof now!=='function'
+    ||typeof createTrustedDispatcher!=='function'||typeof now!=='function'
     ||!ownerSessionOptions||typeof ownerSessionOptions!=='object'
     ||Array.isArray(ownerSessionOptions))
-    throw new TypeError('V101_WINDOWS_V2_HOST_BOOTSTRAP_REQUIRED');
+    throw new TypeError('V101_LINUX_V2_HOST_BOOTSTRAP_REQUIRED');
+
   const platformSessionProofAuthority=createV2PlatformSessionProofAuthority();
-  const ownerStack=createWindowsV101OwnerSecurityStack({
+  const ownerStack=createLinuxV101OwnerSecurityStack({
     directory,attestPlatformSession:platformSessionProofAuthority.consume,
     resolveOwnerRoute,now,ownerSessionOptions
   });
@@ -99,9 +108,9 @@ export function createWindowsV101V2CandidateHost({
       platformSessionProofAuthority,now
     });
     const gateway=createV2CandidateDirectHttpsGateway({
-      resource,authorizationServers,scopes:effectiveScopes,
-      certificatePem,privateKeyPem,dispatcherFactory,
-      sessionSource:'openai/session',platformSessionProofAuthority,now
+      resource,authorizationServers,scopes:effectiveScopes,certificatePem,privateKeyPem,
+      dispatcherFactory,sessionSource:'openai/session',
+      platformSessionProofAuthority,now
     });
     let closed=false;
     return Object.freeze({
@@ -111,8 +120,12 @@ export function createWindowsV101V2CandidateHost({
       createUnboundTlsServer:gateway.createUnboundTlsServer,
       close(){
         if(closed)return;
-        closed=true;ownerStack.close();
+        closed=true;
+        ownerStack.close();
       }
     });
-  }catch(error){ownerStack.close();throw error;}
+  }catch(error){
+    ownerStack.close();
+    throw error;
+  }
 }

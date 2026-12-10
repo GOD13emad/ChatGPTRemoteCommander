@@ -4,7 +4,7 @@
 // canonical owner-private directory; this helper cannot prove peer enrollment.
 import {createV012HostGlobalOperationLease,
   createV012WindowsHostGlobalOperationLease}
-  from './v012-host-global-operation-lease.mjs';
+  from './host-global-operation-lease.mjs';
 
 const fail=code=>{throw Object.assign(new Error(code),{code});};
 const ID=/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;

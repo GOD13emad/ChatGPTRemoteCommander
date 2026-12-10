@@ -16,21 +16,21 @@ import {fileURLToPath} from 'node:url';
 import {createWindowsNativeOwnerSessionProvider} from '../src/native-owner-session-provider-windows.mjs';
 import {createV2CandidatePrivateTunnelHttpsGateway} from '../src/v2-private-tunnel-https-gateway.mjs';
 import {createV2PlatformSessionProofAuthority} from '../src/v2-platform-session-proof.mjs';
-import {createV101G1PrivateTunnelRuntime,createV101G1PrivatePairRuntime} from '../src/v101-g1-loopback-runtime.mjs';
+import {createV101G1PrivateTunnelRuntime,createV101G1PrivatePairRuntime} from '../src/loopback-runtime.mjs';
 import './v2-private-pair-mcp-http-ingress.test.mjs';
 
-import {createV101PrivatePairNativeOwnerStack} from '../src/v101-private-pair-native-owner-stack.mjs';
+import {createV101PrivatePairNativeOwnerStack} from '../src/private-pair-native-owner-stack.mjs';
 import {createV2OwnerPinnedPrivatePairAttestor} from '../src/v2-private-tunnel-mtls-attestor.mjs';
 import {createV2PrivatePairOperationGate} from '../src/v2-private-pair-operation-gate.mjs';
 import {createV2PrivateSignedWorkerGrantAdapter} from '../src/v2-private-signed-worker-grant-adapter.mjs';
 import {MutationIdempotencyStore} from '../src/mutation-idempotency.mjs';
 import {readText} from '../src/tools-v0.3.mjs';
-import {createV012PrivateCoreRuntime} from '../src/v012-private-core-runtime.mjs';
-import {createV012OwnerGrantAdministration} from '../src/v012-owner-grant-administration.mjs';
+import {createV012PrivateCoreRuntime} from '../src/private-core-runtime.mjs';
+import {createV012OwnerGrantAdministration} from '../src/owner-grant-administration.mjs';
 import {createV012OwnerNativeHostLease}
-  from '../src/v012-owner-native-host-lease-bootstrap.mjs';
+  from '../src/owner-native-host-lease-bootstrap.mjs';
 import {createV012SharedPhysicalRootFence}
-  from '../src/v012-shared-physical-root-fence.mjs';
+  from '../src/shared-physical-root-fence.mjs';
 import {ensureWindowsMonitorDirectories}
   from '../src/browser-companion-windows-private.mjs';
 import {deriveWorkerId} from '../src/worker-identity-authority.mjs';
@@ -1051,9 +1051,9 @@ test('v0.12 protected Core composition denies owner J01 and Worker without prote
       // holds the exact same canonical resource. Core must not dispatch.
       const factory=linux?'createV012HostGlobalOperationLease':'createV012WindowsHostGlobalOperationLease';
       const script='import {'+factory+' as create} from '
-        +JSON.stringify(new URL('../src/v012-host-global-operation-lease.mjs',import.meta.url).href)
+        +JSON.stringify(new URL('../src/host-global-operation-lease.mjs',import.meta.url).href)
         +';import {createV012SharedPhysicalRootFence as fence} from '
-        +JSON.stringify(new URL('../src/v012-shared-physical-root-fence.mjs',import.meta.url).href)
+        +JSON.stringify(new URL('../src/shared-physical-root-fence.mjs',import.meta.url).href)
         +';const l=await create({directory:process.argv[1],hostId:"host-1"});'
         +'const f=fence({nativeHostLease:{hostId:"host-1",withLease:(k,w)=>l.withLease(k,w)},'
         +'hostId:"host-1",allowedRoots:[process.argv[2]],resolveTrustedRouteRoot:()=>process.argv[2]});'

@@ -16,11 +16,11 @@ test('a healthy installed Core is independently observable without J01/Worker',(
   assert.equal(r.nativeCanary.ready,true);
   assert.deepEqual(r.nativeCanary.blockers,[]);
   assert.equal(r.packageUpgrade.ready,false);
-  assert.equal(r.mainChatTierA.ready,false);
+  assert.equal(r.clientConnection.ready,false);
   assert.equal(r.privilegedTools.ready,false);
-  assert.ok(r.mainChatTierA.blockers.includes('authenticatedCurrentChatIngressRequired'));
+  assert.ok(r.clientConnection.blockers.includes('authenticatedCurrentChatIngressRequired'));
   assert.ok(r.privilegedTools.blockers.includes('signedWorkerGrantRequired'));
-  for(const name of ['packageUpgrade','nativeCanary','mainChatTierA'])
+  for(const name of ['packageUpgrade','nativeCanary','clientConnection'])
     assert.ok(!r[name].blockers.includes('signedWorkerGrantRequired'),
       name+' must not depend on J01/Worker');
 });
@@ -37,7 +37,7 @@ test('one shared package-upgrade lane does not require J01 on either OS',()=>{
     assert.deepEqual(r.packageUpgrade.blockers,[
       'independentPublisherAndRollbackAdmissionRequired','nativeOwnerConsentRequired'
     ]);
-    assert.ok(!r.mainChatTierA.blockers.includes('signedWorkerGrantRequired'));
+    assert.ok(!r.clientConnection.blockers.includes('signedWorkerGrantRequired'));
   }
 });
 
@@ -51,7 +51,7 @@ test('missing package, service and witness cannot be disguised as ready',()=>{
     'qualifiedNativePackageRequired','ownerCandidateServiceRequired',
     'trustedNativeWitnessRequired'
   ]);
-  assert.equal(r.mainChatTierA.ready,false);
+  assert.equal(r.clientConnection.ready,false);
 });
 
 test('reject malformed or unqualified lane inputs',()=>{
@@ -96,11 +96,11 @@ test('real read-only Linux inspector places J01 only in privileged lane',async()
   assert.equal(witnessCalled,1);
   assert.equal(r.nativeHealthObserved,true);
   assert.equal(r.readiness.nativeCanary.ready,true);
-  assert.equal(r.readiness.mainChatTierA.ready,false);
+  assert.equal(r.readiness.clientConnection.ready,false);
   assert.equal(r.readiness.privilegedTools.ready,false);
   assert.ok(r.blockers.includes('signedWorkerGrantRequired')); // legacy aggregate
   assert.ok(!r.readiness.packageUpgrade.blockers.includes('signedWorkerGrantRequired'));
-  assert.ok(!r.readiness.mainChatTierA.blockers.includes('signedWorkerGrantRequired'));
+  assert.ok(!r.readiness.clientConnection.blockers.includes('signedWorkerGrantRequired'));
   assert.equal(r.mainChatCutoverVerified,false);
   assert.equal(r.changesApplied,false);
 });
@@ -124,4 +124,64 @@ test('Windows native task registration is not a canary, J01 or route grant',asyn
   ]);
   assert.ok(!r.readiness.packageUpgrade.blockers.includes('signedWorkerGrantRequired'));
   assert.equal(r.mainChatCutoverVerified,false);
+});
+
+const verifiedWindowsCanary=(delta={})=>({
+  schema:'rc-native-owner-canary-attestation-v1',
+  platform:'windows',scope:'OWNER_PINNED_READ_ONLY_CANARY',
+  installedVersion:'0.12.0-dev.109',profile:'chatgpt-remote-commander',
+  nativeOwnerProcessVerified:true,legacyCoreProtected:true,
+  trustedOwnerTunnelVerified:true,pinnedPrivateIngressVerified:true,
+  currentClientConnectionVerified:false,workerGrantIssued:false,
+  ownerConsentGranted:false,mainRouteChanged:false,...delta
+});
+function windowsObservedFixture(proof){
+ return inspectNativeActivationReadiness({
+  platform:'windows',
+  packageFactory:()=>({snapshot:async()=>({
+   product:'ChatGPTRemoteCommander',format:'native',registeredInstallCount:1,
+   integrityVerified:true,version:'0.12.0-dev.109',
+   runtime:{fingerprint:'b'.repeat(64)}})}),
+  windowsServiceFactory:()=>({read:()=>({
+   scope:'REGISTERED_READ_ONLY_CANARY',taskRegistered:true,
+   ownerBound:true,schedulerRunning:true,runtimeVerified:false,
+   changesApplied:false
+  })}),
+  windowsCanaryProbe:async()=>proof
+ });
+}
+test('Windows verified installed owner Canary requires matching real transport evidence',async()=>{
+ const r=await windowsObservedFixture(verifiedWindowsCanary());
+ assert.equal(r.nativeCandidateServiceObserved,true);
+ assert.equal(r.legacyCoreProtected,true);
+ assert.equal(r.witnessState,'VERIFIED');
+ assert.equal(r.tunnelProfile,'chatgpt-remote-commander');
+ assert.equal(r.readiness.nativeCanary.ready,true);
+ assert.equal(r.readiness.packageUpgrade.ready,false);
+ assert.equal(r.readiness.clientConnection.ready,false);
+ assert.equal(r.readiness.privilegedTools.ready,false);
+ assert.equal(r.ownerConsentGranted,false);
+ assert.equal(r.signedWorkerGrantVerified,false);
+ assert.equal(r.mainChatCutoverVerified,false);
+});
+test('Windows source, identity, privilege and client claims cannot forge readiness',async()=>{
+ for(const delta of [
+  {installedVersion:'0.12.0-dev.110'},
+  {nativeOwnerProcessVerified:false},
+  {legacyCoreProtected:false},
+  {trustedOwnerTunnelVerified:false},
+  {pinnedPrivateIngressVerified:false},
+  {currentClientConnectionVerified:true},
+  {workerGrantIssued:true},
+  {ownerConsentGranted:true},
+  {mainRouteChanged:true},
+  {profile:''},
+  {schema:'untrusted'},
+ ]) {
+  const r=await windowsObservedFixture(verifiedWindowsCanary(delta));
+  assert.equal(r.nativeCandidateServiceObserved,false,JSON.stringify(delta));
+  assert.equal(r.readiness.nativeCanary.ready,false);
+  assert.equal(r.readiness.clientConnection.ready,false);
+  assert.equal(r.readiness.privilegedTools.ready,false);
+ }
 });

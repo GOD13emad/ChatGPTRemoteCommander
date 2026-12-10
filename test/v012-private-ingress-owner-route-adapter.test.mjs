@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {Readable} from 'node:stream';
 import {createV2PrivatePairMcpIngress} from '../src/v2-private-pair-mcp-http-ingress.mjs';
-import {createV012PrivateIngressOwnerRouteAdapter} from '../src/v012-private-ingress-owner-route-adapter.mjs';
+import {createV012PrivateIngressOwnerRouteAdapter} from '../src/private-ingress-owner-route-adapter.mjs';
 const owner=Object.freeze({source:'native-owner-attested',hostId:'pc1',profileId:'owner',principalId:'account',conversationId:'pair-a',bindingId:'ab'.repeat(16),ownerSidHash:'a'.repeat(64),tunnelIdHash:'b'.repeat(64),expiresAtMs:9999999999999});
 const binding=Object.freeze({hostId:'pc1',profileId:'owner',principalId:'account',conversationId:'pair-a',operationId:'owner-bind',target:{kind:'desktop-seat',id:'current-owner'}});
 const canary=Object.freeze({...binding,operationId:'system-status-canary',target:{kind:'host-shell',id:'system-status'}});

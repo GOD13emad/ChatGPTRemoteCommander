@@ -152,6 +152,7 @@ test('Windows native readiness cannot turn task registration into production acc
       version:'0.12.0-dev.101',runtime:{fingerprint:'b'.repeat(64)}
     })}),
     windowsServiceFactory:()=>service(taskSnapshot()),
+    windowsCanaryProbe:async()=>{throw Error('WINDOWS_CANARY_NOT_READY');},
     witnessProbe:async()=>{witnessCalled=true;throw Error('UNQUALIFIED');}
   });
   assert.equal(r.packageState,'INSTALLED');
@@ -160,7 +161,7 @@ test('Windows native readiness cannot turn task registration into production acc
   assert.equal(r.windowsOwnerTaskRegistered,true);
   assert.equal(r.nativeCandidateServiceObserved,false);
   assert.equal(r.legacyCoreProtected,false);
-  assert.equal(r.witnessState,'NOT_YET_QUALIFIED');
+  assert.equal(r.witnessState,'UNVERIFIED');
   assert.equal(witnessCalled,false);
   assert.equal(r.productionActivationAuthorized,false);
   assert.equal(r.ownerConsentGranted,false);

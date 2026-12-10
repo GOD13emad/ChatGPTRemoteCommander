@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createV012OwnerProductionOperationRoute}
-  from '../src/v012-production-operation-route.mjs';
+  from '../src/production-operation-route.mjs';
 
 // Static wiring check only: production owner consent and signed Worker identity
 // are verified separately by the OS-native acceptance suite.
