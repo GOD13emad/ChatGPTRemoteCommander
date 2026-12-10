@@ -160,6 +160,31 @@ function taskAction(runPowerShell,action,ports=[],proof=null,binding=null){
     'RC012_OWNER_TASK_'+(start?'STARTED':'STOPPED'))
     fail('RC012_CANARY_TRANSITION_TASK_EFFECT_UNVERIFIED');
 }
+// Task Scheduler reports Running before Electron's loopback listeners exist.
+// Retry ONLY the exact absent-listener denial; foreign PID, owner, signer or
+// launcher mismatches fail immediately and cannot become startup readiness.
+async function waitForCanaryProcess(binding,inspectProcess,sleep){
+  const expires=Date.now()+25000;
+  for(;;){
+    try{
+      const observed=await inspectProcess(binding);
+      if(observed?.schema!=='rc-native-owner-process-observation-v1'||
+        !Number.isSafeInteger(observed.pid)||observed.pid<1||
+        !Number.isSafeInteger(observed.startedAtMs)||observed.startedAtMs<1||
+        ['ownerVerified','executableVerified','parentLauncherVerified',
+          'sameOwnerProcessForBothPorts','loopbackOnly'].some(k=>observed[k]!==true))
+        fail('RC012_CANARY_TRANSITION_STARTUP_PROCESS_UNTRUSTED');
+      return observed;
+    }catch(error){
+      if(error?.code!=='RC_NATIVE_CANARY_PROCESS_UNVERIFIED_LISTENER_MISMATCH')
+        throw error;
+      if(Date.now()>=expires)
+        fail('RC012_CANARY_TRANSITION_STARTUP_LISTENERS_NOT_VERIFIED');
+    }
+    await sleep(350);
+  }
+}
+
 function replacePinAtomic(file,before,after,runPowerShell){
   const dir=path.dirname(file);
   const pending=path.join(dir,'.native-owner-source-pin.pending');
@@ -227,7 +252,8 @@ export async function prepareWindowsCanaryPackageTransition({
   installedVersion,runPowerShell,resolveFiles=ownerFiles,
   inspectTask=nativeTask,inspectBinding=ownerBinding,
   inspectInstalled=installed,inspectWitness=inspectWindowsNativeOwnerCanary,
-  inspectProcess=inspectWindowsCanaryProcess
+  inspectProcess=inspectWindowsCanaryProcess,
+  sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms))
 }={}){
   if(typeof runPowerShell!=='function')
     fail('RC012_CANARY_TRANSITION_NATIVE_ADAPTER_REQUIRED');
@@ -265,7 +291,7 @@ export async function prepareWindowsCanaryPackageTransition({
       const now=inspectTask();
       if(now.schedulerRunning===true){
         const active=await inspectBinding();
-        const observed=inspectProcess(active);
+        const observed=await waitForCanaryProcess(active,inspectProcess,sleep);
         suspended=true;
         taskAction(runPowerShell,'stop',
           [active.corePort,active.protectedPort],observed,active);
@@ -299,6 +325,7 @@ export async function prepareWindowsCanaryPackageTransition({
         fail('RC012_CANARY_TRANSITION_NEW_BINDING_DENIED');
       if(wasRunning){
         taskAction(runPowerShell,'start');
+        await waitForCanaryProcess(updated,inspectProcess,sleep);
         // One independent pinned private-mTLS/owner witness, not mere port 200.
         const observed=await inspectWitness();
         if((observed?.scope!=='OWNER_PINNED_READ_ONLY_CANARY'||observed.nativeOwnerProcessVerified!==true||observed.legacyCoreProtected!==true||observed.installedVersion!==version||observed.sourceHead!==target))
@@ -325,6 +352,8 @@ export async function prepareWindowsCanaryPackageTransition({
       if(wasRunning){
         if(inspectTask().schedulerRunning!==true)
           taskAction(runPowerShell,'start');
+        const rebound=await inspectBinding();
+        await waitForCanaryProcess(rebound,inspectProcess,sleep);
         const observed=await inspectWitness();
         if((observed?.scope!=='OWNER_PINNED_READ_ONLY_CANARY'||observed.nativeOwnerProcessVerified!==true||observed.legacyCoreProtected!==true||observed.installedVersion!==installedVersion||observed.sourceHead!==head))
           fail('RC012_CANARY_TRANSITION_RECOVERY_WITNESS_DENIED');
