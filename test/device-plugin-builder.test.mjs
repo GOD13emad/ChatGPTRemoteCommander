@@ -261,3 +261,41 @@ test('Linux Device Plugin export preserves existing ZIP and kept directory on re
     assert.equal(fs.readFileSync(marker,'utf8'),'do-not-delete');
   } finally { fs.rmSync(tmp,{recursive:true,force:true}); }
 });
+
+
+test('Windows Device Plugin exporter fails closed on existing ZIP and kept directory', {skip:process.platform!=='win32'},()=>{
+  const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'rc-device-plugin-win-export-'));
+  const script=path.join(repo,'build-device-plugin.ps1');
+  const invoke=(dir)=>spawnSync('pwsh',[
+    '-NoLogo','-NoProfile','-NonInteractive','-File',script,
+    '-AppId','asdk_app_TESTDEVICE123','-DeviceName','Review Windows Fixture',
+    '-OutputDirectory',dir,'-KeepDirectory'
+  ],{encoding:'utf8',timeout:20000});
+  try {
+    const first=invoke(tmp);
+    assert.equal(first.status,0,first.stderr+'\n'+first.stdout);
+    const name=first.stdout.match(/DEVICE_PLUGIN_ZIP_PASS[^\r\n]*name=([^\s]+)/u)?.[1];
+    assert.ok(name,first.stdout);
+    const zip=path.join(tmp,name+'.zip'),directory=path.join(tmp,name);
+    assert.ok(fs.statSync(zip).size>1000);
+    assert.ok(fs.statSync(directory).isDirectory());
+    const marker=path.join(directory,'OWNER_MARKER.txt');
+    fs.writeFileSync(marker,'keep-windows-owner',{flag:'wx'});
+    const original=sha(zip);
+    const duplicate=invoke(tmp);
+    assert.notEqual(duplicate.status,0,'export must fail on existing ZIP');
+    assert.equal(sha(zip),original);
+    assert.equal(fs.readFileSync(marker,'utf8'),'keep-windows-owner');
+
+    const other=path.join(tmp,'directory-only');
+    fs.mkdirSync(other);
+    const existingDir=path.join(other,name);
+    fs.mkdirSync(existingDir);
+    const otherMarker=path.join(existingDir,'OWNER_MARKER.txt');
+    fs.writeFileSync(otherMarker,'keep-windows-second',{flag:'wx'});
+    const deniedDirectory=invoke(other);
+    assert.notEqual(deniedDirectory.status,0,'export must fail on existing kept directory');
+    assert.equal(fs.readFileSync(otherMarker,'utf8'),'keep-windows-second');
+    assert.equal(fs.existsSync(path.join(other,name+'.zip')),false);
+  } finally { fs.rmSync(tmp,{recursive:true,force:true}); }
+});
