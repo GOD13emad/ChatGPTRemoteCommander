@@ -92,6 +92,95 @@ winTest('slow DPAPI proof cannot expire a freshly reacquired short Tunnel witnes
   assert.equal(fx.probes.length,2);
   assert.equal(clock,stamp+400);
 });
+winTest('expired concurrent Tunnel witness is freshly re-attested after slow Worker proof',async()=>{
+  let clock=stamp,transportReads=0;
+  const fx=fixture({
+    now:()=>clock,
+    getKey:async()=>{
+      await Promise.resolve();
+      clock+=200;
+      return {...key,attestedAtMs:clock-10,expiresAtMs:clock+10000};
+    },
+    getTransport:async()=>{
+      transportReads++;
+      // The first native observation expires while DPAPI waits.
+      // The second independent observation is fresh and owner-pinned.
+      return {...transport,lastPollAtMs:clock-5,
+        expiresAtMs:clock+(transportReads%2===0?10000:100)};
+    }
+  });
+  assert.deepEqual(await fx.resolver(request),persistent);
+  assert.equal(fx.probes.length,2);
+  assert.equal(transportReads,4);
+  assert.equal(clock,stamp+800);
+});
+winTest('expired replacement Tunnel witness remains denied without registry reads',async()=>{
+  let clock=stamp,transportReads=0;
+  const fx=fixture({
+    now:()=>clock,
+    getKey:async()=>{
+      await Promise.resolve();
+      clock+=200;
+      return {...key,attestedAtMs:clock-5,expiresAtMs:clock+10000};
+    },
+    getTransport:async()=>{
+      transportReads++;
+      return {...transport,lastPollAtMs:clock-5,
+        expiresAtMs:transportReads===1?clock+100:clock-1};
+    }
+  });
+  await assert.rejects(fx.resolver(request),
+    /RC012_WINDOWS_PERSISTENT_TUNNEL_UNVERIFIED/);
+  assert.equal(transportReads,2);
+  assert.equal(fx.probes.length,0);
+});
+winTest('rotated Tunnel during re-attestation never restores owner grant',async()=>{
+  let clock=stamp,transportReads=0;
+  const fx=fixture({
+    now:()=>clock,
+    getKey:async()=>{
+      await Promise.resolve();
+      clock+=200;
+      return {...key,attestedAtMs:clock-5,expiresAtMs:clock+10000};
+    },
+    getTransport:async()=>{
+      transportReads++;
+      return {...transport,lastPollAtMs:clock-5,expiresAtMs:clock+100,
+        tunnelIdHash:transportReads===1?ids.expectedTunnelIdHash:'b'.repeat(64)};
+    }
+  });
+  await assert.rejects(fx.resolver(request),
+    /RC012_WINDOWS_PERSISTENT_TRUST_CHANGED/);
+  assert.equal(transportReads,2);
+  assert.equal(fx.probes.length,0);
+});
+winTest('expired concurrent Worker proof is re-attested once before either durable grant read',async()=>{
+  let reads=0;
+  const fx=fixture({
+    getKey:async()=>{
+      reads++;
+      return {...key,
+        attestedAtMs:reads%2===1?stamp-50000:stamp-5,
+        expiresAtMs:reads%2===1?stamp-1:stamp+10000};
+    }
+  });
+  assert.deepEqual(await fx.resolver(request),persistent);
+  assert.equal(reads,4);
+  assert.equal(fx.probes.length,2);
+});
+winTest('rotated Worker during refresh fails before registry access',async()=>{
+  let reads=0;
+  const fx=fixture({
+    getKey:async()=>{
+      reads++;
+      return {...key,expiresAtMs:reads===1?stamp-1:stamp+10000,
+        keyId:reads===1?key.keyId:'f'.repeat(64)};
+    }
+  });
+  await assert.rejects(fx.resolver(request),/RC012_WINDOWS_PERSISTENT_TRUST_CHANGED/);
+  assert.equal(reads,2);
+  assert.equal(fx.probes.length,0);
+});
 winTest('missing or newly revoked durable grant cannot be restored',async()=>{
   assert.equal(await fixture({grant:null}).resolver(request),null);
   const {resolver,probes}=fixture({readGrant:n=>n===1?persistent:null});
