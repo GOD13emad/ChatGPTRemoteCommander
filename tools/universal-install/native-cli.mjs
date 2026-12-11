@@ -428,7 +428,8 @@ export async function nativeCli(argv=process.argv.slice(2)){
     const {assertWindowsCanaryUpgradeSafe}=await import(
       './native-canary-upgrade-gate-windows.mjs');
     await assertWindowsCanaryUpgradeSafe({
-      platform:os,installationKind:input.installationKind
+      platform:os,installationKind:input.installationKind,
+      installedVersion:input.previous?.version??null
     });
   }
   const journal=mode==='plan'?undefined:createNativeFileJournal();

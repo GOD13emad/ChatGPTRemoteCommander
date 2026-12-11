@@ -24,16 +24,65 @@ test('native Windows upgrade probe is read-only and allows only absent private C
   assert.equal(r.effectsApplied,false);
   assert.equal(r.canaryUpgradeSupported,true);
 });
-test('already enrolled read-only Canary blocks package-only version advancement before owner consent',async()=>{
+test('existing Canary requires a read-only exact-source journaled transaction before admission',async()=>{
+  const head='a'.repeat(40),digest='b'.repeat(64);
+  let probes=0;
+  for(const [scope,wasRunning] of [
+    ['REGISTERED_READ_ONLY_CANARY',true],
+    ['REGISTERED_DISABLED_INERT',false]
+  ]){
+    const result=await check({
+      stat:makeStat('file'),installedVersion:'0.12.0-dev.122',
+      taskStatus:()=>({scope,schedulerRunning:wasRunning}),
+      prepareCanaryTransition:async({installedVersion})=>{
+        probes++;
+        assert.equal(installedVersion,'0.12.0-dev.122');
+        return {originalVersion:installedVersion,originalHead:head,
+          sourceConfigSha256:digest,wasRunning};
+      }
+    });
+    assert.equal(result.scope,'EXISTING_CANARY_OWNER_PINNED_JOURNALED_TRANSITION');
+    assert.equal(result.existingHead,head);
+    assert.equal(result.canaryUpgradeSupported,true);
+    assert.equal(result.effectsApplied,false);
+  }
+  assert.equal(probes,2);
+});
+test('orphan/malformed Canary and untrusted transaction proof never reach owner consent',async()=>{
   for(const kind of ['file','symlink','directory']){
     await assert.rejects(check({stat:makeStat(kind)}),
       {code:kind==='file'?'RC012_WINDOWS_CANARY_UPGRADE_MIGRATION_REQUIRED':
         'RC012_WINDOWS_CANARY_PROFILE_UNTRUSTED'});
   }
-  for(const kind of ['REGISTERED_READ_ONLY_CANARY','REGISTERED_DISABLED_INERT']){
-    await assert.rejects(check({taskStatus:scope(kind)}),
+  for(const scope of ['REGISTERED_READ_ONLY_CANARY','REGISTERED_DISABLED_INERT']){
+    await assert.rejects(check({taskStatus:()=>({scope,schedulerRunning:false})}),
       {code:'RC012_WINDOWS_CANARY_UPGRADE_MIGRATION_REQUIRED'});
   }
+  const base={stat:makeStat('file'),installedVersion:'0.12.0-dev.122',
+    taskStatus:()=>({scope:'REGISTERED_READ_ONLY_CANARY',schedulerRunning:true})};
+  let prepared=0;
+  await assert.rejects(check({...base,installedVersion:null,
+    prepareCanaryTransition:async()=>{prepared++;return {};}
+  }),{code:'RC012_WINDOWS_CANARY_UPGRADE_MIGRATION_REQUIRED'});
+  await assert.rejects(check({...base,taskStatus:scope('REGISTERED_READ_ONLY_CANARY'),
+    prepareCanaryTransition:async()=>{prepared++;return {};}
+  }),{code:'RC012_WINDOWS_CANARY_UPGRADE_MIGRATION_REQUIRED'});
+  assert.equal(prepared,0);
+  const valid={originalVersion:'0.12.0-dev.122',originalHead:'a'.repeat(40),
+    sourceConfigSha256:'b'.repeat(64),wasRunning:true};
+  for(const forged of [
+    null,{...valid,originalVersion:'0.12.0-dev.121'},
+    {...valid,originalHead:'invalid'},
+    {...valid,sourceConfigSha256:'changed'},
+    {...valid,wasRunning:false}
+  ]){
+    await assert.rejects(check({...base,
+      prepareCanaryTransition:async()=>forged}),
+    {code:'RC012_WINDOWS_CANARY_UPGRADE_MIGRATION_REQUIRED'});
+  }
+  await assert.rejects(check({...base,
+    prepareCanaryTransition:async()=>{throw Error('OWNER_PROCESS_CHANGED');}
+  }),/OWNER_PROCESS_CHANGED/);
 });
 test('missing config with enrolled task, malformed task status, and owner path anomalies fail closed',async()=>{
   await assert.rejects(check({taskStatus:scope('NOT_A_SCOPE')}),

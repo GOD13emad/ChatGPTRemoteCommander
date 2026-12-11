@@ -68,13 +68,27 @@ export function createWindowsPersistedOwnerPairResolver({
     // key (and vice versa) without any change in the owner or credentials.
     // The enclosing pre/post owner SID and the two independent expiry checks
     // below remain mandatory; this never extends or overrides a witness TTL.
-    const [key,transport]=await Promise.all([
+    const [key,initialTransport]=await Promise.all([
       resolveVerifiedWorkerKey(),resolveTransportIdentity()
     ]);
-    const after=await resolveOwnerSidHash();
-    const t=currentTime(now);
+    let after=await resolveOwnerSidHash();
+    let t=currentTime(now);
     if(after!==before||t<initial)
       fail('RC012_WINDOWS_PERSISTENT_OWNER_CHANGED');
+    // The independent Worker key itself verifies a fresh Tunnel witness.
+    // Under a slow Windows owner snapshot, the concurrently sampled outer
+    // Tunnel witness may expire while the Worker finishes. Re-attest the
+    // exact pinned Tunnel once rather than extending an expired witness.
+    let transport=initialTransport;
+    if(Number.isSafeInteger(transport?.expiresAtMs)
+      &&transport.expiresAtMs<=t){
+      transport=await resolveTransportIdentity();
+      after=await resolveOwnerSidHash();
+      const checked=currentTime(now);
+      if(after!==before||checked<t)
+        fail('RC012_WINDOWS_PERSISTENT_OWNER_CHANGED');
+      t=checked;
+    }
     if(transport?.source!=='native-tunnel-attestor'
       ||transport.provider!=='openai-secure-mcp-tunnel'
       ||transport.profileId!==profileId
