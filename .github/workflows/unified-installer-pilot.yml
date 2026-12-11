@@ -277,7 +277,8 @@ jobs:
         with:
           name: rc-unified-windows-nsis-qa
           path: dist/unified/*.exe
-          retention-days: 7
+          # This old-version NSIS is also needed for signed same-family rollback QA.
+          retention-days: 90
           if-no-files-found: error
 
 
