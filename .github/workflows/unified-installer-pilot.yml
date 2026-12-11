@@ -45,7 +45,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          fetch-depth: 2
+          fetch-depth: 8
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -63,9 +63,10 @@ jobs:
         run: |
           set -euo pipefail
           test "$GITHUB_REF" = 'refs/heads/qa/rc012-dev45-provenance-backfill-only-20261211'
-          test "$(git rev-parse HEAD^)" = 'd9a847da34c1488959182676d386e20b308cc15a'
-          test "$(git diff --name-only HEAD^ HEAD)" = '.github/workflows/unified-installer-pilot.yml'
-          test "$(node -p 'require(\"./package.json\").version')" = '0.12.0-dev.45'
+          git cat-file -e 'd9a847da34c1488959182676d386e20b308cc15a^{commit}'
+          git merge-base --is-ancestor d9a847da34c1488959182676d386e20b308cc15a HEAD
+          test "$(git diff --name-only d9a847da34c1488959182676d386e20b308cc15a HEAD)" = '.github/workflows/unified-installer-pilot.yml'
+          test "$(node -p 'require("./package.json").version')" = '0.12.0-dev.45'
           echo RC012_DEV45_OLD_SOURCE_REUSE_WORKFLOW_ONLY_ASSERTED_NO_PROMOTE
       - name: Prepare exact committed Core
         run: node packaging/unified/prepare.mjs
