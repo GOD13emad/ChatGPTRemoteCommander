@@ -75,7 +75,7 @@ test('pinned remediations and v27 packaging graph exclude vulnerable tar/glob ma
    '@electron/rebuild':{'node-gyp':'^13.2.0'}
  });
  assert.equal(gui.devDependencies['electron-builder'],'27.0.0-alpha.17');
- assert.ok(gui.version.startsWith('0.12.0-dev.'),'pilot version must remain dev');
+ assert.match(gui.version,/^0\.12\.0-dev\.[1-9][0-9]*$/);
  assert.equal(lock.version,gui.version);
  assert.equal(lock.packages[''].version,gui.version);
  for(const [name,want] of Object.entries({
