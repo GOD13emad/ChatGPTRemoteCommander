@@ -134,6 +134,22 @@ export function createV2PrivatePairOperationGate({
     return c;
   }
 
+  // Both per-receipt admission and deferred native launch must reject an
+  // owner/epoch that changes while the asynchronous signed verifier runs.
+  async function verifyCurrentGrant({route,tool,args,ownerContext}){
+    const approved=await verifyExactNativeGrant(Object.freeze({
+      route,tool,arguments:args,ownerContext
+    }));
+    if(approved!==true)return false;
+    const currentSid=await readCurrentOwnerSidHash(),verifiedAt=now();
+    if(currentSid!==expectedOwnerSidHash)
+      fail('V2_PRIVATE_OPERATION_OWNER_CHANGED');
+    if(!Number.isSafeInteger(verifiedAt)
+      ||ownerContext.expiresAtMs<=verifiedAt)
+      fail('V2_PRIVATE_OPERATION_BINDING_REQUIRED');
+    return true;
+  }
+
   return Object.freeze({
     async execute({request,route,tool,arguments:args={}}={}){
       const frozenArgs=snapshotV2PrivateOperationArguments(args);
@@ -168,9 +184,8 @@ export function createV2PrivatePairOperationGate({
             fail('V2_PRIVATE_OPERATION_BINDING_REQUIRED');
           // Each receipt/lease stage re-attests a new owner identity;
           // no cached pair/transport proof is used for the next stage.
-          return await verifyExactNativeGrant(Object.freeze({
-            route:grantRoute,tool:grantTool,arguments:frozenArgs,ownerContext:c
-          }))===true;
+          return verifyCurrentGrant({route:grantRoute,tool:grantTool,
+            args:frozenArgs,ownerContext:c});
         },
         // Capture the already normalized and owner-verified route. A shared
         // physical-root coordinator must not reconstruct identity from a
@@ -186,9 +201,8 @@ export function createV2PrivatePairOperationGate({
         execute:r=>execute(r,frozenArgs,tool,Object.freeze({
           authorizeNativeLaunch:async()=>{
             const c=await verify(request,r);
-            return await verifyExactNativeGrant(Object.freeze({
-              route:r,tool,arguments:frozenArgs,ownerContext:c
-            }))===true;
+            return verifyCurrentGrant({route:r,tool,
+              args:frozenArgs,ownerContext:c});
           }
         }))
       },tool);
