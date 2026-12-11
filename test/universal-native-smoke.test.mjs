@@ -155,6 +155,20 @@ test('CI minimal Ubuntu container retains TLS verification via host public CA an
  assert.doesNotMatch(workflow,/Acquire::https::Verify-Peer=false|allow-unauthenticated|no-check-certificate/);
 });
 
+test('Linux server canary permits only the verified read-only bare mount inside disposable container',()=>{
+ const workflow=fs.readFileSync(path.join(root,'.github/workflows/server-install-canary.yml'),'utf8');
+ const mounted=workflow.indexOf('-v "$RC_CI_BARE_SOURCE:/rc012-ci-source.git:ro"');
+ const identity=workflow.indexOf('test "$(< /rc012-ci-source.git/HEAD)" = "ref: refs/heads/rc012-ci-source"');
+ const trust=workflow.indexOf('git config --global --add safe.directory /rc012-ci-source.git');
+ const trustCheck=workflow.indexOf('test "$(git config --global --get-all safe.directory)" = /rc012-ci-source.git');
+ const pinned=workflow.indexOf('test "$(git --git-dir=/rc012-ci-source.git rev-parse HEAD)" = "$RC_EXPECTED_COMMIT"');
+ const bootstrap=workflow.indexOf('bash /src/server-install-linux.sh');
+ assert.ok(mounted>=0&&identity>mounted&&trust>identity&&trustCheck>trust&&pinned>trustCheck&&bootstrap>pinned,
+   'bare mount trust must follow its immutable source identity and precede bootstrap');
+ assert.doesNotMatch(workflow,/^\s*git config --global --add safe\.directory \*\s*$/m,'no blanket Git ownership bypass');
+ assert.match(workflow,/GIT_CONFIG_VALUE_0=\/rc012-ci-source\.git/);
+});
+
 test('Linux server canary Docker script is syntactically valid and retains exact CI identities',
  {skip:process.platform!=='linux'},()=>{
  const lines=fs.readFileSync(path.join(root,'.github/workflows/server-install-canary.yml'),'utf8').split('\n');
