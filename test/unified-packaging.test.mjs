@@ -712,6 +712,19 @@ test('native DEB merger pins identical canonical Core and GUI candidate versions
 });
 
 
+test('v27 native binary toolsets use exact reviewed versions rather than mutable latest',()=>{
+ const yaml=fs.readFileSync(path.join(repo,'packaging/unified/electron-builder.yml'),'utf8');
+ const toolsetBlock=yaml.match(/^toolsets:\s*\n((?:  [^\n]+\n)+)/m)?.[1];
+ assert.ok(toolsetBlock,'missing explicit v27 toolset source');
+ const lines=toolsetBlock.trimEnd().split('\n');
+ assert.deepEqual(lines,[
+   '  nsis: "2.0.4"',
+   '  sevenZip: "1.1.0"',
+   '  fpm: "2.3.1"',
+   '  archive: "1.0.0"'
+ ],'native installer and DEB toolsets must stay pinned');
+});
+
 test('packaged Electron add-on catalog uses physical resources and preserves exact receipt checks',()=>{
  const yaml=fs.readFileSync(path.join(repo,'packaging/unified/electron-builder.yml'),'utf8');
  assert.match(yaml,/^fileOptions:/m,'v27 resource inventory must remain in fileOptions');
