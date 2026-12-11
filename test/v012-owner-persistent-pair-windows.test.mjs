@@ -103,13 +103,16 @@ winTest('expired concurrent Tunnel witness is freshly re-attested after slow Wor
     },
     getTransport:async()=>{
       transportReads++;
-      return {...transport,lastPollAtMs:clock-5,expiresAtMs:clock+100};
+      // The first native observation expires while DPAPI waits.
+      // The second independent observation is fresh and owner-pinned.
+      return {...transport,lastPollAtMs:clock-5,
+        expiresAtMs:clock+(transportReads%2===0?10000:100)};
     }
   });
   assert.deepEqual(await fx.resolver(request),persistent);
   assert.equal(fx.probes.length,2);
   assert.equal(transportReads,4);
-  assert.equal(clock,stamp+400);
+  assert.equal(clock,stamp+800);
 });
 winTest('expired replacement Tunnel witness remains denied without registry reads',async()=>{
   let clock=stamp,transportReads=0;
@@ -147,8 +150,35 @@ winTest('rotated Tunnel during re-attestation never restores owner grant',async(
     }
   });
   await assert.rejects(fx.resolver(request),
-    /RC012_WINDOWS_PERSISTENT_TUNNEL_UNVERIFIED/);
+    /RC012_WINDOWS_PERSISTENT_TRUST_CHANGED/);
   assert.equal(transportReads,2);
+  assert.equal(fx.probes.length,0);
+});
+winTest('expired concurrent Worker proof is re-attested once before either durable grant read',async()=>{
+  let reads=0;
+  const fx=fixture({
+    getKey:async()=>{
+      reads++;
+      return {...key,
+        attestedAtMs:reads%2===1?stamp-50000:stamp-5,
+        expiresAtMs:reads%2===1?stamp-1:stamp+10000};
+    }
+  });
+  assert.deepEqual(await fx.resolver(request),persistent);
+  assert.equal(reads,4);
+  assert.equal(fx.probes.length,2);
+});
+winTest('rotated Worker during refresh fails before registry access',async()=>{
+  let reads=0;
+  const fx=fixture({
+    getKey:async()=>{
+      reads++;
+      return {...key,expiresAtMs:reads===1?stamp-1:stamp+10000,
+        keyId:reads===1?key.keyId:'f'.repeat(64)};
+    }
+  });
+  await assert.rejects(fx.resolver(request),/RC012_WINDOWS_PERSISTENT_TRUST_CHANGED/);
+  assert.equal(reads,2);
   assert.equal(fx.probes.length,0);
 });
 winTest('missing or newly revoked durable grant cannot be restored',async()=>{

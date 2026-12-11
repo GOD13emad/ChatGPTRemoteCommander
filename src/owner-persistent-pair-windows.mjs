@@ -68,21 +68,45 @@ export function createWindowsPersistedOwnerPairResolver({
     // key (and vice versa) without any change in the owner or credentials.
     // The enclosing pre/post owner SID and the two independent expiry checks
     // below remain mandatory; this never extends or overrides a witness TTL.
-    const [key,initialTransport]=await Promise.all([
+    let [key,transport]=await Promise.all([
       resolveVerifiedWorkerKey(),resolveTransportIdentity()
     ]);
     let after=await resolveOwnerSidHash();
     let t=currentTime(now);
     if(after!==before||t<initial)
       fail('RC012_WINDOWS_PERSISTENT_OWNER_CHANGED');
-    // The independent Worker key itself verifies a fresh Tunnel witness.
-    // Under a slow Windows owner snapshot, the concurrently sampled outer
-    // Tunnel witness may expire while the Worker finishes. Re-attest the
-    // exact pinned Tunnel once rather than extending an expired witness.
-    let transport=initialTransport;
-    if(Number.isSafeInteger(transport?.expiresAtMs)
-      &&transport.expiresAtMs<=t){
-      transport=await resolveTransportIdentity();
+    // Real Windows WTS/DPAPI and independently pinned Tunnel proofs each
+    // have short, nonextendable TTLs. If EITHER expires while awaiting the
+    // other, re-attest BOTH concurrently exactly once. Never promote an
+    // invalid first identity, relax expiry or bypass the owner+grant read.
+    const staleTunnel=Number.isSafeInteger(transport?.expiresAtMs)
+      &&transport.expiresAtMs<=t;
+    const staleWorker=(Number.isSafeInteger(key?.expiresAtMs)
+      &&key.expiresAtMs<=t)
+      ||(Number.isSafeInteger(key?.attestedAtMs)
+        &&t-key.attestedAtMs>30000);
+    if(staleTunnel||staleWorker){
+      if(key?.source!=='native-worker-key-attestor'||key.verified!==true
+        ||key.hostId!==hostId||key.profileId!==profileId
+        ||key.ownerSidHash!==expectedOwnerSidHash
+        ||![key.keyId,key.deviceIdHash,key.capabilityPolicyDigest].every(hash))
+        fail('RC012_WINDOWS_PERSISTENT_WORKER_UNVERIFIED');
+      if(transport?.source!=='native-tunnel-attestor'
+        ||transport.provider!=='openai-secure-mcp-tunnel'
+        ||transport.profileId!==profileId
+        ||transport.ownerSidHash!==expectedOwnerSidHash
+        ||transport.tunnelIdHash!==expectedTunnelIdHash
+        ||transport.authenticated!==true)
+        fail('RC012_WINDOWS_PERSISTENT_TUNNEL_UNVERIFIED');
+      const [freshKey,freshTransport]=await Promise.all([
+        resolveVerifiedWorkerKey(),resolveTransportIdentity()
+      ]);
+      if(freshKey?.keyId!==key.keyId
+        ||freshKey?.deviceIdHash!==key.deviceIdHash
+        ||freshKey?.capabilityPolicyDigest!==key.capabilityPolicyDigest
+        ||freshTransport?.tunnelIdHash!==transport.tunnelIdHash)
+        fail('RC012_WINDOWS_PERSISTENT_TRUST_CHANGED');
+      key=freshKey;transport=freshTransport;
       after=await resolveOwnerSidHash();
       const checked=currentTime(now);
       if(after!==before||checked<t)

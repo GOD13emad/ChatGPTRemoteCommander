@@ -38,7 +38,7 @@ export async function executeV2BoundOperation(route, services, tool) {
     // Fail closed if the identity provider cannot supply a verified exact identity.
     const observed = await services.observedCaller();
     assertV2CallerBinding(r, observed);
-    if (await services.hasGrant(r, tool) !== true) fail('V2_GRANT_REQUIRED');
+    if (await services.hasGrant(r, tool, observed) !== true) fail('V2_GRANT_REQUIRED');
   };
   await check();  // No queue/receipt reservation on wrong principal or denied grant.
   const resource = v2ResourceLeaseKey(r);
