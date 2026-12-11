@@ -299,3 +299,33 @@ test('Windows Device Plugin exporter fails closed on existing ZIP and kept direc
     assert.equal(fs.existsSync(path.join(other,name+'.zip')),false);
   } finally { fs.rmSync(tmp,{recursive:true,force:true}); }
 });
+
+test('OS-provided temporary root alias is allowed, but nested output aliases remain denied', {skip:process.platform==='win32'},()=>{
+  const temp=fs.mkdtempSync(path.join(os.tmpdir(),'rc-device-plugin-temp-anchor-'));
+  const realRoot=path.join(temp,'real');
+  const aliasRoot=path.join(temp,'alias');
+  try {
+    fs.mkdirSync(realRoot);
+    fs.symlinkSync(realRoot,aliasRoot,'dir');
+    const env={...process.env,TMPDIR:aliasRoot,TMP:aliasRoot,TEMP:aliasRoot};
+    const good=path.join(aliasRoot,'good');
+    fs.mkdirSync(good);
+    const output=path.join(good,'plugin'),zip=path.join(good,'plugin.zip');
+    const base=['--template',template,'--output',output,'--zip',zip,
+      '--app-id','asdk_app_TEMPROOT123','--fingerprint','aabbccddee'];
+    const first=spawnSync(process.execPath,[generator,...base],{encoding:'utf8',env});
+    assert.equal(first.status,0,first.stderr);
+    assert.ok(fs.statSync(zip).size>1000);
+    const linked=path.join(aliasRoot,'linked');
+    fs.symlinkSync(good,linked,'dir');
+    const denied=spawnSync(process.execPath,[generator,
+      '--template',template,'--output',path.join(linked,'new-plugin'),
+      '--zip',path.join(good,'another.zip'),
+      '--app-id','asdk_app_TEMPROOT123','--fingerprint','aabbccddee'
+    ],{encoding:'utf8',env});
+    assert.notEqual(denied.status,0);
+    assert.match(denied.stderr,/plugin output parent must not contain a symlink or junction/u);
+    assert.equal(fs.existsSync(path.join(good,'new-plugin')),false);
+    assert.equal(fs.existsSync(path.join(good,'another.zip')),false);
+  } finally { fs.rmSync(temp,{recursive:true,force:true}); }
+});

@@ -153,7 +153,18 @@ function requireFreshOutput(target, kind) {
   const canonical = fs.realpathSync.native(parent);
   const expected = path.resolve(parent);
   const comparable = (value) => process.platform === 'win32' ? value.toLowerCase() : value;
-  if (comparable(canonical) !== comparable(expected)) {
+  // The OS-selected temporary root may itself be a platform-owned junction
+  // (notably Windows GitHub hosted runners). Trust only that root's canonical
+  // identity; any EXTRA alias introduced below it remains forbidden.
+  const tempRoot = path.resolve(os.tmpdir());
+  const relative = path.relative(tempRoot, expected);
+  const underTempRoot = relative === '' ||
+    (relative !== '..' && !relative.startsWith('..' + path.sep) &&
+     !path.isAbsolute(relative));
+  const canonicalExpected = underTempRoot
+    ? path.resolve(fs.realpathSync.native(tempRoot), relative)
+    : expected;
+  if (comparable(canonical) !== comparable(canonicalExpected)) {
     fail(kind + ' parent must not contain a symlink or junction');
   }
   if (fs.lstatSync(target, { throwIfNoEntry: false })) {
