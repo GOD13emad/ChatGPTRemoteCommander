@@ -20,6 +20,12 @@ on:
       - "test/**"
       - ".github/workflows/unified-installer-pilot.yml"
   workflow_dispatch:
+    inputs:
+      backfill_dev45:
+        description: 'One-time immutable dev.45 QA provenance only; NOT upgrade/rollback/promote'
+        required: true
+        type: boolean
+        default: false
 permissions:
   contents: read
   actions: read
@@ -39,7 +45,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          fetch-depth: 1
+          fetch-depth: 2
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -48,6 +54,19 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha || github.sha }}"
+      # Fail closed before any build: this source must be exactly dev.45 plus
+      # this one workflow-file-only change. This creates a NEW attested QA baseline;
+      # it cannot resurrect the expired historical dev.45 artifact hash.
+      - name: Assert immutable dev.45 product source and explicit QA-only scope
+        if: github.event_name == 'workflow_dispatch' && inputs.backfill_dev45 == true
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = 'refs/heads/qa/rc012-dev45-provenance-backfill-only-20261211'
+          test "$(git rev-parse HEAD^)" = 'd9a847da34c1488959182676d386e20b308cc15a'
+          test "$(git diff --name-only HEAD^ HEAD)" = '.github/workflows/unified-installer-pilot.yml'
+          test "$(node -p 'require(\"./package.json\").version')" = '0.12.0-dev.45'
+          echo RC012_DEV45_OLD_SOURCE_REUSE_WORKFLOW_ONLY_ASSERTED_NO_PROMOTE
       - name: Prepare exact committed Core
         run: node packaging/unified/prepare.mjs
       - name: Verify packaged profile reconfiguration rejects stale or missing identity records
@@ -151,7 +170,7 @@ jobs:
       # The native Core and merged candidate now correctly share one version.
       # A real upgrade must start from different, independently attested bytes.
       - name: Fetch exact attested historical Linux DEB (NoPromote)
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && inputs.backfill_dev45 != true
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -180,6 +199,8 @@ jobs:
           test "$(dpkg-deb --field "$old" Architecture)" = amd64
           echo RC012_HISTORICAL_DEB_ATTESTED_PASS
       - name: One common native install/upgrade/rollback lifecycle on both hosted OSes (NoPromote)
+        # Baseline creation has NO trusted earlier package, so this gate is NOT_RUN.
+        if: inputs.backfill_dev45 != true
         shell: bash
         run: node tools/universal-install/native-smoke.mjs --run --expected-commit "${{ github.event.pull_request.head.sha || github.sha }}"
       - name: Test exact source, privilege boundaries and embedded runtime
@@ -248,7 +269,7 @@ jobs:
         with:
           name: rc-unified-linux-deb-qa
           path: dist/unified/*.deb
-          retention-days: 7
+          retention-days: 90
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: runner.os == 'Windows'
@@ -357,7 +378,7 @@ jobs:
   native-windows-same-family-cycle:
     # Exact real dev.8/dev.9 native binaries; no owner host affected.
     name: Windows NSIS old-to-candidate-to-old rollback (NoPromote)
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && inputs.backfill_dev45 != true
     needs: [qa-provenance]
     runs-on: windows-latest
     timeout-minutes: 18
