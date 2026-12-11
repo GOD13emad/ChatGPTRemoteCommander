@@ -355,7 +355,18 @@ jobs:
           test "$(find dist/qa-provenance -type f | wc -l)" -eq 2
           sha256sum "$win" "$linux"
           echo "RC012_NATIVE_QA_PROVENANCE_INPUTS_VERIFIED sha=$GITHUB_SHA"
-      - name: Attest immutable native QA package bytes (not Stable or installed)
+      # A single bounded retry handles a transient upstream Sigstore/Rekor HTTP 500.
+      # Neither attempt permits a successful QA gate without independent
+      # verification of BOTH exact subject bytes below. Never disable tlog.
+      - name: Attest immutable native QA package bytes (primary; NoPromote)
+        id: attest_primary
+        continue-on-error: true
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # official v4
+        with:
+          subject-path: 'dist/qa-provenance/*/*'
+          create-storage-record: false
+      - name: Retry attestation once after primary error (NoPromote)
+        if: steps.attest_primary.outcome == 'failure'
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # official v4
         with:
           subject-path: 'dist/qa-provenance/*/*'
