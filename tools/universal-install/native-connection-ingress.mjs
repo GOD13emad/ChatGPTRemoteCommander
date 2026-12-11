@@ -24,6 +24,20 @@ const fail=code=>{throw Object.assign(Error(code),{code});};
 export const READ_ONLY_INGRESS_SCHEMA='rc-native-connection-ingress-v1';
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 const METHOD='v2_private_status';
+// Classify only fixed, non-sensitive transport failures. A denied request
+// remains denied; never reclassify certificate/owner errors as success.
+const requestFailure=code=>Object.assign(new Error(code),{code});
+export function classifyConnectionIngressFailure(error){
+  const code=error?.code;
+  if(typeof code==='string'&&
+    /^(?:CONNECTION_INGRESS_[A-Z0-9_]{3,80}|CONNECTION_AUTHENTICATION_FAILED)$/.test(code))
+    return code;
+  if(code==='ETIMEDOUT'||code==='ESOCKETTIMEDOUT')
+    return 'CONNECTION_INGRESS_TRANSPORT_TIMEOUT';
+  if(code==='ECONNRESET'||code==='EPIPE'||code==='ECONNREFUSED')
+    return 'CONNECTION_INGRESS_TRANSPORT_UNAVAILABLE';
+  return 'CONNECTION_AUTHENTICATION_FAILED';
+}
 
 export function verifyReadOnlyPrivateStatusResponse({httpStatus,body}={}){
   if(httpStatus!==200||!Buffer.isBuffer(body)||body.length>4096||body.length<64)
@@ -134,7 +148,7 @@ function requestReadOnlyPrivateStatus(port,credentials){
         const error=tls.checkServerIdentity(hostname,cert);
         if(error)return error;
         if(!cert?.raw||sha(cert.raw)!==credentials.serverLeafSha256)
-          return Error('CONNECTION_INGRESS_SERVER_PIN_MISMATCH');
+          return requestFailure('CONNECTION_INGRESS_SERVER_PIN_MISMATCH');
       },
       headers:{'content-type':'application/json','content-length':content.length,
         'mcp-protocol-version':'2026-07-28',
@@ -143,7 +157,7 @@ function requestReadOnlyPrivateStatus(port,credentials){
       const chunks=[];let total=0;
       res.on('data',bytes=>{
         total+=bytes.length;
-        if(total>4096){req.destroy(Error('CONNECTION_INGRESS_BODY_TOO_LARGE'));return;}
+        if(total>4096){req.destroy(requestFailure('CONNECTION_INGRESS_BODY_TOO_LARGE'));return;}
         chunks.push(bytes);
       });
       res.on('end',()=>resolve({
@@ -151,7 +165,7 @@ function requestReadOnlyPrivateStatus(port,credentials){
       }));
       res.on('error',reject);
     });
-    req.on('timeout',()=>req.destroy(Error('CONNECTION_INGRESS_TIMEOUT')));
+    req.on('timeout',()=>req.destroy(requestFailure('CONNECTION_INGRESS_TIMEOUT')));
     req.on('error',reject);
     req.end(content);
   });
@@ -181,9 +195,6 @@ export async function inspectConnectionIngress({
       mainChatCutoverVerified:false,connectionReady:false
     });
   }catch(error){
-    const code=error?.code;
-    if(typeof code==='string'&&/^(?:CONNECTION_INGRESS_[A-Z0-9_]{3,80}|CONNECTION_AUTHENTICATION_FAILED)$/.test(code))
-      fail(code);
-    fail('CONNECTION_AUTHENTICATION_FAILED');
+    fail(classifyConnectionIngressFailure(error));
   }
 }
