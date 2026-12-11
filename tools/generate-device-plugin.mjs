@@ -146,10 +146,26 @@ function drawDevicePng(size, digest) {
   ]);
 }
 
+// The generator is also invoked directly with caller-selected CLI paths.
+// It must NEVER delete an existing directory or overwrite an existing ZIP.
+function requireFreshOutput(target, kind) {
+  const parent = path.dirname(target);
+  const canonical = fs.realpathSync.native(parent);
+  const expected = path.resolve(parent);
+  const comparable = (value) => process.platform === 'win32' ? value.toLowerCase() : value;
+  if (comparable(canonical) !== comparable(expected)) {
+    fail(kind + ' parent must not contain a symlink or junction');
+  }
+  if (fs.lstatSync(target, { throwIfNoEntry: false })) {
+    fail(kind + ' already exists; choose a fresh output path');
+  }
+}
+
 function copyTemplate(source, target) {
-  fs.rmSync(target, { recursive: true, force: true });
-  fs.mkdirSync(target, { recursive: true });
-  fs.cpSync(source, target, { recursive: true, force: true });
+  requireFreshOutput(target, 'plugin output');
+  // The parent must already exist. cpSync refuses an existing target,
+  // including dangling symlinks, instead of destructively replacing it.
+  fs.cpSync(source, target, { recursive: true, force: false, errorOnExist: true });
 }
 
 function walkFiles(root) {
@@ -221,8 +237,15 @@ function zipStore(root, zipPath) {
   eocd.writeUInt32LE(centralBytes.length, 12);
   eocd.writeUInt32LE(localBytes.length, 16);
   eocd.writeUInt16LE(0, 20);
-  fs.mkdirSync(path.dirname(zipPath), { recursive: true });
-  fs.writeFileSync(zipPath, Buffer.concat([localBytes, centralBytes, eocd]));
+  requireFreshOutput(zipPath, 'plugin ZIP');
+  // "wx" is exclusive: an existing file or symlink is never overwritten.
+  const fd = fs.openSync(zipPath, 'wx', 0o600);
+  try {
+    fs.writeFileSync(fd, Buffer.concat([localBytes, centralBytes, eocd]));
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
 }
 
 const args = parseArgs(process.argv.slice(2));

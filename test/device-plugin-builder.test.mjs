@@ -179,3 +179,46 @@ test('mapped technical aliases retain one stable per-account plugin identity',()
     assert.equal(a.displayName,c.displayName);
   }finally{fs.rmSync(tmp,{recursive:true,force:true});}
 });
+
+test('generator never removes a pre-existing output directory or overwrites an existing ZIP',()=>{
+  const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'rc-device-plugin-no-clobber-'));
+  const out=path.join(tmp,'plugin'),zip=path.join(tmp,'plugin.zip');
+  const args=['--template',template,'--output',out,'--zip',zip,
+    '--app-id','asdk_app_TESTDEVICE123','--fingerprint','12345678'];
+  try {
+    fs.mkdirSync(out);
+    fs.writeFileSync(path.join(out,'OWNER_MARKER.txt'),'keep-output');
+    let r=spawnSync(process.execPath,[generator,...args],{encoding:'utf8'});
+    assert.notEqual(r.status,0);
+    assert.match(r.stderr,/plugin output already exists/u);
+    assert.equal(fs.readFileSync(path.join(out,'OWNER_MARKER.txt'),'utf8'),'keep-output');
+    assert.equal(fs.existsSync(zip),false);
+    fs.rmSync(out,{recursive:true,force:true});
+    fs.writeFileSync(zip,'keep-original-zip');
+    r=spawnSync(process.execPath,[generator,...args],{encoding:'utf8'});
+    assert.notEqual(r.status,0);
+    assert.match(r.stderr,/plugin ZIP already exists/u);
+    assert.equal(fs.readFileSync(zip,'utf8'),'keep-original-zip');
+  } finally {fs.rmSync(tmp,{recursive:true,force:true});}
+});
+
+test('generator rejects linked output parent without affecting target',()=>{
+  const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'rc-device-plugin-link-'));
+  try {
+    const parent=path.join(tmp,'real');
+    const alias=path.join(tmp,'alias');
+    fs.mkdirSync(parent);
+    try { fs.symlinkSync(parent,alias,'dir'); } catch(e) {
+      if (process.platform === 'win32' && ['EPERM','EACCES'].includes(e.code)) return;
+      throw e;
+    }
+    const out=path.join(alias,'plugin'),zip=path.join(tmp,'plugin.zip');
+    const args=['--template',template,'--output',out,'--zip',zip,
+      '--app-id','asdk_app_TESTDEVICE123','--fingerprint','12345678'];
+    const r=spawnSync(process.execPath,[generator,...args],{encoding:'utf8'});
+    assert.notEqual(r.status,0);
+    assert.match(r.stderr,/plugin output parent must not contain a symlink or junction/u);
+    assert.equal(fs.existsSync(path.join(parent,'plugin')),false);
+    assert.equal(fs.existsSync(zip),false);
+  } finally {fs.rmSync(tmp,{recursive:true,force:true});}
+});
