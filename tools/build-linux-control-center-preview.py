@@ -12,11 +12,13 @@ import re
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+BUNDLE_NAME = 'Remote-Commander-Linux-Control-Center-QA.zip'
 SOURCES = (
     "desktop/linux-control-center/control_center.py",
     "desktop/linux-control-center/dashboard_ui.py",
@@ -36,6 +38,59 @@ def checked_git(*args):
         capture_output=True, text=True, timeout=12, check=True,
     )
     return result.stdout.strip()
+
+
+def _existing_output_entry(parent_fd: int, requested: str) -> str:
+    """Compare CLI path components to kernel-observed entries, not open text."""
+    if not requested or requested in (".", "..") or "/" in requested or len(requested) > 255:
+        raise ValueError("OUTPUT_DIRECTORY_COMPONENT_UNSAFE")
+    with os.scandir(parent_fd) as entries:
+        for index, entry in enumerate(entries):
+            if index >= 100000:
+                raise ValueError("OUTPUT_DIRECTORY_ENUMERATION_LIMIT")
+            if entry.name == requested:
+                return entry.name
+    raise FileNotFoundError("OUTPUT_DIRECTORY_COMPONENT_MISSING")
+
+
+def checked_native_preview_output(output: Path) -> tuple[Path, int]:
+    # Bind every ancestor from the fixed root through descriptor-relative opens.
+    # Reject symlinks in any path component (including intermediate parents),
+    # and keep the exact final directory open throughout creation and fsync.
+    if (not output.is_absolute() or output.name in ("", ".", "..")
+            or ".." in output.parts or chr(0) in str(output)):
+        raise ValueError("OUTPUT_PATH_UNTRUSTED")
+    if output.name != BUNDLE_NAME:
+        raise ValueError("OUTPUT_FILENAME_NOT_CANONICAL")
+    parent = output.parent
+    allowed_roots = [os.path.abspath(tempfile.gettempdir())]
+    runner_temp = os.environ.get("RUNNER_TEMP", "")
+    if os.environ.get("GITHUB_ACTIONS") == "true" and runner_temp.startswith("/"):
+        allowed_roots.append(os.path.abspath(runner_temp))
+    if (parent == ROOT or ROOT in parent.parents or
+            not any(os.path.commonpath((str(parent), base)) == base for base in allowed_roots)):
+        raise ValueError("OUTPUT_OUTSIDE_QA_TEMP_SCOPE")
+    dir_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+    directory_fd = None
+    try:
+        directory_fd = os.open("/", dir_flags)
+        for component in parent.parts[1:]:
+            child_fd = os.open(_existing_output_entry(directory_fd, component),
+                               dir_flags, dir_fd=directory_fd)
+            os.close(directory_fd)
+            directory_fd = child_fd
+        opened = os.fstat(directory_fd)
+        if (not stat.S_ISDIR(opened.st_mode) or opened.st_nlink == 0
+                or os.readlink(f"/proc/self/fd/{directory_fd}") != str(parent)):
+            raise ValueError("OUTPUT_DIRECTORY_CHANGED")
+        pinned = directory_fd
+        directory_fd = None
+        return output, pinned
+    except OSError as exc:
+        raise ValueError("OUTPUT_DIRECTORY_MISSING_OR_SYMLINK") from exc
+    finally:
+        if directory_fd is not None:
+            os.close(directory_fd)
 
 
 def pack(output: Path):
@@ -115,20 +170,43 @@ def pack(output: Path):
         f"{hashlib.sha256(raw).hexdigest()}  {name}\n"
         for name, raw in sorted(entries.items())
     ).encode("utf-8")
-    if output.is_symlink() or output.exists():
-        raise ValueError("OUTPUT_EXISTS_OR_IS_SYMLINK")
-    if not output.parent.is_dir() or output.parent.is_symlink():
-        raise ValueError("OUTPUT_DIRECTORY_MISSING_OR_SYMLINK")
-    with zipfile.ZipFile(output, "x", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as dest:
-        for name, raw in sorted(entries.items()):
-            info = zipfile.ZipInfo(prefix + name, date_time=timestamp)
-            info.compress_type = zipfile.ZIP_DEFLATED
-            info.external_attr = (0o755 if name.endswith(".sh") else 0o644) << 16
-            info.create_system = 3
-            dest.writestr(info, raw, compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
+    output, directory_fd = checked_native_preview_output(output)
+    try:
+        # Open the leaf relative to the already pinned directory, not the
+        # caller's path. Exclusive creation forbids replacement or overwrite.
+        try:
+            fd = os.open(BUNDLE_NAME, os.O_RDWR | os.O_CREAT | os.O_EXCL
+                         | os.O_NOFOLLOW | os.O_CLOEXEC,
+                         0o600, dir_fd=directory_fd)
+        except FileExistsError as exc:
+            raise ValueError("OUTPUT_EXISTS_OR_IS_SYMLINK") from exc
+        with os.fdopen(fd, "w+b") as stream:
+            with zipfile.ZipFile(stream, "w", compression=zipfile.ZIP_DEFLATED,
+                                 compresslevel=9) as dest:
+                for name, raw in sorted(entries.items()):
+                    info = zipfile.ZipInfo(prefix + name, date_time=timestamp)
+                    info.compress_type = zipfile.ZIP_DEFLATED
+                    info.external_attr = (0o755 if name.endswith(".sh") else 0o644) << 16
+                    info.create_system = 3
+                    dest.writestr(info, raw, compress_type=zipfile.ZIP_DEFLATED,
+                                  compresslevel=9)
+            stream.flush()
+            os.fsync(stream.fileno())
+            stream.seek(0)
+            digest = hashlib.sha256(stream.read()).hexdigest()
+            actual = os.fstat(stream.fileno())
+            current = os.stat(BUNDLE_NAME, dir_fd=directory_fd, follow_symlinks=False)
+            if (actual.st_dev, actual.st_ino) != (current.st_dev, current.st_ino):
+                raise ValueError("OUTPUT_FILE_CHANGED")
+        parent_now = os.fstat(directory_fd)
+        if (not stat.S_ISDIR(parent_now.st_mode) or parent_now.st_nlink == 0
+                or os.readlink(f"/proc/self/fd/{directory_fd}") != str(output.parent)):
+            raise ValueError("OUTPUT_DIRECTORY_CHANGED")
+    finally:
+        os.close(directory_fd)
     print(
         f"LINUX_CONTROL_CENTER_QA_BUNDLE_PASS version={version} commit={commit}"
-        f" members={len(entries)} sha256={hashlib.sha256(output.read_bytes()).hexdigest()}"
+        f" members={len(entries)} sha256={digest}"
     )
 
 

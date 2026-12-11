@@ -60,7 +60,17 @@ try{
   $safeName=[string]$result.pluginName
   if($safeName -notmatch '^[a-z0-9][a-z0-9-]{1,62}$'){throw 'generated plugin name is invalid'}
   $zip=Join-Path $OutputDirectory ($safeName+'.zip')
-  Copy-Item -LiteralPath $preZip -Destination $zip -Force
+  $keepPath=Join-Path $OutputDirectory $safeName
+  if($KeepDirectory -and (Test-Path -LiteralPath $keepPath)){
+    throw 'Device Plugin kept directory already exists; choose a fresh output directory.'
+  }
+  # FileMode.CreateNew is atomic against existing files/symlinks: never clobber
+  # earlier user output when the same device profile is generated again.
+  $src=[IO.File]::Open($preZip,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+  try{
+    $dest=[IO.File]::Open($zip,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+    try{$src.CopyTo($dest);$dest.Flush($true)}finally{$dest.Dispose()}
+  }finally{$src.Dispose()}
   $hash=(Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
   if($hash -ne [string]$result.zipSha256){throw 'generated ZIP hash changed during copy'}
 
@@ -74,9 +84,11 @@ try{
   }finally{$archive.Dispose()}
 
   if($KeepDirectory){
-    $dir=Join-Path $OutputDirectory $safeName
-    Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
-    Copy-Item -LiteralPath $stage -Destination $dir -Recurse -Force
+    # New-Item is intentionally non-forcing. Never remove an existing tree.
+    New-Item -ItemType Directory -Path $keepPath -ErrorAction Stop | Out-Null
+    foreach($sourceEntry in (Get-ChildItem -LiteralPath $stage -Force)){
+      Copy-Item -LiteralPath $sourceEntry.FullName -Destination $keepPath -Recurse -Force -ErrorAction Stop
+    }
   }
   [ordered]@{
     ok=$true

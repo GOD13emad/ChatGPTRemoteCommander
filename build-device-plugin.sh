@@ -71,7 +71,21 @@ const j=JSON.parse(process.env.PLUGIN_JSON); process.stdout.write(j.zipSha256);
 NODE
 )"
 ZIP="$OUTPUT_DIR/$PLUGIN_NAME.zip"
-cp -f "$PREZIP" "$ZIP"
+KEPT="$OUTPUT_DIR/$PLUGIN_NAME"
+# Exporting a new plugin must never clobber a user's existing ZIP or kept
+# directory. Bash noclobber uses exclusive creation even if a collision races.
+if [[ -e "$ZIP" || -L "$ZIP" ]]; then
+  echo 'Device Plugin ZIP already exists; choose a fresh output directory.' >&2
+  exit 2
+fi
+if [[ "$KEEP_DIR" -eq 1 && ( -e "$KEPT" || -L "$KEPT" ) ]]; then
+  echo 'Device Plugin kept directory already exists; choose a fresh output directory.' >&2
+  exit 2
+fi
+( set -C; cat -- "$PREZIP" > "$ZIP" ) || {
+  echo 'Device Plugin ZIP could not be exclusively created.' >&2
+  exit 2
+}
 ACTUAL_SHA="$(sha256sum "$ZIP" | awk '{print $1}')"
 [[ "$ACTUAL_SHA" == "$EXPECTED_SHA" ]] || { echo 'generated ZIP hash changed during copy' >&2; exit 1; }
 
@@ -83,8 +97,9 @@ for(const n of names){if(!b.includes(Buffer.from(n))) throw new Error('generated
 NODE
 
 if [[ "$KEEP_DIR" -eq 1 ]]; then
-  rm -rf "$OUTPUT_DIR/$PLUGIN_NAME"
-  cp -a "$STAGE" "$OUTPUT_DIR/$PLUGIN_NAME"
+  # mkdir without -p/-exist is exclusive; no delete or overwrite of prior data.
+  mkdir -m 700 -- "$KEPT"
+  cp -a -- "$STAGE/." "$KEPT/"
 fi
 echo "$JSON"
 echo "DEVICE_PLUGIN_ZIP_PASS path=$ZIP sha256=$ACTUAL_SHA name=$PLUGIN_NAME"

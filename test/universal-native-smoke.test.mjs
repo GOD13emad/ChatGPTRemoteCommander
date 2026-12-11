@@ -55,9 +55,10 @@ test('commit/profile/platform mismatches fail closed; synthetic CI variables can
 test('Linux same-family rollback uses independently attested dev.45 rather than the current native component',()=>{
   const workflow=fs.readFileSync(path.join(root,'.github/workflows/unified-installer-pilot.yml'),'utf8');
   const shell=fs.readFileSync(path.join(root,'test/unified-native-upgrade-smoke.sh'),'utf8');
-  const oldHash='64d8ad49a49fff9e78c18a910becba7ceaf4d279fe81851a12ca8a48704171b2';
-  const oldCommit='d9a847da34c1488959182676d386e20b308cc15a';
-  assert.ok(workflow.includes('46139963234'));
+  const oldHash='d4fd3ca5af538c946f88f2c2eda412f3f5d0ae4c740b28054dbbb125328c47bc';
+  const oldCommit='2d96f8c5a6831cffa119b94be662f0df6dedff05';
+  assert.ok(workflow.includes('48778978410'));
+  assert.ok(workflow.includes('gh run view "$run" --repo "$repo" --attempt 1 --json'));
   assert.ok(workflow.includes(oldCommit));
   assert.ok(workflow.includes(oldHash));
   assert.match(workflow,/gh attestation verify /);

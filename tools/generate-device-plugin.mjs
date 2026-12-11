@@ -12,19 +12,25 @@ function fail(message) {
 }
 
 function parseArgs(argv) {
-  const out = {};
+  const out = new Map();
+  const allowed = new Set(['template','output','zip','app-id','device-name','profile','identity-map','host-id','account-id','fingerprint','version']);
   for (let i = 0; i < argv.length; i += 1) {
     const key = argv[i];
     if (!key.startsWith('--')) fail('unexpected argument: ' + key);
     const name = key.slice(2);
-    if (name === 'help') out.help = true;
+    if (name === 'help') {
+      if (argv.length !== 1 || out.has('help')) fail('unexpected argument: --help');
+      out.set('help', true);
+    }
     else {
+      if (!allowed.has(name)) fail('unexpected argument: --' + name);
+      if (out.has(name)) fail('duplicate argument: --' + name);
       const value = argv[++i];
       if (value == null || value.startsWith('--')) fail('missing value for --' + name);
-      out[name] = value;
+      out.set(name, value);
     }
   }
-  return out;
+  return Object.fromEntries(out);
 }
 
 function normalizeAppId(value) {
@@ -140,10 +146,37 @@ function drawDevicePng(size, digest) {
   ]);
 }
 
+// The generator is also invoked directly with caller-selected CLI paths.
+// It must NEVER delete an existing directory or overwrite an existing ZIP.
+function requireFreshOutput(target, kind) {
+  const parent = path.dirname(target);
+  const canonical = fs.realpathSync.native(parent);
+  const expected = path.resolve(parent);
+  const comparable = (value) => process.platform === 'win32' ? value.toLowerCase() : value;
+  // The OS-selected temporary root may itself be a platform-owned junction
+  // (notably Windows GitHub hosted runners). Trust only that root's canonical
+  // identity; any EXTRA alias introduced below it remains forbidden.
+  const tempRoot = path.resolve(os.tmpdir());
+  const relative = path.relative(tempRoot, expected);
+  const underTempRoot = relative === '' ||
+    (relative !== '..' && !relative.startsWith('..' + path.sep) &&
+     !path.isAbsolute(relative));
+  const canonicalExpected = underTempRoot
+    ? path.resolve(fs.realpathSync.native(tempRoot), relative)
+    : expected;
+  if (comparable(canonical) !== comparable(canonicalExpected)) {
+    fail(kind + ' parent must not contain a symlink or junction');
+  }
+  if (fs.lstatSync(target, { throwIfNoEntry: false })) {
+    fail(kind + ' already exists; choose a fresh output path');
+  }
+}
+
 function copyTemplate(source, target) {
-  fs.rmSync(target, { recursive: true, force: true });
-  fs.mkdirSync(target, { recursive: true });
-  fs.cpSync(source, target, { recursive: true, force: true });
+  requireFreshOutput(target, 'plugin output');
+  // The parent must already exist. cpSync refuses an existing target,
+  // including dangling symlinks, instead of destructively replacing it.
+  fs.cpSync(source, target, { recursive: true, force: false, errorOnExist: true });
 }
 
 function walkFiles(root) {
@@ -215,8 +248,15 @@ function zipStore(root, zipPath) {
   eocd.writeUInt32LE(centralBytes.length, 12);
   eocd.writeUInt32LE(localBytes.length, 16);
   eocd.writeUInt16LE(0, 20);
-  fs.mkdirSync(path.dirname(zipPath), { recursive: true });
-  fs.writeFileSync(zipPath, Buffer.concat([localBytes, centralBytes, eocd]));
+  requireFreshOutput(zipPath, 'plugin ZIP');
+  // "wx" is exclusive: an existing file or symlink is never overwritten.
+  const fd = fs.openSync(zipPath, 'wx', 0o600);
+  try {
+    fs.writeFileSync(fd, Buffer.concat([localBytes, centralBytes, eocd]));
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
 }
 
 const args = parseArgs(process.argv.slice(2));

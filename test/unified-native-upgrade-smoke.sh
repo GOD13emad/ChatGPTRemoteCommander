@@ -19,7 +19,7 @@ ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 }
 cd "$ROOT"
 OLD="$ROOT/dist/qa-historical/Remote-Commander-Unified-0.12.0-dev.45-Linux-amd64.deb"
-OLD_SHA256=64d8ad49a49fff9e78c18a910becba7ceaf4d279fe81851a12ca8a48704171b2
+OLD_SHA256=d4fd3ca5af538c946f88f2c2eda412f3f5d0ae4c740b28054dbbb125328c47bc
 command -v node >/dev/null || { echo RC012_SOURCE_VERSION_NODE_MISSING >&2; exit 3; }
 VERSION="$(node -p 'require(process.argv[1]).version' "$ROOT/package.json")"
 GUI_VERSION="$(node -p 'require(process.argv[1]).version' "$ROOT/packaging/unified/package.json")"
