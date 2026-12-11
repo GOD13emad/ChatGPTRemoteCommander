@@ -119,7 +119,8 @@ test('untrusted FULL_POWER legacy HTTP cannot copy, move, delete or start detach
       ['tools/call',{name:'copy_path',arguments:{requestId:'copy-denied',source,destination}}],
       ['tools/call',{name:'move_path',arguments:{requestId:'move-denied',source,destination}}],
       ['tools/call',{name:'delete_path',arguments:{requestId:'delete-denied',path:source,permanent:false}}],
-      ['tools/call',{name:'operation_start',arguments:{requestId:'op-denied',tool:'copy_path',arguments:{source,destination}}}]
+      ['tools/call',{name:'operation_start',arguments:{requestId:'op-denied',tool:'copy_path',arguments:{source,destination}}}],
+      ['tools/call',{name:'run_shell',arguments:{requestId:'shell-denied',command:'echo denied',timeoutMs:15000}}]
     ];
     for(const [method,params] of attempts){
       for(const headers of [

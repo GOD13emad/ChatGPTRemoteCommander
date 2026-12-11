@@ -5,9 +5,9 @@ import os from 'node:os';
 import path from 'node:path';
 import {spawn,spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
-import {createV012HostGlobalOperationLease} from '../src/v012-host-global-operation-lease.mjs';
+import {createV012HostGlobalOperationLease} from '../src/host-global-operation-lease.mjs';
 import {createV012SharedPhysicalRootFence}
-  from '../src/v012-shared-physical-root-fence.mjs';
+  from '../src/shared-physical-root-fence.mjs';
 import {WorkflowStore} from '../src/workflow-store.mjs';
 
 const HOST='fixture-host';

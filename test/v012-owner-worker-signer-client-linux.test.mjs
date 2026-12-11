@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {createOwnerNativeSignedWorkerClient,safeOwnerSignerFailureCode,nativeSignerSourceTrustFailure,packagedSignerRootMappedTrust}
-  from '../src/v012-owner-worker-signer-client-linux.mjs';
+  from '../src/owner-worker-signer-client-linux.mjs';
 function ownerWitnessOptions(home,profile='qa-profile'){
  const configDir=path.join(home,'.config','tunnel-client');
  fs.mkdirSync(configDir,{recursive:true,mode:0o700});fs.chmodSync(configDir,0o700);

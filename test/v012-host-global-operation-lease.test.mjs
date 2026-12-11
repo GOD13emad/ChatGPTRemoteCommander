@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath,pathToFileURL} from 'node:url';
-import {createV012HostGlobalOperationLease} from '../src/v012-host-global-operation-lease.mjs';
+import {createV012HostGlobalOperationLease} from '../src/host-global-operation-lease.mjs';
 import {MutationIdempotencyStore} from '../src/mutation-idempotency.mjs';
 import {executeV2BoundOperation} from '../src/v2-authorized-operation.mjs';
 
@@ -135,7 +135,7 @@ test('unknown outcome from parent blocks a distinct process without dispatch', {
   await assert.rejects(a.withLease(key(),async()=>{
     throw Object.assign(Error('effect started, result unknown'),{code:'OUTCOME_UNCERTAIN'});
   }),{code:'OUTCOME_UNCERTAIN'});
-  const module=fileURLToPath(new URL('../src/v012-host-global-operation-lease.mjs',import.meta.url));
+  const module=fileURLToPath(new URL('../src/host-global-operation-lease.mjs',import.meta.url));
   const childCode='import {createV012HostGlobalOperationLease} from '+
     JSON.stringify(pathToFileURL(module).href)+';'+
     'const l=createV012HostGlobalOperationLease({directory:process.argv[1],hostId:process.argv[2]});'+
@@ -149,7 +149,7 @@ test('unknown outcome from parent blocks a distinct process without dispatch', {
 
 test('crashed process holds durable denial until separate native reconciliation', {skip:!LINUX},async t=>{
   const directory=setup(t);
-  const module=fileURLToPath(new URL('../src/v012-host-global-operation-lease.mjs',import.meta.url));
+  const module=fileURLToPath(new URL('../src/host-global-operation-lease.mjs',import.meta.url));
   const childCode='import {createV012HostGlobalOperationLease} from '+
     JSON.stringify(pathToFileURL(module).href)+';'+
     'const l=createV012HostGlobalOperationLease({directory:process.argv[1],hostId:process.argv[2]});'+

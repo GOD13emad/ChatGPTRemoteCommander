@@ -15,7 +15,7 @@ import {readLinuxOwnerTunnelPin,resolvePinnedOwnerTunnelDirectory,
 import {createLinuxSignedBrokerTransport}
   from '../src/linux-native-tunnel-broker-client.mjs';
 import {createLinuxOwnerWorkerKeyEvidence}
-  from '../src/v012-owner-worker-key-evidence-linux.mjs';
+  from '../src/owner-worker-key-evidence-linux.mjs';
 import {verifyWorkerRegistration}
   from '../src/worker-identity-authority.mjs';
 import {resolveLinuxNativeOwnerWitnessPaths}

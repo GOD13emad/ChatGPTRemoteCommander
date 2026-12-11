@@ -79,7 +79,7 @@ try {
  }
  Write-Output 'RC012_WINDOWS_CONCURRENT_MIGRATION_LOCK_NEGATIVE_PASS'
  # Any mismatch in restored HKCU owner baseline must refuse re-enrollment.
- Set-ItemProperty -LiteralPath $legacyKey -Name DisplayVersion -Value '0.12.0-dev.99'
+ Set-ItemProperty -LiteralPath $legacyKey -Name DisplayVersion -Value '0.12.0-dev.100'
  try{
   $staleRefused=$false
   try{& $script -Mode Plan -InstallerPath $exe -InstallerSha256 $sha -ExpectedVersion $version|Out-Null}

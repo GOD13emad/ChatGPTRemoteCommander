@@ -6,7 +6,7 @@ import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {createLinuxNativeOwnerSessionProvider} from '../src/native-owner-session-provider-linux.mjs';
 import {createNativeOwnerAdministrationAuthorizer,compactNativeOwnerGrantPrompt} from '../src/native-owner-administration-authorizer.mjs';
-import {createLinuxV101OwnerSecurityStack} from '../src/v101-linux-owner-security-bootstrap.mjs';
+import {createLinuxV101OwnerSecurityStack} from '../src/owner-security-bootstrap-linux.mjs';
 
 const LOGINCTL='/usr/bin/loginctl';
 const ZENITY='/usr/bin/zenity';

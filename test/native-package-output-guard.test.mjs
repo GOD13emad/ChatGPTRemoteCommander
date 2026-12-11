@@ -12,7 +12,7 @@ function withRoot(fn){const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-gua
 try{return fn(root,path.join(root,relative));}
 finally{fs.rmSync(root,{recursive:true,force:true});}}
 test('fixed output with no existing package',()=>withRoot((root,output)=>{
-  assert.equal(resolveNativePackageOutput(root,relative),output);
+  assert.equal(resolveNativePackageOutput(root,relative),path.join(fs.realpathSync.native(root),relative));
   assert.throws(()=>resolveNativePackageOutput(root,'../other.deb'),{code:'NATIVE_PACKAGE_OUTPUT_OUTSIDE_ROOT'});
 }));
 test('external option cannot bypass absence check',()=>withRoot((root,output)=>{

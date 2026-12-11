@@ -859,7 +859,7 @@ trap validation_cleanup ERR
 run_gate "$STAGE_DIR" linux-gui-safety node tools/linux-gui-safety-audit.mjs
 run_gate "$STAGE_DIR" check npm run check:qualification
 run_gate "$STAGE_DIR" test npm run test:qualification
-run_gate "$STAGE_DIR" audit npm run audit
+run_gate "$STAGE_DIR" audit npm run audit:staged -- "$COMMIT"
 prepare_staged_tunnel_client "$STAGE_DIR"
 
 PORT="$(node "$STAGE_DIR/tools/find-free-port.mjs" --start 48831 --end 51999)"

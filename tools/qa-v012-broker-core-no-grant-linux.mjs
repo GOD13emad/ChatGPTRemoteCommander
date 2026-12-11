@@ -14,7 +14,7 @@ import {readLinuxOwnerTunnelPin,resolvePinnedOwnerTunnelDirectory,
   selectOwnerEnrollmentProfile}
   from '../src/linux-private-tunnel-owner-pin.mjs';
 import {createV012PrivateCoreRuntime}
-  from '../src/v012-private-core-runtime.mjs';
+  from '../src/private-core-runtime.mjs';
 import {readBoundHostConfiguration}
   from '../src/file-write-guard.mjs';
 
@@ -73,7 +73,7 @@ async function main(){
   const pairDir=resolvePinnedOwnerTunnelDirectory({home,profile:selected,ownerUid:uid});
   const pin=readLinuxOwnerTunnelPin({directory:pairDir,ownerUid:uid});
   if(pin.profileId!==selected)fail('RC012_PRIVATE_CORE_QA_TUNNEL_PROFILE_MISMATCH');
-  const opts=await createOwnerPrivatePairBootstrap({profileId:pin.profileId,configSha256});
+  const opts=await createOwnerPrivatePairBootstrap({profileId:coreProfile,configSha256});
   const before=await opts.identity.resolveTransportIdentity();
   if(before.authenticated!==true
     ||before.tunnelIdHash!==opts.identity.expectedTunnelIdHash)

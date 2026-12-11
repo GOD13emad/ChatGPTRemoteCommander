@@ -107,7 +107,7 @@ export async function runProjectCommand(ctx, input) {
   const args = validateCommandArgs(program, input.args ?? [], cwd, ctx.roots);
   // The legacy project-command route must share the fail-closed timer policy
   // with current Power Shell and project commands before process creation.
-  const timeoutMs = boundedCommandTimeout(input.timeoutMs, ctx.config.maxCommandMs ?? 300000);
+  const timeoutMs = boundedCommandTimeout(input.timeoutMs, ctx.config.maxCommandMs ?? 86_400_000);
   const command = `& ${psQuote(program)} ${args.map(psQuote).join(' ')}; exit $LASTEXITCODE`;
   const child = spawn('pwsh.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', command], {
     cwd,
@@ -128,11 +128,13 @@ export async function runProjectCommand(ctx, input) {
     timedOut = true;
     child.kill();
   }, timeoutMs);
-  const outcome = await new Promise((resolve, reject) => {
-    child.once('error', reject);
-    child.once('close', (code, signal) => resolve({ code, signal }));
-  });
-  clearTimeout(timer);
+  let outcome;
+  try {
+    outcome = await new Promise((resolve, reject) => {
+      child.once('error', reject);
+      child.once('close', (code, signal) => resolve({ code, signal }));
+    });
+  } finally { clearTimeout(timer); }
   const result = {
     program,
     args,

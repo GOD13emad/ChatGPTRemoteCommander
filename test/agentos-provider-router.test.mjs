@@ -271,3 +271,108 @@ test('native provider exposes only sanitized adapter error codes for actionable 
  assert.equal(second.error,'GUI_INPUT_PROTECTION_ACQUISITION_FAILED');
  assert.equal(JSON.stringify(second).includes('raw detail'),false);
 });
+
+test('explicit new general-browser may select verified isolated Commander backend but never attach personal session',()=>{
+ const input={platform:'linux',ownerSession:true,target:'new-browser',
+   application:{purpose:'general-browser'},capabilities:{commanderOwnedBrowser:true}};
+ const r=chooseAgentOSProvider(input);
+ assert.equal(r.provider,'commander-owned-browser');
+ assert.equal(r.mode,'OWNED_ISOLATED_BROWSER');
+ assert.equal(r.autoElevate,false);assert.equal(r.credentials,'NEVER_COPY');
+ const no=chooseAgentOSProvider({...input,capabilities:{}});
+ assert.equal(no.status,'BLOCKED');
+ const existing=chooseAgentOSProvider({...input,target:'existing-browser'});
+ assert.equal(existing.status,'BLOCKED');assert.deepEqual(existing.fallbackProviders,[]);
+ const fallback=chooseAgentOSProvider({...input,capabilities:{...input.capabilities,playwrightOwned:true,chromeDevtoolsOwned:true}});
+ assert.equal(fallback.provider,'playwright-mcp');
+ assert.deepEqual(fallback.fallbackProviders,['chrome-devtools-mcp','commander-owned-browser']);
+ assert.equal(fallback.uncertainEffectsNeverAutoRetried,true);
+});
+test('existing Chromium CDP requires explicitly classified non-default profile, not missing or unknown classification',()=>{
+ const input={platform:'win32',ownerSession:true,target:'existing-browser',
+   grants:{browserProfileAttach:true},capabilities:{chromeDevtoolsExistingAuthorized:true}};
+ for(const profileKind of [undefined,'unknown','default','invalid',null]){
+  const r=chooseAgentOSProvider({...input,application:{browserFamily:'chrome',profileKind}});
+  assert.equal(r.status,'BLOCKED',String(profileKind));assert.deepEqual(r.fallbackProviders,[]);
+ }
+ for(const profileKind of ['custom','temporary']){
+  const r=chooseAgentOSProvider({...input,application:{browserFamily:'chrome',profileKind}});
+  assert.equal(r.provider,'chrome-devtools-mcp');
+ }
+ const fallback=chooseAgentOSProvider({...input,capabilities:{...input.capabilities,playwrightExistingAuthorized:true},
+  application:{browserFamily:'chrome',profileKind:'unknown'}});
+ assert.equal(fallback.provider,'playwright-mcp');
+ assert.ok(!fallback.fallbackProviders.includes('chrome-devtools-mcp'));
+});
+
+
+test('invalid application payloads use the stable AgentOS input error',()=>{
+ const input={platform:'win32',ownerSession:true,target:'new-browser',
+  capabilities:{commanderOwnedBrowser:true}};
+ for(const application of [null,false,true,0,1,'chrome',[],[{}],()=>{}]){
+  assert.throws(()=>chooseAgentOSProvider({...input,application}),
+   {message:'AGENTOS_INPUT_INVALID'});
+ }
+ // Omitted application remains a valid empty object; it never grants a browser.
+ const without=chooseAgentOSProvider(input);
+ assert.equal(without.status,'BLOCKED');
+ assert.equal(without.code,'OWNED_BROWSER_UNAVAILABLE');
+});
+
+// Native API, semantic UI, and visual input are not proof that a new app can be launched.
+test('new application launch must not be inferred from semantic UI or AppAgent flags',()=>{
+ const candidates=[
+  {platform:'win32',ownerSession:true,capabilities:{windowsUIA:true}},
+  {platform:'linux',ownerSession:true,capabilities:{linuxATSPI:true}},
+  {platform:'win32',ownerSession:true,capabilities:{ufo2AppAgent:true,windowsUIA:true},
+   grants:{nativeApplication:true},application:{nativeAPI:true}},
+  {platform:'win32',ownerSession:false,capabilities:{ufo2AppAgent:true},
+   grants:{nativeApplication:true},application:{nativeAPI:true}},
+  {platform:'win32',ownerSession:true,capabilities:{cuaVerifiedOwnerTarget:true},
+   grants:{visualFallback:true}}
+ ];
+ for(const c of candidates){
+  const r=chooseAgentOSProvider({target:'new-app',...c});
+  assert.equal(r.status,'BLOCKED',JSON.stringify(c));
+  assert.equal(r.code,'APPLICATION_EXECUTOR_REQUIRED',JSON.stringify(c));
+  assert.equal(r.autoElevate,false);
+  assert.deepEqual(r.fallbackProviders,[]);
+ }
+});
+
+// RC_MMZ_NEW_APP_MATRIX_2048: semantic providers, native API flags and
+// browser/planner capabilities must never masquerade as an app launcher.
+// This is source routing qualification, not proof of a real app executor.
+test('new-app denies 2048 platform/session/capability permutations until executor admission',()=>{
+ let checked=0;
+ for(const platform of ['win32','linux'])
+ for(const ownerSession of [false,true])
+ for(let mask=0;mask<512;mask++){
+  const yes=bit=>Boolean(mask&(1<<bit));
+  const result=chooseAgentOSProvider({
+   target:'new-app',platform,ownerSession,
+   capabilities:{
+    ufo2AppAgent:yes(0),windowsUIA:yes(1),linuxATSPI:yes(2),
+    cuaVerifiedOwnerTarget:yes(3),codexAppServer:yes(4),
+    codexAuthenticated:yes(5),commanderOwnedBrowser:yes(6),
+    chromeDevtoolsOwned:yes(7),playwrightOwned:yes(8)
+   },
+   grants:{nativeApplication:yes(0),visualFallback:yes(1),
+    browserProfileAttach:yes(2),nativeBrowserUI:yes(3)},
+   application:{nativeAPI:yes(4),
+    purpose:yes(5)?'general-browser':'chatgpt-connection',
+    browserFamily:yes(6)?'chrome':'unknown',
+    profileKind:yes(7)?'temporary':'default'}
+  });
+  assert.equal(result.status,'BLOCKED');
+  assert.equal(result.code,'APPLICATION_EXECUTOR_REQUIRED');
+  assert.equal(result.autoElevate,false);
+  assert.equal(result.credentials,'NEVER_COPY');
+  assert.equal(result.foreground,'PRESERVE');
+  assert.equal(result.fallbackAllowed,false);
+  assert.deepEqual(result.fallbackProviders,[]);
+  assert.equal(result.uncertainEffectsNeverAutoRetried,true);
+  checked++;
+ }
+ assert.equal(checked,2048);
+});

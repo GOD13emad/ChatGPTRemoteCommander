@@ -16,21 +16,21 @@ import {fileURLToPath} from 'node:url';
 import {createWindowsNativeOwnerSessionProvider} from '../src/native-owner-session-provider-windows.mjs';
 import {createV2CandidatePrivateTunnelHttpsGateway} from '../src/v2-private-tunnel-https-gateway.mjs';
 import {createV2PlatformSessionProofAuthority} from '../src/v2-platform-session-proof.mjs';
-import {createV101G1PrivateTunnelRuntime,createV101G1PrivatePairRuntime} from '../src/v101-g1-loopback-runtime.mjs';
+import {createV101G1PrivateTunnelRuntime,createV101G1PrivatePairRuntime} from '../src/loopback-runtime.mjs';
 import './v2-private-pair-mcp-http-ingress.test.mjs';
 
-import {createV101PrivatePairNativeOwnerStack} from '../src/v101-private-pair-native-owner-stack.mjs';
+import {createV101PrivatePairNativeOwnerStack} from '../src/private-pair-native-owner-stack.mjs';
 import {createV2OwnerPinnedPrivatePairAttestor} from '../src/v2-private-tunnel-mtls-attestor.mjs';
 import {createV2PrivatePairOperationGate} from '../src/v2-private-pair-operation-gate.mjs';
 import {createV2PrivateSignedWorkerGrantAdapter} from '../src/v2-private-signed-worker-grant-adapter.mjs';
 import {MutationIdempotencyStore} from '../src/mutation-idempotency.mjs';
 import {readText} from '../src/tools-v0.3.mjs';
-import {createV012PrivateCoreRuntime} from '../src/v012-private-core-runtime.mjs';
-import {createV012OwnerGrantAdministration} from '../src/v012-owner-grant-administration.mjs';
+import {createV012PrivateCoreRuntime} from '../src/private-core-runtime.mjs';
+import {createV012OwnerGrantAdministration} from '../src/owner-grant-administration.mjs';
 import {createV012OwnerNativeHostLease}
-  from '../src/v012-owner-native-host-lease-bootstrap.mjs';
+  from '../src/owner-native-host-lease-bootstrap.mjs';
 import {createV012SharedPhysicalRootFence}
-  from '../src/v012-shared-physical-root-fence.mjs';
+  from '../src/shared-physical-root-fence.mjs';
 import {ensureWindowsMonitorDirectories}
   from '../src/browser-companion-windows-private.mjs';
 import {deriveWorkerId} from '../src/worker-identity-authority.mjs';
@@ -252,7 +252,7 @@ test('full owner-scoped tunnel Runtime stays closed until explicit start and can
   }
 });
 
-async function privatePairRequest(port,cert,key,message,extraHeaders={},serverCa=null){
+async function privatePairRequest(port,cert,key,message,extraHeaders={},serverCa=null,timeoutMs=2500){
   return new Promise(resolve=>{
     const bytes=Buffer.from(JSON.stringify(message));
     const req=https.request({
@@ -269,7 +269,8 @@ async function privatePairRequest(port,cert,key,message,extraHeaders={},serverCa
     req.setHeader('content-type','application/json');
     for(const [field,value] of Object.entries(extraHeaders))req.setHeader(field,value);
     req.on('error',error=>resolve({code:error.code??'TLS_DENIED'}));
-    req.setTimeout(2500,()=>req.destroy());
+    req.setTimeout(timeoutMs,()=>req.destroy(Object.assign(
+      Error('RC012_TEST_HTTP_TIMEOUT'),{code:'RC012_TEST_HTTP_TIMEOUT'})));
     req.end(bytes);
   });
 }
@@ -322,7 +323,7 @@ test('PRIVATE pair HTTPS authenticates a pinned tunnel without OAuth and still r
     const known=await privatePairRequest(port,f.clientCert,f.clientKey,listMessage);
     assert.equal(known.status,200);
     assert.deepEqual(known.body.result.tools.map(x=>x.name),
-      ['v2_private_owner_bind','v2_workflow_step','read_text']);
+      ['v2_private_status','v2_private_owner_bind','v2_workflow_step','read_text']);
     assert.equal(actions.bind,0);
     assert.equal(actions.work,0);
     const discovery={
@@ -465,7 +466,7 @@ test('PRIVATE pair runtime opens only on explicit owner start and retains NO_PRO
   }
 });
 
-test('full isolated mTLS to signed Worker and real Core readText denies replays after J01 revoke',async t=>{
+test('full isolated mTLS denies signed Worker and Core readText without protected J01 owner consent',async t=>{
   let f;try{f=fixture();}catch{return t.skip('OpenSSL fixture unavailable');}
   const root=fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(),'rc012-mtls-real-core-')));
   const approvedFile=path.join(root,'approved.txt');
@@ -636,9 +637,11 @@ test('full isolated mTLS to signed Worker and real Core readText denies replays 
     assert.equal(before.status,503);
     assert.equal(state.effects,0);
     const binding=await send(2,'v2_private_owner_bind',{});
-    if(linux){
-      // Linux graphical X11 approval is untrusted against same-display XTEST.
-      // Keep genuine mTLS/ingress negative coverage; no forged J01 or Core effect.
+    if(linux||process.platform==='win32'){
+      // Neither X11/XTEST nor same-integrity WinForms synthetic approval is
+      // independent owner confirmation. Keep real mTLS and Core deny coverage.
+      // Positive Worker/Core admission requires a separately qualified
+      // protected owner-authentication fixture; do not launder a fake GUI.
       assert.equal(binding.status,503);
       assert.equal(state.consents,0);
       assert.equal(state.effects,0);
@@ -729,7 +732,7 @@ test('v0.12 private native Worker bootstrap rejects missing or competing authori
   }),{code:'V012_PRIVATE_CORE_WORKER_BOOTSTRAP_AMBIGUOUS_OR_MISSING'});
 });
 
-test('v0.12 protected Core composition uses J01 and signed worker before real readText',async t=>{
+test('v0.12 protected Core composition denies owner J01 and Worker without protected consent',async t=>{
   let fixtureFiles;
   try{fixtureFiles=fixture();}catch{return t.skip('OpenSSL fixture unavailable');}
   const f=fixtureFiles;
@@ -999,15 +1002,16 @@ test('v0.12 protected Core composition uses J01 and signed worker before real re
     await assert.rejects(runtime.ownerAdministration.inspect(),
       {code:'V2_SESSION_NOT_BOUND'});
     const live=await runtime.start();
-    const send=(id,name,args)=>privatePairRequest(live.port,
+    const send=(id,name,args,timeoutMs=2500)=>privatePairRequest(live.port,
       f.clientCert,f.clientKey,{jsonrpc:'2.0',id,method:'tools/call',
-        params:{name,arguments:args}}, {},f.ca);
+        params:{name,arguments:args}}, {},f.ca,timeoutMs);
     const before=await send(1,'read_text',{path:approved});
     assert.equal(before.status,503);
     assert.equal(state.effects,0);
     const bound=await send(2,'v2_private_owner_bind',{});
-    if(linux){
-      // Synthetic Zenity acceptance never authorizes J01/Worker/Core on X11.
+    if(linux||process.platform==='win32'){
+      // Synthetic Zenity and same-integrity WinForms GUI callbacks cannot
+      // independently authorize J01/Worker/Core on the owner desktop.
       assert.equal(bound.status,503);
       assert.equal(state.consents,0);
       assert.equal(state.effects,0);
@@ -1047,9 +1051,9 @@ test('v0.12 protected Core composition uses J01 and signed worker before real re
       // holds the exact same canonical resource. Core must not dispatch.
       const factory=linux?'createV012HostGlobalOperationLease':'createV012WindowsHostGlobalOperationLease';
       const script='import {'+factory+' as create} from '
-        +JSON.stringify(new URL('../src/v012-host-global-operation-lease.mjs',import.meta.url).href)
+        +JSON.stringify(new URL('../src/host-global-operation-lease.mjs',import.meta.url).href)
         +';import {createV012SharedPhysicalRootFence as fence} from '
-        +JSON.stringify(new URL('../src/v012-shared-physical-root-fence.mjs',import.meta.url).href)
+        +JSON.stringify(new URL('../src/shared-physical-root-fence.mjs',import.meta.url).href)
         +';const l=await create({directory:process.argv[1],hostId:"host-1"});'
         +'const f=fence({nativeHostLease:{hostId:"host-1",withLease:(k,w)=>l.withLease(k,w)},'
         +'hostId:"host-1",allowedRoots:[process.argv[2]],resolveTrustedRouteRoot:()=>process.argv[2]});'
@@ -1074,10 +1078,13 @@ test('v0.12 protected Core composition uses J01 and signed worker before real re
         const blocked=await send(31,'read_text',{path:approved});
         assert.equal(blocked.status,503);
         assert.equal(state.effects,0,'no Core dispatch while independent process holds lease');
-        const observed=await send(32,'operation_status',{});
-        assert.equal(observed.status,200,'signed control-plane observation remains available while a writer holds the root');
+        // Preserve the actual writer lock while allowing bounded hosted Windows
+        // TLS/process scheduling jitter. Deny if the control plane truly waits
+        // on the effect lease: the independent child is held until AFTER this.
+        const observed=await send(32,'operation_status',{},8000);
+        assert.equal(observed.status,200,'signed control-plane observation remains available while a writer holds the root: '+String(observed.code??'HTTP_STATUS_UNEXPECTED'));
         assert.equal(observed.body.result.isError,false);
-        const cancelled=await send(33,'operation_cancel',{});
+        const cancelled=await send(33,'operation_cancel',{},8000);
         assert.equal(cancelled.status,200,'signed cancellation does not require the project effect lock');
         assert.equal(state.controlEffects,2);
       }finally{
@@ -1406,10 +1413,63 @@ test('PRIVATE TLS bootstrap returns 401 only for pinned initialize without nativ
     assert.equal((await send(init)).status,200);
     const list=await send(rpc('tools/list'));
     assert.equal(list.status,200);
-    assert.deepEqual(list.body.result.tools.map(x=>x.name),['v2_private_owner_bind','v2_workflow_step']);
+    assert.deepEqual(list.body.result.tools.map(x=>x.name),['v2_private_status','v2_private_owner_bind','v2_workflow_step']);
     assert.equal(bindings,0);assert.equal(effects,0);
   }finally{
     if(server?.listening)await new Promise(resolve=>server.close(resolve));
     f.dispose();
   }
+});
+
+// Real TLS network boundary: an owner-verified, short-lived native bootstrap
+// observation may accelerate protocol metadata but never Native J01 or tools.
+test('pinned real TLS startup witness is metadata-only and expires fail-closed',async t=>{
+ let f;try{f=fixture();}catch{return t.skip('OpenSSL fixture generator unavailable');}
+ let server,clock=Date.now(),nativeChecks=0,ownerCalls=0,effects=0;
+ try{
+  const proof=Object.freeze({...tdata(clock),expiresAtMs:clock+12000});
+  const pair={
+   expectedTunnelIdHash:'a'.repeat(64),expectedOwnerSidHash:'b'.repeat(64),
+   startupOwnerTransportProof:proof,
+   resolveCurrentOwnerSidHash:async()=> 'b'.repeat(64),
+   resolveTrustedConversation:async()=>{throw Error('MUST_NOT_RESOLVE_CHAT');},
+   ownerStack:{requestOwnerBinding:async()=>{ownerCalls++;}},
+   operationGate:{execute:async()=>{effects++;}}
+  };
+  const config={
+   certificatePem:f.serverCert,privateKeyPem:f.serverKey,clientCaPem:f.ca,
+   expectedClientLeafDerSha256:f.clientSha,profileId:'emad',now:()=>clock,
+   resolveTransportIdentity:async()=>{nativeChecks++;return null;},
+   privateOwnerPair:pair
+  };
+  const badProof=Object.freeze({...proof,tunnelIdHash:'f'.repeat(64)});
+  assert.throws(()=>createV2CandidatePrivateTunnelHttpsGateway({...config,
+   privateOwnerPair:{...pair,startupOwnerTransportProof:badProof}}),
+   /V2_PRIVATE_PAIR_STARTUP_PROOF_UNTRUSTED/);
+  server=createV2CandidatePrivateTunnelHttpsGateway(config).createUnboundTlsServer();
+  await new Promise((resolve,reject)=>server.listen(0,'127.0.0.1',resolve).once('error',reject));
+  const port=server.address().port;
+  const rpc=(method,params={})=>({jsonrpc:'2.0',id:111,method,params});
+  const init=rpc('initialize',{protocolVersion:'2025-11-25',
+   capabilities:{},clientInfo:{name:'trusted-real-tls',version:'1'}});
+  const send=message=>privatePairRequest(port,f.clientCert,f.clientKey,message,{},f.ca);
+  const started=Date.now();
+  const initialized=await send(init);
+  assert.equal(initialized.status,200);
+  assert.equal(initialized.body.result.protocolVersion,'2025-11-25');
+  const listed=await send(rpc('tools/list'));
+  assert.equal(listed.status,200);
+  assert.ok(Date.now()-started<1800,'read-only TLS discovery must fit the 2s client probe');
+  assert.equal(nativeChecks,0,'native bootstrap witness already verified at Core start');
+  const owner=await send(rpc('tools/call',{name:'v2_private_owner_bind',arguments:{}}));
+  assert.equal(owner.status,403,'native J01 cannot reuse discovery-only evidence');
+  assert.equal(nativeChecks,1);assert.equal(ownerCalls,0);assert.equal(effects,0);
+  clock+=12001;
+  const stale=await send(init);
+  assert.equal(stale.status,401,'expired proof cannot authenticate a new session');
+  assert.equal(nativeChecks,2);
+ }finally{
+  if(server?.listening)await new Promise(resolve=>server.close(resolve));
+  f.dispose();
+ }
 });

@@ -7,8 +7,8 @@ import os from 'node:os';
 import {randomUUID,createHash} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
 import {createAsyncOperationTools} from '../src/async-operations.mjs';
-import {createV012OwnerNativeHostLease} from '../src/v012-owner-native-host-lease-bootstrap.mjs';
-import {createV012SharedPhysicalRootFence} from '../src/v012-shared-physical-root-fence.mjs';
+import {createV012OwnerNativeHostLease} from '../src/owner-native-host-lease-bootstrap.mjs';
+import {createV012SharedPhysicalRootFence} from '../src/shared-physical-root-fence.mjs';
 import {processContainmentAvailable} from '../src/process-containment.mjs';
 test('same-OS-owner stored receipt must not clear native host root while child tree is active', {timeout:90000}, async t=>{
 const sha=b=>createHash('sha256').update(b).digest('hex');

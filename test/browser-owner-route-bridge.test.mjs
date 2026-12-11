@@ -160,14 +160,16 @@ test('legacy owned-browser semantics remain intact when the new opt-in policy is
  const events=[];
  const root=(await import('node:fs')).mkdtempSync((await import('node:path')).join((await import('node:os')).tmpdir(),'rc-v1-r30-legacy-'));
  const ctl=createBrowserController({invoke:async x=>{
-  events.push(x.action);return x.action==='end'?{closed:true}:{ok:true};
+  events.push(x.action);return x.action==='end'?{ok:true,closed:true}:{ok:true};
  },closeInvoke:()=>{}});
  const ctx={config:{instance:{profile:'qa'},powerMode:{enabled:true,
   browserControl:{enabled:true,profileRoot:root}}}};
  try{
   const begin=await ctl.execute(ctx,'browser_session_begin',{ttlSeconds:30,profile:'qa'});
   assert.equal(begin.mode,'persistent');
-  await ctl.execute(ctx,'browser_session_end',{lease:begin.lease});
+  const end=await ctl.execute(ctx,'browser_session_end',{lease:begin.lease});
+  assert.equal(end.ok,true);
+  assert.equal(end.closed,true);
   assert.deepEqual(events,['start','end']);
  }finally{ctl.close();(await import('node:fs')).rmSync(root,{recursive:true,force:true});}
 });

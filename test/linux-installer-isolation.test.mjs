@@ -105,7 +105,8 @@ for (const mode of ['standard', 'power']) test(`Linux custom no-start ${mode} re
     const config = JSON.parse(fs.readFileSync(path.join(f.target, 'config.local.json')));
     const privateRoot = path.join(f.target, 'var/isolated') + path.sep;
     for (const location of repeat ? [] : [config.runtimeState, config.auditLog, config.powerMode.backupRoot,
-      ...(config.durableWorkflows?.enabled ? [config.durableWorkflows.directory] : [])]) {
+      ...(config.durableWorkflows?.enabled ? [config.durableWorkflows.directory] : []),
+      config.durableDelivery.directory]) {
       assert.equal(typeof location, 'string');
       assert.ok(location.startsWith(privateRoot), `state must stay local to custom installation: ${location}`);
     }
@@ -155,7 +156,7 @@ for (const mode of ['standard', 'power']) test(`Linux custom no-start ${mode} re
       assert.equal(fs.existsSync(config.powerMode.backupRoot), false);
     }
   }
-  assert.deepEqual(fs.readFileSync(f.npmCalls, 'utf8').trim().split('\n'), ['run check:qualification', 'run test:qualification', 'run audit', 'run check:qualification', 'run test:qualification', 'run audit']);
+  assert.deepEqual(fs.readFileSync(f.npmCalls, 'utf8').trim().split('\n'), ['run check:qualification', 'run test:qualification', `run audit:staged -- ${f.commit}`, 'run check:qualification', 'run test:qualification', `run audit:staged -- ${f.commit}`]);
 });
 
 

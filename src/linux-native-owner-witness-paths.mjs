@@ -6,23 +6,37 @@ import {isProxy} from 'node:util/types';
 
 const SEGMENT=/^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/;
 const fail=code=>{throw Object.assign(new Error(code),{code});};
-const ALLOWED_KEYS=new Set(['home','profile','uid','qa']);
+const ALLOWED_KEYS=new Set(['home','profile','uid','qa','socketPath']);
 
 export function resolveLinuxNativeOwnerWitnessPaths(options={}){
   if(!options||typeof options!=='object'||Array.isArray(options)||isProxy(options)
     ||Object.keys(options).some(key=>!ALLOWED_KEYS.has(key)))
     fail('RC012_OWNER_WITNESS_PATHS_SCOPE_INVALID');
-  const {home,profile,uid,qa=false}=options;
+  const {home,profile,uid,qa=false,socketPath:requestedSocketPath}=options;
   if(process.platform!=='linux'||typeof home!=='string'
     ||!path.isAbsolute(home)||path.normalize(home)!==home
     ||!Number.isSafeInteger(uid)||uid<1||uid!==process.getuid()
     ||typeof profile!=='string'||!SEGMENT.test(profile)
     ||profile==='.'||profile==='..'||typeof qa!=='boolean')
     fail('RC012_OWNER_WITNESS_PATHS_SCOPE_INVALID');
-  // The runtime directory is fixed for this OS account. QA and production
-  // have separate fixed names; no environment or argv value can redirect it.
-  const runtimeDirectory=path.join('/run/user',String(uid),
+  // A native owner service may select its own named Witness socket. Confine
+  // it to this UID's runtime directory and proof.sock; the broker's signed
+  // challenge still pins profile, owner, certificate, executable and Tunnel.
+  // QA always uses a fixed isolated directory.
+  const ownerRuntimeRoot=path.join('/run/user',String(uid));
+  let runtimeDirectory=path.join(ownerRuntimeRoot,
     qa?'rc012-core-qa':'rc012-default-witness');
+  if(requestedSocketPath!==undefined){
+    const candidate=typeof requestedSocketPath==='string'
+      ?path.dirname(requestedSocketPath):'';
+    const name=path.basename(candidate);
+    if(qa||typeof requestedSocketPath!=='string'
+      ||path.join(candidate,'proof.sock')!==requestedSocketPath
+      ||path.dirname(candidate)!==ownerRuntimeRoot
+      ||!/^rc012-[A-Za-z0-9][A-Za-z0-9_-]{0,62}-witness$/.test(name))
+      fail('RC012_OWNER_WITNESS_PATHS_SCOPE_INVALID');
+    runtimeDirectory=candidate;
+  }
   const socketPath=path.join(runtimeDirectory,'proof.sock');
   const stateRoot=path.resolve(home,'.local','state','chatgpt-remote-commander');
   const publicKeyPath=qa?path.join(runtimeDirectory,'public.pem'):

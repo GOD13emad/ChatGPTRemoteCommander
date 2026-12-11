@@ -1,7 +1,7 @@
 import http from 'node:http';
 import {CORE_VERSION as VERSION} from './runtime-version.mjs';
 import { legacyPrivilegedMcpQuarantine, rejectLegacyPrivilegedMcp } from './full-access-http-quarantine.mjs';
-import {resolveV012PrivateMutationArguments} from './v012-private-mutation-identity.mjs';
+import {resolveV012PrivateMutationArguments} from './private-mutation-identity.mjs';
 import { probeWindowsAdministrator } from './windows-admin-token.mjs';
 import { createAccessStatusReader } from './full-access-status.mjs';
 import { effectivePowerMode, hasEffectiveFullFilesystem } from './effective-power-mode.mjs';
@@ -22,6 +22,7 @@ import { createOwnerGuiReadOnlyProxy } from './gui-owner-delegation.mjs';
 import { createOwnerWorkspaceReadOnlyProxy } from './owner-workspace-delegation.mjs';
 import { createOwnerWorkspaceProxy } from './owner-workspace-proxy.mjs';
 import { executeWorkspaceTool, assertWorkspaceToolPolicy, workspaceToolDefinitions } from './workspace-tools.mjs';
+import { attachWorkspaceRouteIntent } from './workspace-routing.mjs';
 import { exposedGuiTools, assertLegacyGuiPermitted } from './gui-target-only-policy.mjs';
 import { executeBrowserTool, browserToolDefinitions, reapBrowserOrphans } from './browser-tools.mjs';
 import { lockStats } from './locks.mjs';
@@ -31,7 +32,7 @@ import { createAsyncOperationTools } from './async-operations.mjs';
 import { createConversationController } from './conversation-continuation.mjs';
 import { DeliveryStore, deliveryLocation } from './delivery-store.mjs';
 import { createDeliveryTools } from './delivery-tools.mjs';
-import { compactToolSuccessPayload, serializeBoundedJsonResponse, synchronousCommandInput } from './retry-guard.mjs';
+import { compactToolSuccessPayload, serializeBoundedJsonResponse, synchronousCommandInput, shouldAutoDeferCommand } from './retry-guard.mjs';
 import { MutationIdempotencyStore } from './mutation-idempotency.mjs';
 import { createAgentExtensionRegistry } from './agent-extensions.mjs';
 import { createOptionalEventHook } from './optional-event-hook.mjs';
@@ -275,7 +276,7 @@ const TOOLS = [
   },
   {
     name: 'run_project_command',
-    description: LEGACY_FULL_FILESYSTEM ? 'Run one short bounded allowlisted executable directly without a shell. Synchronous calls are hard-limited to 15 seconds; use operation_start with a stable requestId for longer, unknown-duration, or high-output work. Power Mode fullFilesystem=true permits cwd and path arguments outside configured allowedRoots; Python -c and Node eval/print remain blocked.' : 'Run one short bounded allowlisted executable directly in an allowed project directory without a shell. Synchronous calls are hard-limited to 15 seconds; use operation_start with a stable requestId for longer, unknown-duration, or high-output work.',
+    description: LEGACY_FULL_FILESYSTEM ? 'Run an allowlisted executable without a shell. Explicit timeoutMs greater than 10000 routes to durable operation_start with a stable requestId. Short calls remain bounded to 10 seconds. For unknown-duration work prefer operation_start. Power Mode fullFilesystem=true permits cwd and path arguments outside configured allowedRoots; Python -c and Node eval/print remain blocked.' : 'Run an allowlisted executable without a shell in an allowed project directory. Explicit timeoutMs greater than 10000 routes to durable operation_start with a stable requestId. Short calls remain bounded to 10 seconds; use operation_start for unknown-duration work.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -373,7 +374,10 @@ if (config.durableWorkflows?.enabled === true) {
 // module. A listening TLS socket means transport wiring, NOT J01 acceptance.
 let protectedPrivateRuntime=null;
 let protectedIngressFailure=null;
-if(ownerBootstrapModule){
+let protectedIngressRecovery=null;
+let protectedIngressRecoveryStopped=false;
+async function tryStartProtectedPrivateRuntime(){
+  if(!ownerBootstrapModule||protectedIngressRecoveryStopped)return false;
   let candidate=null,nativeHostLease=null;
   try{
     if(!path.isAbsolute(ownerBootstrapModule))
@@ -386,6 +390,9 @@ if(ownerBootstrapModule){
     const options=await provider.createOwnerPrivatePairBootstrap(Object.freeze({
       profileId:config.instance?.profile??'default',
       configSha256,projectDir,
+      // Core-owned immutable startup fields; never derive trust from MCP args.
+      trustedCoreHostId:config.deviceName,
+      trustedCoreBindAddress:config.host,
       // Only the already-constructed Core WorkflowStore may register an
       // owner-authorized signed Worker. Never accept a bootstrap-selected
       // second registry or user-provided database.
@@ -404,13 +411,13 @@ if(ownerBootstrapModule){
     // ingress remains fail-closed if native ACL/ownership checks reject it.
     if(Object.hasOwn(options.security,'nativeHostLeaseDirectory')){
       const {createV012OwnerNativeHostLease}=await import(
-        './v012-owner-native-host-lease-bootstrap.mjs');
+        './owner-native-host-lease-bootstrap.mjs');
       nativeHostLease=await createV012OwnerNativeHostLease({
         directory:options.security.nativeHostLeaseDirectory,
         hostId:options.identity?.hostId
       });
       const {createV012SharedPhysicalRootFence}=await import(
-        './v012-shared-physical-root-fence.mjs');
+        './shared-physical-root-fence.mjs');
       protectedPhysicalRootFence=createV012SharedPhysicalRootFence({
         nativeHostLease,hostId:options.identity?.hostId,allowedRoots:roots,
         // The resolver must be supplied by the pinned native owner module,
@@ -421,7 +428,8 @@ if(ownerBootstrapModule){
     }
     // Load only for an explicitly configured owner bootstrap. STANDARD fixture
     // copies of the Core never need this optional protected module.
-    const {createV012PrivateCoreRuntime}=await import('./v012-private-core-runtime.mjs');
+    const {createV012PrivateCoreRuntime,allowlistedNativeOwnerSessionOptions}=
+      await import('./private-core-runtime.mjs');
     candidate=createV012PrivateCoreRuntime({
       ...options,
       // Never accept a caller-provided nativeHostLease implementation;
@@ -430,15 +438,15 @@ if(ownerBootstrapModule){
       physicalRootFence:protectedPhysicalRootFence,
       security:{
         ...options.security,
-        // Production uses the installed Core receipt store and native OS
-        // owner provider, never bootstrap-supplied test adapters. Preserve
-        // ONLY the explicit, allowlisted stable Linux identity mode needed
-        // for a kernel-isolated systemd user service.
+        // No caller-supplied owner callbacks, executable paths, or approvals:
+        // Linux retains its established owner-UID mode; Windows Production
+        // may explicitly select the independently OS-backed Hello verifier.
+        // All other bootstrap modes still fail closed.
         receiptStore:mutationIdempotency,
-        ownerSessionOptions:process.platform==='linux'
-          &&options.security.ownerSessionOptions?.ownerIdentityMode==='host-uid-v2'
-          ?Object.freeze({ownerIdentityMode:'host-uid-v2'})
-          :Object.freeze({})
+        ownerSessionOptions:allowlistedNativeOwnerSessionOptions({
+          platform:process.platform,security:options.security,
+          ownerBootstrapScope:process.env.RC012_OWNER_BOOTSTRAP_SCOPE
+        })
       },
       core:{
         catalog:TOOLS,
@@ -465,15 +473,40 @@ if(ownerBootstrapModule){
       }
     });
     await candidate.start();
+    if(protectedIngressRecoveryStopped){
+      await candidate.close().catch(()=>{});
+      return false;
+    }
     protectedPrivateRuntime=candidate;
+    protectedIngressFailure=null;
+    return true;
   }catch(error){
     protectedPhysicalRootFence=null;
     await candidate?.close().catch(()=>{});
-    // A bootstrap failure must not leave a second open native lease handle.
+    // An unsuccessful bootstrap never keeps a native lease or route handle.
     try{nativeHostLease?.close();}catch{}
-    protectedIngressFailure=error?.code??'V012_PRIVATE_BOOTSTRAP_FAILED';
-    console.error('V012_PRIVATE_INGRESS_BOOTSTRAP_FAILED',protectedIngressFailure);
+    const code=error?.code??'V012_PRIVATE_BOOTSTRAP_FAILED';
+    if(protectedIngressFailure!==code)
+      console.error('V012_PRIVATE_INGRESS_BOOTSTRAP_FAILED',code);
+    protectedIngressFailure=code;
+    return false;
   }
+}
+if(ownerBootstrapModule){
+  if(process.platform==='win32'
+    &&process.env.RC012_OWNER_BOOTSTRAP_SCOPE==='OWNER_PINNED_READ_ONLY_CANARY'){
+    const {createProtectedIngressRecovery}=await import('./private-ingress-recovery.mjs');
+    protectedIngressRecovery=createProtectedIngressRecovery({
+      attempt:tryStartProtectedPrivateRuntime,
+      // Retry ONLY a transient missing owner-Tunnel process; never retry a
+      // changed PIN, ACL, certificate, principal, port or owner approval.
+      shouldRetry:()=>protectedIngressFailure===
+        'RC012_WINDOWS_NATIVE_OBSERVER_PROCESS_UNAVAILABLE',
+      onUnexpectedError:error=>console.error(
+        'V012_PRIVATE_INGRESS_RECOVERY_INTERNAL',error?.code??'UNEXPECTED')
+    });
+    await protectedIngressRecovery.start();
+  }else await tryStartProtectedPrivateRuntime();
 }
 function protectedIngressStatus(){
   const wired=protectedPrivateRuntime?.status?.phase==='LISTENING';
@@ -571,8 +604,10 @@ function rpcError(id, code, message, data) {
 }
 async function executeTool(name, args, executionContext = {}) {
   if (!toolDefinition(name)) throw protocolFailure(200, -32602, 'Unknown tool');
-  if (AUTO_DEFERRED_MUTATIONS.has(name)) {
+  if (AUTO_DEFERRED_MUTATIONS.has(name) || shouldAutoDeferCommand(name, args)) {
     const { requestId, continuation, ...effectArgs } = args ?? {};
+    if(shouldAutoDeferCommand(name,args) && (typeof requestId!=='string'||!requestId))
+      throw new Error('DURABLE_COMMAND_REQUEST_ID_REQUIRED');
     return asyncOperationTools.execute('operation_start', {
       requestId,
       correlationId: requestId,
@@ -590,7 +625,8 @@ async function executeTool(name, args, executionContext = {}) {
     const { requestId, ...effectArgs } = args ?? {};
     // Preserve no-effect transport/semantic/authority checks before durable mutation intent.
     // The outward schema stays backward-compatible, while synchronous command
-    // execution remains hard-bounded to 15 seconds at runtime.
+    // execution remains hard-bounded to 10 seconds at runtime; longer
+    // explicitly requested commands use operation_start above.
     if (name === 'run_project_command') await prepareProjectCommand(ctx, synchronousCommandInput(effectArgs));
     if (name === 'run_shell') await prepareShellCommand(ctx, synchronousCommandInput(effectArgs));
     // Preserve the same idempotency key in the per-target journal.
@@ -810,9 +846,10 @@ async function executeToolEffect(name, args, delegationContext = {}) {
         const delegated=legacyWorkspaceProxy
           ? await legacyWorkspaceProxy.execute(name,args,delegationContext)
           : {handled:false};
-        const result=delegated.handled
+        const providerResult=delegated.handled
           ? delegated.value
           : await executeWorkspaceTool(scopedCtx,name,args);
+        const result=attachWorkspaceRouteIntent(name,args,providerResult,scopedCtx.config);
         await audit(ctx,{action:name,ok:result?.ok!==false,workspace:true,
           delegatedOwnerWorkspace:delegated.handled});
         return result;
@@ -1143,13 +1180,15 @@ const ownerLocalDevRequested=ownerLocalDevSetting?.enabled===true;
 let ownerLocalDevIpc=null;
 // Both protected runtime and local development socket need inode-safe cleanup.
 let stopProtectedCore=null;
-if (protectedPrivateRuntime || ownerLocalDevRequested) {
+if (protectedPrivateRuntime || ownerLocalDevRequested || ownerBootstrapModule) {
   let stopping = false;
   let requestedExitCode=0;
   stopProtectedCore = async (exitCode=0) => {
     if(exitCode!==0)requestedExitCode=1;
     if (stopping) return;
     stopping = true;
+    protectedIngressRecoveryStopped=true;
+    protectedIngressRecovery?.stop();
     const watchdog = setTimeout(() => {
       console.error('V012_PROTECTED_CORE_SHUTDOWN_TIMEOUT');
       process.exit(1);

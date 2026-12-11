@@ -6,7 +6,8 @@ import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
 import {createNativeOsAdapter,cleanFreshLinuxOwnerState,
-  windowsNativePowerShell, LINUX_PRIVILEGED_DPKG_STAGE}
+  windowsNativePowerShell, LINUX_PRIVILEGED_DPKG_STAGE,
+  recoverWindowsCanaryOrDeny}
   from '../tools/universal-install/native-os-adapters.mjs';
 import {executeNativeTransaction}
   from '../tools/universal-install/native-transaction.mjs';
@@ -501,4 +502,16 @@ test('privileged Linux stage refuses post-consent FIFO without waiting for a wri
     await assert.rejects(adapter[verb](target,input),/ROOT_FIFO_DENIED/);
     assert.equal(invoked,1);
   }
+});
+
+test('owner Windows Canary recovery witness is mandatory before shared NO_CHANGE',async()=>{
+  let calls=0;
+  await recoverWindowsCanaryOrDeny({recoverUnchanged:async()=>{calls++}});
+  assert.equal(calls,1);
+  await assert.rejects(recoverWindowsCanaryOrDeny({
+    recoverUnchanged:async()=>{calls++;throw Error('OWNER_TASK_STILL_STOPPED')}
+  }),{code:'RC012_CANARY_TRANSITION_RECOVERY_UNVERIFIED'});
+  assert.equal(calls,2);
+  await assert.rejects(recoverWindowsCanaryOrDeny(null),
+    {code:'RC012_CANARY_TRANSITION_RECOVERY_UNVERIFIED'});
 });

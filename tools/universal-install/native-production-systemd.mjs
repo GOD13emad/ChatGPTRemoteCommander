@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
+import {readPinnedFileSync} from '../../src/pinned-file-read-sync.mjs';
 const fail=c=>{throw Object.assign(new Error(c),{code:c});};
 const sha=x=>createHash('sha256').update(x).digest('hex');
 const ID=/^[a-f0-9]{64}$/;
@@ -16,8 +17,43 @@ const CANARY='OWNER_PINNED_READ_ONLY_CANARY';
 const PROD='OWNER_PINNED_OPERATIONS_V1';
 const dropin='10-private-ingress-no-grant.conf';
 const allowed=['default-v012'];
+// systemd permits multiple sorted drop-ins. Only these TWO previously
+// inspected, owner-private sidecars may accompany the fixed activation
+// drop-in; neither a caller-supplied path nor a new ExecStart is trusted.
+const pinnedSidecars=Object.freeze({
+ '20-owner-runtime-directory.conf':
+  '91aacc1975cf8467f248af6ce468c695bd16164ccfd8ea5796ea8a696bc3e72a',
+ 'zz-node26-runtime-pilot.conf':
+  'e717fb3620f4e152d65063ae48a4fc73537eb58e0cf878a31bcfb696759e8682'
+});
+function validateServiceDropIns(raw,main,uid){
+ if(typeof raw!=='string'||raw.length>4096||raw.includes('\n')
+   ||!Number.isSafeInteger(uid)||uid<1)
+  fail('RC012_SYSTEMD_UNIT_NOT_READY');
+ const paths=raw.split(' ');
+ if(paths.length<1||paths.length>3||paths.some(p=>!p)
+   ||new Set(paths).size!==paths.length||paths[0]!==main)
+  fail('RC012_SYSTEMD_UNIT_NOT_READY');
+ const parent=path.dirname(main);
+ for(const name of paths.slice(1)){
+  if(path.dirname(name)!==parent
+    ||!Object.hasOwn(pinnedSidecars,path.basename(name))
+    ||name!==path.join(parent,path.basename(name)))
+   fail('RC012_SYSTEMD_ADDITIONAL_DROPIN_UNTRUSTED');
+  trustedTree(name,uid,32);
+  const st=fs.lstatSync(name,{bigint:true});
+  if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1n
+    ||st.size<32n||st.size>2048n)
+   fail('RC012_SYSTEMD_ADDITIONAL_DROPIN_UNTRUSTED');
+  const bytes=readPinnedFileSync(name,2048,st,
+    'RC012_SYSTEMD_ADDITIONAL_DROPIN_UNTRUSTED');
+  if(sha(bytes)!==pinnedSidecars[path.basename(name)])
+   fail('RC012_SYSTEMD_ADDITIONAL_DROPIN_UNTRUSTED');
+ }
+ return Object.freeze([...paths]);
+}
 const witness='rc012-native-witness-default.service';
-function trustedTree(file,uid){
+function trustedTree(file,uid,minSize=100){
  const canonical=path.resolve(file);
  let cur=path.parse(canonical).root;
  for(const seg of canonical.slice(cur.length).split(path.sep).filter(Boolean)){
@@ -26,7 +62,7 @@ function trustedTree(file,uid){
   if(st.isSymbolicLink())fail('RC012_SYSTEMD_SYMLINK_DENIED');
  }
  const st=fs.lstatSync(canonical);
- if(!st.isFile()||st.uid!==uid||st.mode&0o077||st.size<100||st.size>8192)
+ if(!st.isFile()||st.uid!==uid||st.mode&0o077||st.size<minSize||st.size>8192)
   fail('RC012_SYSTEMD_DROPIN_OWNER_UNTRUSTED');
  return canonical;
 }
@@ -37,8 +73,13 @@ function parseFile(bytes,modules){
  const lines=s.split('\n');
  const scope=lines.filter(l=>l.startsWith('Environment=RC012_OWNER_BOOTSTRAP_SCOPE='));
  const boot=lines.filter(l=>l.startsWith('Environment=REMOTE_COMMANDER_PRIVATE_BOOTSTRAP_MODULE='));
- if(scope.length!==1||boot.length!==1)
+ const selected=lines.filter(l=>l.startsWith('Environment=RC012_OWNER_TUNNEL_PROFILE='));
+ if(scope.length!==1||boot.length!==1||selected.length!==1)
   fail('RC012_SYSTEMD_DROPIN_SCHEMA_INVALID');
+ const tunnelProfile=selected[0].slice('Environment=RC012_OWNER_TUNNEL_PROFILE='.length);
+ if(!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(tunnelProfile)
+   ||['.','..'].includes(tunnelProfile))
+  fail('RC012_SYSTEMD_TUNNEL_SELECTOR_UNTRUSTED');
  const state=scope[0].slice('Environment=RC012_OWNER_BOOTSTRAP_SCOPE='.length);
  const module=boot[0].slice('Environment=REMOTE_COMMANDER_PRIVATE_BOOTSTRAP_MODULE='.length);
  if(![CANARY,PROD].includes(state)||!MOD.test(module)
@@ -46,7 +87,7 @@ function parseFile(bytes,modules){
   fail('RC012_SYSTEMD_BOOTSTRAP_POLICY_INVALID');
  // The two module/scope lines are unique. Production may also add only the
  // exact pinned Witness BindsTo dependency; rollback restores the baseline.
- return {state,scopeLine:scope[0],moduleLine:boot[0]};
+ return {state,scopeLine:scope[0],moduleLine:boot[0],tunnelProfile};
 }
 // A production Core must never remain active after its pinned Witness stops.
 // The owner-approved transaction owns this one standard systemd dependency;
@@ -104,7 +145,7 @@ function defaultRun(cmd,args){
  if(r.error||r.signal||r.status!==0)fail('RC012_SYSTEMD_USER_COMMAND_FAILED');
  return String(r.stdout||'');
 }
-function exactUnit(raw,dropinPath,{allowStoppedCandidate=false}={}){
+function exactUnit(raw,dropinPath,{allowStoppedCandidate=false,uid}={}){
  if(typeof raw!=='string'||raw.length>8192)fail('RC012_SYSTEMD_UNIT_STATUS_UNTRUSTED');
  const lines=raw.split(/\r?\n/).filter(Boolean);
  const props=Object.create(null);
@@ -114,8 +155,9 @@ function exactUnit(raw,dropinPath,{allowStoppedCandidate=false}={}){
   props[key]=line.slice(eq+1);
  }
  if(Object.keys(props).sort().join('|')!=='ActiveState|DropInPaths|MainPID'
-  ||props.DropInPaths!==dropinPath)
+  )
   fail('RC012_SYSTEMD_UNIT_NOT_READY');
+ validateServiceDropIns(props.DropInPaths,dropinPath,uid);
  const running=props.ActiveState==='active'&&/^[1-9]\d*$/.test(props.MainPID);
  const stopped=allowStoppedCandidate
   &&['failed','inactive'].includes(props.ActiveState)&&props.MainPID==='0';
@@ -124,7 +166,7 @@ function exactUnit(raw,dropinPath,{allowStoppedCandidate=false}={}){
 }
 function fixedPlan(plan,action,from,to){
  if(!plan||plan.action!==action||plan.platform!=='linux'||
-   !ID.test(plan.transactionId??'')||plan.baselineBootstrapScope!==from||
+   !ID.test(plan.transactionId??'')||!ID.test(plan.baselineServiceSha256??'')||plan.baselineBootstrapScope!==from||
    plan.desiredBootstrapScope!==to||plan.status!=='READY'||
    plan.mainMcpCutover!==false||plan.packageEffect!==false||
    plan.originalTunnelChangeAllowed!==false)
@@ -154,7 +196,7 @@ export function createNativeLinuxProductionService({
   if(observedDigest!==null&&observedDigest!==sha(raw))
    fail('RC012_SYSTEMD_DROPIN_OUT_OF_BAND_CHANGED');
   const pid=exactUnit(run('systemctl',['--user','show',unit,
-    '-p','MainPID','-p','ActiveState','-p','DropInPaths']),file,{allowStoppedCandidate});
+    '-p','MainPID','-p','ActiveState','-p','DropInPaths']),file,{allowStoppedCandidate,uid});
   // The independent 0.11 legacy unit is never a target of service mutation.
   const old=run('systemctl',['--user','show','chatgpt-remote-commander.service',
     '-p','MainPID','-p','ActiveState']);
@@ -163,8 +205,9 @@ export function createNativeLinuxProductionService({
   if(observedDigest===null)observedDigest=sha(raw);
   return Object.freeze({scope:observed.state,sha256:sha(raw),
     mainPid:pid,legacyPid:Number(match[1]),
-    installedModule:observed.moduleLine.split('=').slice(1).join('='),
-    unit,ownerUid:uid});
+    installedModule:observed.moduleLine.slice(
+      'Environment=REMOTE_COMMANDER_PRIVATE_BOOTSTRAP_MODULE='.length),
+    unit,ownerUid:uid,tunnelProfile:observed.tunnelProfile});
  }
  function transition(plan,action){
   const from=action==='activate'?CANARY:PROD;
@@ -178,10 +221,20 @@ export function createNativeLinuxProductionService({
   if(sha(raw)!==before.sha256)fail('RC012_SYSTEMD_DROPIN_CHANGED');
   // Preflight the complete production unit BEFORE creating backup/staging files.
   const rendered=action==='activate'?render(raw,from,to,modules):null;
+  if(action==='activate'&&plan.baselineServiceSha256!==before.sha256)
+   fail('RC012_SYSTEMD_BASELINE_BACKUP_CONFLICT');
+  let rollbackTarget;
   if(action==='activate'){
    if(fs.existsSync(backup)){
     trustedTree(backup,uid);
-    if(!fs.readFileSync(backup).equals(raw))
+    const st=fs.lstatSync(backup,{bigint:true});
+    if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1n||
+       st.uid!==BigInt(uid)||(st.mode&0o077n)!==0n||
+       st.size<100n||st.size>8192n)
+      fail('RC012_SYSTEMD_BASELINE_BACKUP_CONFLICT');
+    const saved=readPinnedFileSync(backup,8192,st,
+      'RC012_SYSTEMD_BASELINE_BACKUP_CONFLICT');
+    if(!saved.equals(raw))
       fail('RC012_SYSTEMD_BASELINE_BACKUP_CONFLICT');
    }else{
     const fd=fs.openSync(backup,'wx',0o600);
@@ -191,25 +244,57 @@ export function createNativeLinuxProductionService({
     try{fs.fsyncSync(backupDir);}finally{fs.closeSync(backupDir);}
    }
   }else{
+   // Capture one owner-private regular baseline; never validate one read and
+   // restore a different read. Its forward transform must reproduce the
+   // currently observed production bytes before any write or restart.
    trustedTree(backup,uid);
-   const saved=fs.readFileSync(backup);
-   if(parseFile(saved,modules).state!==CANARY)
+   const st=fs.lstatSync(backup,{bigint:true});
+   if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1n||
+      st.uid!==BigInt(uid)||(st.mode&0o077n)!==0n||
+      st.size<100n||st.size>8192n)
     fail('RC012_SYSTEMD_BASELINE_BACKUP_CONFLICT');
-   // Restore EXACT preserved bytes, not a made-up reset template.
+   const saved=readPinnedFileSync(backup,8192,st,
+     'RC012_SYSTEMD_BASELINE_BACKUP_CONFLICT');
+   if(sha(saved)!==plan.baselineServiceSha256||
+      parseFile(saved,modules).state!==CANARY||
+      !render(saved,CANARY,PROD,modules).equals(raw))
+    fail('RC012_SYSTEMD_BASELINE_BACKUP_CONFLICT');
+   rollbackTarget=saved;
   }
-  const target=action==='activate'?rendered:fs.readFileSync(backup);
+  const target=action==='activate'?rendered:rollbackTarget;
   const dir=path.dirname(file);
   const temp=path.join(dir,'.rc012-staging-'+plan.transactionId.slice(0,32));
+  let staged=null;
   try{
    const fd=fs.openSync(temp,'wx',0o600);
-   try{fs.writeFileSync(fd,target);fs.fsyncSync(fd);}finally{fs.closeSync(fd);}
+   try{
+    staged=fs.fstatSync(fd,{bigint:true});
+    fs.writeFileSync(fd,target);fs.fsyncSync(fd);
+   }finally{fs.closeSync(fd);}
+   const live=fs.lstatSync(temp,{bigint:true});
+   if(!live.isFile()||live.isSymbolicLink()||live.nlink!==1n||
+      live.dev!==staged.dev||live.ino!==staged.ino)
+    fail('RC012_SYSTEMD_STAGING_IDENTITY_CHANGED');
    if(sha(fs.readFileSync(file))!==before.sha256)
     fail('RC012_SYSTEMD_PRE_RENAME_CHANGED');
    fs.renameSync(temp,file);
    observedDigest=sha(target);
    const dirfd=fs.openSync(dir,'r');
    try{fs.fsyncSync(dirfd);}finally{fs.closeSync(dirfd);}
-  }finally{if(fs.existsSync(temp))fs.unlinkSync(temp);}
+  }finally{
+   // An EEXIST collision or a replacement pathname is not our file to delete.
+   if(staged){
+    let live;
+    try{live=fs.lstatSync(temp,{bigint:true});}
+    catch(e){if(e.code!=='ENOENT')throw e;}
+    if(live){
+     if(!live.isFile()||live.isSymbolicLink()||live.nlink!==1n||
+        live.dev!==staged.dev||live.ino!==staged.ino)
+      fail('RC012_SYSTEMD_STAGING_IDENTITY_CHANGED');
+     fs.unlinkSync(temp);
+    }
+   }
+  }
   run('systemctl',['--user','daemon-reload']);
   run('systemctl',['--user','restart',unit]);
   const after=read();
@@ -220,6 +305,11 @@ export function createNativeLinuxProductionService({
     legacyPidUnchanged:true,originalLegacyContinues:true});
  }
  return Object.freeze({read,
+   captureActivationBaseline:()=>{
+    const before=read();
+    if(before.scope!==CANARY)fail('RC012_SYSTEMD_SCOPE_PRECONDITION_FAILED');
+    return before.sha256;
+   },
    activate:plan=>transition(plan,'activate'),
    restore:plan=>transition({...plan,action:'rollback',
       baselineBootstrapScope:PROD,desiredBootstrapScope:CANARY},'rollback'),

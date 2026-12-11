@@ -123,10 +123,20 @@ export async function inspectRuntime(runtimeRoot) {
       quarantineStrict:q.includes("configuredTier === 'FULL_POWER' || configuredTier === 'FULL_ACCESS'") &&
         q.includes('requireTrustedIngress !== false') &&
         q.includes('export function rejectLegacyPrivilegedMcp'),
-      protectedIngressWired:s.includes('createV2CandidateHttpIngress') &&
-        s.includes('createV101ProtectedRouterBridge') &&
-        s.includes('dispatcherFactory') && s.includes('v2Ingress.handleRequest') &&
-        s.includes("'/v2/mcp'"),
+      // Static wiring is a source-capability preflight, not a live grant.
+      protectedIngressWired:(
+        (s.includes('createV2CandidateHttpIngress') &&
+         s.includes('createV101ProtectedRouterBridge') &&
+         s.includes('dispatcherFactory') && s.includes('v2Ingress.handleRequest') &&
+         s.includes("'/v2/mcp'")) ||
+        (s.includes('const ownerBootstrapModule=process.env.REMOTE_COMMANDER_PRIVATE_BOOTSTRAP_MODULE;') &&
+         s.includes('const provider=await import(pathToFileURL(ownerBootstrapModule).href);') &&
+         s.includes("typeof provider.createOwnerPrivatePairBootstrap!=='function'") &&
+         s.includes('await candidate.start();') &&
+         s.includes('protectedPrivateRuntime=candidate;') &&
+         s.includes("const wired=protectedPrivateRuntime?.status?.phase==='LISTENING';") &&
+         s.includes('protectedIngress: protectedIngressStatus()'))
+      ),
       statusReady:(st.includes('export function verifyPrivilegedBrokerProof') || st.includes("export { verifyPrivilegedBrokerProof } from './capability-profile.mjs';")) &&
         st.includes('export function createAccessStatusReader'),
       effectivePowerReady:Object.values(effectivePowerChecks).every(Boolean),

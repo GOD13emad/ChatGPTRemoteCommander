@@ -20,6 +20,35 @@ start.addEventListener('click',()=>act('startPreview'));stop.addEventListener('c
 refresh().catch(e=>show(statusEl,String(e.message||e)));
 preflight();
 
+const ownerOutput=document.getElementById('owner-access-status');
+const ownerEnable=document.getElementById('owner-access-enable');
+const ownerRevoke=document.getElementById('owner-access-revoke');
+let ownerBusy=false,lastOwnerEffect=null;
+async function refreshOwnerAccess(){
+ ownerEnable.disabled=true;ownerRevoke.disabled=true;
+ try{
+  const info=await window.commander.ownerAccessStatus();
+  show(ownerOutput,{...info,lastOwnerEffect});
+  if(!ownerBusy&&info.nativeOwnerBound===true){
+   ownerEnable.disabled=false;ownerRevoke.disabled=false;
+  }
+ }catch(e){show(ownerOutput,{status:'NOT_READY',code:String(e.message||e),
+  ownerGrantVerified:false,lastOwnerEffect});}
+}
+async function ownerClick(method){
+ if(ownerBusy)return;
+ ownerBusy=true;ownerEnable.disabled=true;ownerRevoke.disabled=true;
+ show(ownerOutput,'Native owner authorization requested; no automatic approval.');
+ try{const receipt=await window.commander[method]();
+  lastOwnerEffect={action:method,receipt};}
+ catch(e){lastOwnerEffect={action:method,status:'DENIED_OR_UNVERIFIED',
+   code:String(e.message||e)};}
+ finally{ownerBusy=false;await refreshOwnerAccess();}
+}
+ownerEnable.addEventListener('click',()=>void ownerClick('ownerAccessEnable'));
+ownerRevoke.addEventListener('click',()=>void ownerClick('ownerAccessRevoke'));
+void refreshOwnerAccess();
+
 const companionResult=document.getElementById('companion-result'),
   chatResult=document.getElementById('chat-result');
 async function companionAction(fn,el){
@@ -173,6 +202,62 @@ monitorSelect.addEventListener('click',async()=>{
   finally{if(generation===monitorGeneration)monitorSelect.disabled=!monitorTarget.value;}
 });
 void refreshMonitors();
+
+const ownerLabelStatus=document.getElementById('owner-label-status');
+const ownerLabelList=document.getElementById('owner-label-list');
+const ownerLabelSelect=document.getElementById('owner-label-profile');
+const ownerLabelInput=document.getElementById('owner-label-name');
+const ownerLabelSave=document.getElementById('owner-label-save');
+const ownerLabelRefresh=document.getElementById('owner-label-refresh');
+let ownerLabelRows=[];
+function editOwnerLabel(){
+ const selected=ownerLabelRows.find(x=>x.profileId===ownerLabelSelect.value);
+ ownerLabelInput.value=selected?.displayName??'';
+ ownerLabelSave.disabled=!selected;
+}
+async function refreshOwnerLabels(){
+ ownerLabelRefresh.disabled=true;ownerLabelSave.disabled=true;
+ const previous=ownerLabelSelect.value;
+ ownerLabelSelect.replaceChildren();ownerLabelList.replaceChildren();
+ show(ownerLabelStatus,'Reading enrolled names…');
+ try{
+  const rows=await window.commander.ownerProfileLabels();
+  if(!Array.isArray(rows)||rows.length>100)throw Error('Owner profile list unavailable');
+  ownerLabelRows=rows;
+  for(const entry of rows){
+   const option=document.createElement('option');
+   option.value=entry.profileId;
+   option.textContent=entry.displayName+' ('+entry.profileId+')';
+   ownerLabelSelect.append(option);
+   const item=document.createElement('li');
+   show(item,entry.displayName+' — technical profile: '+entry.profileId);
+   ownerLabelList.append(item);
+  }
+  if(rows.some(x=>x.profileId===previous))ownerLabelSelect.value=previous;
+  editOwnerLabel();
+  show(ownerLabelStatus,rows.length+' enrolled profile(s); only display labels can be edited.');
+ }catch{
+  ownerLabelRows=[];ownerLabelInput.value='';
+  show(ownerLabelStatus,'Names unavailable; nothing changed.');
+ }finally{ownerLabelRefresh.disabled=false;}
+}
+ownerLabelSelect.addEventListener('change',editOwnerLabel);
+ownerLabelRefresh.addEventListener('click',()=>void refreshOwnerLabels());
+ownerLabelSave.addEventListener('click',async()=>{
+ const id=ownerLabelSelect.value;
+ ownerLabelSave.disabled=true;
+ try{
+  const saved=await window.commander.renameOwnerProfile(id,ownerLabelInput.value);
+  if(saved?.profileId!==id)throw Error('Profile identity mismatch');
+  await refreshOwnerLabels();
+  show(ownerLabelStatus,'Display name saved; Tunnel identities unchanged.');
+ }catch{
+  show(ownerLabelStatus,'Rename not saved; check the label and user permissions.');
+  editOwnerLabel();
+ }
+});
+void refreshOwnerLabels();
+
 
 const addonsList=document.getElementById('addons-list'),addonsStatus=document.getElementById('addons-status'),addonsRefresh=document.getElementById('addons-refresh');
 async function refreshAddons(){

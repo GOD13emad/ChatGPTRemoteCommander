@@ -16,6 +16,16 @@ let currentChild = null;
 let currentSpec = null;
 let cancelRequested = false;
 let timedOut = false;
+// Shell/project timeout is bounded by the validated launch plan. Present the
+// same execution-based deadline to readers even when admission was delayed.
+function deadlineFromStart(startedAt, timeoutMs) {
+  const epoch=Date.parse(startedAt);
+  if (!Number.isFinite(epoch) || !Number.isSafeInteger(timeoutMs)
+    || timeoutMs < 1000 || timeoutMs > 24 * 60 * 60 * 1000)
+    throw new Error('OPERATION_TIMEOUT_INVALID');
+  return new Date(epoch + timeoutMs).toISOString();
+}
+
 
 async function atomicJson(target, value) {
   await mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
@@ -81,6 +91,7 @@ async function runPowerToolOperation(spec, prior) {
     workerPid: process.pid,
     childPid: null,
     startedAt,
+    deadlineAt: deadlineFromStart(startedAt, spec.timeoutMs),
     updatedAt: startedAt
   });
   if (existsSync(spec.cancelPath)) {
@@ -98,7 +109,7 @@ async function runPowerToolOperation(spec, prior) {
     await writeFile(spec.stderrPath, Buffer.alloc(0), { mode: 0o600 });
     await atomicJson(spec.resultPath, receipt);
     await atomicJson(spec.statePath, { ...prior, status: 'CANCELLED', workerPid: process.pid, childPid: null,
-      startedAt, finishedAt, updatedAt: finishedAt, exitCode: null, signal: null, timedOut: false, cancelRequested: true });
+      startedAt, deadlineAt: deadlineFromStart(startedAt, spec.timeoutMs), finishedAt, updatedAt: finishedAt, exitCode: null, signal: null, timedOut: false, cancelRequested: true });
     return;
   }
   const configRaw = await readFile(spec.configPath, 'utf8');
@@ -139,7 +150,7 @@ async function runPowerToolOperation(spec, prior) {
   await atomicJson(spec.resultPath, receipt);
   await atomicJson(spec.statePath, {
     ...prior, status: 'SUCCEEDED', workerPid: process.pid, childPid: null,
-    startedAt, finishedAt, updatedAt: finishedAt, exitCode: null, signal: null,
+    startedAt, deadlineAt: deadlineFromStart(startedAt, spec.timeoutMs), finishedAt, updatedAt: finishedAt, exitCode: null, signal: null,
     timedOut: false, cancelRequested: cancelRequestedNow
   });
 }
@@ -153,7 +164,7 @@ async function main() {
     return;
   }
   if (spec.kind !== undefined && spec.kind !== 'process') throw new Error('OPERATION_KIND_UNSUPPORTED');
-  const startedAt = new Date().toISOString();
+  let startedAt = null;
   const stdout = collector(spec.outputLimit);
   const stderr = collector(spec.outputLimit);
   const projectDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -193,6 +204,8 @@ async function main() {
   let observed = null;
   let gateError = null;
   const startChild = async () => {
+    // The operation budget begins at actual child launch, not early admission.
+    startedAt = new Date().toISOString();
     currentChild = spawn(spec.file, spec.args, {
       cwd: spec.cwd,
       windowsHide: true,
@@ -216,6 +229,7 @@ async function main() {
         workerPid: process.pid,
         childPid: currentChild.pid,
         startedAt,
+        deadlineAt: deadlineFromStart(startedAt, spec.timeoutMs),
         updatedAt: startedAt
       });
     } catch (error) {
@@ -293,6 +307,7 @@ async function main() {
     workerPid: process.pid,
     childPid: currentChild.pid,
     startedAt,
+    deadlineAt: deadlineFromStart(startedAt, spec.timeoutMs),
     finishedAt,
     updatedAt: finishedAt,
     exitCode: outcome.code,

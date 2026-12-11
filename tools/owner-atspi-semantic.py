@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import stat
 import sys
 import time
 
@@ -64,9 +65,78 @@ def assert_owner_pid(pid):
 # A browser is identified from a real same-UID AT-SPI process, never a caller-selected default.
 # Do not use CDP, browser profiles or the password manager for this semantic route.
 BROWSER_APP = re.compile(
-    r"^(?:firefox|brave(?:[ ._-]?browser)?(?:[.]desktop)?|"
-    r"google[ ._-]?chrome|chrome|chromium|msedge|"
-    r"microsoft[ ._-]?edge|vivaldi|opera)(?:[ ._-].*)?$", re.I)
+    r"^(?:firefox(?:[ ._-](?:esr|beta|nightly|developer[ ._-]edition))?|"
+    r"mozilla[ ._-]firefox(?:[ ._-](?:esr|beta|nightly))?|"
+    r"brave(?:[ ._-]?browser)?(?:[.]desktop)?|"
+    r"google[ ._-]?chrome|chrome|chromium(?:[ ._-]browser)?|"
+    r"msedge|microsoft[ ._-]?edge|vivaldi|opera)"
+    r"(?:[ ._-](?:stable|beta|dev|nightly))?$", re.I)
+
+
+def assert_browser_executable(pid, declared_name):
+    # Defense in depth: an application-supplied accessible name is not an
+    # executable identity. Resolve the SAME kernel-enumerated procfs PID,
+    # never a caller-constructed filesystem pathname or PATH lookup.
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    try:
+        root_fd = os.open("/proc", flags)
+        try:
+            actual = None
+            with os.scandir(root_fd) as entries:
+                for entry in entries:
+                    name = entry.name
+                    if (name.isascii() and name.isdecimal() and len(name) <= 10
+                            and int(name) == pid):
+                        actual = name
+                        break
+            if actual is None:
+                fail("BROWSER_EXECUTABLE_UNVERIFIED")
+            process_fd = os.open(actual, flags | os.O_NONBLOCK, dir_fd=root_fd)
+            try:
+                if os.fstat(process_fd).st_uid != os.geteuid():
+                    fail("OWNER_UID_MISMATCH")
+                # One O_PATH FD pins the exact mapped executable inode.
+                # Separate procfs readlink/stat lookups could observe
+                # different binaries if the PID executes again between them.
+                executable_fd = os.open(
+                    "exe", os.O_PATH | os.O_CLOEXEC, dir_fd=process_fd)
+                try:
+                    executable = os.readlink(
+                        f"/proc/self/fd/{executable_fd}")
+                    executable_stat = os.fstat(executable_fd)
+                finally:
+                    os.close(executable_fd)
+            finally:
+                os.close(process_fd)
+        finally:
+            os.close(root_fd)
+    except OSError:
+        fail("BROWSER_EXECUTABLE_UNVERIFIED")
+    if (not os.path.isabs(executable) or executable.endswith(" (deleted)")
+            or not stat.S_ISREG(executable_stat.st_mode)
+            or executable_stat.st_uid != 0
+            or executable_stat.st_mode & 0o022):
+        fail("BROWSER_EXECUTABLE_UNVERIFIED")
+    exe = os.path.basename(executable).casefold()
+    key = re.sub(r"[ ._-]+", "", declared_name.casefold())
+    if key.startswith(("firefox", "mozillafirefox")):
+        allowed = {"firefox", "firefox-bin", "firefox-esr"}
+    elif key.startswith("brave"):
+        allowed = {"brave", "brave-browser"}
+    elif key.startswith(("googlechrome", "chrome")):
+        allowed = {"chrome", "google-chrome", "google-chrome-stable"}
+    elif key.startswith("chromium"):
+        allowed = {"chromium", "chromium-browser"}
+    elif key.startswith(("msedge", "microsoftedge")):
+        allowed = {"msedge"}
+    elif key.startswith("vivaldi"):
+        allowed = {"vivaldi", "vivaldi-bin"}
+    elif key.startswith("opera"):
+        allowed = {"opera"}
+    else:
+        fail("BROWSER_EXECUTABLE_UNVERIFIED")
+    if exe not in allowed:
+        fail("BROWSER_EXECUTABLE_UNVERIFIED")
 
 
 def owner_frame(pid, window_title):
@@ -83,6 +153,7 @@ def owner_frame(pid, window_title):
             apps.append(app)
     if len(apps) != 1 or not BROWSER_APP.fullmatch((apps[0].get_name() or "").strip()):
         fail("OWNER_BROWSER_PID_UNVERIFIED")
+    assert_browser_executable(pid, (apps[0].get_name() or "").strip())
     frames = []
     for i in range(min(apps[0].get_child_count(), 30)):
         node = apps[0].get_child_at_index(i)

@@ -12,7 +12,7 @@ import {executeV2WorkflowStep} from '../src/v2-workflow-gateway.mjs';
 import {createV2NativeOwnerAssertionIssuer} from '../src/v2-caller-assertion.mjs';
 import {createV101CanonicalWorkflowDispatcherFactory,
   createV101G1CanonicalWorkflowRuntime
-} from '../src/v101-g1-canonical-workflow-runtime.mjs';
+} from '../src/canonical-workflow-runtime.mjs';
 
 const RESOURCE='https://commander.example.invalid/mcp-v2';
 // Build a noncredential test bearer at runtime; never store a bearer-shaped literal.

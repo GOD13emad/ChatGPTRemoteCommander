@@ -55,7 +55,9 @@ const config = {
   auditLog: path.join(root, 'audit.jsonl'),
   powerMode: { enabled: false, fullFilesystem: false, allowShell: false, allowProcessControl: false, allowPermanentDelete: false }
 };
-await writeFile(configPath, JSON.stringify(config, null, 2));
+// The host intentionally runs with umask=0002 in QA; the isolated Core
+// must still receive an owner-private config, never group-writable 0664.
+await writeFile(configPath, JSON.stringify(config, null, 2), {mode:0o600});
 await new Promise((resolve,reject)=>reservation.close(err=>err?reject(err):resolve()));
 
 const server = spawn(process.execPath, [path.join(isolatedSrc, 'server-v0.3.mjs')], {

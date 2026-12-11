@@ -563,6 +563,7 @@ write_local_config() {
       --allowed-program git --allowed-program node --allowed-program npm
       --allowed-program npx --allowed-program python3 --allowed-program python
       --allowed-program dotnet --allowed-program cmake --allowed-program ninja)
+    [[ "$CUSTOM_NO_START" == 1 ]] && args+=(--delivery-root "$state_root/delivery")
   fi
   local cap
   [[ "$CUSTOM_NO_START" == 1 ]] || args+=(--provider-root "$state_root")
@@ -609,8 +610,13 @@ validate_installation() {
     qa_home="$(mktemp -d -t rc-install-qa-XXXXXXXX)" || return 1
     chmod 0700 "$qa_home"
     chown "$qa_user_uid:$qa_user_gid" "$qa_home"
-    for qa_script in check:qualification test:qualification audit; do
-      if ! runuser -u nobody -- env HOME="$qa_home" XDG_CACHE_HOME="$qa_home/.cache" PATH="$PATH" npm run "$qa_script"; then
+    local audit_head
+    audit_head="$(git -C "$INSTALL_DIR" rev-parse HEAD)" || return 1
+    [[ "$audit_head" =~ ^[0-9a-f]{40}$ ]] || return 1
+    for qa_script in check:qualification test:qualification audit:staged; do
+      local qa_args=()
+      if [[ "$qa_script" == audit:staged ]]; then qa_args=(-- "$audit_head"); fi
+      if ! runuser -u nobody -- env HOME="$qa_home" XDG_CACHE_HOME="$qa_home/.cache" PATH="$PATH" npm run "$qa_script" "${qa_args[@]}"; then
         echo "QUALIFICATION_UNPRIVILEGED_FAILED $qa_script" >&2
         qa_rc=1
         break
@@ -622,7 +628,9 @@ validate_installation() {
   fi
   npm run check:qualification
   npm run test:qualification
-  npm run audit
+  local audit_head
+  audit_head="$(git -C "$INSTALL_DIR" rev-parse HEAD)" || return 1
+  npm run audit:staged -- "$audit_head"
 }
 
 start_server() {

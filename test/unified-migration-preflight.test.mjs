@@ -243,12 +243,12 @@ test('single native Linux package must contain the actual v0.12 protected Core, 
  const files=[
   'runtime/node','tunnel/native-tunnel-launch.sh','tunnel/tunnel-client',
   'native-config-preflight.mjs','app/src/server-v0.3.mjs',
-  'app/src/v012-private-core-runtime.mjs',
+  'app/src/private-core-runtime.mjs',
   'app/src/v2-private-pair-mcp-http-ingress.mjs',
   'app/src/v2-private-tunnel-https-gateway.mjs',
   'app/src/v2-private-pair-operation-gate.mjs',
   'app/src/v2-private-signed-worker-grant-adapter.mjs',
-  'app/src/v101-private-pair-native-owner-stack.mjs',
+  'app/src/private-pair-native-owner-stack.mjs',
   'app/src/native-owner-session-provider-linux.mjs',
   'app/src/native-tunnel-attestor.mjs','app/package.json'
  ];
@@ -269,7 +269,7 @@ test('single native Linux package must contain the actual v0.12 protected Core, 
   fs.truncateSync(runtime,257*1024*1024);
   assert.equal(inspectLinuxNativeCorePayload(root),false);
   fs.truncateSync(runtime,125*1024*1024);
-  const probe=path.join(root,'app/src/v012-private-core-runtime.mjs');
+  const probe=path.join(root,'app/src/private-core-runtime.mjs');
   fs.unlinkSync(probe);
   assert.equal(inspectLinuxNativeCorePayload(root),false);
   // Ordinary Windows CI does not have SeCreateSymbolicLinkPrivilege;
@@ -827,10 +827,15 @@ test('offline one-Tunnel owner inspection never emits profile contents or writes
 test('Linux encrypted backup guard independently decrypts an exact owner-local receipt and rejects tampering',{
  skip:process.platform!=='linux'
 },t=>{
+ // The 24.04 CI job runs this alongside native packaging. Bound the OS
+ // version probe generously so CPU pressure cannot look like absent crypto.
+ // A missing/unresponsive binary still fails closed, never skips admission.
  const proc=spawnSync('/usr/bin/systemd-creds',['--version'],{
-  encoding:'utf8',timeout:2000
+  encoding:'utf8',timeout:12000
  });
- assert.equal(proc.status,0,'systemd-creds is required for native encrypted owner backups');
+ const cause=proc.error?.code??(proc.signal?'SIGNAL_'+proc.signal:'EXIT_'+String(proc.status));
+ assert.equal(proc.status,0,
+  'systemd-creds is required for native encrypted owner backups; version probe '+cause);
  const version=Number(/^systemd (\d+)/m.exec(proc.stdout)?.[1]);
  assert.ok(Number.isSafeInteger(version),'cannot determine native systemd version');
  // Official systemd --user encrypted credentials only exist from v256.
@@ -970,7 +975,12 @@ test('Debian current candidate advances installed dev.15 without implying owner 
  const app=JSON.parse(fs.readFileSync(path.join(repo,'package.json'),'utf8'));
  const gui=JSON.parse(fs.readFileSync(path.join(repo,'packaging/unified/package.json'),'utf8'));
  const train=JSON.parse(fs.readFileSync(path.join(repo,'docs/release-train-0.12.json'),'utf8'));
- assert.match(app.version,/^0\.12\.0-dev\.(?:19|[2-9][0-9])$/);
+  // Future development sequences must not be restricted to two digits.
+  const match=/^0\.12\.0-dev\.([1-9][0-9]*)$/.exec(app.version);
+  assert.ok(match,'candidate must have a canonical positive development sequence');
+  const sequence=Number(match[1]);
+  assert.ok(Number.isSafeInteger(sequence)&&sequence>=19,
+    'candidate must advance the minimum supported development train');
  assert.equal(app.version,gui.version);
  assert.equal(train.sourceVersion,app.version);
  assert.equal(train.installedPromotionApproved,false);

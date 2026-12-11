@@ -17,7 +17,7 @@ function exactPrivateOwnerPair(value){
   const fields=['expectedTunnelIdHash','expectedOwnerSidHash',
     'resolveCurrentOwnerSidHash','ownerStack','operationGate'];
   const optional=['resolveTrustedConversation','trustedToolCatalog',
-    'validateToolInput','resolveTrustedToolRoute'];
+    'validateToolInput','resolveTrustedToolRoute','startupOwnerTransportProof'];
   if(!value||typeof value!=='object'||Array.isArray(value)||isProxy(value)
     ||![Object.prototype,null].includes(Object.getPrototypeOf(value)))
     fail('V2_TUNNEL_PRIVATE_PAIR_BOOTSTRAP_REQUIRED');
@@ -74,6 +74,35 @@ export function createV2CandidatePrivateTunnelHttpsGateway({
   const current=now();
   if(!Number.isSafeInteger(current))
     fail('V2_TUNNEL_HTTPS_CLOCK_INVALID');
+  // The only fast-path input is a frozen, native OS-verified bootstrap
+  // observation. It can accelerate bounded read-only MCP metadata; it never
+  // permits owner binding, private status or host tools without fresh proof.
+  const proof=privatePair?.startupOwnerTransportProof;
+  if(proof!==undefined){
+    const fields=['source','provider','profileId','ownerSidHash',
+      'tunnelIdHash','authenticated','controlPlanePollOk','healthzStatus',
+      'readyzStatus','lastPollAtMs','expiresAtMs'];
+    if(!proof||typeof proof!=='object'||Array.isArray(proof)
+      ||isProxy(proof)||Object.getPrototypeOf(proof)!==Object.prototype
+      ||!Object.isFrozen(proof)
+      ||Reflect.ownKeys(proof).length!==fields.length
+      ||fields.some(k=>{
+        const d=Object.getOwnPropertyDescriptor(proof,k);
+        return !d||!d.enumerable||!Object.hasOwn(d,'value');
+      })
+      ||proof.source!=='native-tunnel-attestor'
+      ||proof.provider!=='openai-secure-mcp-tunnel'
+      ||proof.profileId!==profileId
+      ||proof.ownerSidHash!==privatePair.expectedOwnerSidHash
+      ||proof.tunnelIdHash!==privatePair.expectedTunnelIdHash
+      ||proof.authenticated!==true||proof.controlPlanePollOk!==true
+      ||proof.healthzStatus!==200||proof.readyzStatus!==200
+      ||!Number.isSafeInteger(proof.lastPollAtMs)
+      ||proof.lastPollAtMs>current||current-proof.lastPollAtMs>120000
+      ||!Number.isSafeInteger(proof.expiresAtMs)
+      ||proof.expiresAtMs>current+15000)
+      fail('V2_PRIVATE_PAIR_STARTUP_PROOF_UNTRUSTED');
+  }
   const serverCert=certificate(certificatePem,'V2_TUNNEL_TLS_SERVER_IDENTITY_REQUIRED');
   const ca=certificate(clientCaPem,'V2_TUNNEL_TLS_CLIENT_CA_REQUIRED');
   key(privateKeyPem);
@@ -104,7 +133,9 @@ export function createV2CandidatePrivateTunnelHttpsGateway({
     ownerStack:privatePair.ownerStack,operationGate:privatePair.operationGate,
     trustedToolCatalog:privatePair.trustedToolCatalog??[],
     validateToolInput:privatePair.validateToolInput,
-    resolveTrustedToolRoute:privatePair.resolveTrustedToolRoute,maxBodyBytes
+    resolveTrustedToolRoute:privatePair.resolveTrustedToolRoute,
+    startupOwnerTransportProof:privatePair.startupOwnerTransportProof,now,
+    maxBodyBytes
   }):createV2CandidateHttpIngress({
     resource,authorizationServers,scopes,attestTransport,
     dispatcherFactory,platformSessionProofAuthority,maxBodyBytes

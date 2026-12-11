@@ -162,6 +162,102 @@ function Invoke-R157Updater {
   return [int]$process.ExitCode
 }
 
+function Protect-R157HostedScratchConfigInput {
+  param(
+    [Parameter(Mandatory)][string]$Root,
+    [Parameter(Mandatory)][string]$InstallDir,
+    [Parameter(Mandatory)][Security.Principal.SecurityIdentifier]$OwnerSid
+  )
+  try {
+    # The elevated hosted test preparer created INSTALL/config.json before
+    # the disposable STANDARD account existed. Only in this exact disposable
+    # R157 root may it assign that synthetic fixture to its test account.
+    if($env:GITHUB_ACTIONS -cne 'true' -or $env:CI -cne 'true' -or
+       $env:RUNNER_OS -cne 'Windows' -or
+       $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or
+       [string]::IsNullOrWhiteSpace($env:RUNNER_TEMP)){
+      throw 'SCOPE'
+    }
+    $expectedRoot=[IO.Path]::GetFullPath((Join-Path $env:RUNNER_TEMP 'remote-commander-updater-r157')).TrimEnd([char[]]@('\','/'))
+    $actualRoot=[IO.Path]::GetFullPath($Root).TrimEnd([char[]]@('\','/'))
+    $expectedInstall=Join-Path $expectedRoot 'INSTALL'
+    $actualInstall=[IO.Path]::GetFullPath($InstallDir).TrimEnd([char[]]@('\','/'))
+    if(-not $actualRoot.Equals($expectedRoot,[StringComparison]::OrdinalIgnoreCase) -or
+       -not $actualInstall.Equals($expectedInstall,[StringComparison]::OrdinalIgnoreCase) -or
+       $OwnerSid.Value -in @('S-1-5-18','S-1-5-32-544')){
+      throw 'PATH_OR_OWNER'
+    }
+    $config=Join-Path $actualInstall 'config.json'
+    $folder=Get-Item -LiteralPath $actualInstall -Force -ErrorAction Stop
+    $file=Get-Item -LiteralPath $config -Force -ErrorAction Stop
+    if(-not $folder.PSIsContainer -or $file.PSIsContainer -or
+       ($folder.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+       ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)){
+      throw 'NODE'
+    }
+    $children=@(Get-ChildItem -LiteralPath $actualInstall -Force -ErrorAction Stop)
+    if($children.Count -ne 1 -or $children[0].Name -cne 'config.json'){
+      throw 'NOT_SINGLE_SYNTHETIC_CONFIG'
+    }
+    $before=(Get-FileHash -LiteralPath $config -Algorithm SHA256).Hash
+    $ids=@($OwnerSid,
+      [Security.Principal.SecurityIdentifier]::new('S-1-5-18'),
+      [Security.Principal.SecurityIdentifier]::new('S-1-5-32-544'))
+    foreach($target in @($actualInstall,$config)){
+      $isDirectory=$target -eq $actualInstall
+      if($isDirectory){$acl=[Security.AccessControl.DirectorySecurity]::new()}
+      else{$acl=[Security.AccessControl.FileSecurity]::new()}
+      $acl.SetAccessRuleProtection($true,$false)
+      $acl.SetOwner($OwnerSid)
+      foreach($id in $ids){
+        if($isDirectory){
+          $rule=[Security.AccessControl.FileSystemAccessRule]::new(
+            $id,[Security.AccessControl.FileSystemRights]::FullControl,
+            ([Security.AccessControl.InheritanceFlags]::ContainerInherit -bor
+             [Security.AccessControl.InheritanceFlags]::ObjectInherit),
+            [Security.AccessControl.PropagationFlags]::None,
+            [Security.AccessControl.AccessControlType]::Allow)
+        }else{
+          $rule=[Security.AccessControl.FileSystemAccessRule]::new(
+            $id,[Security.AccessControl.FileSystemRights]::FullControl,
+            [Security.AccessControl.AccessControlType]::Allow)
+        }
+        $acl.AddAccessRule($rule)
+      }
+      Set-Acl -LiteralPath $target -AclObject $acl -ErrorAction Stop
+    }
+    $trusted=@($ids|ForEach-Object{$_.Value})
+    $write=[Security.AccessControl.FileSystemRights]::WriteData -bor
+      [Security.AccessControl.FileSystemRights]::AppendData -bor
+      [Security.AccessControl.FileSystemRights]::Delete -bor
+      [Security.AccessControl.FileSystemRights]::DeleteSubdirectoriesAndFiles -bor
+      [Security.AccessControl.FileSystemRights]::ChangePermissions -bor
+      [Security.AccessControl.FileSystemRights]::TakeOwnership
+    foreach($target in @($actualInstall,$config)){
+      $actual=Get-Acl -LiteralPath $target -ErrorAction Stop
+      if(-not $actual.AreAccessRulesProtected -or
+         $actual.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $OwnerSid.Value){
+        throw 'DACL_OWNER_NOT_BOUND'
+      }
+      foreach($ace in $actual.GetAccessRules($true,$true,
+        [Security.Principal.SecurityIdentifier])){
+        if($ace.AccessControlType -eq 'Allow' -and
+           $trusted -notcontains $ace.IdentityReference.Value -and
+           (($ace.FileSystemRights -band $write) -ne 0)){
+          throw 'FOREIGN_WRITE'
+        }
+      }
+    }
+    if((Get-FileHash -LiteralPath $config -Algorithm SHA256).Hash -cne $before){
+      throw 'CONFIG_BYTES_CHANGED'
+    }
+    Write-Output 'R157_HOSTED_DISPOSABLE_CONFIG_OWNER_PASS'
+  }catch{
+    # Do not expose paths, SIDs, inherited permissions or source JSON.
+    throw 'R157_HOSTED_DISPOSABLE_CONFIG_OWNER_UNTRUSTED'
+  }
+}
+
 if($Child){
   try{
     if((Get-CurrentTokenClass) -ne 'STANDARD'){throw 'R157_STANDARD_TOKEN_ASSERTION_FAILED'}
@@ -248,6 +344,9 @@ try{
   )){
     & icacls.exe $grant.Path /grant $grant.Rule /T /C /Q | Out-Null
     if($LASTEXITCODE -ne 0){throw 'R157_STANDARD_USER_ACL_GRANT_FAILED'}
+  }
+  if(-not $RunR173Rollback){
+    Protect-R157HostedScratchConfigInput -Root $Root -InstallDir $InstallDir -OwnerSid $user.SID
   }
   $pwsh=Join-Path $PSHOME 'pwsh.exe'
   if(-not(Test-Path -LiteralPath $pwsh -PathType Leaf)){throw 'R157_STANDARD_USER_PWSH_MISSING'}

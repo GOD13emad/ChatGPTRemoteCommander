@@ -233,26 +233,48 @@ test('native QA uses one exact same-run two-package inventory before provenance 
  assert.ok(job.includes('path: ${{ runner.temp }}/rc012-native-inventory.json'));
  assert.ok(!job.includes('contents: write'));
  assert.ok(!job.includes('gh release'));
+ assert.ok(y.includes('rc012-historical-dev88-linux-verified-nopromote'));
+ assert.ok(y.includes('rc012-historical-dev88-windows-verified-nopromote'));
+ assert.equal((y.match(/retention-days: 90/g)||[]).length,2);
 });
 test('historical Windows rollback fetch and attestation share the actual public repository, run, branch and commit',()=>{
  const y=fs.readFileSync(new URL('../.github/workflows/unified-installer-pilot.yml',import.meta.url),'utf8');
  const job=y.split('\n  native-windows-same-family-cycle:\n')[1];
  assert.ok(job);
  for(const literal of [
-  "$run=46139963234",
+  "$run=46696156234",
   "$oldRepo='GOD13emad/ChatGPTRemoteCommander'",
-  "$oldRef='refs/heads/fix/rc012-https-private-tunnel-supervisor-20261128'",
-  "$oldCommit='d9a847da34c1488959182676d386e20b308cc15a'",
-  'gh run view $run --repo $oldRepo --json headSha,headBranch,conclusion,event',
-  "('refs/heads/'+$record.headBranch) -cne $oldRef",
+  "$oldRef='refs/heads/fix/rc012-personal-node26-canary-20261201'",
+  "$oldCommit='17b586c0930b0051de14444696fd4de29e87ef7c'",
+  'gh api "repos/$oldRepo/actions/runs/$run/attempts/$attempt"',
+  "('refs/heads/'+$record.head_branch) -cne $oldRef",
   "$record.event -cne 'workflow_dispatch'",
-  'gh run download $run --repo $oldRepo --name rc-unified-windows-nsis-qa',
-  'd7f1bd0fe25b64912927f55df0b283bce2eff21bcd3d9f02a515275ac25bf319',
+  "$record.conclusion -cne 'success'",
+  '$selectionText=node tools/rc012-historical-asset-recovery.mjs windows',
+  'gh run download $selection.run --repo $oldRepo --name $selection.name --dir $dest',
+  'a3440414849c474b981d45cc4aa1fb33cf984ebc0a3cfb5ce4ec53e2f550ffaa',
   'gh attestation verify $old --repo $oldRepo --source-ref $oldRef --source-digest $oldCommit --signer-workflow "$oldRepo/.github/workflows/unified-installer-pilot.yml" --deny-self-hosted-runners'
  ])assert.ok(job.includes(literal),literal);
+ const metadata=job.indexOf('gh api "repos/$oldRepo/actions/runs/$run/attempts/$attempt"');
+ assert.ok(metadata>0,'must retain exact old source and job metadata');
+ for(const guard of ['[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)','$OutputEncoding=[Text.UTF8Encoding]::new($false)']){
+   const at=job.indexOf(guard);
+   assert.ok(at>0&&at<metadata,'native UTF-8 must precede strict Unicode job matching: '+guard);
+ }
  assert.ok(!job.includes('--repo $env:GITHUB_REPOSITORY'));
 });
 
+
+test('Windows historical rollback asset guard pins exact dev.88 byte length and SHA-256',()=>{
+ const script=fs.readFileSync(new URL('./unified-windows-same-family-upgrade-smoke.ps1',import.meta.url),'utf8');
+ assert.ok(script.includes("$oldVersion='0.12.0-dev.88'"));
+ assert.ok(script.includes('$old.Length -ne 122405337'));
+ assert.ok(script.includes("'a3440414849c474b981d45cc4aa1fb33cf984ebc0a3cfb5ce4ec53e2f550ffaa'"));
+ assert.ok(script.includes("throw 'RC012_NSIS_NATIVE_ASSET_SET_INVALID'"));
+ assert.ok(script.includes("throw 'RC012_NSIS_SOURCE_BYTES_UNVERIFIED'"));
+ assert.ok(!script.includes('122281401'));
+ assert.ok(!script.includes('d7f1bd0fe25b64912927f55df0b283bce2eff21bcd3d9f02a515275ac25bf319'));
+});
 
 test('tagged pair evidence requires two exact proofs and remains non-authorizing',async t=>{
  const directory=fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(),'rc012-tagged-pair-')));

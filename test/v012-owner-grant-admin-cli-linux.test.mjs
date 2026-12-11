@@ -5,7 +5,7 @@ import path from 'node:path';
 import {randomBytes} from 'node:crypto';
 import {spawn} from 'node:child_process';
 import {createV012OwnerGrantAdminUnix}
-  from '../src/v012-owner-grant-admin-unix.mjs';
+  from '../src/owner-grant-admin-unix.mjs';
 import {runCli} from '../tools/v012-owner-grant-admin-cli-linux.mjs';
 function child(profile,mode='--inspect'){
   return new Promise((resolve,reject)=>{

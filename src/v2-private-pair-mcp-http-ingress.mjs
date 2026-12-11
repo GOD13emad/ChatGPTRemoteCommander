@@ -11,7 +11,7 @@ import {snapshotV2PrivateOperationArguments}
 // worker action grants remain mandatory at every protected tools/call.
 const SESSION=/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const TOOL=/^[a-z][a-z0-9_]{0,79}$/;
-const RESERVED=new Set(['v2_private_owner_bind','v2_workflow_step']);
+const RESERVED=new Set(['v2_private_status','v2_private_owner_bind','v2_workflow_step']);
 const MODERN_VERSION='2026-07-28';
 const LEGACY_VERSIONS=Object.freeze(['2025-11-25']);
 const SERVER_INFO=Object.freeze({name:'commander-v012-private-candidate',version:CORE_VERSION});
@@ -198,6 +198,11 @@ async function payload(req,limit){
 
 const TOOLS=Object.freeze([
   Object.freeze({
+    name:'v2_private_status',
+    description:'Read the authenticated private-pair connection state only. No OS tools, native-owner prompt, signed grant, phone or Bluetooth are required.',
+    inputSchema:{type:'object',additionalProperties:false,properties:{}}
+  }),
+  Object.freeze({
     name:'v2_private_owner_bind',
     description:'Request native OS-owner approval for this exact private conversation; grants no tool privileges.',
     inputSchema:{type:'object',additionalProperties:false,properties:{}}
@@ -216,7 +221,7 @@ const TOOLS=Object.freeze([
 export function createV2PrivatePairMcpIngress({
   attestTransport,isPinnedBootstrapPeer=()=>false,resolveTrustedConversation,ownerStack,operationGate,
   trustedToolCatalog=[],validateToolInput,resolveTrustedToolRoute,
-  maxBodyBytes=65536
+  startupOwnerTransportProof=undefined,now=Date.now,maxBodyBytes=65536
 }={}){
   if(typeof attestTransport!=='function'||typeof isPinnedBootstrapPeer!=='function'
     ||typeof ownerStack?.requestOwnerBinding!=='function'
@@ -226,6 +231,31 @@ export function createV2PrivatePairMcpIngress({
     fail('V2_PRIVATE_MCP_TRUSTED_BOOTSTRAP_REQUIRED');
   if(typeof resolveTrustedConversation!=='function')
     fail('V2_PRIVATE_MCP_TRUSTED_CONVERSATION_REQUIRED');
+  if(typeof now!=='function'
+    ||(startupOwnerTransportProof!==undefined
+      &&(!startupOwnerTransportProof
+        ||typeof startupOwnerTransportProof!=='object'
+        ||!Number.isSafeInteger(startupOwnerTransportProof.expiresAtMs))))
+    fail('V2_PRIVATE_MCP_STARTUP_PROOF_INVALID');
+  // Metadata-only lease. Its original evidence came from a live native
+  // PID/socket/owner verification at Core bootstrap, NOT an MCP parameter.
+  // Expiry can never authorize a host tool, native J01, or owner binding.
+  let discoveryExpiry=startupOwnerTransportProof?.expiresAtMs??0;
+  // One OS observation per owner-pinned startup window, even if HTTP times out.
+  let startupNativeObservationPending=false;
+  // The pinned client retries an MCP probe after a ~33s backoff. A completed
+  // *full* native owner/PID/socket observation can renew an in-memory,
+  // metadata-only lease for exactly one retry window. Never reuse this lease
+  // for tools/call, owner binding, Worker grants or host effects.
+  const ownerPairAttested=value=>value?.authenticated===true
+    &&value.peerType==='owner-pinned-private-tunnel-mtls'
+    &&value.sessionSource==='native-owner-private-pair';
+  function renewReadOnlyMetadataLease(witness){
+    if(!ownerPairAttested(witness))return;
+    const at=now();
+    if(Number.isSafeInteger(at)&&at>0)
+      discoveryExpiry=Math.max(discoveryExpiry,at+45000);
+  }
   const catalog=snapshotTrustedCatalog(trustedToolCatalog);
   if(catalog.length>0&&typeof ownerStack?.nativeSessionBindings?.resolveNativeRoute!=='function')
     fail('V2_PRIVATE_MCP_CANONICAL_ROUTE_REQUIRED');
@@ -265,10 +295,81 @@ export function createV2PrivatePairMcpIngress({
       if(req.method!=='POST'){
         json(res,405,{error:'method_not_allowed'});return;
       }
+      // Native Windows process/owner witness observation can exceed the
+      // Tunnel client's 2-second startup probe. For the exact mTLS-pinned
+      // legacy initialize only, cap that observation and return a DENIAL
+      // (never a success) when it is slow. An effect or tool catalog still
+      // requires a complete native observation, with no deadline bypass.
+      let parsedStartup=null;
+      if(isPinnedBootstrapPeer(req)===true
+        &&header(req,'authorization')===null){
+        parsedStartup=await payload(req,maxBodyBytes);
+        const startupModern=classifyProtocol(req,parsedStartup);
+        const startupId=(Number.isSafeInteger(parsedStartup.id)
+          ||(typeof parsedStartup.id==='string'
+            &&parsedStartup.id.length<=256))?parsedStartup.id:null;
+        if(startupId!==null&&now()<discoveryExpiry){
+          // A fresh in-memory native owner witness plus the exact verified
+          // client mTLS leaf may serve protocol metadata WITHOUT an OS effect.
+          // Every tools/call still performs a NEW complete native attestation.
+          if(parsedStartup.method==='initialize'&&!startupModern){
+            json(res,200,rpc(startupId,{
+              protocolVersion:'2025-11-25',
+              capabilities:{tools:{listChanged:false}},serverInfo:SERVER_INFO
+            }));return;
+          }
+          if(parsedStartup.method==='tools/list'){
+            json(res,200,rpc(startupId,{
+              tools:availableTools,ttlMs:30000,cacheScope:'private'
+            },startupModern),262144);return;
+          }
+          if(parsedStartup.method==='server/discover'&&startupModern){
+            json(res,200,rpc(startupId,{
+              supportedVersions:[MODERN_VERSION,...LEGACY_VERSIONS],
+              capabilities:{tools:{listChanged:false}},
+              ttlMs:30000,cacheScope:'private'
+            },true));return;
+          }
+        }
+        if(parsedStartup.method==='initialize'
+          &&!classifyProtocol(req,parsedStartup)
+          &&(Number.isSafeInteger(parsedStartup.id)
+            ||(typeof parsedStartup.id==='string'
+              &&parsedStartup.id.length<=256))){
+          if(startupNativeObservationPending){
+            json(res,401,{error:'trusted_transport_required'});return;
+          }
+          // Preserve the single-flight guard after the 900ms response:
+          // abandoned HTTP probes must not launch parallel native OS checks.
+          startupNativeObservationPending=true;
+          const observed=Promise.resolve()
+            .then(()=>attestTransport(req))
+            .then(witness=>{
+              renewReadOnlyMetadataLease(witness);
+              return witness;
+            },()=>null)
+            .finally(()=>{startupNativeObservationPending=false;});
+          let timeout=null;
+          const identity=await Promise.race([
+            observed,
+            new Promise(resolve=>{
+              timeout=setTimeout(()=>resolve(null),900);
+            })
+          ]).finally(()=>{if(timeout!==null)clearTimeout(timeout);});
+          if(!ownerPairAttested(identity)){
+            json(res,401,{error:'trusted_transport_required'});return;
+          }
+          // A fast, fully attested initialize uses the ordinary protocol
+          // metadata path. No catalog, owner binding or Worker grant here.
+          json(res,200,rpc(parsedStartup.id,{
+            protocolVersion:'2025-11-25',
+            capabilities:{tools:{listChanged:false}},
+            serverInfo:SERVER_INFO
+          }));return;
+        }
+      }
       const attested=await attestTransport(req);
-      if(attested?.authenticated!==true
-        ||attested.peerType!=='owner-pinned-private-tunnel-mtls'
-        ||attested.sessionSource!=='native-owner-private-pair'){
+      if(!ownerPairAttested(attested)){
         // A TLS-authenticated exact leaf can receive an authentication DENIAL
         // for startup initialize while the native witness is not ready.
         // Tunnel-client v0.0.15 treats 401 as reachable/authentication required,
@@ -277,7 +378,7 @@ export function createV2PrivatePairMcpIngress({
         if(isPinnedBootstrapPeer(req)===true){
           let startup=false;
           try{
-            const probe=await payload(req,maxBodyBytes);
+            const probe=parsedStartup??await payload(req,maxBodyBytes);
             startup=probe.method==='initialize'&&!classifyProtocol(req,probe)
               &&(Number.isSafeInteger(probe.id)
                 ||(typeof probe.id==='string'&&probe.id.length<=256));
@@ -286,7 +387,10 @@ export function createV2PrivatePairMcpIngress({
         }
         noteDenial('TUNNEL_ATTESTATION_REJECTED');json(res,403,{error:'trusted_transport_required'});return;
       }
-      const message=await payload(req,maxBodyBytes);
+      // Refresh only the short-lived metadata lease after an independently
+      // successful FULL native attestation. Do not reuse it for tools/call.
+      renewReadOnlyMetadataLease(attested);
+      const message=parsedStartup??await payload(req,maxBodyBytes);
       const id=(typeof message.id==='string'&&message.id.length<=256)
         ||Number.isSafeInteger(message.id)?message.id:null;
       rpcId=id;
@@ -343,13 +447,37 @@ export function createV2PrivatePairMcpIngress({
         &&hinted!==undefined&&hinted!==session){
         noteDenial('SESSION_HINT_MISMATCH');json(res,403,{error:'private_session_mismatch'});return;
       }
+      // Low-risk connection status is the ONE deliberately prompt-free
+      // private tool. It is not a host tool, not a bypass for system_status,
+      // and never invokes the native owner stack or Worker operation gate.
+      // Transport + current independently attested session are mandatory.
+      if(name==='v2_private_status'){
+        // MCP tools/call arguments are optional; absent/null is the empty
+        // object for this strictly no-argument diagnostic.
+        const args=message.params.arguments??{};
+        if(typeof args!=='object'||Array.isArray(args)
+          ||Object.keys(args).length!==0){
+          json(res,200,error(id,modern));return;
+        }
+        json(res,200,rpc(id,{isError:false,content:[{
+          type:'text',text:JSON.stringify(Object.freeze({
+            status:'AUTHENTICATED_PRIVATE_PAIR',
+            scope:'READ_ONLY_CONNECTION_DIAGNOSTIC',
+            transport:'owner-pinned-private-tunnel-mtls',
+            ownerSessionRequiredForHostActions:true,
+            phoneRequired:false,bluetoothRequired:false,
+            ownerActionAuthorized:false,workerGrantIssued:false,
+            fullAccessConfirmed:false,hostToolExecuted:false
+          }))
+        }]},modern));return;
+      }
       if(name==='v2_private_owner_bind'){
         // Explicit native owner action, never automatic on tools/list.
+        // MCP arguments are optional; normalize absent/null to an empty object.
         // A successful binding still does not grant tools or OS privileges.
-        if(message.params.arguments===null
-          ||typeof message.params.arguments!=='object'
-          ||Array.isArray(message.params.arguments)
-          ||Object.keys(message.params.arguments).length!==0){
+        const args=message.params.arguments??{};
+        if(typeof args!=='object'||Array.isArray(args)
+          ||Object.keys(args).length!==0){
           json(res,200,error(id,modern));return;
         }
         noteOwnerBind('RECEIVED');
@@ -386,8 +514,24 @@ export function createV2PrivatePairMcpIngress({
         if(!inputAllowed){
           json(res,200,error(id,modern));return;
         }
-        const nativeRoute=normalizeV2Route(
-          await ownerStack.nativeSessionBindings.resolveNativeRoute(session));
+        let nativeRoute;
+        try{
+          nativeRoute=normalizeV2Route(
+            await ownerStack.nativeSessionBindings.resolveNativeRoute(session));
+        }catch(error){
+          // Automatic (non-interactive) restoration only when the owner
+          // has ALREADY approved this exact signed client/host pair.
+          // No native prompt or new grant can be issued from tools/call.
+          if(!['V2_SESSION_NOT_BOUND','V2_SESSION_BINDING_EXPIRED']
+            .includes(error?.code)
+            ||typeof ownerStack.restoreOwnerBinding!=='function')
+            throw error;
+          await ownerStack.restoreOwnerBinding({
+            request:req,sessionHandle:session
+          });
+          nativeRoute=normalizeV2Route(
+            await ownerStack.nativeSessionBindings.resolveNativeRoute(session));
+        }
         // Native J01 establishes only the owner pair and conversation.
         // It is NOT a reusable operationId for multiple distinct tools.
         if(nativeRoute.conversationId!==session){

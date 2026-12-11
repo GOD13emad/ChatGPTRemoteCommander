@@ -76,11 +76,13 @@ async function capture(command, cwd, timeoutMs, outputLimit) {
   child.stdout.on('data', (chunk) => { if (stdout.length < outputLimit) stdout += chunk.toString('utf8'); });
   child.stderr.on('data', (chunk) => { if (stderr.length < outputLimit) stderr += chunk.toString('utf8'); });
   const timer = setTimeout(() => { timedOut = true; child.kill(); }, timeoutMs);
-  const outcome = await new Promise((resolve, reject) => {
-    child.once('error', reject);
-    child.once('close', (code, signal) => resolve({ code, signal }));
-  });
-  clearTimeout(timer);
+  let outcome;
+  try {
+    outcome = await new Promise((resolve, reject) => {
+      child.once('error', reject);
+      child.once('close', (code, signal) => resolve({ code, signal }));
+    });
+  } finally { clearTimeout(timer); }
   return {
     exitCode: outcome.code, signal: outcome.signal, timedOut,
     stdout, stderr,
@@ -250,7 +252,7 @@ export async function runShell(ctx, input) {
   const info = await stat(cwd);
   if (!info.isDirectory()) throw new Error('cwd is not a directory');
   const cfg = power(ctx);
-  const timeoutMs = boundedCommandTimeout(input.timeoutMs, cfg.maxCommandMs ?? 300000);
+  const timeoutMs = boundedCommandTimeout(input.timeoutMs, cfg.maxCommandMs ?? ctx.config.maxCommandMs ?? 86_400_000);
   const outputLimit = Math.max(4096, Math.min(Number(cfg.maxOutputBytes ?? 1048576), 8388608));
   const result = await capture(command, cwd, timeoutMs, outputLimit);
   return { command, cwd, timeoutMs, ...result };

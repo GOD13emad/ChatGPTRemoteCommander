@@ -14,6 +14,7 @@ import {createNativeOsAdapter}
   from './native-os-adapters.mjs';
 import {createNativeFileJournal}
   from './native-journal.mjs';
+
 import {createDependencyPlan,discoverProviderTargets,verifyStagedProviderArtifacts,resolveNativeOsPrerequisites,verifyNodeVendorProvenance,readBoundedNativeEvidence} from './dependency-plan.mjs';
 
 import {publicGitHubBackoffStore} from './managed-updates.mjs';
@@ -32,6 +33,14 @@ const NATIVE_APPROVALS=Object.freeze({
 const READ_ONLY_QUERIES=Object.freeze({
   '--activation-witness-status':'activationWitness',
   '--activation-service-status':'activationService',
+  '--activation-readiness':'activationReadiness',
+  '--connection-preflight':'connectionPreflight',
+  '--connection-ingress':'connectionIngress',
+  '--connection-status':'connectionStatus',
+  // Compatibility with pre-unification native diagnostics; no separate implementation.
+  '--tier-a-preflight':'connectionPreflight',
+  '--tier-a-ingress-check':'connectionIngress',
+  '--tier-a-qualification':'connectionStatus',
   '--publication-status':'publicationStatus',
   '--dependency-verify-node-vendor':'dependencyVendor',
   '--dependency-verify-staged':'dependencyStaged',
@@ -77,15 +86,38 @@ export function nativeApprovalDescription(plan,{action='apply'}={}){
     :plan.candidate.version;
   if(typeof destination!=='string'||!destination)
     fail('UNIVERSAL_NATIVE_APPROVAL_TARGET_INVALID');
-  return (action==='rollback'?'ROLLBACK':'APPLY')+'\n'+
-    (plan.installedVersion??'NATIVE_ABSENCE')+' -> '+destination;
+  const withRoute=plan.connectionMigrationRequested===true;
+  const scope=withRoute
+    ?'PACKAGE + OWNER-PINNED CLIENT CONNECTION CHAT ROUTE (NO J01)'
+    :'NATIVE PACKAGE ONLY (NO CHAT ROUTE)';
+  let pinnedRoute='';
+  if(withRoute){
+    const from=plan.originalChatBindingSha256,to=plan.targetChatBindingSha256;
+    if(typeof from!=='string'||typeof to!=='string'
+      ||!(/^[a-f0-9]{64}$/).test(from)||!(/^[a-f0-9]{64}$/).test(to)
+      ||from===to)
+      fail('NATIVE_CONNECTION_APPROVAL_BINDING_UNQUALIFIED');
+    // Full 256-bit digests are part of the approval transaction identity;
+    // short display fingerprints keep the native one-click UI readable.
+    pinnedRoute='\nPinned main ChatGPT binding: '+
+      from.slice(0,16)+' -> '+to.slice(0,16);
+  }
+  return scope+'\n'+(action==='rollback'?'ROLLBACK':'APPLY')+'\n'+
+    (plan.installedVersion??'NATIVE_ABSENCE')+' -> '+destination+pinnedRoute;
 }
 export function windowsGuiApprovalScript(plan,action='apply'){
   // Do not interpolate untrusted manifest values into PowerShell instructions.
-  const message='ChatGPT Commander - package only\n'+
+  const withRoute=plan.connectionMigrationRequested===true;
+  const message=(withRoute?'ChatGPT Commander - package + client connection main route\n'
+    :'ChatGPT Commander - package only\n')+
     nativeApprovalDescription(plan,{action})+'\nTransaction: '+plan.transactionId+
-    '\nActive 0.11 Core and Tunnel stay untouched.\n'+
-    'No account enrollment, Worker grant or chat binding.\nApprove '+action+'?';
+    (withRoute
+      ?'\nRoute switching requires authenticated current-chat witness.\n'+
+        'Old healthy route stays available for verified rollback.\n'+
+        'No J01/Worker grant or changes to other accounts.\n'
+      :'\nActive 0.11 Core and Tunnel stay untouched.\n'+
+        'No account enrollment, Worker grant or chat binding.\n')+
+    'Approve '+action+'?';
   const b64=Buffer.from(message,'utf8').toString('base64');
   return [
     "$ErrorActionPreference='Stop'",
@@ -113,8 +145,8 @@ export function windowsGuiApprovalScript(plan,action='apply'){
     "$label.SetBounds(20,15,605,188)",
     "$label.Text=$message",
     "$approve=New-Object System.Windows.Forms.Button",
-    "$approve.Text='Approve package only'",
-    "$approve.SetBounds(285,215,170,36)",
+    "$approve.Text='"+(withRoute?'Approve package + client connection route':'Approve package only')+"'",
+    "$approve.SetBounds(240,215,220,36)",
     "$approve.DialogResult=[System.Windows.Forms.DialogResult]::Yes",
     "$decline=New-Object System.Windows.Forms.Button",
     "$decline.Text='Decline'",
@@ -207,12 +239,17 @@ export async function nativeApproval(plan,{
     const seat=ownerSeatResolver();
     // Show the exact package scope. Never obtain consent from a redirected
     // stdin, an environment boolean, a fake pin, or an external IPC message.
-    const prompt='Commander native package only\n'+
+    const withRoute=plan.connectionMigrationRequested===true;
+    const prompt=(withRoute?'Commander native package + client connection main chat route\n'
+      :'Commander native package only\n')+
       nativeApprovalDescription(plan,{action})+'\nTransaction: '+plan.transactionId+
-      '\nActive 0.11 Tunnel remains untouched.\nApprove this package operation?';
+      (withRoute
+        ?'\nAuthenticated ChatGPT ingress and route readback required; old route retained.\n'
+        :'\nActive 0.11 Tunnel remains untouched.\n')+
+      'Approve this owner operation?';
     const result=spawnSync('/usr/bin/zenity',[
       '--question','--title=ChatGPT Commander - Owner approval',
-      '--text='+prompt,'--ok-label=Approve package',
+      '--text='+prompt,'--ok-label='+(withRoute?'Approve package + route':'Approve package'),
       '--cancel-label=Cancel','--width=430'],{
       stdio:'ignore',timeout:120000,windowsHide:true,
       env:{...process.env,...seat}});
@@ -226,9 +263,13 @@ export async function nativeApproval(plan,{
   const rl=createInterface({input:process.stdin,output:process.stdout});
   try{
     // Read-only display contains no credentials and cannot be used for Worker.
-    console.error('Package-only native '+plan.platform+' '+
-      nativeApprovalDescription(plan,{action})+' (NO TUNNEL CUTOVER).');
-    console.error('Type EXACT transaction ID to approve this native package effect:');
+    console.error((plan.connectionMigrationRequested===true
+      ?'Package + client connection native ':'Package-only native ')+plan.platform+' '+
+      nativeApprovalDescription(plan,{action})+
+      (plan.connectionMigrationRequested===true
+        ?' (AUTHENTICATED CHAT WITNESS REQUIRED; NO J01).'
+        :' (NO TUNNEL CUTOVER).'));
+    console.error('Type EXACT transaction ID to approve the displayed scope:');
     const got=await rl.question('ID> ');
     if(got.trim()!==plan.transactionId)
       fail('UNIVERSAL_NATIVE_OWNER_DECLINED');
@@ -242,22 +283,60 @@ export async function nativeCli(argv=process.argv.slice(2)){
   // override Windows Task Scheduler until that installed OS adapter is proven.
   if(readOnly==='activationWitness'){
     if(argv.length!==2)fail('UNIVERSAL_NATIVE_CLI_ARGUMENTS_INVALID');
-    if(process.platform!=='linux')
-      fail('RC012_NATIVE_WINDOWS_WITNESS_STATUS_NOT_QUALIFIED');
-    const {observeLinuxActivationWitness}=await import('./native-activation-witness.mjs');
-    return observeLinuxActivationWitness({profile:argv[1]});
+    if(process.platform==='linux'){
+      const {observeLinuxActivationWitness}=await import('./native-activation-witness.mjs');
+      return observeLinuxActivationWitness({profile:argv[1]});
+    }
+    if(process.platform==='win32'){
+      const {observeWindowsActivationWitness}=await import('./native-activation-witness-windows.mjs');
+      return observeWindowsActivationWitness({profile:argv[1]});
+    }
+    fail('RC012_ACTIVATION_WITNESS_PLATFORM_UNSUPPORTED');
   }
   if(readOnly==='activationService'){
     if(argv.length!==1)fail('UNIVERSAL_NATIVE_CLI_ARGUMENTS_INVALID');
-    if(process.platform!=='linux')
-      fail('RC012_NATIVE_WINDOWS_PRODUCTION_SERVICE_NOT_QUALIFIED');
-    const {createNativeLinuxProductionService}=await import('./native-production-systemd.mjs');
-    const s=createNativeLinuxProductionService().read();
-    return {schema:'rc012-native-production-service-status-v1',
-      platform:'linux',scope:s.scope,installedModule:s.installedModule,
-      nativeCandidateServiceObserved:true,legacyServiceObserved:true,
-      productionServiceEffectAuthorized:false,workerGrantIssued:false,
-      mainMcpCutover:false,changesApplied:false};
+    if(process.platform==='linux'){
+      const {createNativeLinuxProductionService}=await import('./native-production-systemd.mjs');
+      const s=createNativeLinuxProductionService().read();
+      return {schema:'rc012-native-production-service-status-v1',
+        platform:'linux',scope:s.scope,installedModule:s.installedModule,
+        nativeCandidateServiceObserved:true,legacyServiceObserved:true,
+        productionServiceEffectAuthorized:false,workerGrantIssued:false,
+        mainMcpCutover:false,changesApplied:false};
+    }
+    if(process.platform==='win32'){
+      const {createNativeWindowsOwnerService}=await import('./native-production-windows.mjs');
+      const s=createNativeWindowsOwnerService().read();
+      return {schema:'rc012-native-production-service-status-v1',
+        platform:'windows',scope:s.scope,taskRegistered:s.taskRegistered,
+        ownerBound:s.ownerBound,nativeCandidateServiceObserved:false,
+        legacyServiceObserved:false,legacyObservationQualified:false,
+        productionServiceEffectAuthorized:false,workerGrantIssued:false,
+        mainMcpCutover:false,changesApplied:false};
+    }
+    fail('RC012_ACTIVATION_SERVICE_PLATFORM_UNSUPPORTED');
+  }
+  if(readOnly==='activationReadiness'){
+    if(argv.length!==1)fail('UNIVERSAL_NATIVE_CLI_ARGUMENTS_INVALID');
+    const {inspectNativeActivationReadiness}=await import('./native-activation-readiness.mjs');
+    return inspectNativeActivationReadiness();
+  }
+  if(['connectionPreflight','connectionIngress','connectionStatus'].includes(readOnly)){
+    // One profile/port contract for all read-only connection observations.
+    if(argv.length!==3||typeof argv[1]!=='string'
+      ||!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(argv[1])
+      ||['.','..'].includes(argv[1])
+      ||typeof argv[2]!=='string'||!/^[1-9][0-9]{3,4}$/.test(argv[2])
+      ||Number(argv[2])<1024||Number(argv[2])>65535)
+      fail('UNIVERSAL_NATIVE_CLI_ARGUMENTS_INVALID');
+    const args={profile:argv[1],protectedPort:Number(argv[2])};
+    const {inspectConnectionPreflight,inspectConnectionStatus}=
+      await import('./native-connection-preflight.mjs');
+    const {inspectConnectionIngress}=await import('./native-connection-ingress.mjs');
+    const observe={connectionPreflight:inspectConnectionPreflight,
+      connectionIngress:inspectConnectionIngress,connectionStatus:inspectConnectionStatus};
+    const result=await observe[readOnly](args);
+    return result;
   }
   // Trusted owner GH CLI, explicit immutable repository ID and tag; read-only.
   // A publication observation is NOT a grant, install, approval or cutover.
@@ -339,6 +418,18 @@ export async function nativeCli(argv=process.argv.slice(2)){
         ||proof.rollbackSha256!==input.previous.sha256)
       ||fresh&&proof.rollbackTarget!=='NATIVE_ABSENCE')
       fail('UNIVERSAL_NATIVE_PROVENANCE_MISMATCH');
+    // Only AFTER independent source/provenance validation can an upgrade
+    // reach Canary admission. Never mask a missing signed rollback pin.
+    // A read-only --plan is not owner approval or permission for an effect.
+    // Load the OS Canary probe only after verified publisher/rollback
+    // provenance. A malformed CLI request must produce exactly one bounded
+    // JSON denial, even on Node 22 where loading the native SQLite transitive
+    // module emits an ExperimentalWarning on stderr.
+    const {assertWindowsCanaryUpgradeSafe}=await import(
+      './native-canary-upgrade-gate-windows.mjs');
+    await assertWindowsCanaryUpgradeSafe({
+      platform:os,installationKind:input.installationKind
+    });
   }
   const journal=mode==='plan'?undefined:createNativeFileJournal();
   const result=await executeNativeTransaction({

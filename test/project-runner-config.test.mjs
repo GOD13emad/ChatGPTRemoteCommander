@@ -364,3 +364,34 @@ test('shared runner boundary retains owner-authorized Codex without enabling una
   }
  }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
+
+test('broker-enrolled FULL_ACCESS retains explicit runner policy but never creates a provider',()=>{
+ const cfg=base();
+ cfg.capabilityProfile.tier='FULL_ACCESS';
+ cfg.capabilityProfile.source='native-broker-verified-enrollment';
+ const qualified=applyProjectRunnerConfig(cfg,{platform:'linux'});
+ assert.equal(qualified.status,'NO_AUTOMATIC_MODEL_PROVIDER');
+ assert.equal(qualified.config.durableWorkflows.runner.enabled,false);
+ const root=temp();
+ try{
+  const executable=makeCommand(root,'linux');
+  const requested=base({runner:{enabled:true,autoTick:false,provider:{
+    kind:'command',executable,timeoutMs:30000}}});
+  requested.capabilityProfile.tier='FULL_ACCESS';
+  requested.capabilityProfile.source='native-broker-verified-enrollment';
+  const accepted=applyProjectRunnerConfig(requested,{platform:'linux'});
+  assert.equal(accepted.status,'PRESERVED_EXPLICIT_NON_CODEX_PROVIDER');
+  assert.equal(accepted.config.durableWorkflows.runner.enabled,true);
+  for(const mutate of [
+    p=>{p.source='unverified-owner';},
+    p=>{p.persistAcrossUpdates=false;},
+    p=>{p.explicitlyAuthorized=false;}
+  ]){
+    const altered=structuredClone(requested);
+    mutate(altered.capabilityProfile);
+    const denied=applyProjectRunnerConfig(altered,{platform:'linux'});
+    assert.equal(denied.status,'AUTHORITY_DISABLED');
+    assert.equal(denied.config.durableWorkflows.runner.enabled,false);
+  }
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});

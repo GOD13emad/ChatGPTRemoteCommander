@@ -3,8 +3,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {createV012PrivateCoreRuntime} from '../src/v012-private-core-runtime.mjs';
-import {assertOwnerPairEnrollmentScope,createOwnerPrivatePairBootstrap}
+import os from 'node:os';
+import {createV012PrivateCoreRuntime} from '../src/private-core-runtime.mjs';
+import {assertOwnerPairEnrollmentScope,createOwnerPrivatePairBootstrap,
+  resolveOwnerPrivateCoreConfigDirectory}
   from '../src/rc012-owner-enrolled-no-grant-bootstrap-linux.mjs';
 
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
@@ -42,7 +44,7 @@ test('private native worker registration uses only the Core-owned durable Workfl
 test('no-grant owner native canary uses the EXACT checkout Core runtime, never installed dev.12',()=>{
   assert.equal(typeof createV012PrivateCoreRuntime,'function');
   const src=fs.readFileSync(core,'utf8');
-  assert.match(src,/from '\.\.\/src\/v012-private-core-runtime\.mjs';/);
+  assert.match(src,/from '\.\.\/src\/private-core-runtime\.mjs';/);
   assert.doesNotMatch(src,/from '\/usr\/lib\/chatgpt-remote-commander\/app\/src\//);
   assert.match(src,/RC012_CORE_BROKER_QA_SCOPE[^\n]+NO_EFFECTS/);
   assert.match(src,/RC012_NATIVE_OWNER_J01_PAIR_BIND_PROBE/);
@@ -79,7 +81,7 @@ test('production and QA Witness broker entry points have fixed modes and canonic
   const runner=fs.readFileSync(path.join(root,'tools/qa-v012-protected-broker-run-linux.sh'),'utf8');
   assert.match(production,/runLinuxNativeTunnelObserverBroker\(\{qa:false\}\)/);
   assert.match(qa,/runLinuxNativeTunnelObserverBroker\(\{qa:true\}\)/);
-  assert.match(core,/resolveLinuxNativeOwnerWitnessPaths\(\{[\s\S]*?qa\s*\}\)/);
+  assert.match(core,/resolveLinuxNativeOwnerWitnessPaths\(\{[\s\S]*?qa,\s*socketPath:process\.env\.RC012_OWNER_WITNESS_SOCKET_PATH\s*\}\)/);
   assert.match(core,/RC012_NATIVE_BROKER_LEGACY_PATH_MISMATCH/);
   assert.match(runner,/linux-native-tunnel-observer-broker-qa\.mjs/);
 });
@@ -121,4 +123,55 @@ test('J01 QA timeouts outlive native dialog and remain fail-closed',()=>{
   assert.ok(brokerMs>coreMs,'native broker must outlive core unit');
   assert.match(runner,/RC012_QA_J01_OWNER_BIND:-0/);
   assert.match(runner,/systemctl --user stop "\$qaUnit.service"/);
+});
+
+test('owner-private Core profile resolver selects only enumerated owner directories', {
+ skip:process.platform!=='linux'
+},t=>{
+ const home=fs.mkdtempSync(path.join(os.tmpdir(),'rc-mmz-core-profile-'));
+ t.after(()=>{
+   const st=fs.lstatSync(home,{throwIfNoEntry:false});
+   if(st){
+     assert.ok(st.isDirectory()&&!st.isSymbolicLink());
+     fs.rmSync(home,{recursive:true,force:true});
+   }
+   assert.equal(fs.existsSync(home),false);
+ });
+ const uid=process.getuid();
+ const profilesRoot=path.join(home,'.local','state',
+   'chatgpt-remote-commander','profiles');
+ const trusted=path.join(profilesRoot,'MMZ');
+ fs.mkdirSync(trusted,{recursive:true,mode:0o700});
+ fs.chmodSync(profilesRoot,0o700);
+ fs.chmodSync(trusted,0o700);
+ const input={home,uid};
+ assert.equal(resolveOwnerPrivateCoreConfigDirectory({
+   ...input,profileId:'MMZ'
+ }),trusted);
+ for(const profileId of ['../MMZ','MMZ/other','MMZ\\other',
+   'MMZ\n','MMZ\r\n','/etc/passwd','']){
+   assert.throws(()=>resolveOwnerPrivateCoreConfigDirectory({
+     ...input,profileId
+   }),{code:'RC012_OWNER_BOOTSTRAP_SCOPE_REQUIRED'});
+ }
+ assert.throws(()=>resolveOwnerPrivateCoreConfigDirectory({
+   ...input,profileId:'not-enrolled'
+ }),{code:'RC012_OWNER_BOOTSTRAP_DIRECTORY_NOT_PRIVATE'});
+ fs.symlinkSync(trusted,path.join(profilesRoot,'alias'));
+ assert.throws(()=>resolveOwnerPrivateCoreConfigDirectory({
+   ...input,profileId:'alias'
+ }),{code:'RC012_OWNER_BOOTSTRAP_DIRECTORY_NOT_PRIVATE'});
+ fs.chmodSync(trusted,0o755);
+ assert.throws(()=>resolveOwnerPrivateCoreConfigDirectory({
+   ...input,profileId:'MMZ'
+ }),{code:'RC012_OWNER_BOOTSTRAP_DIRECTORY_NOT_PRIVATE'});
+ fs.chmodSync(trusted,0o700);
+ fs.chmodSync(profilesRoot,0o777);
+ assert.throws(()=>resolveOwnerPrivateCoreConfigDirectory({
+   ...input,profileId:'MMZ'
+ }),{code:'RC012_OWNER_BOOTSTRAP_DIRECTORY_NOT_PRIVATE'});
+ fs.chmodSync(profilesRoot,0o700);
+ assert.equal(resolveOwnerPrivateCoreConfigDirectory({
+   ...input,profileId:'MMZ'
+ }),trusted);
 });

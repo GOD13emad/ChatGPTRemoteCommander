@@ -105,6 +105,39 @@ export function deriveCapabilitySet(config = {}) {
   return [...out].sort();
 }
 
+
+// RC-HYBRID-DUAL-AI-20261208: intent-only contract for the ONE Hybrid Router.
+// Capability profile is configuration, never a proof of current ChatGPT
+// identity, enrolled native owner, signed Worker scope, or OS authorization.
+// Consumers MUST use the central owner/client Broker before any effect.
+export function deriveHybridRouteIntent(config = {}) {
+  const profile = config?.capabilityProfile ?? {};
+  const rawTier = profile?.tier;
+  const tier = ['STANDARD', 'FULL_POWER', 'FULL_ACCESS'].includes(rawTier) ? rawTier : 'STANDARD';
+  const disabled = Array.isArray(profile?.disabledCapabilities) ? profile.disabledCapabilities : [];
+  const powerRequested = (tier === 'FULL_POWER' || tier === 'FULL_ACCESS')
+    && profile?.explicitlyAuthorized === true && config?.powerMode?.enabled === true;
+  const browserEligible = powerRequested && config?.powerMode?.browserControl?.enabled === true
+    && !disabled.includes('browser.background');
+  const workflowsRequested = browserEligible && config?.durableWorkflows?.enabled === true
+    && !disabled.includes('workflow.durable');
+  return Object.freeze({
+    contract: 'rc-hybrid-route-intent/1',
+    tier,
+    preferredBrowserRoute: browserEligible ? 'EXISTING_SAME_OWNER_VIA_BROKER' : 'OWNED_ISOLATED',
+    browserWorkflowsRequested: workflowsRequested,
+    backgroundFirst: true,
+    requireVerifiedCurrentAIClient: true,
+    requireNativeOwnerSession: true,
+    requireScopedSignedWorkerForEffects: true,
+    requireExactTargetAndRevocation: true,
+    nativeCredentialHandling: 'OWNER_OS_ONLY_NO_EXPORT',
+    foregroundPolicy: 'EXPLICIT_CURRENT_TARGET_ONLY',
+    effectiveSessionReuseGrant: false,
+    effectiveWorkflowGrant: false
+  });
+}
+
 export function normalizeCapabilityProfile(profile, config, { id = 'default', legacyExplicit = false } = {}) {
   const current = profile && typeof profile === 'object' && !Array.isArray(profile) ? clone(profile) : {};
   const inferredFull = config?.powerMode?.enabled === true && config?.powerMode?.fullFilesystem === true;
@@ -322,6 +355,11 @@ export function migrateCapabilityConfig({
     disabledCapabilities: [...disabled].sort(),
     source: requestFullAccess ? 'native-broker-verified-enrollment' : requestPower || requestStandard ? 'explicit-user-authorization' : prior.source
   }, next, { id: profileId, legacyExplicit: hadExisting });
+  // This is only a ROUTING PREFERENCE. The effective owner-profile and
+  // workflow permissions stay false until the independent native Broker
+  // admits the current owner, current AI client, scope and signed Worker.
+  next.powerMode.browserControl.requestedRoutePreference =
+    deriveHybridRouteIntent(next).preferredBrowserRoute;
 
   return {
     config: next,

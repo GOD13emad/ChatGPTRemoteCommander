@@ -97,15 +97,15 @@ test "$(node -p 'require(process.argv[1]).version' "$APP/package.json")" = "$VER
 # Every build of the single v0.12 Linux product MUST contain the real protected
 # Core + J01 + signed Worker implementation. Version strings alone are not proof.
 for rel in \
- src/server-v0.3.mjs src/v012-private-core-runtime.mjs \
- src/v012-owner-native-host-lease-bootstrap.mjs \
- src/v012-host-global-operation-lease.mjs \
- src/v012-windows-host-global-lease-acl.mjs \
+ src/server-v0.3.mjs src/private-core-runtime.mjs \
+ src/owner-native-host-lease-bootstrap.mjs \
+ src/host-global-operation-lease.mjs \
+ src/windows-host-global-lease-acl.mjs \
  src/v2-private-pair-mcp-http-ingress.mjs \
  src/v2-private-tunnel-https-gateway.mjs \
  src/v2-private-pair-operation-gate.mjs \
  src/v2-private-signed-worker-grant-adapter.mjs \
- src/v101-private-pair-native-owner-stack.mjs \
+ src/private-pair-native-owner-stack.mjs \
  src/native-owner-session-provider-linux.mjs \
  src/native-tunnel-attestor.mjs; do
   [[ -f "$APP/$rel" && ! -L "$APP/$rel" && -s "$APP/$rel" ]] || {

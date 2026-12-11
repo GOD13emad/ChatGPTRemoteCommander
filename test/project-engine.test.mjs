@@ -260,3 +260,15 @@ test('a changed runner policy cannot resolve an old input request',async()=>{
     const result=await f.api.execute('workflow_run_status',{runId:'run-one'});assert.equal(result.status,'BLOCKED');assert.equal(result.lastCode,'PROJECT_POLICY_CHANGED');assert.equal(f.calls,0);
   }finally{await f.dispose();}
 });
+
+test('owner-configured project runner permits a 24-hour renewable execution window',async()=>{
+ const f=fixture(async()=>ask(),{runner:{maxDurationMs:86_400_000}});
+ try{
+  await f.create();
+  const t=Date.now();
+  const run=await f.start({durationMs:86_400_000});
+  assert.ok(run.deadline-t>86_399_000);
+  assert.ok(run.deadline-t<=86_401_000);
+  assert.equal(run.status,'QUEUED');
+ }finally{await f.dispose();}
+});

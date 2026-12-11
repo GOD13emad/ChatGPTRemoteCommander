@@ -35,8 +35,8 @@ test('RC012 owner-facing four-component development label maps to valid three-co
   ]) {
     assert.equal(version, manifest.sourceVersion, name + ' version must match exactly');
   }
-  assert.equal(manifest.displayVersion, '0.12.0.98');
-  assert.equal(manifest.sourceVersion, '0.12.0-dev.98');
+  assert.equal(manifest.displayVersion, '0.12.0.122');
+  assert.equal(manifest.sourceVersion, '0.12.0-dev.122');
   assert.equal(manifest.firstStable, '0.12.1');
   assert.equal(manifest.status, 'INTEGRATION_CANDIDATE_NOT_FINAL');
   assert.equal(manifest.channel, 'development');
@@ -58,11 +58,32 @@ test('native build and runtime identities are exactly pinned and old stable is d
     lockRootVersion:version, runtimeVersion:version,
     train:{...manifest, sourceVersion:version}});
   assert.equal(verifyBuildIdentity(same(manifest.sourceVersion)).buildIntent, 'development-no-promote');
-  assert.throws(() => verifyBuildIdentity(same('0.12.0')), /RC012_NATIVE_BUILD_IDENTITY_DENIED/);
+  assert.throws(() => verifyBuildIdentity(same('0.12.0')), /NATIVE_BUILD_IDENTITY_DENIED/);
   const stable = same('0.12.1');
   stable.train.nativeBuildIntent = 'stable-version-no-promote';
   assert.deepEqual(verifyBuildIdentity(stable), {version:'0.12.1', buildIntent:'stable-version-no-promote',
     publicationApproved:false, installationApproved:false});
   const { verifyV012Publication } = await import('../tools/universal-install/release-admission-0.12.mjs');
   assert.throws(() => verifyV012Publication('0.12.1', 'v0.12.1', stable.train), /APPROVAL_DENIED/);
+});
+
+test('the real Windows owner Canary CAS regression is mandatory in both CI gates',()=>{
+  const script=json('package.json').scripts['test:universal-install'];
+  const workflow=readFileSync(join(root,'.github/workflows/unified-installer-pilot.yml'),'utf8');
+  const required='test/native-canary-package-transition-windows.test.mjs';
+  assert.ok(script.includes(required),'the general installer CI must run real Windows CAS tests');
+  assert.match(workflow,/run:\s*node --test[^\r\n]*test\/native-canary-package-transition-windows\.test\.mjs/,
+    'source-pinned NoPromote installer must run the same real Windows CAS tests');
+});
+
+test('source-pinned manual NoPromote workflow is SHA-isolated from later manual version bumps',()=>{
+  const workflow=readFileSync(join(root,'.github/workflows/unified-installer-pilot.yml'),'utf8');
+  const required="  group: unified-pilot-"+'$'+"{{ github.event_name == 'workflow_dispatch' && github.sha || github.ref }}";
+  assert.ok(workflow.includes(required),'manual NoPromote acceptance must be keyed by immutable triggering SHA');
+  assert.match(workflow,/cancel-in-progress:\s*true/,'latest PR cancellation remains active');
+  const group=(event,sha,ref)=>'unified-pilot-'+(event==='workflow_dispatch'?sha:ref);
+  assert.notEqual(group('workflow_dispatch','a'.repeat(40),'refs/heads/feat/x'),
+    group('workflow_dispatch','b'.repeat(40),'refs/heads/feat/x'));
+  assert.equal(group('pull_request','a'.repeat(40),'refs/pull/936/merge'),
+    group('pull_request','b'.repeat(40),'refs/pull/936/merge'));
 });

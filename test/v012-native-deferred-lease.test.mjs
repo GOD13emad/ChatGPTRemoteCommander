@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {randomUUID} from 'node:crypto';
-import {createV012HostGlobalOperationLease,createV012WindowsHostGlobalOperationLease} from '../src/v012-host-global-operation-lease.mjs';
+import {createV012HostGlobalOperationLease,createV012WindowsHostGlobalOperationLease} from '../src/host-global-operation-lease.mjs';
 import {ensureWindowsMonitorDirectories} from '../src/browser-companion-windows-private.mjs';
 import {runContainedProjectCommand,serializeProcessCessationProof,processContainmentAvailable} from '../src/process-containment.mjs';
 const HOST='native-deferred-fixture',INPUT='1'.repeat(64);

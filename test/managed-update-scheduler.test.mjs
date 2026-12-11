@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {linuxUnitFiles,deployManagedUpdaterSources}
+import {linuxUnitFiles,deployManagedUpdaterSources,
+  selectScheduledNodeBinary,trustedLinuxPackagedNodeMetadata,
+  isExactOwnerWindowsStageTask}
   from '../tools/universal-install/managed-update-scheduler.mjs';
 
 test('universal scheduler runs only the user-local signed staging command',()=>{
@@ -201,4 +203,220 @@ test('updater source pin rejects substitution between metadata validation and re
    t.mock.restoreAll();
    fs.rmSync(root,{recursive:true,force:true});
  }
+});
+
+// A real DEB embeds Node at one root-owned path. The updater timer must not
+// become unavailable when the separately installed dev23 QA tree is retired.
+test('native updater timer selects trusted installed Linux Node over old runtime',()=>{
+ const packaged='/usr/lib/chatgpt-remote-commander/runtime/node';
+ const st={uid:0,nlink:1,mode:0o100755,
+   isFile:()=>true,isSymbolicLink:()=>false};
+ const checks=[];
+ assert.equal(selectScheduledNodeBinary({platform:'linux',
+   currentExecutable:'/home/owner/dev23-qa/node',
+   linuxPackageNode:packaged,stat:file=>file===packaged?st:null,
+   checkChain:dir=>checks.push(dir)}),packaged);
+ assert.deepEqual(checks,['/usr/lib/chatgpt-remote-commander/runtime']);
+ for(const untrusted of [{...st,uid:1000},{...st,nlink:2},
+   {...st,mode:0o100777},{...st,mode:0o100644},
+   {...st,isSymbolicLink:()=>true},{...st,uid:undefined}]){
+   assert.equal(trustedLinuxPackagedNodeMetadata(untrusted),false);
+   assert.throws(()=>selectScheduledNodeBinary({platform:'linux',
+     currentExecutable:'/home/owner/dev23-qa/node',linuxPackageNode:packaged,
+     stat:file=>file===packaged?untrusted:null,checkChain:()=>{}}),
+     /NODE_RUNTIME_UNTRUSTED/);
+ }
+});
+
+test('clean host timer uses currently running Node, not PATH or old dev23',()=>{
+ const running=process.platform==='win32'
+   ?'C:\\Program Files\\nodejs\\node.exe':'/opt/native-node/bin/node';
+ const st={nlink:1,isFile:()=>true,isSymbolicLink:()=>false};
+ const pathOS=process.platform==='win32'?'win32':'linux';
+ assert.equal(selectScheduledNodeBinary({platform:pathOS,
+   currentExecutable:running,stat:file=>file===running?st:null,
+   checkChain:()=>{}}),running);
+ assert.throws(()=>selectScheduledNodeBinary({platform:pathOS,
+   currentExecutable:'node',stat:file=>file==='node'?st:null,checkChain:()=>{}}),
+   /NODE_RUNTIME_UNTRUSTED/);
+ assert.throws(()=>selectScheduledNodeBinary({platform:pathOS,
+   currentExecutable:running,stat:file=>file===running?{...st,nlink:2}:null,
+   checkChain:()=>{}}),/NODE_RUNTIME_UNTRUSTED/);
+});
+
+
+// Existing Windows scheduler registration is idempotent ONLY for exact task
+// identity, owner, 6h timer, and limited privileges. This runs on both OSes
+// without executing or registering a Windows Task.
+test('existing Windows signed-stage task is accepted only with exact owner, action and schedule',()=>{
+  const nodeBinary='C:\\Program Files\\nodejs\\node.exe';
+  const runner='C:\\Users\\Owner\\AppData\\Local\\ChatGPTRemoteCommander\\native-auto-updater\\managed-updates.mjs';
+  const ownerSid='S-1-5-21-10-20-30-1001';
+  const xml=[
+    '<?xml version="1.0" encoding="UTF-16"?>',
+    '<Task xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">',
+    '<Triggers><TimeTrigger><StartBoundary>2026-01-01T00:00:00</StartBoundary><Repetition><Interval>PT6H</Interval></Repetition></TimeTrigger></Triggers>',
+    '<Principals><Principal id="Author"><UserId>'+ownerSid+'</UserId>',
+    '<LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>',
+    '<Actions Context="Author"><Exec><Command>'+nodeBinary+'</Command>',
+    '<Arguments>"'+runner+'" --stage</Arguments></Exec></Actions></Task>'
+  ].join('\n');
+  const exact={xml,ownerSid,nodeBinary,runner};
+  assert.equal(isExactOwnerWindowsStageTask(exact),true);
+  assert.equal(isExactOwnerWindowsStageTask({...exact,
+    nodeBinary:'c:\\program files\\nodejs\\NODE.exe'}),true,
+    'Windows OS paths are case-insensitive, not name-only');
+  for(const [idx,changed] of [
+    {...exact,ownerSid:'S-1-5-21-10-20-30-1002'},
+    {...exact,nodeBinary:'C:\\Other\\node.exe'},
+    {...exact,runner:runner+'.old'},
+    {...exact,xml:xml.replace('PT6H','PT1H')},
+    {...exact,xml:xml.replace('LeastPrivilege','HighestAvailable')},
+    {...exact,xml:xml.replace('InteractiveToken','Password')},
+    {...exact,xml:xml.replace(' --stage',' --apply')},
+    {...exact,xml:xml.replace('<Exec>','<Exec/><Exec>')},
+    {...exact,xml:xml.replace('</Actions>','<ComHandler/></Actions>')},
+    {...exact,xml:xml.replace('</Triggers>','<LogonTrigger/></Triggers>')},
+    {...exact,xml:xml.replace('</Exec>','<WorkingDirectory>C:\\Outside</WorkingDirectory></Exec>')},
+    // All keep the owner/action/schedule otherwise identical.
+    {...exact,xml:xml.replace('xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task"',
+      'xmlns="https://attacker.invalid/?x=http://schemas.microsoft.com/windows/2004/02/mit/task"')},
+    {...exact,xml:xml.replace('xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task"',
+      'xmlns="https://attacker.invalid" note="http://schemas.microsoft.com/windows/2004/02/mit/task"')},
+    {...exact,xml:xml.replace('xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task"',
+      'note=\'fake xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task"\'')},
+    {...exact,xml:xml.replace('xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task"',
+      'xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task" xmlns="https://attacker.invalid"')},
+    {...exact,xml:xml.replace('xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task"',
+      'xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task" xmlns:evil="https://attacker.invalid"')},
+    // A valid Microsoft root cannot authenticate descendants rebound to
+    // a foreign default XML namespace (Actions, trigger or principal).
+    {...exact,xml:xml.replace('<Actions Context="Author">',
+      '<Actions xmlns="https://attacker.invalid" Context="Author">')},
+    {...exact,xml:xml.replace('<Triggers>',
+      '<Triggers xmlns="https://attacker.invalid">')},
+    {...exact,xml:xml.replace('<Principals>',
+      '<Principals xmlns="https://attacker.invalid">')},
+    {...exact,xml:xml.replace('<Exec>',
+      '<Exec xmlns="https://attacker.invalid">')},
+    {...exact,xml:xml.replace('<TimeTrigger>',
+      '<TimeTrigger xmlns="https://attacker.invalid">')},
+    {...exact,xml:xml.replace('<Task xmlns=', '<Other/><Task xmlns=')},
+    {...exact,xml:xml.replace('</Task>', '</Task><Task xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task"></Task>')},
+    {...exact,xml:xml.replace('<Task xmlns=', '<x:Task xmlns=')},
+    {...exact,xml:''},
+    {...exact,xml:'<Task/>'.repeat(10000)}
+  ].entries())assert.equal(isExactOwnerWindowsStageTask(changed),false,
+    'mutation '+idx+' must never be treated as our stage-only timer');
+});
+
+test('Windows native omitted LUA RunLevel and exact quoted Command preserve strict owner timer',()=>{
+  const nodeBinary='C:\\Program Files\\nodejs\\node.exe';
+  const runner='C:\\Users\\Owner\\AppData\\Local\\ChatGPTRemoteCommander\\native-auto-updater\\managed-updates.mjs';
+  const ownerSid='S-1-5-21-10-20-30-1001';
+  const xml=[
+    '<?xml version="1.0" encoding="UTF-16"?>',
+    '<Task xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">',
+    '<Triggers><TimeTrigger><StartBoundary>2026-01-01T00:00:00</StartBoundary>',
+    '<Repetition><Interval>PT6H</Interval></Repetition></TimeTrigger></Triggers>',
+    '<Principals><Principal id="Author"><UserId>'+ownerSid+'</UserId>',
+    '<LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>',
+    '<Actions Context="Author"><Exec><Command>'+nodeBinary+'</Command>',
+    '<Arguments>"'+runner+'" --stage</Arguments></Exec></Actions></Task>'
+  ].join('\n');
+  const accepts=input=>isExactOwnerWindowsStageTask({xml:input,ownerSid,nodeBinary,runner});
+  const omitted=xml.replace('<RunLevel>LeastPrivilege</RunLevel>','');
+  assert.equal(accepts(omitted),true,'Task Scheduler omitted RunLevel means default LUA');
+  const quoted=xml.replace('<Command>'+nodeBinary+'</Command>',
+    '<Command>"'+nodeBinary+'"</Command>');
+  assert.equal(accepts(quoted),true,'one exact outer pair of schtasks quotes');
+  assert.equal(accepts(quoted.replace('"'+nodeBinary+'"','&quot;'+nodeBinary+'&quot;')),true);
+  for(const changed of [
+    omitted.replace('</Principal>','<GroupId>S-1-5-32-544</GroupId></Principal>'),
+    omitted.replace('</Principal>','<RunLevel/></Principal>'),
+    omitted.replace('</Principal>','<RunLevel>HighestAvailable</RunLevel></Principal>'),
+    omitted.replace('</Principal>','<RunLevel>LeastPrivilege</RunLevel><RunLevel>HighestAvailable</RunLevel></Principal>'),
+    omitted.replace('</Principals>','</Principals><RunLevel>LeastPrivilege</RunLevel>'),
+    omitted.replace('</Principal>','<ns:RunLevel>HighestAvailable</ns:RunLevel></Principal>'),
+    quoted.replace('"'+nodeBinary+'"','""'+nodeBinary+'""'),
+    quoted.replace('"'+nodeBinary+'"','"C:\\Other\\node.exe"'),
+    quoted.replace('"'+nodeBinary+'"','"'+nodeBinary),
+    quoted.replace('"'+nodeBinary+'"','"'+nodeBinary+'" '),
+    omitted.replace('</Triggers>','<IdleTrigger/></Triggers>'),
+    omitted.replace('</TimeTrigger>','<RandomDelay>PT1H</RandomDelay></TimeTrigger>'),
+    omitted.replace('<StartBoundary>2026-01-01T00:00:00</StartBoundary>',''),
+    omitted.replace(' --stage',' --apply')
+  ])assert.equal(accepts(changed),false,'foreign/ambiguous/elevated task must be denied');
+});
+
+test('Windows existing stage task rejects explicit disabled task or trigger while accepting schema defaults',()=>{
+  const nodeBinary='C:\\Program Files\\nodejs\\node.exe';
+  const runner='C:\\Users\\Owner\\AppData\\Local\\ChatGPTRemoteCommander\\native-auto-updater\\managed-updates.mjs';
+  const ownerSid='S-1-5-21-10-20-30-1001';
+  const xml=[
+    '<?xml version="1.0" encoding="UTF-16"?>',
+    '<Task xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">',
+    '<Triggers><TimeTrigger><StartBoundary>2026-01-01T00:00:00</StartBoundary><Repetition><Interval>PT6H</Interval></Repetition></TimeTrigger></Triggers>',
+    '<Principals><Principal id="Author"><UserId>'+ownerSid+'</UserId>',
+    '<LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>',
+    '<Actions Context="Author"><Exec><Command>'+nodeBinary+'</Command>',
+    '<Arguments>"'+runner+'" --stage</Arguments></Exec></Actions></Task>'
+  ].join('\n');
+  const accepts=xml=>isExactOwnerWindowsStageTask({xml,ownerSid,nodeBinary,runner});
+  assert.equal(accepts(xml),true,'Task Scheduler omitted Enabled implies schema default true');
+  for(const enabled of ['true','1']){
+    assert.equal(accepts(xml.replace('</Task>','<Settings><Enabled>'+enabled+'</Enabled></Settings></Task>')),true,
+      'explicitly enabled task '+enabled);
+    assert.equal(accepts(xml.replace('<TimeTrigger>','<TimeTrigger><Enabled>'+enabled+'</Enabled>')),true,
+      'explicitly enabled trigger '+enabled);
+  }
+  for(const enabled of ['false','0']){
+    assert.equal(accepts(xml.replace('</Task>','<Settings><Enabled>'+enabled+'</Enabled></Settings></Task>')),false,
+      'disabled task settings '+enabled+' must reconcile');
+    assert.equal(accepts(xml.replace('<TimeTrigger>','<TimeTrigger><Enabled>'+enabled+'</Enabled>')),false,
+      'disabled trigger '+enabled+' must reconcile');
+  }
+  for(const changed of [
+    xml.replace('</Task>','<Settings><Enabled>false</Enabled><Enabled>true</Enabled></Settings></Task>'),
+    xml.replace('<TimeTrigger>','<TimeTrigger><Enabled>false</Enabled><Enabled>true</Enabled>'),
+    xml.replace('</Task>','<Settings><Enabled/></Settings></Task>'),
+    xml.replace('<TimeTrigger>','<TimeTrigger><Enabled>&#116;rue</Enabled>'),
+    xml.replace('</Task>','<Settings><Enabled>TRUE</Enabled></Settings></Task>')
+  ])assert.equal(accepts(changed),false,'ambiguous or noncanonical Enabled must reconcile');
+});
+
+test('Windows owner timer rejects all extra schedule and action siblings and missing StartBoundary',()=>{
+  const nodeBinary='C:\\Program Files\\nodejs\\node.exe';
+  const runner='C:\\Users\\Owner\\AppData\\Local\\ChatGPTRemoteCommander\\native-auto-updater\\managed-updates.mjs';
+  const ownerSid='S-1-5-21-10-20-30-1001';
+  const xml=[
+    '<?xml version="1.0" encoding="UTF-16"?>',
+    '<Task xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">',
+    '<Triggers><TimeTrigger><StartBoundary>2026-01-01T00:00:00</StartBoundary>',
+    '<Repetition><Interval>PT6H</Interval></Repetition></TimeTrigger></Triggers>',
+    '<Principals><Principal id="Author"><UserId>'+ownerSid+'</UserId>',
+    '<LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>',
+    '<Actions Context="Author"><Exec><Command>'+nodeBinary+'</Command>',
+    '<Arguments>"'+runner+'" --stage</Arguments></Exec></Actions></Task>'
+  ].join('\n');
+  const accepts=input=>isExactOwnerWindowsStageTask({xml:input,ownerSid,nodeBinary,runner});
+  assert.equal(accepts(xml),true);
+  const changes=[
+    xml.replace('</Triggers>','<IdleTrigger><StartBoundary>2026-01-01T00:00:00</StartBoundary></IdleTrigger></Triggers>'),
+    xml.replace('</Triggers>','<IdleTrigger/></Triggers>'),
+    xml.replace('<StartBoundary>2026-01-01T00:00:00</StartBoundary>',''),
+    xml.replace('<StartBoundary>2026-01-01T00:00:00</StartBoundary>','<StartBoundary>not-a-date</StartBoundary>'),
+    xml.replace('</TimeTrigger>','<RandomDelay>PT5H</RandomDelay></TimeTrigger>'),
+    xml.replace('</StartBoundary>','</StartBoundary><EndBoundary>2026-01-02T00:00:00</EndBoundary>'),
+    xml.replace('</Interval>','</Interval><Duration>PT1M</Duration>'),
+    xml.replace('</Exec>','</Exec><SendEmail><To>qa@example.invalid</To></SendEmail>'),
+    xml.replace('</Exec>','</Exec><ShowMessage><Title>X</Title><Body>Y</Body></ShowMessage>'),
+    xml.replace('</Repetition>','</Repetition><Repetition><Interval>PT6H</Interval></Repetition>'),
+    xml.replace('</Task>','<Settings><RunOnlyIfIdle>true</RunOnlyIfIdle></Settings></Task>'),
+    xml.replace('</Task>','<Settings><RunOnlyIfNetworkAvailable>true</RunOnlyIfNetworkAvailable></Settings></Task>'),
+    xml.replace('</Principal>','<RequiredPrivileges><Privilege>SeDebugPrivilege</Privilege></RequiredPrivileges></Principal>'),
+  ];
+  for(const [index,changed] of changes.entries()){
+    assert.equal(accepts(changed),false,'unsafe native task mutation '+index+' must be denied');
+  }
 });

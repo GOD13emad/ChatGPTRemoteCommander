@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import net from 'node:net';
 import {createV012OwnerGrantAdminUnix,safeOwnerAdminDenialCode,boundedOwnerAdminInspectDenialLabel}
-  from '../src/v012-owner-grant-admin-unix.mjs';
+  from '../src/owner-grant-admin-unix.mjs';
 
 function call(socketPath,text){
   return new Promise((resolve,reject)=>{

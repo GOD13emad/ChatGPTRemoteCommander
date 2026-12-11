@@ -15,7 +15,7 @@ import {G1_MODULES,J01_VERIFIER_SHA256,
 const ROOT=fileURLToPath(new URL('../../',import.meta.url));
 const QA_PIN='6b60eb45ff3244a00124a9d1a7e74c81f7e8eec9cbf957cac1bf24de7d22fa6f';
 const SOURCE_PINS=Object.freeze({
- 'src/v101-v2-protected-dispatcher.mjs':V101_ACCEPTED_ADAPTER_SHA256,
+ 'src/protected-dispatcher.mjs':V101_ACCEPTED_ADAPTER_SHA256,
  'src/full-access-protected-router-bridge.mjs':'736a42de2d8429bf5285efd0de2ff9d46039a2e09d37e0b99a30080c9458a129',
  'src/full-access-http-quarantine.mjs':'b98abdc9690bfd7a8b73a94752c7dfa4d75bb074ee20a5bf0d60f75016f967bb',
  ...J01_VERIFIER_SHA256,
@@ -41,8 +41,8 @@ const SOURCE_PINS=Object.freeze({
 const LOCAL=new Set([
  'src/full-access-http-quarantine.mjs',
  'src/full-access-protected-router-bridge.mjs',
- 'src/v101-v2-protected-dispatcher.mjs',
- 'src/v101-g1-canonical-workflow-runtime.mjs',
+ 'src/protected-dispatcher.mjs',
+ 'src/canonical-workflow-runtime.mjs',
  'src/v2-routing-contract.mjs',
  ...Object.keys(J01_VERIFIER_SHA256),
  ...Object.keys(SOURCE_PINS).filter(x=>x.startsWith('assets/')),

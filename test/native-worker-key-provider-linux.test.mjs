@@ -172,6 +172,26 @@ linuxTest('service credential loader refuses noncanonical systemd directory stri
     assert.throws(()=>createSystemdCredentialDirectoryLoader({credentialsDirectory:directory}),
       /NATIVE_WORKER_CREDENTIAL_DIRECTORY_UNTRUSTED/);
 });
+linuxTest('accepts only a native user-systemd credential service directory',()=>{
+  const uid=process.geteuid();
+  const userRoot='/run/user/'+uid+'/credentials/';
+  const valid=userRoot+'rc012-native-worker-key@emad.service';
+  assert.equal(typeof createSystemdCredentialDirectoryLoader({credentialsDirectory:valid}),
+    'function');
+  assert.equal(typeof createSystemdCredentialDirectoryLoader({
+    credentialsDirectory:'/run/credentials/rc012-native-worker-qa.service'
+  }),'function','retain system-service credential compatibility');
+  for(const directory of [
+    userRoot+'rc012-native-worker-key@emad.service/nested',
+    userRoot+'../elsewhere.service',
+    userRoot+'rc012-native-worker-qa.timer',
+    userRoot+'.service',
+    userRoot+'rc012-native-worker-qa.service/../elsewhere.service',
+    '/run/user/'+(uid+1)+'/credentials/rc012-native-worker-qa.service'
+  ])assert.throws(()=>createSystemdCredentialDirectoryLoader({credentialsDirectory:directory}),
+    /NATIVE_WORKER_CREDENTIAL_DIRECTORY_UNTRUSTED/);
+});
+
 linuxTest('FIFO credential is rejected promptly before any blocking read',async()=>{
   await withCredentialDirectory(async directory=>{
     const fifo=join(directory,'worker-ed25519-seed');

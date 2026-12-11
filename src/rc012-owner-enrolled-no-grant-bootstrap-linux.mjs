@@ -19,15 +19,31 @@ import {createLinuxSignedBrokerTransport}
 import {resolveLinuxNativeOwnerWitnessPaths}
   from './linux-native-owner-witness-paths.mjs';
 import {deriveV101PrivatePairSessionHandle}
-  from './v101-private-pair-native-owner-stack.mjs';
+  from './private-pair-native-owner-stack.mjs';
 
 const ID=/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const fail=code=>{throw Object.assign(new Error(code),{code});};
-function privateDirectory(dir,uid){
+export function privateDirectory(dir,uid){
+  const deny=()=>fail('RC012_OWNER_BOOTSTRAP_DIRECTORY_NOT_PRIVATE');
+  if(typeof dir!=='string'||!path.isAbsolute(dir)||dir!==path.resolve(dir)
+    ||dir.length>4096||!Number.isSafeInteger(uid)||uid<1)deny();
+  // A private leaf is insufficient if an ancestor can be replaced by a
+  // foreign account. Accept only the standard root-owned sticky temp roots.
+  const parsed=path.parse(dir);
+  let cursor=parsed.root;
+  const components=dir.slice(parsed.root.length).split(path.sep).filter(Boolean);
+  for(const component of [null,...components]){
+    if(component!==null)cursor=path.join(cursor,component);
+    const st=fs.lstatSync(cursor);
+    const trustedSticky=st.uid===0&&(cursor==='/tmp'||cursor==='/var/tmp')
+      &&(st.mode&0o1000)!==0;
+    if(!st.isDirectory()||st.isSymbolicLink()
+      ||(st.uid!==uid&&st.uid!==0)
+      ||((st.mode&0o022)!==0&&!trustedSticky))deny();
+  }
   const s=fs.lstatSync(dir);
-  if(!s.isDirectory()||s.isSymbolicLink()||s.uid!==uid
-    ||(s.mode&0o077)!==0||fs.realpathSync.native(dir)!==dir)
-    fail('RC012_OWNER_BOOTSTRAP_DIRECTORY_NOT_PRIVATE');
+  if(s.uid!==uid||(s.mode&0o077)!==0||fs.realpathSync.native(dir)!==dir)
+    deny();
 }
 function privateFile(p,uid,maxBytes=65536){
   const s=fs.lstatSync(p,{bigint:true});
@@ -36,6 +52,30 @@ function privateFile(p,uid,maxBytes=65536){
     fail('RC012_OWNER_BOOTSTRAP_FILE_NOT_PRIVATE');
   return readPinnedFileSync(p,maxBytes,s,'RC012_OWNER_BOOTSTRAP_FILE_NOT_PRIVATE').toString('utf8');
 }
+// Turn a caller-selected profile ID into a directory entry discovered inside
+// the independently owner-private Core profile namespace. Never interpolate
+// the untrusted ID into a filesystem lookup: the final pathname is composed
+// only from an on-disk entry that passed owner-private root admission.
+export function resolveOwnerPrivateCoreConfigDirectory({home,profileId,uid}={}){
+  if(process.platform!=='linux'||typeof home!=='string'||!path.isAbsolute(home)
+    ||typeof profileId!=='string'||!ID.test(profileId)
+    ||!Number.isSafeInteger(uid)||uid<0)
+    fail('RC012_OWNER_BOOTSTRAP_SCOPE_REQUIRED');
+  const profilesRoot=path.join(home,'.local','state',
+    'chatgpt-remote-commander','profiles');
+  privateDirectory(profilesRoot,uid);
+  const candidates=fs.readdirSync(profilesRoot,{withFileTypes:true})
+    .filter(entry=>entry.isDirectory()&&!entry.isSymbolicLink()
+      &&entry.name===profileId);
+  if(candidates.length!==1)
+    fail('RC012_OWNER_BOOTSTRAP_DIRECTORY_NOT_PRIVATE');
+  const dir=path.join(profilesRoot,candidates[0].name);
+  if(path.dirname(dir)!==profilesRoot)
+    fail('RC012_OWNER_BOOTSTRAP_DIRECTORY_NOT_PRIVATE');
+  privateDirectory(dir,uid);
+  return dir;
+}
+
 const denied=async()=>fail('RC012_OWNER_BOOTSTRAP_NO_GRANT');
 
 /**
@@ -102,9 +142,7 @@ export async function createOwnerPrivatePairBootstrap({profileId,configSha256}={
     ||path.relative(home,os.homedir())!=='')
     fail('RC012_OWNER_BOOTSTRAP_HOME_UNTRUSTED');
   const selected=selectOwnerEnrollmentProfile({home,requested,ownerUid:uid});
-  const configDir=path.join(home,'.local','state','chatgpt-remote-commander',
-    'profiles',profileId);
-  privateDirectory(configDir,uid);
+  const configDir=resolveOwnerPrivateCoreConfigDirectory({home,profileId,uid});
   // The environment only confirms the exact trusted owner file; never
   // pass it as the actual file path to open.
   const configPath=path.join(configDir,'config.json');
@@ -134,7 +172,8 @@ export async function createOwnerPrivatePairBootstrap({profileId,configSha256}={
   if(qaScope!==undefined&&qaScope!=='NO_EFFECTS')
     fail('RC012_OWNER_BOOTSTRAP_QA_SCOPE_INVALID');
   const witness=resolveLinuxNativeOwnerWitnessPaths({
-    home,profile:enrolled.profileId,uid,qa:qaScope==='NO_EFFECTS'
+    home,profile:enrolled.profileId,uid,qa:qaScope==='NO_EFFECTS',
+    socketPath:process.env.RC012_OWNER_WITNESS_SOCKET_PATH
   });
   privateDirectory(witness.runtimeDirectory,uid);
   const owner=createLinuxNativeOwnerSessionProvider({ownerIdentityMode:'host-uid-v2'});

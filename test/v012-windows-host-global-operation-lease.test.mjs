@@ -15,12 +15,12 @@ import {ensureWindowsMonitorDirectories}
   from '../src/browser-companion-windows-private.mjs';
 import {createV012HostGlobalOperationLease,
   createV012WindowsHostGlobalOperationLease}
-  from '../src/v012-host-global-operation-lease.mjs';
+  from '../src/host-global-operation-lease.mjs';
 
 const WINDOWS=process.platform==='win32';
 const hostId='qa-owner-host';
 const key=JSON.stringify([1,hostId,'workflow-root','owned-fixture']);
-const moduleFile=fileURLToPath(new URL('../src/v012-host-global-operation-lease.mjs',import.meta.url));
+const moduleFile=fileURLToPath(new URL('../src/host-global-operation-lease.mjs',import.meta.url));
 const makeRoot=async()=>{
   // Windows temp aliases (including 8.3 names on hosted runners) must not
   // turn this QA-owned directory into a noncanonical native-lease input.
@@ -91,7 +91,7 @@ test('Windows native crash preserves an independently held SQLite lease across p
   try{
     const childCode=[
       "import {createV012WindowsHostGlobalOperationLease} from "+JSON.stringify(
-        new URL('../src/v012-host-global-operation-lease.mjs',import.meta.url).href)+";",
+        new URL('../src/host-global-operation-lease.mjs',import.meta.url).href)+";",
       "const x=await createV012WindowsHostGlobalOperationLease({directory:process.argv[1],hostId:"+JSON.stringify(hostId)+"});",
       "await x.withLease(process.argv[2],async()=>{console.log('QA_LEASE_ACQUIRED');await new Promise(()=>setInterval(()=>{},1000));});"
     ].join('\n');

@@ -95,20 +95,20 @@ export const WORKFLOW_TOOL_DEFINITIONS = [
   definition('workflow_revise', 'Revise goal and/or acceptance criteria from a newer user instruction with expectedRevision conflict protection.', obj({
     ...update, goal:text(8000), acceptance:{type:'array',minItems:1,maxItems:50,items:text(2000)}, reason:text(1000)
   }, ['id','expectedRevision','reason']), write),
-  definition('workflow_scheduler_tick', 'Run one bounded crash-recovery/reconciliation cycle. It never executes a blind mutation.', obj({}), write),
+  definition('workflow_scheduler_tick', 'Run one bounded crash-recovery/reconciliation cycle. It never executes a blind mutation.', obj({requestId:correlationId}), write),
   definition('workflow_export', 'Export one workflow, integrity chain, execution profile and evidence refs; never credentials.', obj(base, ['id']), ro)
 ];
 
 export const PROJECT_ENGINE_TOOL_DEFINITIONS = [
   definition('workflow_run_start','Explicitly enroll a project in bounded agent execution with immutable independent acceptance checks. May start provider calls when configured autoTick is enabled.',obj({
-    ...update,runId:id,correlationId,maxActions:{type:'integer',minimum:1,maximum:100},maxPlannerCalls:{type:'integer',minimum:1,maximum:500},durationMs:{type:'integer',minimum:1000,maximum:3600000},
+    ...update,runId:id,correlationId,maxActions:{type:'integer',minimum:1,maximum:100},maxPlannerCalls:{type:'integer',minimum:1,maximum:500},durationMs:{type:'integer',minimum:1000,maximum:86_400_000},
     checks:{type:'array',minItems:1,maxItems:50,items:{type:'object'}}
   },['id','runId','expectedRevision','checks']),action),
   definition('workflow_run_status','Read durable run budgets, receipts, independent verification and blocker status.',obj({runId:id}),ro),
   definition('workflow_run_resolve','Record an explicit response to an open project input request and queue the same run. Preserves scope, checks and consumed budgets. Configured automatic scheduling may subsequently execute it. Never submit credentials.',obj({
     runId:id,requestId:text(64),expectedRevision:rev,response:text(2000)
   },['runId','requestId','expectedRevision','response']),{...action,idempotentHint:true}),
-  definition('workflow_run_tick','Execute at most one bounded planner/tool step, or independently verify and finalize an enrolled project.',obj({runId:id}),action)
+  definition('workflow_run_tick','Execute at most one bounded planner/tool step, or independently verify and finalize an enrolled project.',obj({runId:id,requestId:correlationId}),action)
 ];
 
 const SAFE_KNOWN = new Set(FULL_WORKFLOW_EXECUTION_TOOLS);
@@ -130,9 +130,23 @@ export function createWorkflowTools({ config, roots, device, configSha256, looku
   const tools = settings.executionTools ?? ['system_status', 'list_directory', 'read_text'];
   if (!Array.isArray(tools) || tools.length > SAFE_KNOWN.size || tools.some(t => !SAFE_KNOWN.has(t))) fail('WORKFLOW_INVALID_TOOL_POLICY');
   const allowed = new Set(tools);
+  // FULL_ACCESS is an owner-native Host/Worker tier, NOT a WorkflowStore tier.
+  // Project only a broker-enrolled, explicitly authorized host profile into
+  // the pre-existing FULL_POWER workflow vocabulary; never mint a grant here.
+  const ownerProfile = effectiveConfig.capabilityProfile;
+  const hostTier = ownerProfile?.tier;
+  if (hostTier === 'FULL_ACCESS' && (
+    ownerProfile?.explicitlyAuthorized !== true ||
+    ownerProfile?.source !== 'native-broker-verified-enrollment' ||
+    ownerProfile?.persistAcrossUpdates !== true ||
+    effectiveConfig.powerMode?.enabled !== true ||
+    effectiveConfig.powerMode?.fullFilesystem !== true
+  )) fail('WORKFLOW_FULL_ACCESS_OWNER_NOT_AUTHORIZED');
+  const workflowTier = hostTier === 'FULL_ACCESS' ? 'FULL_POWER'
+    : hostTier ?? (effectiveConfig.powerMode?.enabled && effectiveConfig.powerMode?.fullFilesystem ? 'FULL_POWER' : 'STANDARD');
   const authority = {
-    profileId: effectiveConfig.capabilityProfile?.id ?? effectiveConfig.instance?.profile ?? 'default',
-    tier: effectiveConfig.capabilityProfile?.tier ?? (effectiveConfig.powerMode?.enabled && effectiveConfig.powerMode?.fullFilesystem ? 'FULL_POWER' : 'STANDARD'),
+    profileId: ownerProfile?.id ?? effectiveConfig.instance?.profile ?? 'default',
+    tier: workflowTier,
     capabilities: deriveCapabilitySet(effectiveConfig)
   };
   const defaultExecutionProfile = settings.executionProfile?.default ?? {};

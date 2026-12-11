@@ -253,7 +253,19 @@ test('all staged Core, Companion, packaging and qualification inputs trigger bot
  assert.ok(packageJob,'missing native package matrix');
  const uploads=packageJob.split(/^      - /m).filter(step=>
    /^(?: {8})?uses: actions\/upload-artifact@/m.test(step));
- assert.equal(uploads.length,3,'exact Core inventory and two native package uploads');
+ // Historical baseline archive is distinct from the *current* candidate's
+ // three signed-source artifacts. It is dispatch-only and must not be a
+ // candidate package, public release, or extra native Core inventory.
+ const historical=uploads.filter(step=>
+   step.includes('name: rc012-historical-dev88-linux-verified-nopromote'));
+ const candidateUploads=uploads.filter(step=>!historical.includes(step));
+ assert.equal(candidateUploads.length,3,
+   'exact Core inventory and two candidate native package uploads');
+ assert.equal(historical.length,1,'one separately verified old Linux QA archive');
+ assert.ok(historical[0].includes("if: runner.os == 'Linux' && github.event_name == 'workflow_dispatch'"));
+ assert.ok(historical[0].includes('retention-days: 90'));
+ assert.ok(historical[0].includes(
+   'path: dist/qa-historical/Remote-Commander-Unified-0.12.0-dev.88-Linux-amd64.deb'));
  for(const step of uploads){
    assert.match(step,/^(?: {8})?uses: actions\/upload-artifact@[0-9a-f]{40}(?: #[^\r\n]*)?\s*$/m);
    assert.ok(step.includes('if-no-files-found: error'),'missing artifact must fail closed');
@@ -263,7 +275,7 @@ test('all staged Core, Companion, packaging and qualification inputs trigger bot
    ['rc-unified-linux-deb-qa','dist/unified/*.deb','Linux'],
    ['rc-unified-windows-nsis-qa','dist/unified/*.exe','Windows']
  ]){
-   const matches=uploads.filter(step=>step.split(/\r?\n/).some(line=>line.trim()===('name: '+name)));
+   const matches=candidateUploads.filter(step=>step.split(/\r?\n/).some(line=>line.trim()===('name: '+name)));
    assert.equal(matches.length,1,'missing or duplicate upload: '+name);
    const step=matches[0];
    assert.ok(step.split(/\r?\n/).some(line=>line.trim()===('path: '+artifact)),'wrong artifact path: '+name);
@@ -436,7 +448,15 @@ test('immutable packaged source and restricted preview boot',async()=>{
        await ingress.handle(req,res);
        assert.equal(responseStatus,200,
          'private one-tunnel discovery cannot represent actual Core catalog');
-       const privateCatalog=JSON.parse(String(responseBytes)).result.tools.slice(2);
+       const privateTools=JSON.parse(String(responseBytes)).result.tools;
+       // Strip reserved private-control tools by identity, not position.
+       // Adding a no-effect status tool must not shift Core catalog parity.
+       const privateControlNames=new Set([
+         'v2_private_status','v2_private_owner_bind','v2_workflow_step'
+       ]);
+       const privateCatalog=privateTools.filter(tool=>!privateControlNames.has(tool.name));
+       assert.equal(privateTools.filter(tool=>privateControlNames.has(tool.name)).length,3,
+         'all reserved private-control tools must remain separate from the Core catalog');
        assert.deepEqual(privateCatalog,realCatalog,
          'private catalog must preserve every actual Core tool definition');
        const coreRead=realCatalog.find(t=>t.name==='read_text');
@@ -574,7 +594,9 @@ test('hosted public native DEB path policy admits audited packaging files and re
     'packaging/unified/owner-dpapi-profile-recovery.ps1',
     'packaging/unified/owner-systemd-creds-profile-recovery.sh'];
   const installerPaths=['installer','installer/products.json','installer/universal-install-contract.json'];
-  const historical=base.slice();
+  // Independently attested dev88 and current dev98 both have these exact
+  // two public installer metadata documents. Historical must not be weaker.
+  const historical=[...base,...installerPaths];
   base.push(...installerPaths);
   const execute=(paths,types={})=>{
     const listingFor=entries=>entries.map(rel=>{
@@ -684,13 +706,17 @@ test('hosted public native DEB path policy checks actual archive entry types bef
     fs.symlinkSync('package.json',dest);
   };
   try{
-    const historical=build('historical',null,false);
+    const historical=build('historical');
     const valid=build('valid');
     const positive=run(historical,valid);
     assert.equal(positive.status,0,positive.stderr);
     const missing=run(historical,build('missing-installer',null,false));
     assert.notEqual(missing.status,0);
     assert.match(missing.stderr,/RC012_PUBLIC_NATIVE_APP_REQUIRED_FILE_MISSING/u);
+    // Source-pinned dev88 must NOT pass if its own installer manifest is absent.
+    const missingHistorical=run(build('missing-historical-installer',null,false),valid);
+    assert.notEqual(missingHistorical.status,0);
+    assert.match(missingHistorical.stderr,/RC012_PUBLIC_NATIVE_APP_REQUIRED_FILE_MISSING/u);
     for(const [name,change] of [
       ['provenance-link',app=>replaceWithLink(app,'packaging/unified/owner-pinned-provenance.mjs')],
       ['recovery-link',app=>replaceWithLink(app,'packaging/unified/owner-systemd-creds-profile-recovery.sh')],
@@ -744,4 +770,59 @@ test('packaged Electron add-on catalog uses physical resources and preserves exa
  const reader=fs.readFileSync(path.join(repo,'packaging/unified/workspace-catalog.cjs'),'utf8');
  assert.match(reader,/fs\.fstatSync\(fd\)/);
  assert.match(reader,/receipt\.sha256!==createHash\('sha256'\)\.update\(raw\)\.digest\('hex'\)/);
+});
+
+
+test('build metadata accepts future trains without version-coded source changes',()=>{
+  const {verifyBuildIdentity}=require('../packaging/unified/native-build-identity.cjs');
+  const current=JSON.parse(fs.readFileSync(path.join(repo,'docs/release-train-0.12.json'),'utf8'));
+  const next={...current,train:'0.13',targetPrerelease:'0.13.0',
+    firstStable:'0.13.1',sourceVersion:'0.13.0-dev.7'};
+  const common={
+    coreVersion:'0.13.0-dev.7',guiVersion:'0.13.0-dev.7',
+    lockVersion:'0.13.0-dev.7',lockRootVersion:'0.13.0-dev.7',
+    runtimeVersion:'0.13.0-dev.7',train:next
+  };
+  assert.deepEqual(verifyBuildIdentity(common),{
+    version:'0.13.0-dev.7',buildIntent:'development-no-promote',
+    publicationApproved:false,installationApproved:false
+  });
+  const stable={...next,sourceVersion:'0.13.1',
+    nativeBuildIntent:'stable-version-no-promote'};
+  assert.deepEqual(verifyBuildIdentity({
+    ...common,coreVersion:'0.13.1',guiVersion:'0.13.1',
+    lockVersion:'0.13.1',lockRootVersion:'0.13.1',
+    runtimeVersion:'0.13.1',train:stable
+  }),{version:'0.13.1',buildIntent:'stable-version-no-promote',
+    publicationApproved:false,installationApproved:false});
+  for(const changed of [
+    {...common,coreVersion:'0.13.0-dev.0'},
+    {...common,train:{...next,train:'0.12'}},
+    {...common,train:{...next,firstStable:'0.13.0'}},
+    {...common,train:{...next,publishApproved:true}},
+    {...common,train:{...next,sourceVersion:'0.13.0-dev.6'}}
+  ])assert.throws(()=>verifyBuildIdentity(changed),/NATIVE_BUILD_IDENTITY_DENIED/);
+});
+
+test('product package excludes non-runtime test and QA source files',()=>{
+  const {isPackagedRuntimeFile}=require('../packaging/unified/native-build-identity.cjs');
+  const list=spawnSync('git',['ls-files','tools'],{
+    cwd:repo,encoding:'utf8',timeout:10000
+  });
+  assert.equal(list.status,0);
+  const files=list.stdout.split(/\r?\n/).filter(Boolean);
+  const excluded=files.filter(file=>!isPackagedRuntimeFile(file));
+  assert.equal(excluded.length,19);
+  assert.ok(excluded.some(file=>file.endsWith('/pilot-cli.test.mjs')));
+  assert.ok(excluded.some(file=>file.endsWith('/test.mjs')));
+  assert.ok(excluded.some(file=>file.endsWith('/test-installed-ingress-10.py')));
+  assert.ok(excluded.some(file=>file.includes('/qa-')));
+  for(const file of [
+    'tools/universal-install/native-cli.mjs',
+    'tools/universal-install/native-transaction.mjs',
+    'tools/commander-transfer-mesh/pilot-cli.mjs',
+    'src/server-v0.3.mjs','config.json'
+  ])assert.equal(isPackagedRuntimeFile(file),true,file);
+  for(const file of ['/src/escape','tools/../secrets','tools\\test.mjs',''])
+    assert.throws(()=>isPackagedRuntimeFile(file),/NATIVE_BUILD_IDENTITY_DENIED/);
 });

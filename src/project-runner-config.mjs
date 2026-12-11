@@ -184,7 +184,16 @@ export function applyProjectRunnerConfig(config, { platform = process.platform }
   next.durableWorkflows ??= {};
   const profile = next.capabilityProfile ?? {};
   const disabled = new Set(Array.isArray(profile.disabledCapabilities) ? profile.disabledCapabilities : []);
-  const authorized = profile.tier === 'FULL_POWER' && profile.explicitlyAuthorized === true;
+  // Native-broker FULL_ACCESS requests the same workflow runner policy as
+  // FULL_POWER, without authorizing any OS effect or signed Worker grant.
+  // Keep the installed owner's broker enrollment distinct from this policy.
+  const nativeOwnerEnrolled = profile.tier === 'FULL_ACCESS' &&
+    profile.source === 'native-broker-verified-enrollment' &&
+    profile.persistAcrossUpdates === true &&
+    next.powerMode?.enabled === true &&
+    next.powerMode?.fullFilesystem === true;
+  const authorized = profile.explicitlyAuthorized === true &&
+    (profile.tier === 'FULL_POWER' || nativeOwnerEnrolled);
 
   if (!authorized || disabled.has('workflow.project_engine') || next.durableWorkflows.enabled !== true) {
     if (next.durableWorkflows.runner && typeof next.durableWorkflows.runner === 'object') {

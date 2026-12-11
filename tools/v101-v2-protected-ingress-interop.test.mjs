@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import {legacyPrivilegedMcpQuarantine, rejectLegacyPrivilegedMcp} from '../src/full-access-http-quarantine.mjs';
 import {createHash} from 'node:crypto';
-import {createV101V2ProtectedDispatcherFactory} from '../src/v101-v2-protected-dispatcher.mjs';
+import {createV101V2ProtectedDispatcherFactory} from '../src/protected-dispatcher.mjs';
 import {probeInstalledG1} from './v1-01/installed-g1-readonly-probe.mjs';
 
 

@@ -7,7 +7,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { V2GrantRegistry } from '../src/v2-grant-registry.mjs';
-import { createV101WorkerIdentityGrantAdapter } from '../src/v101-worker-identity-grant-adapter.mjs';
+import { createV101WorkerIdentityGrantAdapter } from '../src/worker-identity-grant-adapter.mjs';
 
 const processWorker=fileURLToPath(new URL('./v2-worker-grant-process-worker.mjs',import.meta.url));
 const H1='1'.repeat(64),H2='2'.repeat(64),H3='3'.repeat(64),H4='4'.repeat(64);

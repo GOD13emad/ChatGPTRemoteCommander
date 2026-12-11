@@ -11,10 +11,14 @@ import {isVersionAtLeast} from './run-pinned-v2-interop.mjs';
 export const V101_ACCEPTED_ADAPTER_SHA256='ba44ce2bb6bb32d8187144a0baf542678e5bec163d7ebe0cb8464cc194e0e7a6';
 export const V102_ACCEPTED_WIN_JOB_SHA256='57b50598798c328ee6fb06c926e8eb16b4da71dc83ac76344e41952383a848d4';
 // Independently tested V1-03/J01 verifier modules, NOT a protected signer or enrolled credential.
-// Exact reviewed immutable verifier sources from PR #545 (de4efbbde912).
+// Original verifier acceptance was from PR #545 (de4efbbde912).
+// The WebAuthn verifier below was separately hardened on PR #851:
+// reject signed non-Boolean crossOrigin, preserving absent/false compatibility.
+// This digest pins source bytes ONLY: no new J01 enrollment, independent
+// Code Owner/security approval, production G1 admission or Full Access.
 export const J01_VERIFIER_SHA256=Object.freeze({
   'src/gui-j01-owner-grant-verifier.mjs':'6cf72c4eeb3f03a5f71b4972073adeb4dd5b6cadc2c9a43e566e947b3826837b',
-  'src/gui-j01-webauthn-verifier.mjs':'da99f40d017d786308dc62a28451b187ebf0d71709655b4948f51f6140921fb4'
+  'src/gui-j01-webauthn-verifier.mjs':'638ba11e69a64e3416c497a72887e826f017a6f5d45a59053e4424cbbd3ebd76'
 });
 export const G1_TRUST_ASSETS_SHA256=Object.freeze({
   'assets/trust/openai/root-ca.pem':'3a565b5c83c83ba2de085de28733e3c6af01af9b347322b93caf3a03d42c5cbe',
@@ -26,11 +30,11 @@ export const G1_MODULES=Object.freeze([
   'src/native-owner-session-provider-linux.mjs',
   'src/native-owner-session-provider-windows.mjs',
   'src/native-owner-session-windows.ps1',
-  'src/v101-linux-owner-security-bootstrap.mjs',
-  'src/v101-windows-owner-security-bootstrap.mjs',
-  'src/v101-g1-loopback-runtime.mjs',
-  'src/v101-g1-canonical-workflow-runtime.mjs',
-  'src/v101-private-tunnel-owner-host.mjs',
+  'src/owner-security-bootstrap-linux.mjs',
+  'src/owner-security-bootstrap-windows.mjs',
+  'src/loopback-runtime.mjs',
+  'src/canonical-workflow-runtime.mjs',
+  'src/private-tunnel-owner-host.mjs',
   'src/v2-private-tunnel-https-gateway.mjs',
   'src/v2-private-tunnel-mtls-attestor.mjs',
   'src/v2-platform-session-proof.mjs',
@@ -39,7 +43,7 @@ export const G1_MODULES=Object.freeze([
   'src/full-access-protected-router-bridge.mjs',
   'src/gui-j01-owner-grant-verifier.mjs',
   'src/gui-j01-webauthn-verifier.mjs',
-  'src/v101-v2-protected-dispatcher.mjs',
+  'src/protected-dispatcher.mjs',
   'src/v2-authorized-operation.mjs',
   'src/v2-caller-assertion.mjs',
   'src/v2-direct-mtls-attestor.mjs',
@@ -121,7 +125,7 @@ export function assessG1ReleaseBundle({root,minimumVersion='0.11.0-dev.23',platf
     if(!bytes||digest(bytes)!==expected)
       return denied('G1_TRUST_ASSET_NOT_PINNED',{version,asset:relative});
   }
-  const adapter=safeFile(root,'src/v101-v2-protected-dispatcher.mjs');
+  const adapter=safeFile(root,'src/protected-dispatcher.mjs');
   if(digest(adapter)!==V101_ACCEPTED_ADAPTER_SHA256)
     return denied('V101_ADAPTER_NOT_PINNED',{version});
   for(const [relative,expected] of Object.entries(J01_VERIFIER_SHA256)){
