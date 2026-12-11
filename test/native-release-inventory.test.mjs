@@ -239,15 +239,15 @@ test('historical Windows rollback fetch and attestation share the actual public 
  const job=y.split('\n  native-windows-same-family-cycle:\n')[1];
  assert.ok(job);
  for(const literal of [
-  "$run=46139963234",
+  "$run=48778978410",
   "$oldRepo='GOD13emad/ChatGPTRemoteCommander'",
-  "$oldRef='refs/heads/fix/rc012-https-private-tunnel-supervisor-20261128'",
-  "$oldCommit='d9a847da34c1488959182676d386e20b308cc15a'",
-  'gh run view $run --repo $oldRepo --json headSha,headBranch,conclusion,event',
+  "$oldRef='refs/heads/qa/rc012-dev45-provenance-backfill-only-20261211'",
+  "$oldCommit='2d96f8c5a6831cffa119b94be662f0df6dedff05'",
+  'gh run view $run --repo $oldRepo --attempt 1 --json headSha,headBranch,conclusion,event',
   "('refs/heads/'+$record.headBranch) -cne $oldRef",
   "$record.event -cne 'workflow_dispatch'",
   'gh run download $run --repo $oldRepo --name rc-unified-windows-nsis-qa',
-  'd7f1bd0fe25b64912927f55df0b283bce2eff21bcd3d9f02a515275ac25bf319',
+  '1fa45557625460c3d44dba18afdcbe13b225b25baa1390775ac6bbec7ea02d3d',
   'gh attestation verify $old --repo $oldRepo --source-ref $oldRef --source-digest $oldCommit --signer-workflow "$oldRepo/.github/workflows/unified-installer-pilot.yml" --deny-self-hosted-runners'
  ])assert.ok(job.includes(literal),literal);
  assert.ok(!job.includes('--repo $env:GITHUB_REPOSITORY'));
