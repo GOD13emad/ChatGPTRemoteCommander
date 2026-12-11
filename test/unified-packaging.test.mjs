@@ -714,7 +714,8 @@ test('native DEB merger pins identical canonical Core and GUI candidate versions
 
 test('packaged Electron add-on catalog uses physical resources and preserves exact receipt checks',()=>{
  const yaml=fs.readFileSync(path.join(repo,'packaging/unified/electron-builder.yml'),'utf8');
- const parts=yaml.split(/^extraResources:\s*$/m);
+ assert.match(yaml,/^fileOptions:/m,'v27 resource inventory must remain in fileOptions');
+ const parts=yaml.split(/^  extraResources:/m);
  assert.equal(parts.length,2,'one actual native resource inventory');
  assert.doesNotMatch(parts[0],/^\s+- from: \.stage\/catalog\s*$/m,'catalog must not use virtual ASAR file descriptors');
  assert.match(parts[1],/^\s+- from: \.stage\/catalog\s*$/m);
