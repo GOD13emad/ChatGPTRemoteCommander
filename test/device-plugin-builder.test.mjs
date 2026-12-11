@@ -194,7 +194,7 @@ test('generator never removes a pre-existing output directory or overwrites an e
     assert.equal(fs.readFileSync(path.join(out,'OWNER_MARKER.txt'),'utf8'),'keep-output');
     assert.equal(fs.existsSync(zip),false);
     fs.rmSync(out,{recursive:true,force:true});
-    fs.writeFileSync(zip,'keep-original-zip');
+    fs.writeFileSync(zip,'keep-original-zip',{flag:'wx',mode:0o600});
     r=spawnSync(process.execPath,[generator,...args],{encoding:'utf8'});
     assert.notEqual(r.status,0);
     assert.match(r.stderr,/plugin ZIP already exists/u);
