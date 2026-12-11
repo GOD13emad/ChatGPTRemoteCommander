@@ -223,3 +223,41 @@ test('generator rejects linked output parent without affecting target',()=>{
     assert.equal(fs.existsSync(zip),false);
   } finally {fs.rmSync(tmp,{recursive:true,force:true});}
 });
+
+test('Linux Device Plugin export preserves existing ZIP and kept directory on rerun', {skip:process.platform!=='linux'},()=>{
+  const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'rc-device-plugin-export-'));
+  const script=path.join(repo,'build-device-plugin.sh');
+  const args=['--app-id','asdk_app_TESTDEVICE123','--device-name','Review Fixture',
+    '--output-directory',tmp,'--keep-directory'];
+  try {
+    const first=spawnSync('bash',[script,...args],{encoding:'utf8',timeout:20000});
+    assert.equal(first.status,0,first.stderr+'\n'+first.stdout);
+    const name=first.stdout.match(/DEVICE_PLUGIN_ZIP_PASS.*name=([^\s]+)/u)?.[1];
+    assert.ok(name,first.stdout);
+    const zip=path.join(tmp,name+'.zip'),directory=path.join(tmp,name);
+    assert.ok(fs.statSync(zip).size>1000);
+    assert.ok(fs.statSync(directory).isDirectory());
+    const marker=path.join(directory,'OWNER_MARKER.txt');
+    fs.writeFileSync(marker,'do-not-delete',{flag:'wx'});
+    const original=sha(zip);
+    const repeat=spawnSync('bash',[script,...args],{encoding:'utf8',timeout:20000});
+    assert.notEqual(repeat.status,0,'must refuse existing output');
+    assert.match(repeat.stderr,/ZIP already exists/u);
+    assert.equal(sha(zip),original);
+    assert.equal(fs.readFileSync(marker,'utf8'),'do-not-delete');
+    const other=path.join(tmp,'directory-only');
+    fs.mkdirSync(other);
+    const existingDir=path.join(other,name);
+    fs.mkdirSync(existingDir);
+    const otherMarker=path.join(existingDir,'OWNER_MARKER.txt');
+    fs.writeFileSync(otherMarker,'keep-separate',{flag:'wx'});
+    const otherArgs=[...args];
+    otherArgs[otherArgs.indexOf('--output-directory')+1]=other;
+    const directoryCollision=spawnSync('bash',[script,...otherArgs],{encoding:'utf8',timeout:20000});
+    assert.notEqual(directoryCollision.status,0,'must refuse kept-directory collision');
+    assert.match(directoryCollision.stderr,/kept directory already exists/u);
+    assert.equal(fs.existsSync(path.join(other,name+'.zip')),false);
+    assert.equal(fs.readFileSync(otherMarker,'utf8'),'keep-separate');
+    assert.equal(fs.readFileSync(marker,'utf8'),'do-not-delete');
+  } finally { fs.rmSync(tmp,{recursive:true,force:true}); }
+});
