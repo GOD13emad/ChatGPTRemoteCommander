@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {verifyReadOnlyPrivateStatusResponse,inspectConnectionIngress}
+import {verifyReadOnlyPrivateStatusResponse,inspectConnectionIngress,
+  classifyConnectionIngressFailure}
   from '../tools/universal-install/native-connection-ingress.mjs';
 
 const BODY=Object.freeze({
@@ -84,5 +85,37 @@ test('CLI rejects injection, effect flags and malformed arguments before native 
     assert.equal(r.status,2,[args,r.stdout,r.stderr].join(' '));
     assert.match((r.stdout||'')+(r.stderr||''),
       /UNIVERSAL_NATIVE_CLI_ARGUMENTS_INVALID/);
+  }
+});
+
+test('read-only ingress transport failures are typed, bounded and fail closed',()=>{
+  for(const code of [
+    'CONNECTION_INGRESS_TIMEOUT',
+    'CONNECTION_INGRESS_BODY_TOO_LARGE',
+    'CONNECTION_INGRESS_SERVER_PIN_MISMATCH',
+    'CONNECTION_INGRESS_RESPONSE_NOT_VERIFIED',
+    'CONNECTION_INGRESS_CERTIFICATE_MISMATCH'
+  ]){
+    const error=Object.assign(new Error('contains-local-private-data'),{code});
+    assert.equal(classifyConnectionIngressFailure(error),code);
+  }
+  for(const code of ['ETIMEDOUT','ESOCKETTIMEDOUT']){
+    assert.equal(classifyConnectionIngressFailure({code}),
+      'CONNECTION_INGRESS_TRANSPORT_TIMEOUT');
+  }
+  for(const code of ['ECONNRESET','EPIPE','ECONNREFUSED']){
+    assert.equal(classifyConnectionIngressFailure({code}),
+      'CONNECTION_INGRESS_TRANSPORT_UNAVAILABLE');
+  }
+  for(const error of [
+    new Error('CONNECTION_INGRESS_TIMEOUT'),
+    {code:'ENOENT',path:'private/client.key'},
+    {code:'CERT_HAS_EXPIRED',message:'sensitive TLS internals'},
+    {code:'ECONNRESET_EXTRA',message:'unsafe input'},
+    {code:419,details:{token:'private'}},
+    null,undefined
+  ]){
+    assert.equal(classifyConnectionIngressFailure(error),
+      'CONNECTION_AUTHENTICATION_FAILED');
   }
 });
