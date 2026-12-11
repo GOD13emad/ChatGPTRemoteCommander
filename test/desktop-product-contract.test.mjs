@@ -99,8 +99,17 @@ test('desktop access and operations UI is wired to real guarded backends',()=>{
   const dashboard=read('desktop/RemoteCommanderDashboard/Program.cs');
   for(const marker of [
     'Add Profiles','Profiles & Access','Operations Monitor','Admin Runtime',
-    'ToolInstalled','LaunchPendingProfileOnboarding','requested-profiles.txt'
+    'ToolInstalled','LaunchPendingProfileOnboarding',
+    'DashboardRoutingFiles.HasPendingOnboardingRequest(stateRoot)'
   ]) assert.ok(dashboard.includes(marker),marker);
+  assert.equal(dashboard.includes('File.ReadLines(queue)'),false,
+    'Dashboard must not read an unbounded environment-derived onboarding path');
+  const queueGuard=read('desktop/RemoteCommanderDashboard/DashboardRoutingFiles.cs');
+  for(const marker of [
+    'requested-profiles.txt','maxRequestBytes = 32 * 1024',
+    'FileAttributes.ReparsePoint','stream.Length != info.Length',
+    'OrdinaryDirectory(directory)'
+  ]) assert.ok(queueGuard.includes(marker),'bounded onboarding queue guard '+marker);
 });
 
 test('Windows Control Center optional add-ons are checksum-embedded and noninstalling',()=>{
