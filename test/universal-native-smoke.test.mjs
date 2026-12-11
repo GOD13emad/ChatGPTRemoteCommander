@@ -229,7 +229,10 @@ test('Linux offline-source preflight works before Git installation and rejects w
  const docker=workflow.slice(workflow.indexOf('      - name: Exercise Linux bootstrap in clean Ubuntu container'));
  const begin=docker.indexOf('              test "$REMOTE_COMMANDER_REPO_URL"');
  const bootstrap=docker.indexOf('              bash /src/server-install-linux.sh');
- const end=docker.lastIndexOf('              GIT_CONFIG_COUNT=1',bootstrap);
+ // The pre-Git, PATH-restricted harness tests only the Bash-only immutable
+ // source identity checks. The separately reviewed test above asserts exact
+ // Git trust config/ownership order; do not run those effects in this harness.
+ const end=docker.indexOf('              # This clean container intentionally has NO Git',begin);
  assert.ok(begin>=0&&end>begin&&bootstrap>end);
  const preflight=docker.slice(begin,end).replaceAll('/rc012-ci-source.git/HEAD','"$RC_TEST_HEAD"');
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-no-git-'));
