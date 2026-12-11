@@ -55,6 +55,14 @@ jobs:
         run: node --test test/semver-release.test.mjs
       - name: Verify V1-01 worker grants and native owner bridge
         run: npm run test:v1-01-worker-grants
+      # Run the nested browser SDK's own runtime/negative tests; root npm test
+      # explicitly excludes tools/browser-hybrid/test.mjs from its suite.
+      - name: Verify browser-hybrid runtime WebSocket and security dependencies (NoPromote)
+        working-directory: tools/browser-hybrid
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm test
+          npm audit --omit=dev
       - name: Verify owned browser cleanup and backend affinity
         run: node --test test/browser-backend-affinity.test.mjs test/browser-owned-end-confirmation.test.mjs test/browser-firefox-cleanup-retry.test.mjs test/browser-process.test.mjs test/browser-lease-store.test.mjs test/hybrid-capability-discovery.test.mjs
       - name: Verify pinned G1 source digest and negative release admission
