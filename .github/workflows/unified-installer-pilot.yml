@@ -140,6 +140,11 @@ jobs:
         run: node test/universal-native-coordinator-hosted.mjs --run --expected-commit "${{ github.event.pull_request.head.sha || github.sha }}"
       # The native Core and merged candidate now correctly share one version.
       # A real upgrade must start from different, independently attested bytes.
+      # Source-only-rebuilt dev.45 rollback baseline with fresh exact-asset Sigstore provenance
+      # (signed run 48778978410, provenance verified 2026-12-11; original dev.45
+      # product source is unchanged, but these rebuilt binary digests are NEW).
+      # Original baseline (2026-11-28) bytes expired; never claim byte recovery.
+      # Previous source pin was the successful 2026-11-28 historical run.
       # Source-pinned dev.45 rollback baseline from the successful 2026-11-28
       # workflow_dispatch. The current historic dev.12 artifact expired under
       # GitHub's seven-day QA retention; a different-hash cache cannot replace it.
@@ -153,11 +158,11 @@ jobs:
         run: |
           set -euo pipefail
           repo=GOD13emad/ChatGPTRemoteCommander
-          old_commit=d9a847da34c1488959182676d386e20b308cc15a
-          old_ref=refs/heads/fix/rc012-https-private-tunnel-supervisor-20261128
-          old_hash=64d8ad49a49fff9e78c18a910becba7ceaf4d279fe81851a12ca8a48704171b2
-          run=46139963234
-          gh run view "$run" --repo "$repo" --json headSha,headBranch,conclusion,event | \
+          old_commit=2d96f8c5a6831cffa119b94be662f0df6dedff05
+          old_ref=refs/heads/qa/rc012-dev45-provenance-backfill-only-20261211
+          old_hash=d4fd3ca5af538c946f88f2c2eda412f3f5d0ae4c740b28054dbbb125328c47bc
+          run=48778978410
+          gh run view "$run" --repo "$repo" --attempt 1 --json headSha,headBranch,conclusion,event | \
             jq -e --arg sha "$old_commit" --arg ref "$old_ref" \
             '.headSha==$sha and ("refs/heads/"+.headBranch)==$ref and .conclusion=="success" and .event=="workflow_dispatch"' >/dev/null
           dest="$GITHUB_WORKSPACE/dist/qa-historical"
@@ -443,11 +448,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $ErrorActionPreference='Stop'
-          $run=46139963234
+          $run=48778978410
           $oldRepo='GOD13emad/ChatGPTRemoteCommander'
-          $oldRef='refs/heads/fix/rc012-https-private-tunnel-supervisor-20261128'
-          $oldCommit='d9a847da34c1488959182676d386e20b308cc15a'
-          $record=gh run view $run --repo $oldRepo --json headSha,headBranch,conclusion,event | ConvertFrom-Json
+          $oldRef='refs/heads/qa/rc012-dev45-provenance-backfill-only-20261211'
+          $oldCommit='2d96f8c5a6831cffa119b94be662f0df6dedff05'
+          $record=gh run view $run --repo $oldRepo --attempt 1 --json headSha,headBranch,conclusion,event | ConvertFrom-Json
           if($LASTEXITCODE -ne 0 -or $record.headSha -cne $oldCommit -or ('refs/heads/'+$record.headBranch) -cne $oldRef -or $record.conclusion -cne 'success' -or $record.event -cne 'workflow_dispatch'){
             throw 'RC012_NSIS_OLD_NATIVE_SOURCE_UNVERIFIED'
           }
@@ -456,7 +461,7 @@ jobs:
           $old=Join-Path $env:RUNNER_TEMP 'rc012-old-nsis/Remote-Commander-Unified-0.12.0-dev.45-Windows-x64.exe'
           if(-not (Test-Path -LiteralPath $old -PathType Leaf)){throw 'RC012_NSIS_OLD_ASSET_NOT_FOUND'}
           $actual=(Get-FileHash -LiteralPath $old -Algorithm SHA256).Hash.ToLowerInvariant()
-          if($actual -cne 'd7f1bd0fe25b64912927f55df0b283bce2eff21bcd3d9f02a515275ac25bf319'){
+          if($actual -cne '1fa45557625460c3d44dba18afdcbe13b225b25baa1390775ac6bbec7ea02d3d'){
             throw 'RC012_NSIS_OLD_ASSET_DIGEST_MISMATCH'
           }
           gh attestation verify $old --repo $oldRepo --source-ref $oldRef --source-digest $oldCommit --signer-workflow "$oldRepo/.github/workflows/unified-installer-pilot.yml" --deny-self-hosted-runners | Out-Null
