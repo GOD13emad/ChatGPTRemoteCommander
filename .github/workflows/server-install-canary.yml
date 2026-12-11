@@ -228,14 +228,16 @@ jobs:
               test "$REMOTE_COMMANDER_REPO_URL" = file:///rc012-ci-source.git
               test -r /rc012-ci-source.git/HEAD
               test "$(< /rc012-ci-source.git/HEAD)" = "ref: refs/heads/rc012-ci-source"
-              # The OCI root owns this disposable container, while the host
-              # owns the read-only, SHA-pinned bare mount. git-upload-pack in
-              # local file transport may not inherit command-scoped config.
-              # Trust exactly this verified mount ONLY inside this container;
-              # never use safe.directory=* or alter the host user configuration.
-              git config --global --add safe.directory /rc012-ci-source.git
-              test "$(git config --global --get-all safe.directory)" = /rc012-ci-source.git
-              test "$(git --git-dir=/rc012-ci-source.git rev-parse HEAD)" = "$RC_EXPECTED_COMMIT"
+              # This clean container intentionally has NO Git before
+              # server-install-linux.sh installs verified signed prerequisites.
+              # Seed ONLY an absent root-home Git global configuration using
+              # Bash builtins (never the host config, no Git executable yet).
+              # The source is a verified, read-only, exact-SHA bare host mount.
+              test "$(id -u)" = 0
+              test ! -e /root/.gitconfig && test ! -L /root/.gitconfig
+              printf "%s\n" "[safe]" "  directory = /rc012-ci-source.git" > /root/.gitconfig
+              chmod 0600 /root/.gitconfig
+              test "$(< /root/.gitconfig)" = "$(printf "%s\n" "[safe]" "  directory = /rc012-ci-source.git")"
               GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory \
               GIT_CONFIG_VALUE_0=/rc012-ci-source.git \
               bash /src/server-install-linux.sh \

@@ -159,13 +159,21 @@ test('Linux server canary permits only the verified read-only bare mount inside 
  const workflow=fs.readFileSync(path.join(root,'.github/workflows/server-install-canary.yml'),'utf8');
  const mounted=workflow.indexOf('-v "$RC_CI_BARE_SOURCE:/rc012-ci-source.git:ro"');
  const identity=workflow.indexOf('test "$(< /rc012-ci-source.git/HEAD)" = "ref: refs/heads/rc012-ci-source"');
- const trust=workflow.indexOf('git config --global --add safe.directory /rc012-ci-source.git');
- const trustCheck=workflow.indexOf('test "$(git config --global --get-all safe.directory)" = /rc012-ci-source.git');
- const pinned=workflow.indexOf('test "$(git --git-dir=/rc012-ci-source.git rev-parse HEAD)" = "$RC_EXPECTED_COMMIT"');
+ // Git is intentionally unavailable in this container before the server
+ // bootstrap. Seed a config with Bash builtins only, and fail closed if root
+ // already has one rather than overwriting a different trusted scope.
+ const rootOwner=workflow.indexOf('test "$(id -u)" = 0');
+ const absent=workflow.indexOf('test ! -e /root/.gitconfig && test ! -L /root/.gitconfig');
+ const trust=workflow.indexOf('> /root/.gitconfig');
+ const verify=workflow.indexOf('test "$(< /root/.gitconfig)"');
  const bootstrap=workflow.indexOf('bash /src/server-install-linux.sh');
- assert.ok(mounted>=0&&identity>mounted&&trust>identity&&trustCheck>trust&&pinned>trustCheck&&bootstrap>pinned,
-   'bare mount trust must follow its immutable source identity and precede bootstrap');
- assert.doesNotMatch(workflow,/^\s*git config --global --add safe\.directory \*\s*$/m,'no blanket Git ownership bypass');
+ assert.ok(mounted>=0&&identity>mounted&&rootOwner>identity&&absent>rootOwner
+   &&trust>absent&&verify>trust&&bootstrap>verify,
+   'read-only source trust file must be constrained and created before Git bootstrap');
+ const preGit=workflow.slice(identity,bootstrap);
+ assert.doesNotMatch(preGit,/^\s*git\s+/m,'clean container must not invoke Git before bootstrap');
+ assert.match(preGit,/directory = \/rc012-ci-source\.git/);
+ assert.doesNotMatch(preGit,/directory = \*/,'no wildcard Git ownership bypass');
  assert.match(workflow,/GIT_CONFIG_VALUE_0=\/rc012-ci-source\.git/);
 });
 
