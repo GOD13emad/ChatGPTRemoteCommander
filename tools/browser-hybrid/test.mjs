@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import path from 'node:path';
+import {createRequire} from 'node:module';
+import {once} from 'node:events';
 import fsModule from 'node:fs';
 import osModule from 'node:os';
 import {createOllamaGenerate} from './ollama-provider.mjs';
@@ -12,6 +14,32 @@ const call=args=>{
   {cwd:dir,encoding:'utf8',timeout:15000,windowsHide:true,maxBuffer:1024*1024});
  return {status:r.status,out:JSON.parse((r.stdout||r.stderr).trim())};
 };
+test('Selenium WebSocket dependency is patched and exchanges isolated loopback frames',{timeout:10000},async()=>{
+ const lock=JSON.parse(fsModule.readFileSync(path.join(dir,'package-lock.json'),'utf8'));
+ const version=lock.packages?.['node_modules/ws']?.version??'';
+ const m=/^8\.(\d+)\.(\d+)$/.exec(version);
+ assert.ok(m,'expected reviewed ws v8 dependency');
+ assert.ok(Number(m[1])>=23,'ws vulnerability requires v8.23.0+');
+ const seleniumRequire=createRequire(path.join(dir,'node_modules/selenium-webdriver/package.json'));
+ const Ws=seleniumRequire('ws');
+ assert.equal(typeof Ws,'function');
+ assert.equal(typeof Ws.WebSocketServer,'function');
+ const server=new Ws.WebSocketServer({host:'127.0.0.1',port:0});
+ let client=null;
+ try{
+  await once(server,'listening');
+  server.on('connection',peer=>peer.on('message',data=>peer.send(data)));
+  client=new Ws('ws://127.0.0.1:'+server.address().port);
+  await once(client,'open');
+  client.send('browser-hybrid-ws-smoke');
+  const [echo]=await once(client,'message');
+  assert.equal(echo.toString(),'browser-hybrid-ws-smoke');
+ }finally{
+  if(client)client.terminate();
+  await new Promise(resolve=>server.close(resolve));
+ }
+});
+
 test('doctor reports usable managed backend candidates without personal-session claim',()=>{
  const {status,out}=call(['doctor']);
  assert.equal(status,0);assert.equal(out.status,'PASS');

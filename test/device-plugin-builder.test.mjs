@@ -179,3 +179,153 @@ test('mapped technical aliases retain one stable per-account plugin identity',()
     assert.equal(a.displayName,c.displayName);
   }finally{fs.rmSync(tmp,{recursive:true,force:true});}
 });
+
+test('generator never removes a pre-existing output directory or overwrites an existing ZIP',()=>{
+  const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'rc-device-plugin-no-clobber-'));
+  const out=path.join(tmp,'plugin'),zip=path.join(tmp,'plugin.zip');
+  const args=['--template',template,'--output',out,'--zip',zip,
+    '--app-id','asdk_app_TESTDEVICE123','--fingerprint','12345678'];
+  try {
+    fs.mkdirSync(out);
+    fs.writeFileSync(path.join(out,'OWNER_MARKER.txt'),'keep-output');
+    let r=spawnSync(process.execPath,[generator,...args],{encoding:'utf8'});
+    assert.notEqual(r.status,0);
+    assert.match(r.stderr,/plugin output already exists/u);
+    assert.equal(fs.readFileSync(path.join(out,'OWNER_MARKER.txt'),'utf8'),'keep-output');
+    fs.rmSync(out,{recursive:true,force:true});
+    // An exclusive write exercises the ZIP no-clobber guard without a
+    // check-then-create race in the regression fixture itself.
+    fs.writeFileSync(zip,'keep-original-zip',{flag:'wx',mode:0o600});
+    r=spawnSync(process.execPath,[generator,...args],{encoding:'utf8'});
+    assert.notEqual(r.status,0);
+    assert.match(r.stderr,/plugin ZIP already exists/u);
+    assert.equal(fs.readFileSync(zip,'utf8'),'keep-original-zip');
+  } finally {fs.rmSync(tmp,{recursive:true,force:true});}
+});
+
+test('generator rejects linked output parent without affecting target',()=>{
+  const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'rc-device-plugin-link-'));
+  try {
+    const parent=path.join(tmp,'real');
+    const alias=path.join(tmp,'alias');
+    fs.mkdirSync(parent);
+    try { fs.symlinkSync(parent,alias,'dir'); } catch(e) {
+      if (process.platform === 'win32' && ['EPERM','EACCES'].includes(e.code)) return;
+      throw e;
+    }
+    const out=path.join(alias,'plugin'),zip=path.join(tmp,'plugin.zip');
+    const args=['--template',template,'--output',out,'--zip',zip,
+      '--app-id','asdk_app_TESTDEVICE123','--fingerprint','12345678'];
+    const r=spawnSync(process.execPath,[generator,...args],{encoding:'utf8'});
+    assert.notEqual(r.status,0);
+    assert.match(r.stderr,/plugin output parent must not contain a symlink or junction/u);
+    assert.equal(fs.existsSync(path.join(parent,'plugin')),false);
+    assert.equal(fs.existsSync(zip),false);
+  } finally {fs.rmSync(tmp,{recursive:true,force:true});}
+});
+
+test('Linux Device Plugin export preserves existing ZIP and kept directory on rerun', {skip:process.platform!=='linux'},()=>{
+  const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'rc-device-plugin-export-'));
+  const script=path.join(repo,'build-device-plugin.sh');
+  const args=['--app-id','asdk_app_TESTDEVICE123','--device-name','Review Fixture',
+    '--output-directory',tmp,'--keep-directory'];
+  try {
+    const first=spawnSync('bash',[script,...args],{encoding:'utf8',timeout:20000});
+    assert.equal(first.status,0,first.stderr+'\n'+first.stdout);
+    const name=first.stdout.match(/DEVICE_PLUGIN_ZIP_PASS.*name=([^\s]+)/u)?.[1];
+    assert.ok(name,first.stdout);
+    const zip=path.join(tmp,name+'.zip'),directory=path.join(tmp,name);
+    assert.ok(fs.statSync(zip).size>1000);
+    assert.ok(fs.statSync(directory).isDirectory());
+    const marker=path.join(directory,'OWNER_MARKER.txt');
+    fs.writeFileSync(marker,'do-not-delete',{flag:'wx'});
+    const original=sha(zip);
+    const repeat=spawnSync('bash',[script,...args],{encoding:'utf8',timeout:20000});
+    assert.notEqual(repeat.status,0,'must refuse existing output');
+    assert.match(repeat.stderr,/ZIP already exists/u);
+    assert.equal(sha(zip),original);
+    assert.equal(fs.readFileSync(marker,'utf8'),'do-not-delete');
+    const other=path.join(tmp,'directory-only');
+    fs.mkdirSync(other);
+    const existingDir=path.join(other,name);
+    fs.mkdirSync(existingDir);
+    const otherMarker=path.join(existingDir,'OWNER_MARKER.txt');
+    fs.writeFileSync(otherMarker,'keep-separate',{flag:'wx'});
+    const otherArgs=[...args];
+    otherArgs[otherArgs.indexOf('--output-directory')+1]=other;
+    const directoryCollision=spawnSync('bash',[script,...otherArgs],{encoding:'utf8',timeout:20000});
+    assert.notEqual(directoryCollision.status,0,'must refuse kept-directory collision');
+    assert.match(directoryCollision.stderr,/kept directory already exists/u);
+    assert.equal(fs.existsSync(path.join(other,name+'.zip')),false);
+    assert.equal(fs.readFileSync(otherMarker,'utf8'),'keep-separate');
+    assert.equal(fs.readFileSync(marker,'utf8'),'do-not-delete');
+  } finally { fs.rmSync(tmp,{recursive:true,force:true}); }
+});
+
+
+test('Windows Device Plugin exporter fails closed on existing ZIP and kept directory', {skip:process.platform!=='win32'},()=>{
+  const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'rc-device-plugin-win-export-'));
+  const script=path.join(repo,'build-device-plugin.ps1');
+  const invoke=(dir)=>spawnSync('pwsh',[
+    '-NoLogo','-NoProfile','-NonInteractive','-File',script,
+    '-AppId','asdk_app_TESTDEVICE123','-DeviceName','Review Windows Fixture',
+    '-OutputDirectory',dir,'-KeepDirectory'
+  ],{encoding:'utf8',timeout:20000});
+  try {
+    const first=invoke(tmp);
+    assert.equal(first.status,0,first.stderr+'\n'+first.stdout);
+    const name=first.stdout.match(/DEVICE_PLUGIN_ZIP_PASS[^\r\n]*name=([^\s]+)/u)?.[1];
+    assert.ok(name,first.stdout);
+    const zip=path.join(tmp,name+'.zip'),directory=path.join(tmp,name);
+    assert.ok(fs.statSync(zip).size>1000);
+    assert.ok(fs.statSync(directory).isDirectory());
+    const marker=path.join(directory,'OWNER_MARKER.txt');
+    fs.writeFileSync(marker,'keep-windows-owner',{flag:'wx'});
+    const original=sha(zip);
+    const duplicate=invoke(tmp);
+    assert.notEqual(duplicate.status,0,'export must fail on existing ZIP');
+    assert.equal(sha(zip),original);
+    assert.equal(fs.readFileSync(marker,'utf8'),'keep-windows-owner');
+
+    const other=path.join(tmp,'directory-only');
+    fs.mkdirSync(other);
+    const existingDir=path.join(other,name);
+    fs.mkdirSync(existingDir);
+    const otherMarker=path.join(existingDir,'OWNER_MARKER.txt');
+    fs.writeFileSync(otherMarker,'keep-windows-second',{flag:'wx'});
+    const deniedDirectory=invoke(other);
+    assert.notEqual(deniedDirectory.status,0,'export must fail on existing kept directory');
+    assert.equal(fs.readFileSync(otherMarker,'utf8'),'keep-windows-second');
+    assert.equal(fs.existsSync(path.join(other,name+'.zip')),false);
+  } finally { fs.rmSync(tmp,{recursive:true,force:true}); }
+});
+
+test('OS-provided temporary root alias is allowed, but nested output aliases remain denied', {skip:process.platform==='win32'},()=>{
+  const temp=fs.mkdtempSync(path.join(os.tmpdir(),'rc-device-plugin-temp-anchor-'));
+  const realRoot=path.join(temp,'real');
+  const aliasRoot=path.join(temp,'alias');
+  try {
+    fs.mkdirSync(realRoot);
+    fs.symlinkSync(realRoot,aliasRoot,'dir');
+    const env={...process.env,TMPDIR:aliasRoot,TMP:aliasRoot,TEMP:aliasRoot};
+    const good=path.join(aliasRoot,'good');
+    fs.mkdirSync(good);
+    const output=path.join(good,'plugin'),zip=path.join(good,'plugin.zip');
+    const base=['--template',template,'--output',output,'--zip',zip,
+      '--app-id','asdk_app_TEMPROOT123','--fingerprint','aabbccddee'];
+    const first=spawnSync(process.execPath,[generator,...base],{encoding:'utf8',env});
+    assert.equal(first.status,0,first.stderr);
+    assert.ok(fs.statSync(zip).size>1000);
+    const linked=path.join(aliasRoot,'linked');
+    fs.symlinkSync(good,linked,'dir');
+    const denied=spawnSync(process.execPath,[generator,
+      '--template',template,'--output',path.join(linked,'new-plugin'),
+      '--zip',path.join(good,'another.zip'),
+      '--app-id','asdk_app_TEMPROOT123','--fingerprint','aabbccddee'
+    ],{encoding:'utf8',env});
+    assert.notEqual(denied.status,0);
+    assert.match(denied.stderr,/plugin output parent must not contain a symlink or junction/u);
+    assert.equal(fs.existsSync(path.join(good,'new-plugin')),false);
+    assert.equal(fs.existsSync(path.join(good,'another.zip')),false);
+  } finally { fs.rmSync(temp,{recursive:true,force:true}); }
+});

@@ -411,6 +411,65 @@ linuxOnlyTest('optional native desktop dependencies survive unified DEB control 
   assert.equal(run.status,0,run.stderr||run.stdout);
 });
 
+linuxOnlyTest('native DEB permission inspector rejects alias ancestry without refusing valid package',()=>{
+  const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-deb-permissions-'));
+  const check=path.join(root,'tools','verify-native-package-permissions.py');
+  try{
+    const base=path.join(tmp,'base');
+    const control=path.join(base,'DEBIAN');
+    const contents=path.join(base,'usr','share','rc012');
+    fs.mkdirSync(control,{recursive:true});
+    fs.mkdirSync(contents,{recursive:true});
+    // The test must not inherit host umask (0002/0077): Debian rejects
+    // group-writable archive parents and a non-readable control directory.
+    // These are synthetic fixture paths, not installed product permissions.
+    for(const dir of [base,path.join(base,'usr'),path.join(base,'usr','share'),
+      contents,control])fs.chmodSync(dir,0o755);
+    fs.writeFileSync(path.join(control,'control'),[
+      'Package: rc012-package-permission-fixture','Version: 0.1.0',
+      'Architecture: all','Maintainer: QA <qa@example.invalid>',
+      'Description: read-only permission fixture',''
+    ].join('\n'));
+    fs.chmodSync(path.join(control,'control'),0o644);
+    for(let i=0;i<101;i++){
+      const fixture=path.join(contents,'file-'+i);
+      fs.writeFileSync(fixture,randomBytes(128),{mode:0o644});
+      fs.chmodSync(fixture,0o644);
+    }
+    const deb=path.join(tmp,'valid.deb');
+    const build=spawnSync('/usr/bin/dpkg-deb',['--build',base,deb],{
+      encoding:'utf8',timeout:15000});
+    assert.equal(build.status,0,build.stderr);
+    assert.ok(fs.statSync(deb).size>=4096);
+    const inspect=file=>spawnSync('python3',[check,file],{
+      encoding:'utf8',timeout:15000});
+    const allowed=inspect(deb);
+    assert.equal(allowed.status,0,allowed.stderr);
+    assert.match(allowed.stdout,/RC012_PACKAGE_CONTENT_PERMISSIONS_PASS/);
+    const alias=path.join(tmp,'alias');
+    fs.symlinkSync(tmp,alias,'dir');
+    const denied=inspect(path.join(alias,'valid.deb'));
+    assert.notEqual(denied.status,0,'symlink ancestor must not redirect package selection');
+    assert.match(denied.stderr,/RC012_PACKAGE_PERMISSIONS_ARCHIVE_INVALID/);
+    // Lexical aliases and a leaf symlink must be denied before dpkg-deb opens anything.
+    for(const unsafe of [tmp+'/./valid.deb',tmp+'/base/../valid.deb']){
+      const ambiguous=inspect(unsafe);
+      assert.notEqual(ambiguous.status,0,'lexically aliased package path must fail');
+      assert.match(ambiguous.stderr,/RC012_PACKAGE_PERMISSIONS_ARCHIVE_INVALID/);
+    }
+    const leafAlias=path.join(tmp,'valid-alias.deb');
+    fs.symlinkSync(deb,leafAlias,'file');
+    const refusedLeaf=inspect(leafAlias);
+    assert.notEqual(refusedLeaf.status,0);
+    assert.match(refusedLeaf.stderr,/RC012_PACKAGE_PERMISSIONS_ARCHIVE_INVALID/);
+    const hard=path.join(tmp,'hard.deb');fs.linkSync(deb,hard);
+    const linked=inspect(deb);
+    assert.notEqual(linked.status,0);
+    assert.match(linked.stderr,/RC012_PACKAGE_PERMISSIONS_ARCHIVE_INVALID/);
+  }finally{fs.rmSync(tmp,{recursive:true,force:true});}
+});
+
+
 linuxOnlyTest('native and merged dpkg builders strip group-write bits and verify every installed file',()=>{
   const merger=fs.readFileSync(path.join(root,'packaging/unified/merge-native-deb.sh'),'utf8');
   assert.match(source,/find "\$DEB" -type f -exec chmod go-w/);
