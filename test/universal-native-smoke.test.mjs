@@ -155,6 +155,28 @@ test('CI minimal Ubuntu container retains TLS verification via host public CA an
  assert.doesNotMatch(workflow,/Acquire::https::Verify-Peer=false|allow-unauthenticated|no-check-certificate/);
 });
 
+test('Linux server canary permits only the verified read-only bare mount inside disposable container',()=>{
+ const workflow=fs.readFileSync(path.join(root,'.github/workflows/server-install-canary.yml'),'utf8');
+ const mounted=workflow.indexOf('-v "$RC_CI_BARE_SOURCE:/rc012-ci-source.git:ro"');
+ const identity=workflow.indexOf('test "$(< /rc012-ci-source.git/HEAD)" = "ref: refs/heads/rc012-ci-source"');
+ // Git is intentionally unavailable in this container before the server
+ // bootstrap. Seed a config with Bash builtins only, and fail closed if root
+ // already has one rather than overwriting a different trusted scope.
+ const rootOwner=workflow.indexOf('test "$(id -u)" = 0');
+ const absent=workflow.indexOf('test ! -e /root/.gitconfig && test ! -L /root/.gitconfig');
+ const trust=workflow.indexOf('> /root/.gitconfig');
+ const verify=workflow.indexOf('test "$(< /root/.gitconfig)"');
+ const bootstrap=workflow.indexOf('bash /src/server-install-linux.sh');
+ assert.ok(mounted>=0&&identity>mounted&&rootOwner>identity&&absent>rootOwner
+   &&trust>absent&&verify>trust&&bootstrap>verify,
+   'read-only source trust file must be constrained and created before Git bootstrap');
+ const preGit=workflow.slice(identity,bootstrap);
+ assert.doesNotMatch(preGit,/^\s*git\s+/m,'clean container must not invoke Git before bootstrap');
+ assert.match(preGit,/directory = \/rc012-ci-source\.git/);
+ assert.doesNotMatch(preGit,/directory = \*/,'no wildcard Git ownership bypass');
+ assert.match(workflow,/GIT_CONFIG_VALUE_0=\/rc012-ci-source\.git/);
+});
+
 test('Linux server canary Docker script is syntactically valid and retains exact CI identities',
  {skip:process.platform!=='linux'},()=>{
  const lines=fs.readFileSync(path.join(root,'.github/workflows/server-install-canary.yml'),'utf8').split('\n');
@@ -207,7 +229,10 @@ test('Linux offline-source preflight works before Git installation and rejects w
  const docker=workflow.slice(workflow.indexOf('      - name: Exercise Linux bootstrap in clean Ubuntu container'));
  const begin=docker.indexOf('              test "$REMOTE_COMMANDER_REPO_URL"');
  const bootstrap=docker.indexOf('              bash /src/server-install-linux.sh');
- const end=docker.lastIndexOf('              GIT_CONFIG_COUNT=1',bootstrap);
+ // The pre-Git, PATH-restricted harness tests only the Bash-only immutable
+ // source identity checks. The separately reviewed test above asserts exact
+ // Git trust config/ownership order; do not run those effects in this harness.
+ const end=docker.indexOf('              # This clean container intentionally has NO Git',begin);
  assert.ok(begin>=0&&end>begin&&bootstrap>end);
  const preflight=docker.slice(begin,end).replaceAll('/rc012-ci-source.git/HEAD','"$RC_TEST_HEAD"');
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-no-git-'));
