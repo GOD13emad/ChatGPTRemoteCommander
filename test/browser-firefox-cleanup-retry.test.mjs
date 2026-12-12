@@ -33,7 +33,19 @@ test('Firefox helper retries owned isolated profile cleanup after permission den
  "else {res.statusCode=404;res.end(JSON.stringify({value:{error:'unknown command'}}));}",
  "}).listen(port,'127.0.0.1');"
  ].join('\n'));fs.chmodSync(driver,0o700);
- const helper=spawn(process.execPath,[path.join(root,'../tools/browser-control-firefox.mjs'),'--server'],{
+ // This isolated test must simulate the native OS owner home explicitly.
+ // Ambient HOME alone is no longer allowed to select a geckodriver.
+ // The preload is created and executed solely by this test child, inside
+ // its exclusive disposable fixture, never read by production Commander.
+ const preload=path.join(tmp,'qa-owner-home.cjs');
+ fs.writeFileSync(preload,[
+  "const os=require('node:os');",
+  "const original=os.userInfo.bind(os);",
+  "os.userInfo=(...args)=>({...original(...args),homedir:"+JSON.stringify(home)+"});",
+  ''
+ ].join('\n'),{flag:'wx',mode:0o600});
+ const helper=spawn(process.execPath,['--require',preload,
+  path.join(root,'../tools/browser-control-firefox.mjs'),'--server'],{
   env:{...process.env,HOME:home,PATH:process.env.PATH},stdio:['pipe','pipe','pipe']
  });
  const rl=createInterface({input:helper.stdout});const pending=[];let stderr='';

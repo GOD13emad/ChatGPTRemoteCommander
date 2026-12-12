@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {createV012HostGlobalOperationLease} from '../src/v012-host-global-operation-lease.mjs';
+import {createV012HostGlobalOperationLease} from '../src/host-global-operation-lease.mjs';
 import {createV2PrivatePairOperationGate} from '../src/v2-private-pair-operation-gate.mjs';
 import {v2ResourceLeaseKey} from '../src/v2-routing-contract.mjs';
 import {MutationIdempotencyStore} from '../src/mutation-idempotency.mjs';

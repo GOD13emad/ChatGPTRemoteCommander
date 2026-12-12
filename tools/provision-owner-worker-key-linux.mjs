@@ -122,8 +122,18 @@ function decrypt(file){
   }
   return raw;
 }
+function resolveOwnerWorkerCapsuleDirectory({home,directory,profile}={}){
+  if(typeof home!=='string'||!path.isAbsolute(home)
+    ||typeof profile!=='string'||!PROFILE.test(profile)||profile.includes('..'))
+    fail('RC012_WORKER_KEY_CAPSULE_INSPECT_ARGS_INVALID');
+  const root=path.resolve(home,'.local','state','chatgpt-remote-commander');
+  const expected=path.resolve(root,'private-pair-security-'+profile,'worker-identity');
+  if(!expected.startsWith(root+path.sep)||path.resolve(directory)!==expected)
+    fail('RC012_WORKER_KEY_CAPSULE_PATH_SCOPE_INVALID');
+  return expected;
+}
 function readVerifiedWorkerCapsule({
-  directory,profile,identity,ownerUid=process.getuid?.(),
+  home,directory,profile,identity,ownerUid=process.getuid?.(),
   unseal=decrypt,allowLegacyTunnelChange=false
 }={}){
   if(typeof profile!=='string'||!PROFILE.test(profile)
@@ -131,13 +141,14 @@ function readVerifiedWorkerCapsule({
     ||!Number.isSafeInteger(ownerUid)||ownerUid<1
     ||typeof unseal!=='function')
     fail('RC012_WORKER_KEY_CAPSULE_INSPECT_ARGS_INVALID');
-  privateDir(directory,ownerUid);
-  const existing=fs.readdirSync(directory).sort();
+  const capsuleDirectory=resolveOwnerWorkerCapsuleDirectory({home,directory,profile});
+  privateDir(capsuleDirectory,ownerUid);
+  const existing=fs.readdirSync(capsuleDirectory).sort();
   if(existing.length!==FILES.length
     ||FILES.some(x=>!existing.includes(x)))
     fail('RC012_WORKER_KEY_CAPSULE_UNEXPECTED_FILES');
-  const credential=path.join(directory,FILES[0]);
-  const metaFile=path.join(directory,FILES[1]);
+  const credential=path.join(capsuleDirectory,FILES[0]);
+  const metaFile=path.join(capsuleDirectory,FILES[1]);
   const ciphertext=privateFile(credential,ownerUid);
   const metadata=privateFile(metaFile,ownerUid,4096);
   const content=metadata.toString('utf8');
@@ -180,13 +191,14 @@ export function inspectOwnerWorkerKeyCapsule(args={}){
 // One owner-consented transition; the 32-byte encrypted signing seed is
 // never copied, decrypted into logs, regenerated or re-enrolled.
 export async function rebindOwnerWorkerKeyCapsule({
-  directory,profile,identity,ownerUid=process.getuid?.(),
+  home,directory,profile,identity,ownerUid=process.getuid?.(),
   unseal=decrypt,authorizeOwner,verifyCurrent
 }={}){
   if(typeof authorizeOwner!=='function'||typeof verifyCurrent!=='function'
     ||!identity||!SHA.test(identity.expectedClientLeafDerSha256??''))
     fail('RC012_WORKER_KEY_REBIND_AUTH_REQUIRED');
-  const args={directory,profile,identity,ownerUid,unseal};
+  const capsuleDirectory=resolveOwnerWorkerCapsuleDirectory({home,directory,profile});
+  const args={home,directory:capsuleDirectory,profile,identity,ownerUid,unseal};
   const previous=readVerifiedWorkerCapsule({
     ...args,allowLegacyTunnelChange:true
   });
@@ -199,7 +211,7 @@ export async function rebindOwnerWorkerKeyCapsule({
     fail('RC012_WORKER_KEY_REBIND_OWNER_CONSENT_REQUIRED');
   if(await verifyCurrent()!==true)
     fail('RC012_WORKER_KEY_REBIND_TUNNEL_CHANGED');
-  const parent=path.dirname(directory);
+  const parent=path.dirname(capsuleDirectory);
   privateDir(parent,ownerUid);
   const lock=path.join(parent,'.worker-key-rebind.lock');
   let fd,temp=null,committed=false,archive=null,historyFd;
@@ -212,7 +224,7 @@ export async function rebindOwnerWorkerKeyCapsule({
       ||reread.receiptSha256!==previous.receiptSha256
       ||reread.keyId!==previous.keyId)
       fail('RC012_WORKER_KEY_REBIND_RECEIPT_CHANGED');
-    const receipt=path.join(directory,FILES[1]);
+    const receipt=path.join(capsuleDirectory,FILES[1]);
     const previousBytes=privateFile(receipt,ownerUid,4096);
     if(hash(previousBytes)!==previous.receiptSha256)
       fail('RC012_WORKER_KEY_REBIND_RECEIPT_CHANGED');
@@ -295,7 +307,7 @@ export async function rebindOwnerWorkerKeyCapsule({
         |fs.constants.O_EXCL|fs.constants.O_NOFOLLOW,0o600);
       try{fs.writeFileSync(out,raw);fs.fsyncSync(out);}
       finally{fs.closeSync(out);raw.fill(0);}
-      fs.renameSync(restore,path.join(directory,FILES[1]));
+      fs.renameSync(restore,path.join(capsuleDirectory,FILES[1]));
     }
     throw e;
   }finally{
@@ -343,14 +355,12 @@ async function main(){
     ||path.relative(home,os.homedir())!=='')
     fail('RC012_WORKER_KEY_OWNER_HOME_UNTRUSTED');
   const base=path.join(home,'.local','state','chatgpt-remote-commander');
-  const profile=selectOwnerProvisionedProfile({
+  const requestedProfile=selectOwnerProvisionedProfile({
     base,requested:process.argv[3],ownerUid:uid
   });
   const mode=process.argv[2];
-  const security=path.join(base,'private-pair-security-'+profile);
-  privateDir(security,uid);
   const pinnedDirectory=resolvePinnedOwnerTunnelDirectory({
-    home,profile,ownerUid:uid
+    home,profile:requestedProfile,ownerUid:uid
   });
   const native=createLinuxNativeOwnerSessionProvider({
     ownerIdentityMode:'host-uid-v2'
@@ -359,6 +369,12 @@ async function main(){
   const identity=await createPinnedLinuxPrivateTunnelIdentity({
     directory:pinnedDirectory,resolveOwnerSidHash:native.resolveOwnerSidHash
   });
+  const profile=identity.profileId;
+  if(profile!==requestedProfile)
+    fail('RC012_WORKER_KEY_PINNED_TUNNEL_REQUIRED');
+  // Use the profile read from the verified owner PIN for every private path.
+  const security=path.join(base,'private-pair-security-'+profile);
+  privateDir(security,uid);
   const first=await identity.resolveTransportIdentity();
   if(!sameTunnel(first,first)
     ||first.ownerSidHash!==seat.ownerSidHash
@@ -370,7 +386,7 @@ async function main(){
   if(existing){
     try{
       const proof=inspectOwnerWorkerKeyCapsule({
-        directory,profile,identity,ownerUid:uid
+        home,directory,profile,identity,ownerUid:uid
       });
       legacyReceipt=proof.receiptSchema===1;
     }catch(e){
@@ -378,7 +394,7 @@ async function main(){
       // Only a stale v1 Tunnel *instance* hash may be diagnosed.
       // A corrupt seed/owner/profile/ciphertext still fails closed.
       const legacy=readVerifiedWorkerCapsule({
-        directory,profile,identity,ownerUid:uid,
+        home,directory,profile,identity,ownerUid:uid,
         allowLegacyTunnelChange:true
       });
       if(legacy.receiptSchema!==1)throw e;
@@ -501,7 +517,7 @@ async function main(){
       |fs.constants.O_WRONLY|fs.constants.O_NOFOLLOW,0o600);
     try{fs.writeFileSync(fd,JSON.stringify(manifest)+'\n');fs.fsyncSync(fd);}
     finally{fs.closeSync(fd);}
-    inspectOwnerWorkerKeyCapsule({directory:stage,profile,identity,ownerUid:uid});
+    inspectOwnerWorkerKeyCapsule({home,directory:stage,profile,identity,ownerUid:uid});
     const finalSeat=await native.getOwnerSessionSnapshot();
     const finalTunnel=await identity.resolveTransportIdentity();
     if(!sameSeat(seat,finalSeat)||!sameTunnel(first,finalTunnel)
@@ -510,7 +526,7 @@ async function main(){
     fs.renameSync(stage,directory);stage=null;
     const parent=fs.openSync(security,fs.constants.O_RDONLY|fs.constants.O_DIRECTORY);
     try{fs.fsyncSync(parent);}finally{fs.closeSync(parent);}
-    inspectOwnerWorkerKeyCapsule({directory,profile,identity,ownerUid:uid});
+    inspectOwnerWorkerKeyCapsule({home,directory,profile,identity,ownerUid:uid});
     console.log(JSON.stringify({
       result:'RC012_NATIVE_OWNER_ENCRYPTED_WORKER_KEY_STAGED_PASS',
       profile,encryptedCurrentUser:true,ownerConsentRequested:true,

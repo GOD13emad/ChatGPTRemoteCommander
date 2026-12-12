@@ -14,25 +14,35 @@ import {readLinuxOwnerTunnelPin,resolvePinnedOwnerTunnelDirectory,
   from './linux-private-tunnel-owner-pin.mjs';
 import {createLinuxSignedBrokerTransport}
   from './linux-native-tunnel-broker-client.mjs';
+import {resolveLinuxNativeOwnerWitnessPaths}
+  from './linux-native-owner-witness-paths.mjs';
 import {deriveV101PrivatePairSessionHandle}
-  from './v101-private-pair-native-owner-stack.mjs';
+  from './private-pair-native-owner-stack.mjs';
 import {deriveWorkerId} from './worker-identity-authority.mjs';
 import {normalizeV2Route} from './v2-routing-contract.mjs';
 import {createV012NativeOwnerWorkerSecurityFactory}
-  from './v012-native-owner-worker-security-factory.mjs';
+  from './native-owner-worker-security-factory.mjs';
 import {createV012OwnerGrantAdministration}
-  from './v012-owner-grant-administration.mjs';
+  from './owner-grant-administration.mjs';
 import {createLinuxOwnerWorkerKeyEvidence}
-  from './v012-owner-worker-key-evidence-linux.mjs';
+  from './owner-worker-key-evidence-linux.mjs';
 import {createOwnerNativeSignedWorkerClient}
-  from './v012-owner-worker-signer-client-linux.mjs';
+  from './owner-worker-signer-client-linux.mjs';
 import {createV012OwnerProductionOperationRoute,
   createV012OwnerProductionRouteVerifier,v012ProductionTargetForTool}
-  from './v012-production-operation-route.mjs';
+  from './production-operation-route.mjs';
 
 const ID=/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const HEX=/^[a-f0-9]{64}$/;
 const fail=code=>{throw Object.assign(new Error(code),{code});};
+// Only explicitly read-only installed tools bypass operation retry identity.
+// Unknown/missing annotations fail conservatively; the installed catalog
+// separately denies tools absent from its allowlist.
+export function isLinuxOwnerProductionMutation(catalog,tool){
+  if(!Array.isArray(catalog)||typeof tool!=='string')return true;
+  return catalog.find(item=>item?.name===tool)
+    ?.annotations?.readOnlyHint!==true;
+}
 const ident=x=>typeof x==='string'&&ID.test(x)&&x!=='.'&&x!=='..';
 const sha=x=>typeof x==='string'&&HEX.test(x);
 function privateDir(dir,uid){
@@ -124,9 +134,9 @@ export async function createPinnedOwnerPrivatePairBootstrap({
     typeof item?.name==='string'
     &&item.name!=='worker.register'
     &&/^[a-z][a-z0-9_]{0,79}$/.test(item.name)):[];
-  const isMutation=tool=>!(/^(operation_|delivery_|workflow_)/.test(tool))
-    &&productionCatalog.find(item=>item.name===tool)
-      ?.annotations?.readOnlyHint===false;
+  if(production&&productionCatalog.length!==coreToolCatalog.length)
+    fail('RC012_PRODUCTION_OWNER_CATALOG_INVALID');
+  const isMutation=tool=>isLinuxOwnerProductionMutation(productionCatalog,tool);
   const plan=production?createV012OwnerProductionOperationRoute({
     catalog:productionCatalog,isMutation
   }):null;
@@ -168,6 +178,14 @@ export async function createPinnedOwnerPrivatePairBootstrap({
   const clientSha=createHash('sha256').update(new X509Certificate(cert).raw).digest('hex');
   if(clientSha!==enrolled.expectedClientLeafDerSha256)
     fail('RC012_CANARY_CLIENT_CERT_CHANGED');
+  const qaScope=process.env.RC012_CORE_BROKER_QA_SCOPE;
+  if(qaScope!==undefined&&qaScope!=='NO_EFFECTS')
+    fail('RC012_CANARY_QA_SCOPE_INVALID');
+  const witness=resolveLinuxNativeOwnerWitnessPaths({
+    home,profile:enrolled.profileId,uid,qa:qaScope==='NO_EFFECTS',
+    socketPath:process.env.RC012_OWNER_WITNESS_SOCKET_PATH
+  });
+  privateDir(witness.runtimeDirectory,uid);
   const owner=createLinuxNativeOwnerSessionProvider({ownerIdentityMode:'host-uid-v2'});
   const osOwner=await owner.resolveOwnerSidHash();
   const signedBroker=await createLinuxSignedBrokerTransport({
@@ -176,8 +194,8 @@ export async function createPinnedOwnerPrivatePairBootstrap({
     expectedClientLeafDerSha256:clientSha,
     expectedExecutableSha256:enrolled.expectedExecutableSha256,
     pinFile:path.join(pairDir,'owner-tunnel-trust.json'),
-    socketPath:process.env.RC012_OWNER_WITNESS_SOCKET_PATH,
-    publicKeyPath:process.env.RC012_OWNER_WITNESS_PUBLIC_KEY_PATH,
+    socketPath:witness.socketPath,
+    publicKeyPath:witness.publicKeyPath,
     resolveOwnerSidHash:owner.resolveOwnerSidHash
   });
   // This is a feasibility check, never owner consent or a Worker grant.
@@ -199,16 +217,14 @@ export async function createPinnedOwnerPrivatePairBootstrap({
     target:CANARY_TARGET
   });
   const keyAttestor=createLinuxOwnerWorkerKeyEvidence({
-    home,profile:selected,hostId:enrolled.hostId,
+    home,profile:enrolled.profileId,hostId:enrolled.hostId,
     resolveOwnerSidHash:owner.resolveOwnerSidHash,
     resolveTransportIdentity:signedBroker.resolveTransportIdentity,
     ...(production?{approvedOperationScopes:policyScopes}:{})
   });
   const keyProof=await keyAttestor.resolveVerifiedWorkerKey();
   const signer=createOwnerNativeSignedWorkerClient({
-    home,profile:selected,
-    witnessSocketPath:process.env.RC012_OWNER_WITNESS_SOCKET_PATH,
-    witnessPublicKeyPath:process.env.RC012_OWNER_WITNESS_PUBLIC_KEY_PATH
+    home,profile:enrolled.profileId
   });
   const securityDir=path.join(home,'.local/state/chatgpt-remote-commander/private-pair-security-'+selected);
   privateDir(securityDir,uid);
@@ -350,6 +366,42 @@ export async function createPinnedOwnerPrivatePairBootstrap({
         return securityFactory(scope);
       },
       ownerAdminSocketPath:socketPath,
+      // Opt-in source only: after the original one-time owner enrollment,
+      // restore the SAME SQLite grant after an OS/Core reboot, with NO new
+      // desktop/phone prompt. Both real signed Tunnel and real local
+      // OS Worker key evidence are refreshed on EVERY restoration/read.
+      ...(production?{resolvePersistedOwnerPair:async({
+        route:currentRoute,ownerSidHash,sessionHandle
+      })=>{
+        if(!stackRef||sessionHandle!==pairHandle
+          ||currentRoute?.hostId!==enrolled.hostId
+          ||currentRoute.profileId!==selected
+          ||currentRoute.principalId!==principalId
+          ||currentRoute.conversationId!==pairHandle
+          ||ownerSidHash!==osOwner)return null;
+        const observed=await signedBroker.resolveTransportIdentity();
+        if(observed?.authenticated!==true
+          ||observed.controlPlanePollOk!==true)return null;
+        const proof=await keyAttestor.resolveVerifiedWorkerKey();
+        if(proof?.verified!==true||proof.hostId!==enrolled.hostId
+          ||proof.profileId!==selected||proof.ownerSidHash!==ownerSidHash
+          ||proof.deviceProvider!=='native-key-store')return null;
+        const workerId=deriveWorkerId({
+          hostId:enrolled.hostId,profileId:selected,
+          ownerSidHash,deviceProvider:proof.deviceProvider,
+          deviceIdHash:proof.deviceIdHash,keyId:proof.keyId
+        });
+        return stackRef.grantRegistry.readPersistedOwnerPair({
+          hostId:enrolled.hostId,profileId:selected,
+          principalId,conversationId:pairHandle,
+          workerId,keyId:proof.keyId,ownerSidHash,
+          deviceProvider:proof.deviceProvider,
+          deviceIdHash:proof.deviceIdHash,
+          tunnelProvider:'openai-secure-mcp-tunnel',
+          tunnelIdHash:signedBroker.expectedTunnelIdHash,
+          capabilityPolicyDigest:proof.capabilityPolicyDigest
+        });
+      }}:{}),
       createOwnerGrantAdministration:({ownerStack,identity,worker})=>
         createV012OwnerGrantAdministration({
           ownerStack,identity,workerAuthority:worker.workerAuthority,

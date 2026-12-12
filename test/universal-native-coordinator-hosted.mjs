@@ -11,7 +11,7 @@ import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {admittedDisposableHost,inspectUnifiedNativeSource}
   from '../tools/universal-install/native-smoke.mjs';
-import {createNativeOsAdapter,cleanFreshLinuxOwnerState}
+import {createNativeOsAdapter,cleanFreshLinuxOwnerState,LINUX_PRIVILEGED_DPKG_STAGE}
   from '../tools/universal-install/native-os-adapters.mjs';
 import {executeNativeTransaction}
   from '../tools/universal-install/native-transaction.mjs';
@@ -23,19 +23,31 @@ const PKG='chatgpt-remote-commander';
 const fail=c=>{throw Object.assign(new Error(c),{code:c});};
 const check=(condition,code)=>{if(!condition)fail(code);};
 let permittedArtifactPath=null;
+let permittedArtifactSha256=null;
+// CI-only narrow bridge from polkit consent to a root-runner. The Python
+// source is the exact hash-checked staging implementation from the adapter,
+// never arbitrary caller-supplied code or a general root shell.
+export function assertHostedNativePkexecArgs(args,expectedPath,expectedSha256){
+  const validRemove=Array.isArray(args)&&args.length===3
+    &&args[0]==='/usr/bin/dpkg'&&args[1]==='--remove'&&args[2]===PKG;
+  const validInstall=Array.isArray(args)&&args.length===6
+    &&typeof expectedPath==='string'&&path.isAbsolute(expectedPath)
+    &&typeof expectedSha256==='string'&&/^[a-f0-9]{64}$/.test(expectedSha256)
+    &&args[0]==='/usr/bin/python3'&&args[1]==='-I'&&args[2]==='-c'
+    &&args[3]===LINUX_PRIVILEGED_DPKG_STAGE
+    &&args[4]===expectedPath&&args[5]===expectedSha256;
+  check(validRemove||validInstall,'RC012_HOSTED_NATIVE_EFFECT_ARGUMENT_DENIED');
+  return true;
+}
 function nativeCommand(binary,args,opts={}){
   const {timeoutMs=15000,checkExit=true}=opts;
   // The only substitute for polkit on an ephemeral, ownerless CI runner is
   // its preauthorized root package manager (sudo -n). Never expose this
   // runner to normal live owner accounts or users' installed packages.
   if(binary==='pkexec'){
-    check(process.platform==='linux'
-      &&args[0]==='/usr/bin/dpkg'
-      &&args.length===3
-      &&['--install','--remove'].includes(args[1])
-      &&(args[1]==='--remove'?args[2]===PKG
-        :args[2]===permittedArtifactPath),
+    check(process.platform==='linux',
       'RC012_HOSTED_NATIVE_EFFECT_ARGUMENT_DENIED');
+    assertHostedNativePkexecArgs(args,permittedArtifactPath,permittedArtifactSha256);
     binary='sudo';args=['-n','--',...args];
   }
   const r=spawnSync(binary,args,{
@@ -92,6 +104,7 @@ export async function hostedNativeCoordinatorProof(args=process.argv.slice(2)){
   // Constrain any injected native sudo effect to this exact, hashed
   // artifact and package ID; never use runtime-supplied arbitrary commands.
   permittedArtifactPath=candidatePath;
+  permittedArtifactSha256=input.candidate.sha256;
   // The actual hosted user owns this journal and native session.
   // Run before fixture tests that may create owner state; refuse a dirty
   // account instead of changing HOME or deleting pre-existing records.

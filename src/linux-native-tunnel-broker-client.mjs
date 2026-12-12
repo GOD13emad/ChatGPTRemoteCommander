@@ -23,9 +23,16 @@ export function isTransientNativeWitnessFailure(error){
 }
 
 function privateOwnerPath(file,uid,kind,max=8192){
-  if(typeof file!=='string'||!path.isAbsolute(file)||file.includes('\0'))
+  if(typeof file!=='string'||!path.isAbsolute(file)||file.includes('\0')
+    ||path.resolve(file)!==file)
     fail('RC012_NATIVE_WITNESS_PATH_INVALID');
   const dir=path.dirname(file);
+  // The leaf may appear ordinary even through a symlinked ancestor. Require
+  // the exact selected parent to be canonical before any socket/key access.
+  try{
+    if(fs.realpathSync.native(dir)!==dir)
+      fail('RC012_NATIVE_WITNESS_DIRECTORY_UNSAFE');
+  }catch{fail('RC012_NATIVE_WITNESS_DIRECTORY_UNSAFE');}
   // Resolve the leaf through the opened directory and compare both identities
   // with their current links before returning any bytes.
   let dirFd,fileFd,data;
@@ -39,6 +46,10 @@ function privateOwnerPath(file,uid,kind,max=8192){
       throw error;
     }
     const pinnedDir=fs.fstatSync(dirFd,{bigint:true});
+    // Bind the opened directory itself to the canonical path. A rename or
+    // symlink switch between preflight and open must not redirect key reads.
+    if(fs.realpathSync.native('/proc/self/fd/'+dirFd)!==dir)
+      fail('RC012_NATIVE_WITNESS_DIRECTORY_UNSAFE');
     const folder=fs.lstatSync(dir,{bigint:true});
     if(!folder.isDirectory()||folder.isSymbolicLink()||!pinnedDir.isDirectory()
       ||pinnedDir.dev!==folder.dev||pinnedDir.ino!==folder.ino
@@ -68,6 +79,8 @@ function privateOwnerPath(file,uid,kind,max=8192){
     }
     const after=fs.fstatSync(fileFd),leafNow=fs.lstatSync(file);
     const dirNow=fs.lstatSync(dir,{bigint:true});
+    if(fs.realpathSync.native('/proc/self/fd/'+dirFd)!==dir)
+      fail('RC012_NATIVE_WITNESS_PATH_CHANGED');
     if(!leafNow.isFile()||leafNow.isSymbolicLink()||leafNow.nlink!==1
       ||leafNow.dev!==opened.dev||leafNow.ino!==opened.ino
       ||after.dev!==opened.dev||after.ino!==opened.ino
@@ -130,8 +143,9 @@ export async function createLinuxSignedBrokerTransport({
     ||typeof resolveOwnerSidHash!=='function'||typeof now!=='function')
     fail('RC012_NATIVE_WITNESS_CONFIG_INVALID');
   const uid=process.getuid();
-  const trustedKey=privateOwnerPath(publicKeyPath,uid,'file',8192)
-    .toString('utf8');
+  const trustedKeyBytes=privateOwnerPath(publicKeyPath,uid,'file',8192);
+  const trustedKey=trustedKeyBytes.toString('utf8');
+  const trustedSignerSha=digest(trustedKeyBytes);
   const trustedPin=digest(privateOwnerPath(pinFile,uid,'file',4096));
   const expected=Object.freeze({
     hostId,profileId,ownerSidHash:expectedOwnerSidHash,
@@ -140,6 +154,10 @@ export async function createLinuxSignedBrokerTransport({
   });
   async function fetchWitness(){
     privateOwnerPath(socketPath,uid,'socket');
+    // An in-process cached PEM is not durable signer authority. Owner-local
+    // signer rotation or trust replacement must invalidate every old client.
+    if(digest(privateOwnerPath(publicKeyPath,uid,'file',8192))!==trustedSignerSha)
+      fail('RC012_NATIVE_WITNESS_SIGNER_CHANGED');
     if(digest(privateOwnerPath(pinFile,uid,'file',4096))!==trustedPin)
       fail('RC012_NATIVE_WITNESS_PIN_CHANGED');
     const ownerBefore=await resolveOwnerSidHash();
@@ -157,6 +175,10 @@ export async function createLinuxSignedBrokerTransport({
         });
         if(await resolveOwnerSidHash()!==ownerBefore)
           fail('RC012_NATIVE_WITNESS_OWNER_CHANGED');
+        // Catch rotation while the asynchronous nonce-bound proof was
+        // in flight, not merely before the request.
+        if(digest(privateOwnerPath(publicKeyPath,uid,'file',8192))!==trustedSignerSha)
+          fail('RC012_NATIVE_WITNESS_SIGNER_CHANGED');
         return claims;
       }catch(error){
         if(!isTransientNativeWitnessFailure(error)
@@ -172,8 +194,17 @@ export async function createLinuxSignedBrokerTransport({
     }
     fail('RC012_NATIVE_WITNESS_TIMEOUT');
   }
-  const first=await fetchWitness();
-  const expectedTunnelIdHash=first.tunnelIdHash;
+  // The signed witness's tunnelIdHash intentionally identifies a PROCESS
+  // INSTANCE (PID/start/client instance), not an enrolled owner pair. It
+  // changes on ordinary Tunnel restart and must never be used as the durable
+  // SQLite Worker/owner policy key. Derive a separate non-bearer pair label
+  // from the exact pinned local owner, client certificate and signer source.
+  const expectedTunnelIdHash=digest(JSON.stringify([
+    'commander.linux-owner-pair.tunnel.v2',hostId,profileId,
+    expectedOwnerSidHash,expectedClientLeafDerSha256,
+    expectedExecutableSha256,trustedPin,trustedSignerSha
+  ]));
+  await fetchWitness(); // require a live signed native process at bootstrap
   // The owner Witness admits one challenge at a time. Preserve a separate
   // fresh signed nonce and full proof verification for EVERY invocation.
   let witnessTail=Promise.resolve();
@@ -184,7 +215,11 @@ export async function createLinuxSignedBrokerTransport({
   };
   async function resolveTransportIdentity(){
     const current=await nextWitness();
-    if(current.tunnelIdHash!==expectedTunnelIdHash)
+    // Every request still verifies a fresh nonce, signature, PID-bound
+    // process/health and exact owner/cert/pin. The transient signed instance
+    // hash may change AFTER a legitimate restart without changing this
+    // persistent owner-approved pair identity.
+    if(typeof current.tunnelIdHash!=='string'||!HASH.test(current.tunnelIdHash))
       fail('RC012_NATIVE_WITNESS_TUNNEL_INSTANCE_CHANGED');
     return Object.freeze({
       source:'native-tunnel-attestor',

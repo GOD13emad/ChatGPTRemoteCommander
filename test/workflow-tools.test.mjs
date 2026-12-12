@@ -229,3 +229,39 @@ test('workflow scheduler intervals stay finite and within Node timer bounds',()=
   }
  }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
+
+test('native-broker FULL_ACCESS keeps the host tier and uses only FULL_POWER workflow authority',async()=>{
+ const f=fixture();let t;
+ try{
+  const config={
+   capabilityProfile:{id:'default',tier:'FULL_ACCESS',explicitlyAuthorized:true,
+    source:'native-broker-verified-enrollment',persistAcrossUpdates:true,
+    disabledCapabilities:[]},
+   powerMode:{enabled:true,fullFilesystem:true,allowShell:true},
+   durableWorkflows:{enabled:true,directory:path.join(f.root,'native-accepted')}
+  };
+  t=createWorkflowTools({...f.base,config});
+  await t.execute('workflow_create',{id:'native',root:f.root,goal:'Qualified owner workflow',
+   acceptance:['Scope retained'],steps:[{id:'one',title:'Inspect'}]});
+  const state=(await t.execute('workflow_get',{id:'native'})).state;
+  assert.equal(state.authority.tier,'FULL_POWER');
+  assert.equal(state.authority.profileId,'default');
+  assert.equal(config.capabilityProfile.tier,'FULL_ACCESS');
+  assert.equal(config.capabilityProfile.source,'native-broker-verified-enrollment');
+ }finally{t?.close();f.dispose();}
+});
+test('unverified FULL_ACCESS never gains WorkflowStore authority',()=>{
+ const f=fixture();
+ try{
+  const c={capabilityProfile:{id:'default',tier:'FULL_ACCESS',explicitlyAuthorized:true,
+     source:'unverified-owner',persistAcrossUpdates:true},
+   powerMode:{enabled:true,fullFilesystem:true},
+   durableWorkflows:{enabled:true,directory:path.join(f.root,'unverified-owner')}};
+  assert.throws(()=>createWorkflowTools({...f.base,config:c}),
+   /WORKFLOW_FULL_ACCESS_OWNER_NOT_AUTHORIZED/);
+  c.capabilityProfile.source='native-broker-verified-enrollment';
+  c.capabilityProfile.explicitlyAuthorized=false;
+  assert.throws(()=>createWorkflowTools({...f.base,config:c}),
+   /WORKFLOW_FULL_ACCESS_OWNER_NOT_AUTHORIZED/);
+ }finally{f.dispose();}
+});

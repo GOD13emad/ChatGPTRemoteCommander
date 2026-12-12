@@ -11,7 +11,7 @@ PACKAGE_DIR=/usr/lib/chatgpt-remote-commander
 for executable in git node curl tar unzip sha256sum dpkg-deb python3; do
   command -v "$executable" >/dev/null || { echo "Missing native package build prerequisite $executable" >&2; exit 2; }
 done
-OUT="$(node "$ROOT/tools/native-package-output-guard.mjs" absent "$ROOT" "$OUT")"
+OUT="$(node "$ROOT/tools/native-package-output-guard.mjs" "$ROOT" "$OUT")"
 test "$(uname -s)" = Linux && test "$(uname -m)" = x86_64 || {
   echo 'NATIVE_LINUX_PACKAGE_REQUIRES_LINUX_AMD64' >&2; exit 2;
 }
@@ -97,15 +97,15 @@ test "$(node -p 'require(process.argv[1]).version' "$APP/package.json")" = "$VER
 # Every build of the single v0.12 Linux product MUST contain the real protected
 # Core + J01 + signed Worker implementation. Version strings alone are not proof.
 for rel in \
- src/server-v0.3.mjs src/v012-private-core-runtime.mjs \
- src/v012-owner-native-host-lease-bootstrap.mjs \
- src/v012-host-global-operation-lease.mjs \
- src/v012-windows-host-global-lease-acl.mjs \
+ src/server-v0.3.mjs src/private-core-runtime.mjs \
+ src/owner-native-host-lease-bootstrap.mjs \
+ src/host-global-operation-lease.mjs \
+ src/windows-host-global-lease-acl.mjs \
  src/v2-private-pair-mcp-http-ingress.mjs \
  src/v2-private-tunnel-https-gateway.mjs \
  src/v2-private-pair-operation-gate.mjs \
  src/v2-private-signed-worker-grant-adapter.mjs \
- src/v101-private-pair-native-owner-stack.mjs \
+ src/private-pair-native-owner-stack.mjs \
  src/native-owner-session-provider-linux.mjs \
  src/native-tunnel-attestor.mjs; do
   [[ -f "$APP/$rel" && ! -L "$APP/$rel" && -s "$APP/$rel" ]] || {
@@ -113,14 +113,33 @@ for rel in \
   }
 done
 BASE="https://nodejs.org/dist/v$NODE_VERSION"
-curl --fail --silent --show-error --location --retry 2 \
-  --connect-timeout 6 --max-time 75 "$BASE/SHASUMS256.txt" -o "$STAGE/SHASUMS256.txt"
+# Refresh an expired signed CDN redirect only for HTTP 618. The origin,
+# immutable Node version and SHA256 manifest/archive pins remain unchanged.
+download_pinned_node() {
+  local url="$1" dest="$2" seconds="$3" attempt status
+  case "$url" in
+    "$BASE/SHASUMS256.txt"|"$BASE/$NODE_ASSET") ;;
+    *) echo 'NODE_PINNED_DOWNLOAD_URL_DENIED' >&2; return 8 ;;
+  esac
+  for attempt in 1 2 3; do
+    if status="$(curl --fail --silent --show-error --location --retry 2 \
+      --connect-timeout 6 --max-time "$seconds" --write-out '%{http_code}' \
+      --output "$dest" "$url")"; then
+      [[ "$status" == 200 ]] || { echo NODE_DOWNLOAD_STATUS_UNEXPECTED >&2; return 8; }
+      return 0
+    fi
+    if [[ "$status" != 618 || "$attempt" -eq 3 ]]; then
+      echo 'NODE_PINNED_DOWNLOAD_FAILED' >&2; return 8
+    fi
+    rm -f -- "$dest"
+  done
+}
+download_pinned_node "$BASE/SHASUMS256.txt" "$STAGE/SHASUMS256.txt" 75
 actual_manifest_line="$(grep -E "^[a-f0-9]{64}  $NODE_ASSET$" "$STAGE/SHASUMS256.txt")"
 test "$actual_manifest_line" = "$NODE_SHA256  $NODE_ASSET" || {
   echo 'NODE_OFFICIAL_MANIFEST_PIN_MISMATCH' >&2; exit 6;
 }
-curl --fail --silent --show-error --location --retry 2 \
-  --connect-timeout 6 --max-time 180 "$BASE/$NODE_ASSET" -o "$STAGE/$NODE_ASSET"
+download_pinned_node "$BASE/$NODE_ASSET" "$STAGE/$NODE_ASSET" 180
 printf '%s  %s\n' "$NODE_SHA256" "$STAGE/$NODE_ASSET" | sha256sum -c --status || {
   echo 'NODE_RUNTIME_SHA_MISMATCH' >&2; exit 7;
 }
@@ -173,8 +192,11 @@ After=network-online.target
 ConditionPathExists=%h/.local/state/chatgpt-remote-commander/profiles/%i/config.json
 [Service]
 Type=simple
+Environment=HOME=%h
+Environment=PATH=/usr/bin:/bin:/usr/sbin:/sbin
 Environment=REMOTE_COMMANDER_CONFIG=%h/.local/state/chatgpt-remote-commander/profiles/%i/config.json
 Environment=COMMANDER_ONE_REQUIRE_TRUSTED_INGRESS=1
+UnsetEnvironment=NODE_OPTIONS NODE_PATH NODE_EXTRA_CA_CERTS NODE_V8_COVERAGE LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT LD_DEBUG DYLD_INSERT_LIBRARIES DYLD_LIBRARY_PATH DYLD_FRAMEWORK_PATH DYLD_FALLBACK_LIBRARY_PATH BASH_ENV ENV PYTHONPATH PYTHONHOME PERL5OPT RUBYOPT
 WorkingDirectory=%h
 ExecStartPre=/usr/lib/chatgpt-remote-commander/runtime/node /usr/lib/chatgpt-remote-commander/native-config-preflight.mjs
 ExecStart=/usr/lib/chatgpt-remote-commander/runtime/node /usr/lib/chatgpt-remote-commander/app/src/server-v0.3.mjs
@@ -200,6 +222,9 @@ ConditionPathExists=%h/.config/chatgpt-remote-commander/credentials/%i.key
 
 [Service]
 Type=simple
+Environment=HOME=%h
+Environment=PATH=/usr/bin:/bin:/usr/sbin:/sbin
+UnsetEnvironment=NODE_OPTIONS NODE_PATH NODE_EXTRA_CA_CERTS NODE_V8_COVERAGE LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT LD_DEBUG DYLD_INSERT_LIBRARIES DYLD_LIBRARY_PATH DYLD_FRAMEWORK_PATH DYLD_FALLBACK_LIBRARY_PATH BASH_ENV ENV PYTHONPATH PYTHONHOME PERL5OPT RUBYOPT
 LoadCredential=api-key:%h/.config/chatgpt-remote-commander/credentials/%i.key
 ExecStart=/usr/lib/chatgpt-remote-commander/tunnel/native-tunnel-launch.sh %i
 NoNewPrivileges=yes
@@ -232,11 +257,15 @@ credential="${CREDENTIALS_DIRECTORY:-}/api-key"
 # the credential; the parent does not export it into a shell environment.
 exec /usr/lib/chatgpt-remote-commander/runtime/node \
   /usr/lib/chatgpt-remote-commander/tunnel/native-tunnel-supervisor-linux.mjs \
-  "$profile" "$config_dir"
+  "$profile"
 TUNNELLAUNCH
 chmod 755 "$DEB$PACKAGE_DIR/tunnel/native-tunnel-launch.sh"
 install -m 0644 "$APP/src/native-tunnel-supervisor-linux.mjs" \
   "$DEB$PACKAGE_DIR/tunnel/native-tunnel-supervisor-linux.mjs"
+install -m 0644 "$APP/src/tunnel-child-environment.mjs" \
+  "$DEB$PACKAGE_DIR/tunnel/tunnel-child-environment.mjs"
+install -m 0644 "$APP/src/platform.mjs" \
+  "$DEB$PACKAGE_DIR/tunnel/platform.mjs"
 install -m 0644 "$APP/src/pinned-file-read-sync.mjs" \
   "$DEB$PACKAGE_DIR/tunnel/pinned-file-read-sync.mjs"
 cat > "$DEB$PACKAGE_DIR/native-config-preflight.mjs" <<'PREFLIGHT'
@@ -334,8 +363,8 @@ dpkg-deb --contents "$STAGE/Remote-Commander-Linux-amd64.deb" |
   grep -E 'native-config-preflight.mjs|systemd/(system|user)/chatgpt-remote-commander.*service|app/src/server-v0.3.mjs|runtime/node$|tunnel/tunnel-client$|tunnel/LICENSE$'
 mkdir -p "$(dirname "$OUT")"
 # Recheck parent components after creation and before the no-clobber move.
-OUT="$(node "$ROOT/tools/native-package-output-guard.mjs" absent "$ROOT" "$OUT")"
+OUT="$(node "$ROOT/tools/native-package-output-guard.mjs" "$ROOT" "$OUT")"
 EXPECTED_PACKAGE_SHA256="$(sha256sum "$STAGE/Remote-Commander-Linux-amd64.deb" | cut -d' ' -f1)"
 mv -n -- "$STAGE/Remote-Commander-Linux-amd64.deb" "$OUT"
-FINAL_PACKAGE_SHA256="$(node "$ROOT/tools/native-package-output-guard.mjs" verify "$ROOT" "$OUT" "$EXPECTED_PACKAGE_SHA256")"
+FINAL_PACKAGE_SHA256="$(node "$ROOT/tools/native-package-output-verify.mjs" "$ROOT" "$OUT" "$EXPECTED_PACKAGE_SHA256")"
 echo "NATIVE_LINUX_QA_PACKAGE_PASS commit=$HEAD version=$VERSION package=$OUT sha256=$FINAL_PACKAGE_SHA256 installed=false nativeServiceStarted=false"

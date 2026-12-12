@@ -6,9 +6,16 @@ import { DatabaseSync } from 'node:sqlite';
 import { WorkflowStore } from '../src/workflow-store.mjs';
 // The subprocess can only reopen its real native owner-private test fixture;
 // an argv-supplied path must not select the WorkflowStore or effect receipts.
-const [mode] = process.argv.slice(2);
-if (!['crash','crash-write','race','transaction-crash'].includes(mode)
-  ||process.argv.length!==3) throw Error('invalid fixture');
+// A child launched from user-controlled arguments must select a canonical,
+// code-owned fixture case, never treat an arbitrary argv string as effect
+// authority or a writable journal operation.
+const WORKER_MODES=Object.freeze({
+  'crash':'crash','crash-write':'crash-write','race':'race',
+  'transaction-crash':'transaction-crash'
+});
+const mode=Object.hasOwn(WORKER_MODES,process.argv[2])
+  ?WORKER_MODES[process.argv[2]]:null;
+if(mode===null||process.argv.length!==3)throw Error('invalid fixture');
 const root=fs.realpathSync.native(process.cwd());
 const temporary=fs.realpathSync.native(os.tmpdir());
 const st=fs.lstatSync(root);

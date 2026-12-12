@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 // Keep installed-denial receipt validation in the registered V1-01 CI suite.
 import './v101-installed-negative-admission-gate.test.mjs';
-import {createV101V2ProtectedDispatcherFactory} from '../src/v101-v2-protected-dispatcher.mjs';
+import {createV101V2ProtectedDispatcherFactory} from '../src/protected-dispatcher.mjs';
 import {createV2PlatformSessionProofAuthority} from '../src/v2-platform-session-proof.mjs';
 
 const TOKEN='synthetic-owner-admission-bearer-123456789';

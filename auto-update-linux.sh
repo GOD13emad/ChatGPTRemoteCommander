@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# Candidate config, runtime state, approval receipts and update locks must
+# never inherit group/world permissions from the invoking user's umask.
+# This changes creation defaults only; never chmod or adopt existing paths.
+umask 077
 
 INSTALL_DIR="${HOME}/.local/share/ChatGPTRemoteCommander"
 ORIGINAL_ARGS=("$@")
@@ -16,7 +20,7 @@ DISABLE_CAPS=()
 ENABLE_CAPS=()
 BROWSER_EXECUTABLE=""
 BROWSER_PROFILE_ROOT=""
-REPO_URL="${REMOTE_COMMANDER_REPO_URL:-https://github.com/TandemVector-Labs/ChatGPTRemoteCommander.git}"
+REPO_URL="${REMOTE_COMMANDER_REPO_URL:-https://github.com/GOD13emad/ChatGPTRemoteCommander.git}"
 CURL_CONNECT_TIMEOUT="${REMOTE_COMMANDER_CURL_CONNECT_TIMEOUT:-15}"
 CURL_MAX_TIME="${REMOTE_COMMANDER_CURL_MAX_TIME:-180}"
 STATE_ROOT="${XDG_STATE_HOME:-$HOME/.local/state}/chatgpt-remote-commander"
@@ -76,7 +80,7 @@ updater_has_commander_backend_ancestor(){
   while [[ "$pid" =~ ^[0-9]+$ && "$pid" -gt 1 && "$depth" -lt 16 ]]; do
     cmd="$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null || true)"
     cwd="$(readlink -f "/proc/$pid/cwd" 2>/dev/null || true)"
-    if [[ "$cmd" == *"src/server-v0.3.mjs"* || "$cmd" == *"src/server.mjs"* ]]; then
+    if [[ "$cmd" == *"src/server-v0.3.mjs"* ]]; then
       if [[ "$cwd" == "$INSTALL_DIR" || "$cwd" == "$STATE_ROOT/releases/"* || "$cwd" == "$STATE_ROOT/runtimes/"* ]]; then
         return 0
       fi
@@ -256,11 +260,11 @@ latest_ref(){
   effective="$(curl --fail --silent --show-error --location --head \
     --connect-timeout "$CURL_CONNECT_TIMEOUT" --max-time "$CURL_MAX_TIME" \
     --output /dev/null --write-out '%{url_effective}' \
-    https://github.com/TandemVector-Labs/ChatGPTRemoteCommander/releases/latest 2>/dev/null || true)"
+    https://github.com/GOD13emad/ChatGPTRemoteCommander/releases/latest 2>/dev/null || true)"
   # Require canonical HTTPS GitHub release URL, otherwise fall back to REST API.
-  tag="$(printf '%s' "$effective" | sed -nE 's#^https://github[.]com/TandemVector-Labs/ChatGPTRemoteCommander/releases/tag/(v[0-9]+\.[0-9]+\.[0-9]+)$#\1#p' | head -n1)"
+  tag="$(printf '%s' "$effective" | sed -nE 's#^https://github[.]com/GOD13emad/ChatGPTRemoteCommander/releases/tag/(v[0-9]+\.[0-9]+\.[0-9]+)$#\1#p' | head -n1)"
   if [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then printf '%s\n' "$tag"; return; fi
-  body="$(curl_fetch -H 'User-Agent: ChatGPTRemoteCommander-Updater' https://api.github.com/repos/TandemVector-Labs/ChatGPTRemoteCommander/releases/latest 2>/dev/null || true)"
+  body="$(curl_fetch -H 'User-Agent: ChatGPTRemoteCommander-Updater' https://api.github.com/repos/GOD13emad/ChatGPTRemoteCommander/releases/latest 2>/dev/null || true)"
   tag="$(printf '%s' "$body" | sed -nE 's/.*"tag_name"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p' | head -n1)"
   [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo 'latest published release tag discovery failed' >&2; return 1; }
   printf '%s\n' "$tag"
@@ -855,7 +859,7 @@ trap validation_cleanup ERR
 run_gate "$STAGE_DIR" linux-gui-safety node tools/linux-gui-safety-audit.mjs
 run_gate "$STAGE_DIR" check npm run check:qualification
 run_gate "$STAGE_DIR" test npm run test:qualification
-run_gate "$STAGE_DIR" audit npm run audit
+run_gate "$STAGE_DIR" audit npm run audit:staged -- "$COMMIT"
 prepare_staged_tunnel_client "$STAGE_DIR"
 
 PORT="$(node "$STAGE_DIR/tools/find-free-port.mjs" --start 48831 --end 51999)"

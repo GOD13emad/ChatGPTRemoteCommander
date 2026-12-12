@@ -9,7 +9,7 @@ import childProcess from 'node:child_process';
 import {syncBuiltinESMExports} from 'node:module';
 import {fileURLToPath} from 'node:url';
 import {inspectNativeReleaseInventory} from '../tools/universal-install/native-release-inventory.mjs';
-import {verifyTaggedNativePair} from '../tools/universal-install/native-release-provenance-pair.mjs';
+import {verifyTaggedNativePair} from '../tools/universal-install/native-release-provenance-core.mjs';
 import {officialNativeVerifierBinary,windowsNativePowerShell}
   from '../tools/universal-install/signed-native-provenance.mjs';
 import {nativeV012ReleaseAssetSet} from '../tools/universal-install/release-admission-0.12.mjs';
@@ -233,36 +233,58 @@ test('native QA uses one exact same-run two-package inventory before provenance 
  assert.ok(job.includes('path: ${{ runner.temp }}/rc012-native-inventory.json'));
  assert.ok(!job.includes('contents: write'));
  assert.ok(!job.includes('gh release'));
+ assert.ok(y.includes('rc012-historical-dev88-linux-verified-nopromote'));
+ assert.ok(y.includes('rc012-historical-dev88-windows-verified-nopromote'));
+ assert.equal((y.match(/retention-days: 90/g)||[]).length,2);
 });
 test('historical Windows rollback fetch and attestation share the actual public repository, run, branch and commit',()=>{
  const y=fs.readFileSync(new URL('../.github/workflows/unified-installer-pilot.yml',import.meta.url),'utf8');
  const job=y.split('\n  native-windows-same-family-cycle:\n')[1];
  assert.ok(job);
  for(const literal of [
-  "$run=48778978410",
+  "$run=46696156234",
   "$oldRepo='GOD13emad/ChatGPTRemoteCommander'",
-  "$oldRef='refs/heads/qa/rc012-dev45-provenance-backfill-only-20261211'",
-  "$oldCommit='2d96f8c5a6831cffa119b94be662f0df6dedff05'",
-  'gh run view $run --repo $oldRepo --attempt 1 --json headSha,headBranch,conclusion,event',
-  "('refs/heads/'+$record.headBranch) -cne $oldRef",
+  "$oldRef='refs/heads/fix/rc012-personal-node26-canary-20261201'",
+  "$oldCommit='17b586c0930b0051de14444696fd4de29e87ef7c'",
+  'gh api "repos/$oldRepo/actions/runs/$run/attempts/$attempt"',
+  "('refs/heads/'+$record.head_branch) -cne $oldRef",
   "$record.event -cne 'workflow_dispatch'",
-  'gh run download $run --repo $oldRepo --name rc-unified-windows-nsis-qa',
-  '1fa45557625460c3d44dba18afdcbe13b225b25baa1390775ac6bbec7ea02d3d',
+  "$record.conclusion -cne 'success'",
+  '$selectionText=node tools/rc012-historical-asset-recovery.mjs windows',
+  'gh run download $selection.run --repo $oldRepo --name $selection.name --dir $dest',
+  'a3440414849c474b981d45cc4aa1fb33cf984ebc0a3cfb5ce4ec53e2f550ffaa',
   'gh attestation verify $old --repo $oldRepo --source-ref $oldRef --source-digest $oldCommit --signer-workflow "$oldRepo/.github/workflows/unified-installer-pilot.yml" --deny-self-hosted-runners'
  ])assert.ok(job.includes(literal),literal);
+ const metadata=job.indexOf('gh api "repos/$oldRepo/actions/runs/$run/attempts/$attempt"');
+ assert.ok(metadata>0,'must retain exact old source and job metadata');
+ for(const guard of ['[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)','$OutputEncoding=[Text.UTF8Encoding]::new($false)']){
+   const at=job.indexOf(guard);
+   assert.ok(at>0&&at<metadata,'native UTF-8 must precede strict Unicode job matching: '+guard);
+ }
  assert.ok(!job.includes('--repo $env:GITHUB_REPOSITORY'));
 });
 
 
+test('Windows historical rollback asset guard pins exact dev.88 byte length and SHA-256',()=>{
+ const script=fs.readFileSync(new URL('./unified-windows-same-family-upgrade-smoke.ps1',import.meta.url),'utf8');
+ assert.ok(script.includes("$oldVersion='0.12.0-dev.88'"));
+ assert.ok(script.includes('$old.Length -ne 122405337'));
+ assert.ok(script.includes("'a3440414849c474b981d45cc4aa1fb33cf984ebc0a3cfb5ce4ec53e2f550ffaa'"));
+ assert.ok(script.includes("throw 'RC012_NSIS_NATIVE_ASSET_SET_INVALID'"));
+ assert.ok(script.includes("throw 'RC012_NSIS_SOURCE_BYTES_UNVERIFIED'"));
+ assert.ok(!script.includes('122281401'));
+ assert.ok(!script.includes('d7f1bd0fe25b64912927f55df0b283bce2eff21bcd3d9f02a515275ac25bf319'));
+});
+
 test('tagged pair evidence requires two exact proofs and remains non-authorizing',async t=>{
  const directory=fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(),'rc012-tagged-pair-')));
  t.after(()=>fs.rmSync(directory,{recursive:true,force:true}));
- const version='0.12.0',tag='v0.12.0',expectedCommit='a'.repeat(40);
- const win='Remote-Commander-Unified-0.12.0-Windows-x64.exe';
- const lin='Remote-Commander-Unified-0.12.0-Linux-amd64.deb';
+ const version='0.12.1',tag='v0.12.1',expectedCommit='a'.repeat(40);
+ const win='Remote-Commander-Unified-0.12.1-Windows-x64.exe';
+ const lin='Remote-Commander-Unified-0.12.1-Linux-amd64.deb';
  for(const [i,name] of [win,lin].entries())fs.writeFileSync(path.join(directory,name),Buffer.alloc(1500+i,i+1));
  const args={version,tag,expectedCommit,directory};
- const repo='TandemVector-Labs/ChatGPTRemoteCommander';
+ const repo='GOD13emad/ChatGPTRemoteCommander';
  const calls=[];
  // Mock only the fixed trusted-gh identity inside this non-promoting fixture.
  // Production selection, file ownership and Authenticode checks remain intact.
@@ -299,19 +321,19 @@ test('tagged pair evidence requires two exact proofs and remains non-authorizing
  const makeRun=({wrongRef=false,failLinux=false,mutateFirst=false}={})=>(_exe,argv)=>{
   if(argv[0]==='--version')return {status:0,stdout:'gh version 2.103.2 (2026-10-23)\n'};
   assert.deepEqual(argv.slice(0,2),['attestation','verify']);
-  assert.equal(argv[argv.indexOf('--source-ref')+1],'refs/tags/v0.12.0');
+  assert.equal(argv[argv.indexOf('--source-ref')+1],'refs/tags/v0.12.1');
   assert.equal(argv[argv.indexOf('--source-digest')+1],expectedCommit);
   const name=path.basename(argv[2]);
   calls.push(name);
   if(failLinux&&name===lin)return {status:1,stdout:''};
   const digest=createHash('sha256').update(fs.readFileSync(argv[2])).digest('hex');
-  const ref=wrongRef&&name===lin?'refs/heads/main':'refs/tags/v0.12.0';
+  const ref=wrongRef&&name===lin?'refs/heads/main':'refs/tags/v0.12.1';
   const san='https://github.com/'+repo+'/.github/workflows/unified-installer-pilot.yml@'+ref;
   if(mutateFirst&&name===lin)fs.writeFileSync(path.join(directory,win),Buffer.alloc(1500,7));
   return {status:0,stdout:JSON.stringify([{verificationResult:{
    statement:{predicateType:'https://slsa.dev/provenance/v1',subject:[{name,digest:{sha256:digest}}]},
-   signature:{certificate:{sourceRepositoryIdentifier:'1477266283',
-    sourceRepositoryOwnerIdentifier:'334108004',sourceRepositoryURI:'https://github.com/'+repo,
+   signature:{certificate:{sourceRepositoryIdentifier:'1374266155',
+    sourceRepositoryOwnerIdentifier:'94546844',sourceRepositoryURI:'https://github.com/'+repo,
     sourceRepositoryDigest:expectedCommit,runnerEnvironment:'github-hosted',
     issuer:'https://token.actions.githubusercontent.com',sourceRepositoryRef:ref,
     githubWorkflowRef:ref,githubWorkflowRepository:repo,githubWorkflowSHA:expectedCommit,
@@ -330,10 +352,10 @@ test('tagged pair evidence requires two exact proofs and remains non-authorizing
  assert.equal(receipt.tagResolutionVerified,false);
  assert.equal(receipt.liveCoreChanged,false);
  assert.deepEqual(receipt.assets.map(a=>a.name),[win,lin]);
- for(const a of receipt.assets)assert.equal(a.proof.sourceRef,'refs/tags/v0.12.0');
+ for(const a of receipt.assets)assert.equal(a.proof.sourceRef,'refs/tags/v0.12.1');
  await assert.rejects(verifyTaggedNativePair(args,{run:makeRun({wrongRef:true})}),/SIGSTORE_SUBJECT_MISMATCH/);
  await assert.rejects(verifyTaggedNativePair(args,{run:makeRun({failLinux:true})}),/SIGSTORE_VERIFICATION_FAILED/);
- for(const bad of [{version:'0.12.1'},{tag:'v0.12.1'},{expectedCommit:'a'.repeat(40)+'\n'}])
+ for(const bad of [{version:'0.12.0'},{tag:'v0.12.0'},{expectedCommit:'a'.repeat(40)+'\n'}])
   await assert.rejects(verifyTaggedNativePair({...args,...bad},{run:makeRun()}),/PAIR_PROVENANCE_DENIED/);
  fs.writeFileSync(path.join(directory,'extra.txt'),'not an asset');
  const count=calls.length;
@@ -346,7 +368,7 @@ test('tagged pair evidence requires two exact proofs and remains non-authorizing
 
 test('tagged pair CLI denies an invalid release identity without emitting evidence',()=>{
  const cli=fileURLToPath(new URL('../tools/universal-install/native-release-provenance-pair.mjs',import.meta.url));
- const result=spawnSync(process.execPath,[cli,'0.12.0','v0.12.1','a'.repeat(40),os.tmpdir()],
+ const result=spawnSync(process.execPath,[cli,'0.12.1','v0.12.0','a'.repeat(40),os.tmpdir()],
    {encoding:'utf8',timeout:10000,windowsHide:true});
  assert.equal(result.status,2);
  assert.equal(result.stdout,'');

@@ -9,6 +9,7 @@ import { once } from 'node:events';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { buildProfileInstance } from '../src/profile-instances.mjs';
+import {makeOwnerPrivateTestTemp} from './helpers/owner-private-temp.mjs';
 import { requireNonElevatedLegacyHttp } from './fixtures/legacy-http-token-admission.mjs';
 
 const repo=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
@@ -17,12 +18,14 @@ async function freePort(){const s=net.createServer();await new Promise((r,j)=>s.
 function shaIf(file){try{return createHash('sha256').update(fs.readFileSync(file)).digest('hex');}catch(e){if(e.code==='ENOENT')return null;throw e;}}
 
 test('isolated profile server owns separate marker, private memory and conservative catalog',async t=>{
- const temp=fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(),'rc-profile-http-')));
- const project=path.join(temp,'project'),state=path.join(temp,'private-state');fs.mkdirSync(project);fs.mkdirSync(state);
+ const temp=await makeOwnerPrivateTestTemp('rc-profile-http-');
+ if(process.platform==='win32')
+   assert.equal(path.dirname(temp),fs.realpathSync.native(os.userInfo().homedir));
+ const project=path.join(temp,'project'),state=path.join(temp,'private-state');fs.mkdirSync(project,{mode:0o700});fs.mkdirSync(state,{mode:0o700});
  const p=await freePort();
  const base={host:'127.0.0.1',port:47831,allowedRoots:[project],allowedPrograms:['node','git'],maxReadBytes:524288,maxWriteBytes:524288,maxCommandMs:10000,auditLog:'var/audit.jsonl',powerMode:{enabled:true,fullFilesystem:true,allowShell:true,allowProcessControl:true,allowPermanentDelete:false,guiControl:{enabled:true}}};
  const built=buildProfileInstance({baseConfig:base,profile:'fixture-account',port:p,stateDirectory:state});
- const cfg=path.join(state,'config.json');fs.writeFileSync(cfg,built.json);
+ const cfg=path.join(state,'config.json');fs.writeFileSync(cfg,built.json,{mode:0o600});
  const liveMarker=path.join(repo,'var','mcp-runtime.json'),before=shaIf(liveMarker);
  let child,output='';
  try{

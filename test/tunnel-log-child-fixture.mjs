@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import path from 'node:path';
 
 function boundedFixtureInteger(value,fallback,maximum){
  const number=Number(value??fallback);
@@ -8,14 +9,25 @@ function boundedFixtureInteger(value,fallback,maximum){
  }
  return number;
 }
-const pidFile = process.argv[2];
-const chunks = boundedFixtureInteger(process.argv[3],12,128);
-const chunkBytes = boundedFixtureInteger(process.argv[4],65536,1024*1024);
+const scratch=fs.lstatSync('.');
+if(!/^rc-tunnel-[A-Za-z0-9-]+$/.test(path.basename(process.cwd()))
+  || !scratch.isDirectory() || scratch.isSymbolicLink()
+  || (process.platform!=='win32'&&(scratch.uid!==process.getuid()||(scratch.mode&0o077)!==0))){
+ process.stderr.write('TUNNEL_FIXTURE_SCRATCH_REQUIRED\n');
+ process.exit(2);
+}
+const chunks = boundedFixtureInteger(process.argv[2],12,128);
+const chunkBytes = boundedFixtureInteger(process.argv[3],65536,1024*1024);
 if(chunks*chunkBytes>8*1024*1024){
  process.stderr.write('TUNNEL_FIXTURE_UNBOUNDED_INPUT\n');
  process.exit(2);
 }
-fs.writeFileSync(pidFile, String(process.pid) + '\n');
+try {
+ fs.writeFileSync('child.pid',String(process.pid)+'\n',{flag:'wx',mode:0o600});
+} catch {
+ process.stderr.write('TUNNEL_FIXTURE_PID_RECEIPT_DENIED\n');
+ process.exit(2);
+}
 for (let i = 0; i < chunks; i += 1) {
   const byte = 65 + (i % 26);
   // Keep the size proof on the branch that performs the allocation.

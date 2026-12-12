@@ -56,6 +56,116 @@ test('root Linux installer never runs synthetic MCP qualification with an elevat
 
 const linuxOnlyTest = process.platform === 'linux' ? test : test.skip;
 
+linuxOnlyTest('native DEB permission inspector rejects alias ancestry without refusing valid package',()=>{
+  const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-deb-permissions-'));
+  const check=path.join(root,'tools','verify-native-package-permissions.py');
+  try{
+    const base=path.join(tmp,'base');
+    const control=path.join(base,'DEBIAN');
+    const contents=path.join(base,'usr','share','rc012');
+    fs.mkdirSync(control,{recursive:true});
+    fs.mkdirSync(contents,{recursive:true});
+    // The test must not inherit host umask (0002/0077): Debian rejects
+    // group-writable archive parents and a non-readable control directory.
+    // These are synthetic fixture paths, not installed product permissions.
+    for(const dir of [base,path.join(base,'usr'),path.join(base,'usr','share'),
+      contents,control])fs.chmodSync(dir,0o755);
+    fs.writeFileSync(path.join(control,'control'),[
+      'Package: rc012-package-permission-fixture','Version: 0.1.0',
+      'Architecture: all','Maintainer: QA <qa@example.invalid>',
+      'Description: read-only permission fixture',''
+    ].join('\n'));
+    fs.chmodSync(path.join(control,'control'),0o644);
+    for(let i=0;i<101;i++){
+      const fixture=path.join(contents,'file-'+i);
+      fs.writeFileSync(fixture,randomBytes(128),{mode:0o644});
+      fs.chmodSync(fixture,0o644);
+    }
+    const deb=path.join(tmp,'valid.deb');
+    const build=spawnSync('/usr/bin/dpkg-deb',['--build',base,deb],{
+      encoding:'utf8',timeout:15000});
+    assert.equal(build.status,0,build.stderr);
+    assert.ok(fs.statSync(deb).size>=4096);
+    const inspect=file=>spawnSync('python3',[check,file],{
+      encoding:'utf8',timeout:15000});
+    const allowed=inspect(deb);
+    assert.equal(allowed.status,0,allowed.stderr);
+    assert.match(allowed.stdout,/RC012_PACKAGE_CONTENT_PERMISSIONS_PASS/);
+    const alias=path.join(tmp,'alias');
+    fs.symlinkSync(tmp,alias,'dir');
+    const denied=inspect(path.join(alias,'valid.deb'));
+    assert.notEqual(denied.status,0,'symlink ancestor must not redirect package selection');
+    assert.match(denied.stderr,/RC012_PACKAGE_PERMISSIONS_ARCHIVE_INVALID/);
+    // Lexical aliases and a leaf symlink must be denied before dpkg-deb opens anything.
+    for(const unsafe of [tmp+'/./valid.deb',tmp+'/base/../valid.deb']){
+      const ambiguous=inspect(unsafe);
+      assert.notEqual(ambiguous.status,0,'lexically aliased package path must fail');
+      assert.match(ambiguous.stderr,/RC012_PACKAGE_PERMISSIONS_ARCHIVE_INVALID/);
+    }
+    const leafAlias=path.join(tmp,'valid-alias.deb');
+    fs.symlinkSync(deb,leafAlias,'file');
+    const refusedLeaf=inspect(leafAlias);
+    assert.notEqual(refusedLeaf.status,0);
+    assert.match(refusedLeaf.stderr,/RC012_PACKAGE_PERMISSIONS_ARCHIVE_INVALID/);
+    const hard=path.join(tmp,'hard.deb');fs.linkSync(deb,hard);
+    const linked=inspect(deb);
+    assert.notEqual(linked.status,0);
+    assert.match(linked.stderr,/RC012_PACKAGE_PERMISSIONS_ARCHIVE_INVALID/);
+  }finally{fs.rmSync(tmp,{recursive:true,force:true});}
+});
+
+
+linuxOnlyTest('native pinned Node downloader retries only expired 618 and preserves exact source scope',()=>{
+  const begin=source.indexOf('download_pinned_node() {');
+  const end=source.indexOf('\ndownload_pinned_node "$BASE/SHASUMS256.txt"',begin);
+  assert.ok(begin>=0&&end>begin,'source-pinned CDN helper must exist');
+  const helper=source.slice(begin,end);
+  assert.match(source,/NODE_OFFICIAL_MANIFEST_PIN_MISMATCH/);
+  assert.match(source,/NODE_RUNTIME_SHA_MISMATCH/);
+  const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-pinned-node-cdn-'));
+  try{
+    const bin=path.join(tmp,'bin');
+    fs.mkdirSync(bin);
+    const curl=path.join(bin,'curl');
+    fs.writeFileSync(curl,"#!/bin/sh\nn=0\ntest -f \"$RC_COUNTER\" && n=\"$(cat \"$RC_COUNTER\")\"\nn=$((n+1))\nprintf %s \"$n\" > \"$RC_COUNTER\"\ndest=''\nwhile test \"$#\" -gt 0; do\n  if test \"$1\" = --output; then dest=\"$2\"; shift 2; else shift; fi\ndone\nif { test \"$RC_MODE\" = one618 && test \"$n\" = 1; } || test \"$RC_MODE\" = always618; then printf 618; exit 22; fi\nif test \"$RC_MODE\" = always403; then printf 403; exit 22; fi\nprintf fixture > \"$dest\"\nprintf 200\n",{mode:0o755});
+    const counter=path.join(tmp,'count'),output=path.join(tmp,'artifact');
+    const base='https://nodejs.org/dist/v26.14.0';
+    const prelude=['set -euo pipefail','BASE='+base,
+      'NODE_ASSET=node-v26.14.0-linux-x64.tar.xz',helper];
+    // Exact fixture script travels on stdin; bash argv is constant.
+    // The untrusted URL remains process environment data and cannot execute.
+    const scriptInput=[...prelude,
+      'download_pinned_node "$RC_INPUT_URL" "$RC_OUTPUT" 3'].join('\n')+'\n';
+    const run=(mode,url)=>spawnSync('bash',['--noprofile','--norc','-s'],{
+      input:scriptInput,encoding:'utf8',timeout:6000,
+      env:{...process.env,PATH:bin+path.delimiter+process.env.PATH,
+        RC_MODE:mode,RC_COUNTER:counter,RC_OUTPUT:output,
+        RC_INPUT_URL:url,RC_SENTINEL:path.join(tmp,'unexpected-command-side-effect')}
+    });
+    for(const [mode,status,attempts] of [
+      ['one618',0,2],['always618',8,3],['always403',8,1]
+    ]){
+      fs.rmSync(counter,{force:true});fs.rmSync(output,{force:true});
+      const r=run(mode,base+'/SHASUMS256.txt');
+      assert.equal(r.status,status,mode+': '+r.stderr);
+      assert.equal(Number(fs.readFileSync(counter,'utf8')),attempts,mode);
+      if(mode==='one618')assert.equal(fs.readFileSync(output,'utf8'),'fixture');
+      else assert.equal(fs.existsSync(output),false);
+    }
+    fs.rmSync(counter,{force:true});fs.rmSync(output,{force:true});
+    const denied=run('one618','https://evil.invalid/replaced');
+    assert.equal(denied.status,8);
+    assert.equal(fs.existsSync(counter),false);
+    assert.equal(fs.existsSync(output),false);
+    // Hostile URL data is not reinterpreted as a second shell program.
+    const injected=run('one618','https://evil.invalid/$(touch "$RC_SENTINEL")');
+    assert.equal(injected.status,8);
+    assert.equal(fs.existsSync(path.join(tmp,'unexpected-command-side-effect')),false);
+    assert.equal(fs.existsSync(counter),false);
+    assert.equal(fs.existsSync(output),false);
+  }finally{fs.rmSync(tmp,{recursive:true,force:true});}
+});
+
 linuxOnlyTest('one native Linux package installs one dpkg-owned code root shared by all owner profiles',()=>{
   assert.equal(spawnSync('bash',['-n',builderPath]).status,0);
   assert.match(source,/dpkg-deb --root-owner-group --build/);
@@ -73,9 +183,11 @@ linuxOnlyTest('one native Linux package installs one dpkg-owned code root shared
   assert.ok(source.indexOf('if(inspectNativeBuildIdentity(root).version!==version)process.exit(1);') <
     source.indexOf('STAGE="$(mktemp -d'), 'release identity must be checked before native staging');
   assert.match(source,/PACKAGE_DIR=\/usr\/lib\/chatgpt-remote-commander/);
-  assert.match(source,/native-package-output-guard\.mjs" absent/);
+  assert.match(source,/native-package-output-guard\.mjs" "\$ROOT" "\$OUT"/);
   assert.match(source,/EXPECTED_PACKAGE_SHA256/);
-  assert.match(source,/native-package-output-guard\.mjs" verify/);
+  assert.match(source,/native-package-output-verify\.mjs" "\$ROOT" "\$OUT" "\$EXPECTED_PACKAGE_SHA256"/);
+  assert.doesNotMatch(source,/native-package-output-guard\.mjs" (?:absent|verify)/,
+    'package creation CLI must not expose a caller-controlled security mode');
   assert.match(source,/usr\/lib\/systemd\/user\/chatgpt-remote-commander@\.service/);
   assert.match(source,/%h\/\.local\/state\/chatgpt-remote-commander\/profiles\/%i\/config\.json/);
   assert.match(source,/Environment=COMMANDER_ONE_REQUIRE_TRUSTED_INGRESS=1/);
@@ -155,8 +267,8 @@ linuxOnlyTest('native package verifier refuses FIFO raced into the checked outpu
  fs.lstatSync=function(p,...a){const stat=original.call(fs,p,...a);
   if(p===target&&++n===2){fs.renameSync(p,p+'.original');fs.renameSync(fifo,p);}
   return stat;};`);
-  const cli=path.join(root,'tools','native-package-output-guard.mjs');
-  const result=spawnSync(process.execPath,['--import',hook,cli,'verify',dir,out,digest],{
+  const cli=path.join(root,'tools','native-package-output-verify.mjs');
+  const result=spawnSync(process.execPath,['--import',hook,cli,dir,out,digest],{
     encoding:'utf8',timeout:3000,
     env:{...process.env,RC012_QA_PACKAGE_FIFO_TARGET:out,RC012_QA_PACKAGE_FIFO_SOURCE:fifo}
   });
@@ -222,6 +334,9 @@ test('native per-owner tunnel unit loads existing credentials and never autostar
   assert.ok(unit,'tunnel unit must be included in the package');
   assert.match(unit,/LoadCredential=api-key:%h\/\.config\/chatgpt-remote-commander\/credentials\/%i\.key/);
   assert.match(unit,/ConditionPathExists=%h\/\.config\/tunnel-client\/%i\.yaml/);
+  assert.match(unit,/Environment=HOME=%h/);
+  assert.match(unit,/Environment=PATH=\/usr\/bin:\/bin:\/usr\/sbin:\/sbin/);
+  assert.match(unit,/UnsetEnvironment=NODE_OPTIONS NODE_PATH NODE_EXTRA_CA_CERTS/);
   assert.match(unit,/NoNewPrivileges=yes/);
   assert.match(unit,/ProtectSystem=full/);
   assert.doesNotMatch(unit,/ExecStart=.*(curl|install|enroll|sudo|pkexec)/);
@@ -230,6 +345,8 @@ test('native per-owner tunnel unit loads existing credentials and never autostar
   assert.match(launcher,/CREDENTIALS_DIRECTORY/);
   assert.doesNotMatch(launcher,/export CONTROL_PLANE_API_KEY/);
   assert.match(launcher,/native-tunnel-supervisor-linux\.mjs/);
+  assert.match(launcher,/\"\$profile\"\s*$/m);
+  assert.doesNotMatch(launcher,/\"\$profile\"\s+\"\$config_dir\"/);
   assert.match(source,/install -m 0644 "\$APP\/src\/native-tunnel-supervisor-linux\.mjs"/);
   assert.doesNotMatch(launcher,/echo "\$CONTROL_PLANE_API_KEY"|printf.*CONTROL_PLANE_API_KEY/);
   if(process.platform==='linux'){

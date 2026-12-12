@@ -5,7 +5,7 @@ Tunnel/J01/Worker cutover. It uses the host owner's already-authorized
 FULL_POWER configuration.
 
 - Linux non-root only, HTTP host must be 127.0.0.1.
-- Explicit local opt-in: REMOTE_COMMANDER_OWNER_LOCAL_DEV_IPC=1.
+- Explicit owner-pinned config opt-in: "ownerLocalDevelopmentIpc": {"enabled": true}, in the OS-owner-controlled configuration file. Ambient REMOTE_COMMANDER_OWNER_LOCAL_DEV_IPC is no longer an authorization source and cannot enable the socket.
 - Unix socket: /run/user/<uid>/rc012-owner-dev-<profile>.sock.
 - Same-UID private socket permissions 0600, private user runtime directory.
 - Calls use normal Core tools/list and tools/call: schema/capability/OS-token

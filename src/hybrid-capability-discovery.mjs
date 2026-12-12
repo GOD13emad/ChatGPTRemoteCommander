@@ -36,7 +36,7 @@ export async function discoverHybridCapabilities({
           'AT_SPI_OWNER_SESSION_MISSING','BROWSER_HELPER_UNAVAILABLE',
           'BROWSER_AVAILABLE_IDLE','BROWSER_NO_ACTIVE_OWNER_LEASE',
           'BROWSER_SESSION_EXISTS_OWNER_LEASE_REQUIRED',
-          'BROWSER_OUTCOME_RECONCILIATION_REQUIRED'];
+          'BROWSER_OUTCOME_RECONCILIATION_REQUIRED','BROWSER_OPERATION_IN_PROGRESS'];
         status=specific.includes(r.status)?r.status:'VERIFIED_UNAVAILABLE';
       }
     }
@@ -79,12 +79,19 @@ export async function probeLinuxAtspiSession({
 export function classifyOwnedBrowserStatus(status){
   const base={providerId:'commander-owned-browser',ready:false,scope:'CURRENT_HOST',
     ownerSession:false,sessionBusReady:false};
-  if(status?.source==='CONTROLLER_MEMORY'&&status.ok===true&&status.active===false)
-    return Object.freeze({...base,status:'BROWSER_NO_ACTIVE_OWNER_LEASE'});
-  if(!validObject(status)||status.ok!==true||status.enabled!==true||
-     status.available!==true)return Object.freeze({...base,status:'BROWSER_HELPER_UNAVAILABLE'});
-  if(status.uncertain===true||status.sessionResetRequired===true)
+  if(!validObject(status)||status.ok!==true)
+    return Object.freeze({...base,status:'BROWSER_HELPER_UNAVAILABLE'});
+  // A missing active lease is not proof of completed native cleanup.
+  if(status.uncertain===true||status.sessionResetRequired===true||status.cleanupPending===true)
     return Object.freeze({...base,status:'BROWSER_OUTCOME_RECONCILIATION_REQUIRED'});
+  if(status.enabled!==true)
+    return Object.freeze({...base,status:'BROWSER_HELPER_UNAVAILABLE'});
+  if(status.busy===true)
+    return Object.freeze({...base,status:'BROWSER_OPERATION_IN_PROGRESS'});
+  if(status.source==='CONTROLLER_MEMORY'&&status.active===false)
+    return Object.freeze({...base,status:'BROWSER_NO_ACTIVE_OWNER_LEASE'});
+  if(status.available!==true)
+    return Object.freeze({...base,status:'BROWSER_HELPER_UNAVAILABLE'});
   if(status.active===true&&status.leased===true&&status.backgroundOnly===true&&
      status.userDesktopTouched===false)
     return Object.freeze({...base,status:'BROWSER_SESSION_EXISTS_OWNER_LEASE_REQUIRED'});

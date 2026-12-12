@@ -7,7 +7,7 @@ import https from 'node:https';
 import tls from 'node:tls';
 import net from 'node:net';
 import {spawnSync} from 'node:child_process';
-import {createV101G1LoopbackRuntime} from '../src/v101-g1-loopback-runtime.mjs';
+import {createV101G1LoopbackRuntime} from '../src/loopback-runtime.mjs';
 
 const route=()=>({
   hostId:'host-1',profileId:'emad',principalId:'owner-1',

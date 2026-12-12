@@ -165,6 +165,17 @@ hasAll(runtime, [
   "CONTROL_PLANE_API_KEY",
   "'--profile-dir',$ProfileDir"
 ], 'windows-supervisor-runtime.ps1');
+if (!runtime.includes("'--profile',$Profile") || runtime.includes('--profile-file'))
+  throw new Error('Windows Tunnel logger must derive the exact owner profile from a validated profile id');
+for (const name of ['NODE_OPTIONS','NODE_PATH','NODE_EXTRA_CA_CERTS','LD_PRELOAD','LD_LIBRARY_PATH','DYLD_INSERT_LIBRARIES']) {
+  if (!runtime.includes("'"+name+"'")) throw new Error('Windows Tunnel logger must clear runtime injection variable '+name);
+}
+if (!runtime.includes('$psi.Environment.Remove($name)'))
+  throw new Error('Windows Tunnel logger must clear Node/loader injection before Node starts');
+if (!runtime.includes("$windowsRoot='C:\\Windows'")
+    || !runtime.includes("$psi.Environment['SystemRoot']=$windowsRoot")
+    || !runtime.includes("$psi.Environment['WINDIR']=$windowsRoot"))
+  throw new Error('Windows Tunnel logger must pin its own SystemRoot/WINDIR before Node starts');
 
 const routing = read('supervisor-routing.ps1');
 hasAll(routing, [

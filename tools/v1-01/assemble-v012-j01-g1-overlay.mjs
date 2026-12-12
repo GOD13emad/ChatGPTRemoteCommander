@@ -15,7 +15,7 @@ import {G1_MODULES,J01_VERIFIER_SHA256,
 const ROOT=fileURLToPath(new URL('../../',import.meta.url));
 const QA_PIN='6b60eb45ff3244a00124a9d1a7e74c81f7e8eec9cbf957cac1bf24de7d22fa6f';
 const SOURCE_PINS=Object.freeze({
- 'src/v101-v2-protected-dispatcher.mjs':V101_ACCEPTED_ADAPTER_SHA256,
+ 'src/protected-dispatcher.mjs':V101_ACCEPTED_ADAPTER_SHA256,
  'src/full-access-protected-router-bridge.mjs':'736a42de2d8429bf5285efd0de2ff9d46039a2e09d37e0b99a30080c9458a129',
  'src/full-access-http-quarantine.mjs':'b98abdc9690bfd7a8b73a94752c7dfa4d75bb074ee20a5bf0d60f75016f967bb',
  ...J01_VERIFIER_SHA256,
@@ -41,8 +41,8 @@ const SOURCE_PINS=Object.freeze({
 const LOCAL=new Set([
  'src/full-access-http-quarantine.mjs',
  'src/full-access-protected-router-bridge.mjs',
- 'src/v101-v2-protected-dispatcher.mjs',
- 'src/v101-g1-canonical-workflow-runtime.mjs',
+ 'src/protected-dispatcher.mjs',
+ 'src/canonical-workflow-runtime.mjs',
  'src/v2-routing-contract.mjs',
  ...Object.keys(J01_VERIFIER_SHA256),
  ...Object.keys(SOURCE_PINS).filter(x=>x.startsWith('assets/')),
@@ -66,17 +66,17 @@ function readBounded(root,relative){
 }
 export function parseArgs(args){
  if(!Array.isArray(args)||args.length!==2)fail('V012_OVERLAY_ARGS_REQUIRED');
- const v={};
+ const v=new Map();
  for(const arg of args){
    if(typeof arg!=='string'||!arg.includes('='))fail('V012_OVERLAY_ARGS_INVALID');
    const i=arg.indexOf('='),key=arg.slice(0,i),value=arg.slice(i+1);
-   if(!['--qa-root','--output'].includes(key)||!value||Object.hasOwn(v,key))
+   if(!['--qa-root','--output'].includes(key)||!value||v.has(key))
      fail('V012_OVERLAY_ARGS_INVALID');
-   v[key]=value;
+   v.set(key,value);
  }
- if(!path.isAbsolute(v['--qa-root'])||!path.isAbsolute(v['--output']))
+ if(!path.isAbsolute(v.get('--qa-root'))||!path.isAbsolute(v.get('--output')))
    fail('V012_OVERLAY_ABSOLUTE_PATHS_REQUIRED');
- return {qa:path.resolve(v['--qa-root']),output:path.resolve(v['--output'])};
+ return {qa:path.resolve(v.get('--qa-root')),output:path.resolve(v.get('--output'))};
 }
 function run(program,args){
  const x=spawnSync(program,args,{cwd:ROOT,windowsHide:true,encoding:'utf8',

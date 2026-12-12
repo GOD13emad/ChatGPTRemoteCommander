@@ -11,7 +11,7 @@ const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 async function port(){const l=net.createServer();l.listen(0,'127.0.0.1');await once(l,'listening');const p=l.address().port;await new Promise(r=>l.close(r));return p;}
 async function req(p,name,args={},id=1){const res=await fetch('http://127.0.0.1:'+p+'/mcp',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id,method:name==='__list'?'tools/list':'tools/call',params:name==='__list'?{}:{name,arguments:args}})});const body=await res.json();assert.equal(res.status,200);return body.result;}
 test('privileged MCP transfer tools reject anonymous and forged transport before any send',async()=>{
- const home=await fs.mkdtemp(path.join(os.tmpdir(),'ctmesh-native-http-'));
+ const home=await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()),'ctmesh-native-http-'));
  const server=path.join(home,'server'),input=path.join(home,'inputs'),received=path.join(home,'received'),pilot=path.join(home,'pilot');
  const serverPort=await port();
  let child,stderr='';

@@ -15,6 +15,8 @@ $totals=@{}
 $types=@()
 $specNames=@()
 $specTotals=@{}
+$monitorFailureCodes=@()
+$stagingAclFailureCodes=@()
 $phaseStarted=@()
 $phasePassed=@()
 $phaseSequenceValid=$true
@@ -35,6 +37,10 @@ $mcpTasksFailureCode=$null
 $mcpTasksFailureAssertion=$null
 $mcpTasksLongPollStatus=$null
 $mcpTasksLongPollElapsedMs=$null
+$workflowHttpFailureStage=$null
+$workflowHttpFailureCode=$null
+$workflowHttpFailureName=$null
+$workflowHttpFailureAssertion=$null
 $sourceSha=$null
 $sourceBytes=0
 $status='LOG_MISSING'
@@ -62,7 +68,42 @@ if(Test-Path -LiteralPath $logRoot -PathType Container){
       $status='NON_TAP_FAILURE_UNCLASSIFIED'
       foreach($line in [IO.File]::ReadLines($source.FullName)){
         $line=[regex]::Replace($line,'^\s*#\s+(?=R157_ASYNC_HTTP_)','')
-        if($line -cmatch '^R157_ASYNC_HTTP_LAST_PHASE=(fixture-setup|server-startup|native-token-and-quarantine|operation-start|idempotent-retry|operation-terminal|file-backed-result|large-output-start|large-output-terminal|large-output-result)$'){
+        # Actual Node TAP wraps an assertion message in:
+        # "AssertionError [ERR_ASSERTION]: STAGING_CHILD_OWNER_UNPROVEN".
+        # Accept ONLY a whole-line, allowlisted enum, optionally with this
+        # exact Node prefix or TAP comment marker. Strip ANSI color codes
+        # before matching; never copy raw failure text into the receipt.
+        $safeLine=[regex]::Replace($line,([string][char]27)+'\[[0-9;]*m','')
+        if($safeLine -cmatch '^\s*(?:#\s*)?(?:AssertionError\s+\[ERR_ASSERTION\]:\s*)?(STAGING_(?:ROOT|CHILD)_(?:UNSAFE|DACL_UNPROVEN|OWNER_UNPROVEN|ACE_UNTRUSTED)|STAGING_NATIVE_PROOF_FAILED)\s*$'){
+          # Only fixed enum codes, never any raw path, principal/SID or ACL.
+          $failureCode=[string]$Matches[1]
+          if($stagingAclFailureCodes.Count -lt 8 -and $stagingAclFailureCodes -notcontains $failureCode){
+            $stagingAclFailureCodes+=($failureCode)
+          }
+        }
+        if($line -cmatch '^R157_WORKFLOW_HTTP_FAILURE_STAGE=(setup|server-start|owner-admission|system-status|workflow-status|workflow-create|write|read|containment-available|containment-probe|containment-unavailable-denial|containment-unavailable-assertions|containment-positive-command|command|checkpoint|restart|replay|resume|export)$'){
+          $workflowHttpFailureStage=[string]$Matches[1]
+        } elseif($line -cmatch '^R157_WORKFLOW_HTTP_FAILURE_CODE=(ERR_ASSERTION|WORKFLOW_[A-Z0-9_]{1,60}|EACCES|EPERM|ENOENT|EADDRINUSE)$'){
+          $workflowHttpFailureCode=[string]$Matches[1]
+        } elseif($line -cmatch '^R157_WORKFLOW_HTTP_FAILURE_NAME=(AssertionError|TypeError|Error|AggregateError|SystemError|SyntaxError|ReferenceError|UNCLASSIFIED)$'){
+          $workflowHttpFailureName=[string]$Matches[1]
+        } elseif($line -cmatch '^R157_WORKFLOW_HTTP_FAILURE_ASSERTION=(\{.{1,350}\})$'){
+          try{
+            $obj=ConvertFrom-Json -InputObject $Matches[1] -ErrorAction Stop
+            $op=if([string]$obj.operator -cin @('strictEqual','deepStrictEqual','equal','notEqual','notStrictEqual','ok')){[string]$obj.operator}else{$null}
+            $safe=@{}
+            foreach($key in @('actual','expected')){
+              $v=$obj.$key
+              if($v -is [string]){
+                if($v -cnotin @('QUEUED','RUNNING','SUCCEEDED','FAILED','TIMED_OUT','CANCELLED','UNCERTAIN','UNVERIFIED','RECORDED_NOT_VALIDATED')){$v=$null}
+              }elseif($v -isnot [bool] -and $v -isnot [byte] -and $v -isnot [int16] -and $v -isnot [int32] -and $v -isnot [int64] -and $v -isnot [double]){
+                $v=$null
+              }
+              $safe[$key]=$v
+            }
+            $workflowHttpFailureAssertion=[ordered]@{operator=$op;actual=$safe.actual;expected=$safe.expected}
+          }catch{$workflowHttpFailureAssertion=$null}
+        } elseif($line -cmatch '^R157_ASYNC_HTTP_LAST_PHASE=(fixture-setup|server-startup|native-token-and-quarantine|operation-start|idempotent-retry|operation-terminal|file-backed-result|large-output-start|large-output-terminal|large-output-result)$'){
           $asyncHttpLastPhase=[string]$Matches[1]
         } elseif($line -cmatch '^R157_ASYNC_HTTP_CLEANUP_FAILURE_PHASE=(server-stop|fixture-remove)$'){
           $asyncHttpCleanupFailurePhase=[string]$Matches[1]
@@ -171,6 +212,9 @@ if(Test-Path -LiteralPath $logRoot -PathType Container){
           }
         } elseif($line -match '^\s*ℹ\s+(tests|suites|pass|fail|cancelled|skipped|todo|duration_ms)\s+([0-9]+(?:\.[0-9]+)?)\s*$'){
           $specTotals[[string]$Matches[1]]=[string]$Matches[2]
+        } elseif($line -cmatch '^\s*monitorFailureCode:\s*''(ROOT_(?:UNSAFE|OWNER_MISMATCH|NOT_PRIVATE|COUNT_INVALID|INVALID|NOT_NTFS|MISSING)|NATIVE_(?:TIMEOUT|EXECUTABLE_MISSING|EXECUTABLE_DENIED|ACCESS_DENIED|PATH_MISSING|ERROR_UNCLASSIFIED|RECEIPT_INVALID))''[,]?\s*$'){
+          $monitorCode=[string]$Matches[1]
+          if($monitorFailureCodes.Count -lt 12 -and $monitorFailureCodes -notcontains $monitorCode){$monitorFailureCodes+=($monitorCode)}
         } elseif($line -match 'failureType:.*?(testTimeoutFailure|assertionFailure|uncaughtException|testCodeFailure|hookFailed|subtestsFailed)'){
           if($types.Count -lt 20){$types+=([string]$Matches[1])}
         }
@@ -209,7 +253,10 @@ $report=[ordered]@{
   mcpTasksFailurePhase=$mcpTasksFailurePhase;mcpTasksFailureName=$mcpTasksFailureName;mcpTasksFailureCode=$mcpTasksFailureCode
   mcpTasksFailureAssertion=$mcpTasksFailureAssertion
   mcpTasksLongPollStatus=$mcpTasksLongPollStatus;mcpTasksLongPollElapsedMs=$mcpTasksLongPollElapsedMs
-  specFailureTests=$specNames;specCounts=$specTotals
+  workflowHttpFailureStage=$workflowHttpFailureStage;workflowHttpFailureCode=$workflowHttpFailureCode;workflowHttpFailureName=$workflowHttpFailureName
+  workflowHttpFailureAssertion=$workflowHttpFailureAssertion
+  specFailureTests=$specNames;specCounts=$specTotals;monitorFailureCodes=$monitorFailureCodes
+  stagingAclFailureCodes=$stagingAclFailureCodes
   phaseMarkersObserved=$phaseStarted.Count;phasePassMarkersObserved=$phasePassed.Count
   failurePhaseIndex=$failedPhaseIndex
   rawLogIncluded=$false;secretsIncluded=$false;absolutePathsIncluded=$false
@@ -226,6 +273,9 @@ if($failedGate -eq 'check'){
   if($specTotals.ContainsKey('fail')){Write-Output ('R470_SAFE_SPEC_FAIL_COUNT='+$specTotals['fail'])}
   if($totals.ContainsKey('fail')){Write-Output ('R470_SAFE_TAP_FAIL_COUNT='+$totals['fail'])}
   if($null -ne $failedPhaseIndex){Write-Output ('R470_SAFE_FAILURE_PHASE='+$failedPhaseIndex)}
+  if($null -ne $workflowHttpFailureStage){Write-Output ('R470_SAFE_WORKFLOW_HTTP_STAGE='+$workflowHttpFailureStage)}
+  if($null -ne $workflowHttpFailureCode){Write-Output ('R470_SAFE_WORKFLOW_HTTP_CODE='+$workflowHttpFailureCode)}
+  if($null -ne $workflowHttpFailureName){Write-Output ('R470_SAFE_WORKFLOW_HTTP_NAME='+$workflowHttpFailureName)}
 }
 if($failedGate -eq 'test'){
   Write-Output ('R470_SAFE_TEST_SUMMARY_KIND='+$status)

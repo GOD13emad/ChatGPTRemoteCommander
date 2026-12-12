@@ -8,16 +8,39 @@ import {createHash} from 'node:crypto';
 import {once} from 'node:events';
 import {createBrowserProcessClient} from '../src/browser-process.mjs';
 import {createBrowserController} from '../src/browser-tools.mjs';
+import {windowsOwnerBrowserRoots} from '../src/browser-trusted-executable-search.mjs';
 
-const firefoxExecutable=process.platform==='win32'
- ? [path.join(process.env['ProgramFiles(x86)']||'C:\\Program Files (x86)','Mozilla Firefox','firefox.exe'),
-    path.join(process.env.ProgramFiles||'C:\\Program Files','Mozilla Firefox','firefox.exe')]
-    .find(p=>fs.existsSync(p))
- : process.platform==='linux'&&fs.existsSync('/usr/bin/firefox')?'/usr/bin/firefox':null;
-const geckoExecutable=process.platform==='win32'
- ? path.join(process.env.LOCALAPPDATA||path.join(os.homedir(),'AppData','Local'),
-   'ChatGPTRemoteCommander','adapters','geckodriver','geckodriver.exe')
- : path.join(os.homedir(),'.local','share','chatgpt-remote-commander','adapters','geckodriver','geckodriver');
+// Test discovery is not executable authorization: these candidates must not
+// come from caller-mutable ProgramFiles, LOCALAPPDATA, USERPROFILE or PATH.
+function discoverTransferFixtureExecutables(){
+  const roots=windowsOwnerBrowserRoots();
+  const firefoxExecutable=process.platform==='win32'
+    ?roots?[path.join(roots.programFilesX86,'Mozilla Firefox','firefox.exe'),
+      path.join(roots.programFiles,'Mozilla Firefox','firefox.exe')]
+      .find(p=>fs.existsSync(p))??null:null
+    :process.platform==='linux'&&fs.existsSync('/usr/bin/firefox')?'/usr/bin/firefox':null;
+  const geckoExecutable=process.platform==='win32'
+    ?roots?path.join(roots.localAppData,'ChatGPTRemoteCommander','adapters',
+      'geckodriver','geckodriver.exe'):null
+    :path.join(os.userInfo().homedir,'.local','share','chatgpt-remote-commander',
+      'adapters','geckodriver','geckodriver');
+  return {firefoxExecutable,geckoExecutable};
+}
+const {firefoxExecutable,geckoExecutable}=discoverTransferFixtureExecutables();
+test('native Firefox transfer fixture ignores ambient Windows executable roots',
+  {skip:process.platform!=='win32'},()=>{
+    const oldKeys=['ProgramFiles(x86)','ProgramFiles','LOCALAPPDATA','USERPROFILE'];
+    const previous=oldKeys.map(key=>[key,process.env[key]]);
+    try{
+      for(const key of oldKeys)process.env[key]='C:\\rc012-untrusted-browser-root';
+      assert.deepEqual(discoverTransferFixtureExecutables(),
+        {firefoxExecutable,geckoExecutable},
+        'ambient environment must not redirect native fixture binaries');
+    }finally{
+      for(const [key,value] of previous)
+        if(value===undefined)delete process.env[key];else process.env[key]=value;
+    }
+  });
 const runnable=!!firefoxExecutable&&fs.existsSync(geckoExecutable);
 test('Firefox background transfer: native owner grant, upload/download and retry guard',{skip:!runnable&&'Firefox or user-local geckodriver unavailable'},async()=>{
 const sha=x=>createHash('sha256').update(x).digest('hex');

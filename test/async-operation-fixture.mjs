@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 
 // This directly executable QA fixture must reject unbounded argv values
 // before allocating large buffers, scheduling children or changing files.
@@ -12,6 +13,13 @@ function boundedFixtureInteger(value,fallback,maximum){
     process.exit(2);
   }
   return numeric;
+}
+// Non-detached fixture timers share one runtime budget. Reject invalid
+// input independently before effects; clamp again at the actual timer call.
+async function waitForFixtureDelay(delayMs){
+  if(!Number.isSafeInteger(delayMs)||delayMs<0||delayMs>120000)
+    throw new RangeError('QA_FIXTURE_INTEGER_OUT_OF_RANGE');
+  await sleep(Math.min(120000, Math.max(0, delayMs)));
 }
 // Reuse the native-cwd fixture boundary of the other cross-process QA
 // workers. The absolute CLI path only asserts a fixed fixture identity.
@@ -68,20 +76,19 @@ function writeFixture(file,bytes,append){
   }finally{fs.closeSync(fd);}
 }
 
-const [mode, arg1, arg2, arg3] = process.argv.slice(2);
+const [rawMode, arg1, arg2, arg3] = process.argv.slice(2);
+// Only exact, code-owned names may select a fixture side-effect scenario.
+// The native cwd/owner-file checks remain mandatory for effects and markers.
+const FIXTURE_MODES=Object.freeze({
+  'sleep':'sleep','linger-stdio':'linger-stdio',
+  'large':'large','effect':'effect','write':'write'
+});
+const mode=Object.hasOwn(FIXTURE_MODES,rawMode)?FIXTURE_MODES[rawMode]:null;
 if (mode === 'sleep') {
+  // A single fixed maximum is enforced before scheduling any timer.
   const delay=boundedFixtureInteger(arg1,100,120000);
-  // The accepted branch carries the explicit upper-bound invariant all the
-  // way to the timer sink. A rejected duration creates no effects.
-  if (delay <= 120000) {
-    await new Promise((resolve, reject) => {
-      // This closure executes later: enforce the bound again at the actual
-      // timer sink instead of relying on a distant outer branch.
-      if (delay <= 120000) setTimeout(resolve, delay);
-      else reject(new RangeError('QA_FIXTURE_INTEGER_OUT_OF_RANGE'));
-    });
-    process.stdout.write(arg2 || 'done');
-  } else process.exit(2);
+  await waitForFixtureDelay(delay);
+  process.stdout.write(arg2 || 'done');
 } else if (mode === 'linger-stdio') {
   const holdMs = boundedFixtureInteger(arg3,10000,120000);
   const ready=arg2?fixtureTarget(arg2,['linger-stdio.ready']):null;
@@ -108,22 +115,16 @@ if (mode === 'sleep') {
   fs.writeSync(1, arg1 || 'parent-done');
   process.exit(0);
 } else if (mode === 'large') {
-  const bytes = boundedFixtureInteger(arg1,1024,4*1024*1024);
-  if (bytes <= 4194304) {
-    process.stdout.write('x'.repeat(bytes));
-  } else process.exit(2);
+  // Reject oversized output before allocating a buffer.
+  const bytes=boundedFixtureInteger(arg1,1024,1048576);
+  if(bytes > 1048576) throw new RangeError('QA_FIXTURE_INTEGER_OUT_OF_RANGE');
+  process.stdout.write('x'.repeat(bytes));
 } else if (mode === 'effect') {
+  // Authorization of the effect path is independent of the bounded delay.
   const delay=boundedFixtureInteger(arg2,100,120000);
-  if (delay <= 120000) {
-    writeFixture(fixtureTarget(arg1,effectNames),'x',true);
-    await new Promise((resolve, reject) => {
-      // This closure executes later: enforce the bound again at the actual
-      // timer sink instead of relying on a distant outer branch.
-      if (delay <= 120000) setTimeout(resolve, delay);
-      else reject(new RangeError('QA_FIXTURE_INTEGER_OUT_OF_RANGE'));
-    });
-    process.stdout.write('effect-done');
-  } else process.exit(2);
+  writeFixture(fixtureTarget(arg1,effectNames),'x',true);
+  await waitForFixtureDelay(delay);
+  process.stdout.write('effect-done');
 } else if (mode === 'write') {
   writeFixture(fixtureTarget(arg1,effectNames),arg2||'ok',false);
 } else {

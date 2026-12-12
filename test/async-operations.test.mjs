@@ -2,11 +2,13 @@ import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import os from 'node:os';
 import path from 'node:path';
-import { mkdir, mkdtemp, open, readFile, readdir, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, open, readFile, readdir, realpath, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { createHash, randomUUID } from 'node:crypto';
 import { createAsyncOperationTools, assertUnaliasedNativeAsyncAncestors } from '../src/async-operations.mjs';
 import { DeliveryStore } from '../src/delivery-store.mjs';
+import {makeOwnerPrivateTestTemp} from './helpers/owner-private-temp.mjs';
+import {readBoundHostConfiguration} from '../src/file-write-guard.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const fixture = path.join(here, 'async-operation-fixture.mjs');
@@ -16,7 +18,7 @@ const worker = path.join(here, '..', 'tools', 'operation-worker.mjs');
 // Do not let a package-level config.json (present in clean installs but absent
 // from source checkouts) silently become the worker's ambient authority.
 const priorWorkerConfig = process.env.REMOTE_COMMANDER_CONFIG;
-const isolatedWorkerConfigDir = await mkdtemp(path.join(os.tmpdir(), 'rc-async-worker-config-'));
+const isolatedWorkerConfigDir = await makeOwnerPrivateTestTemp('rc-async-worker-config-');
 process.env.REMOTE_COMMANDER_CONFIG = path.join(isolatedWorkerConfigDir, 'intentionally-absent.json');
 after(async () => {
   if (priorWorkerConfig === undefined) delete process.env.REMOTE_COMMANDER_CONFIG;
@@ -57,7 +59,11 @@ async function waitForFile(target, timeoutMs = 20000) {
 }
 
 async function withManager(fn, overrides = {}) {
-  const root = await mkdtemp(path.join(os.tmpdir(), 'rc-async-'));
+  // Hosted Windows may expose its Temp path in legacy 8.3 form (RUNNER~1).
+  // Canonicalize only the disposable test root; the production native guard
+  // must still reject aliased caller-selected paths and never downgrade trust.
+  const tempRoot=process.platform==='win32'?await realpath(os.tmpdir()):os.tmpdir();
+  const root = await mkdtemp(path.join(tempRoot, 'rc-async-'));
   const manager = createAsyncOperationTools({
     config: {
       instance: { profile: 'test' },
@@ -74,6 +80,16 @@ async function withManager(fn, overrides = {}) {
   });
   try { await fn({ manager, root }); } finally { await rm(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 }); }
 }
+
+test('private worker config fixture fails closed as optional absence without default fallback',async()=>{
+  const selected=await readBoundHostConfiguration({
+    explicitConfigPath:process.env.REMOTE_COMMANDER_CONFIG,
+    defaultConfigPath:path.join(here,'..','config.json'),
+    localConfigPath:path.join(here,'..','config.local.json'),
+    optionalExplicit:true
+  });
+  assert.equal(selected,null);
+});
 
 test('native protected operation paths reject symlinked ancestors before any directory creation',{
   skip:process.platform!=='linux'
@@ -816,4 +832,19 @@ test('transport-retry-only operations remain durable without becoming actionable
     try { delivery?.close(); } catch {}
     await rm(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
   }
+});
+
+test('RUNNING deadline is derived from actual child execution start', async () => {
+  await withManager(async ({ manager }) => {
+    const started = await manager.execute('operation_start', {
+      requestId: 'running-deadline-actual-start',
+      tool: 'run_project_command',
+      arguments: { argv: ['sleep', '900', 'deadline-confirmed'], timeoutMs: 5000 }
+    });
+    const running = await waitFor(manager, started.operationId, ['RUNNING'], 15000);
+    const terminal = await waitFor(manager, started.operationId);
+    assert.equal(terminal.status, 'SUCCEEDED');
+    assert.equal(Date.parse(running.deadlineAt) - Date.parse(running.startedAt), running.timeoutMs);
+    assert.equal(Date.parse(terminal.deadlineAt) - Date.parse(terminal.startedAt), terminal.timeoutMs);
+  });
 });

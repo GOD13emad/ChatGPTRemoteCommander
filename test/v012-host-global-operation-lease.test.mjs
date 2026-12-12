@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath,pathToFileURL} from 'node:url';
-import {createV012HostGlobalOperationLease} from '../src/v012-host-global-operation-lease.mjs';
+import {createV012HostGlobalOperationLease} from '../src/host-global-operation-lease.mjs';
 import {MutationIdempotencyStore} from '../src/mutation-idempotency.mjs';
 import {executeV2BoundOperation} from '../src/v2-authorized-operation.mjs';
 
@@ -135,7 +135,7 @@ test('unknown outcome from parent blocks a distinct process without dispatch', {
   await assert.rejects(a.withLease(key(),async()=>{
     throw Object.assign(Error('effect started, result unknown'),{code:'OUTCOME_UNCERTAIN'});
   }),{code:'OUTCOME_UNCERTAIN'});
-  const module=fileURLToPath(new URL('../src/v012-host-global-operation-lease.mjs',import.meta.url));
+  const module=fileURLToPath(new URL('../src/host-global-operation-lease.mjs',import.meta.url));
   const childCode='import {createV012HostGlobalOperationLease} from '+
     JSON.stringify(pathToFileURL(module).href)+';'+
     'const l=createV012HostGlobalOperationLease({directory:process.argv[1],hostId:process.argv[2]});'+
@@ -149,7 +149,7 @@ test('unknown outcome from parent blocks a distinct process without dispatch', {
 
 test('crashed process holds durable denial until separate native reconciliation', {skip:!LINUX},async t=>{
   const directory=setup(t);
-  const module=fileURLToPath(new URL('../src/v012-host-global-operation-lease.mjs',import.meta.url));
+  const module=fileURLToPath(new URL('../src/host-global-operation-lease.mjs',import.meta.url));
   const childCode='import {createV012HostGlobalOperationLease} from '+
     JSON.stringify(pathToFileURL(module).href)+';'+
     'const l=createV012HostGlobalOperationLease({directory:process.argv[1],hostId:process.argv[2]});'+
@@ -183,6 +183,30 @@ test('rejects foreign host, JSON alias, malformed callback and unauthorized dire
   assert.throws(()=>createV012HostGlobalOperationLease({directory,hostId:host}),
     {code:'V012_NATIVE_LEASE_DIRECTORY_NOT_PRIVATE'});
   fs.chmodSync(directory,0o700);
+});
+
+test('private lease directory rejects a replaceable non-sticky writable ancestor', {skip:!LINUX},t=>{
+  const root=setup(t);
+  const parent=path.join(root,'ancestor');
+  const directory=path.join(parent,'lease');
+  const db=path.join(directory,'v012-native-operation-leases.sqlite');
+  fs.mkdirSync(parent,{mode:0o700});
+  fs.mkdirSync(directory,{mode:0o700});
+  for(const mode of [0o770,0o777]){
+    fs.chmodSync(parent,mode);
+    assert.throws(()=>createV012HostGlobalOperationLease({directory,hostId:host}),
+      {code:'V012_NATIVE_LEASE_ANCESTOR_UNTRUSTED'});
+    assert.equal(fs.existsSync(db),false,'unsafe ancestor must not create storage');
+  }
+  fs.chmodSync(parent,0o700);
+  const lease=createV012HostGlobalOperationLease({directory,hostId:host});
+  lease.close();
+  assert.equal(fs.statSync(db).mode&0o777,0o600);
+  // Sticky shared directories such as /tmp remain supported when the
+  // protected child and every ancestor have a trusted owner.
+  fs.chmodSync(parent,0o1777);
+  const reopened=createV012HostGlobalOperationLease({directory,hostId:host});
+  reopened.close();
 });
 
 test('new lease database is private even with permissive process umask', {skip:!LINUX},t=>{
@@ -240,4 +264,21 @@ test('real host-global lease releases only a persisted preflight denial; denied 
   await assert.rejects(executeV2BoundOperation({...r,operationId:'must-not-execute'},
     services(b),'read_text'),{code:'V012_NATIVE_LEASE_OCCUPIED'});
   assert.equal(effects,2);
+});
+
+test('lease directory selection refuses a symlink ancestor before creating a database', {skip:!LINUX},t=>{
+  const root=setup(t);
+  const target=path.join(root,'actual');
+  const nested=path.join(target,'private');
+  fs.mkdirSync(target,{mode:0o700});
+  fs.mkdirSync(nested,{mode:0o700});
+  const alias=path.join(root,'alias');
+  fs.symlinkSync(target,alias,'dir');
+  assert.throws(()=>createV012HostGlobalOperationLease({
+    directory:path.join(alias,'private'),hostId:host
+  }),{code:'V012_NATIVE_LEASE_DIRECTORY_ALIAS_DENIED'});
+  assert.equal(fs.existsSync(path.join(nested,'v012-native-operation-leases.sqlite')),false);
+  const lease=createV012HostGlobalOperationLease({directory:nested,hostId:host});
+  lease.close();
+  assert.equal(fs.statSync(path.join(nested,'v012-native-operation-leases.sqlite')).mode&0o777,0o600);
 });

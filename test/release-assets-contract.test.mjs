@@ -6,12 +6,32 @@ const workflow = readFileSync('.github/workflows/release-sync.yml','utf8');
 // The first public tree must never masquerade as an older published build.
 if (!/^0\.12\.0(?:-dev\.[1-9][0-9]*)?$/.test(pkg.version))
   throw new Error('RC012_FIRST_RELEASE_VERSION_REQUIRED');
-if (!readFileSync('docs/RELEASE_0.12.0.md','utf8').includes('NoPromote'))
-  throw new Error('RC012_RELEASE_ADMISSION_DISCLOSURE_REQUIRED');
+const firstStableNotes = readFileSync('docs/RELEASE_0.12.1.md','utf8');
+if (!firstStableNotes.includes('NoPromote') ||
+    !firstStableNotes.includes('NOT PUBLISHED') ||
+    !firstStableNotes.includes('Windows installer: UNSIGNED'))
+  throw new Error('RC012_FIRST_STABLE_NOTES_DISCLOSURE_REQUIRED');
 
 const releaseSyncPathSection = workflow.replace(/\r\n/g, '\n').split('  pull_request:\n')[1]?.split('\npermissions:')[0] || '';
 if (!releaseSyncPathSection.includes("      - 'install.sh'"))
   throw new Error('RELEASE_SYNC_LINUX_INSTALL_SOURCE_TRIGGER_MISSING');
+
+// PRs still build/verify the unsigned Windows installer, but should not
+// persist the ~171MB artifact. Non-PR publish must retain its exact artifact.
+const releaseWorkflowLF = workflow.replace(/\r\n/g, '\n');
+const windowsBuild = releaseWorkflowLF.split('  build-windows-setup:\n')[1]?.split('  build-linux-bootstrap:\n')[0];
+const windowsUploadMarker =
+  '      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1\n';
+const windowsUploadParts = windowsBuild?.split(windowsUploadMarker);
+if (!windowsUploadParts || windowsUploadParts.length !== 2 ||
+    !windowsUploadParts[1].startsWith(
+      "        if: github.event_name != 'pull_request'\n        with:\n" +
+      '          name: remote-commander-windows-setup\n') ||
+    !windowsUploadParts[1].includes('          retention-days: 7\n') ||
+    !releaseWorkflowLF.includes("  publish:\n    if: github.event_name == 'push' && github.ref == 'refs/tags/v0.12.1'\n") ||
+    !releaseWorkflowLF.includes('          name: remote-commander-windows-setup\n          path: dist/windows-setup')) {
+  throw new Error('RELEASE_SYNC_PR_MUST_NOT_STORE_WINDOWS_SETUP_OR_BREAK_PUBLICATION');
+}
 
 const browserFetcher = readFileSync('scripts/fetch-browser-setup.ps1','utf8');
 const innoFetcher = readFileSync('scripts/install-inno-setup.ps1','utf8');
@@ -90,7 +110,7 @@ for (const required of [
   '.\\installer\\build-setup.ps1',
   'actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a',
   'actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c',
-  "if: github.event_name == 'push' && github.ref == 'refs/tags/v0.12.0'",
+  "if: github.event_name == 'push' && github.ref == 'refs/tags/v0.12.1'",
   'Remote-Commander-Setup-v${version}.exe',
   'bash tools/build-release-assets.sh dist/release',
   'sha256sum -c SHA256SUMS.txt',
@@ -212,7 +232,7 @@ if (!(releaseIdentityAt>0 && policyAt>releaseIdentityAt && attestAt>policyAt &&
 if (workflow.includes('name: Block unsigned setup before production release'))
  throw new Error('LEGACY_UNSATISFIABLE_SIGNATURE_GATE_PRESENT');
 if (!workflow.includes('docs/UNSIGNED_WINDOWS_RELEASE_POLICY.*') ||
- !workflow.includes('docs/RELEASE_0.12.0.md') ||
+ !workflow.includes('docs/RELEASE_0.12.1.md') ||
  !workflow.includes('test/unsigned-windows-release-policy.test.mjs'))
  throw new Error('UNSIGNED_RELEASE_POLICY_TRIGGER_MISSING');
 console.log('R11_SCOPED_UNSIGNED_ATTESTED_RELEASE_GUARD_PASS');

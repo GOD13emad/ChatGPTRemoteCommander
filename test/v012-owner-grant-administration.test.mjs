@@ -7,13 +7,13 @@ import {V2GrantRegistry} from '../src/v2-grant-registry.mjs';
 import {createNativeOwnerAdministrationAuthorizer}
   from '../src/native-owner-administration-authorizer.mjs';
 import {deriveV101PrivatePairSessionHandle}
-  from '../src/v101-private-pair-native-owner-stack.mjs';
+  from '../src/private-pair-native-owner-stack.mjs';
 import {createV012OwnerGrantAdministration,safeSignedWorkerRenewalFailureCode,safeSignedWorkerRenewalFailureStage}
-  from '../src/v012-owner-grant-administration.mjs';
+  from '../src/owner-grant-administration.mjs';
 
 const OWNER='a'.repeat(64),TUNNEL='b'.repeat(64),KEY='c'.repeat(64),
   DEVICE='d'.repeat(64),POLICY='e'.repeat(64);
-function fixture({withSigner=false,withPolicy=false,withAutoRenew=false}={}){
+function fixture({withSigner=false,withPolicy=false,withAutoRenew=false,withAtomic=false}={}){
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-owner-admin-fixture-'));
   const identity={hostId:'qa-host',profileId:'qa-profile',principalId:'qa-owner',
     expectedTunnelIdHash:TUNNEL,expectedOwnerSidHash:OWNER};
@@ -25,6 +25,8 @@ function fixture({withSigner=false,withPolicy=false,withAutoRenew=false}={}){
   const state={now:start,bound:true,consent:true,prompts:[],keyId:KEY,
     targetId:'system-status',ownerSidHash:OWNER,ownerExpiresAtMs:start+90000,
     keyTtlMs:80000,approvalDelayMs:0,onConsent:null,signerCalls:0,registrationCalls:0,
+    nativeBindingReads:0,atomicReads:0,atomicRouteChanged:false,
+    postKeyOwnerReadAdvanceMs:0,
     lastRegistrationExpiryMs:null};
   if(withAutoRenew)state.ownerExpiresAtMs=start+900000;
   const owner=()=>({
@@ -38,6 +40,8 @@ function fixture({withSigner=false,withPolicy=false,withAutoRenew=false}={}){
   const nativeBindings={
     resolveNativeOwnerContext:async()=>{
       if(!state.bound)throw Error('NOT_BOUND');
+      state.nativeBindingReads++;
+      if(state.nativeBindingReads===2)state.now+=state.postKeyOwnerReadAdvanceMs;
       return owner();
     },
     resolveNativeRoute:async()=>{
@@ -63,6 +67,23 @@ function fixture({withSigner=false,withPolicy=false,withAutoRenew=false}={}){
     now:()=>state.now,authorizeAdministration:administration});
   const ownerStack={
     nativeSessionBindings:nativeBindings,
+    ...(withAtomic?{
+      resolveOwnerContextAndRoute:async()=>{
+        if(!state.bound)throw Error('NOT_BOUND');
+        state.atomicReads++;
+        return Object.freeze({
+          ownerContext:Object.freeze({...owner(),tunnelIdHash:TUNNEL}),
+          nativeRoute:Object.freeze({
+            hostId:identity.hostId,profileId:identity.profileId,
+            principalId:identity.principalId,conversationId:pair,
+            operationId:'owner-bind',target:Object.freeze({
+              kind:'desktop-seat',
+              id:state.atomicRouteChanged&&state.atomicReads%2===0
+                ?'changed-seat':'current-owner'})
+          })
+        });
+      }
+    }:{}),
     resolveOwnerContext:async()=>({...owner(),tunnelIdHash:TUNNEL}),
     readCurrentOwnerSidHash:async()=>state.ownerSidHash,
     grantRegistry:grants
@@ -118,7 +139,7 @@ function fixture({withSigner=false,withPolicy=false,withAutoRenew=false}={}){
       }
     }:{}),
     ...(withPolicy?{
-      resolveTrustedOperationScopes:async()=>[
+      resolveTrustedOperationScopes:async()=>state.ownerPolicyScopes??[
         {tool:'system_status',target:{kind:'host-shell',id:'core-direct'}},
         {tool:'run_shell',target:{kind:'host-shell',id:'core-direct'}}
       ]
@@ -129,6 +150,28 @@ function fixture({withSigner=false,withPolicy=false,withAutoRenew=false}={}){
     close(){grants.close();fs.rmSync(root,{recursive:true,force:true});}
   };
 }
+
+test('batched native owner route and context recheck the same epoch before and after the operation',async()=>{
+  const f=fixture({withAtomic:true});
+  try{
+    const observed=await f.controller.inspect();
+    assert.equal(observed.nativeOwnerBound,true);
+    assert.equal(f.state.atomicReads,2,
+      'two independent native current() checks, not a cached grant');
+    assert.equal(f.state.nativeBindingReads,0,
+      'no redundant legacy J01 current() calls inside a trusted atomic snapshot');
+    f.state.atomicRouteChanged=true;
+    await assert.rejects(f.controller.inspect(),
+      {code:'V012_OWNER_GRANT_NATIVE_ROUTE_CHANGED'});
+    f.state.atomicRouteChanged=false;
+    f.state.bound=false;
+    await assert.rejects(f.controller.inspect(),/NOT_BOUND/);
+    f.state.bound=true;
+    f.state.ownerSidHash='9'.repeat(64);
+    await assert.rejects(f.controller.inspect(),
+      {code:'V012_OWNER_GRANT_OWNER_CHANGED'});
+  }finally{f.close();}
+});
 
 test('live J01 and fresh native owner consent are required for exact read-only canary',async()=>{
   const f=fixture();
@@ -396,6 +439,17 @@ test('renewal journal classifier redacts arbitrary error text and accepts exact 
   'UNCLASSIFIED');
  assert.equal(safeSignedWorkerRenewalFailureCode(new Error('private /tmp/file')),
   'UNCLASSIFIED');
+ // Regex-shaped user input is not an authoritative, enumerated error code.
+ for(const code of ["RC012_OWNER_PRIVATE_ACCESSKEY_123","V2_SESSION_SECRET_OWNER_123","WORKFLOW_PRIVATE_SECRET_123","WORKER_IDENTITY_USER_TOKEN_123","ERR_SQLITE_PRIVATE_PATH_123"]){
+   assert.equal(safeSignedWorkerRenewalFailureCode({code}),
+     'UNCLASSIFIED');
+ }
+ assert.equal(safeSignedWorkerRenewalFailureStage('SIGNED_REGISTER',
+   {code:'RC012_OWNER_PRIVATE_ACCESSKEY_123'}),
+   'UNCLASSIFIED_SIGNED_REGISTER');
+ assert.equal(safeSignedWorkerRenewalFailureCode({
+   get workerIdentityCode(){throw Error('private-key');}
+ }), 'UNCLASSIFIED');
 });
 
 test('renewal diagnostic stage classification never emits private error text',()=>{
@@ -445,7 +499,7 @@ test('production manual signed-registration refusal reports only the fixed failu
   process.stderr.write=function(chunk){emitted.push(String(chunk));return true;};
   await assert.rejects(f.controller.registerSignedWorker(),
     {code:'V012_NATIVE_WORKER_OWNER_CONTEXT_REQUIRED'});
-  assert.deepEqual(emitted,['RC012_OWNER_SIGNED_REGISTER_STAGE SIGNED_REGISTRY_WRITE\n']);
+  assert.deepEqual(emitted,['RC012_OWNER_SIGNED_REGISTER_STAGE SIGNED_REGISTRY_WRITE V012_NATIVE_WORKER_OWNER_CONTEXT_REQUIRED\n']);
   assert.doesNotMatch(emitted.join(''),/private|sensitive|owner context/i);
   assert.equal(f.state.prompts.length,promptCount,'never prompts or changes grants during refusal');
   for(let i=0;i<9;i++)await assert.rejects(f.controller.registerSignedWorker(),
@@ -499,4 +553,135 @@ test('production signed Worker renewal continues only under an already owner-app
   await f.controller.stopSignedWorkerAutoRenewal();
   f.close();
  }
+});
+
+
+// This owner-local API accepts no tool, expiry or elevation request from
+// the IPC caller: all scopes come from the trusted production bootstrap.
+test('owner-local enable-once grants a trusted multi-tool batch with exactly one native prompt',async()=>{
+ const f=fixture({withPolicy:true});
+ try{
+  assert.equal(f.state.prompts.length,0);
+  const first=await f.controller.approvePersistentOwnerPair();
+  assert.deepEqual(first,{approved:true,alreadyActive:false,toolCount:2});
+  assert.equal(f.state.prompts.length,1);
+  assert.match(f.state.prompts[0].message,/persistent paired-client approval/i);
+  const again=await f.controller.approvePersistentOwnerPair();
+  assert.deepEqual(again,{approved:true,alreadyActive:true,toolCount:2});
+  assert.equal(f.state.prompts.length,1);
+  assert.equal((await f.controller.inspect()).workerActive,true);
+ }finally{f.close();}
+});
+test('owner-local enable-once never prompts when policy source absent',async()=>{
+ const f=fixture();
+ try{
+  await assert.rejects(f.controller.approvePersistentOwnerPair(),
+    {code:'V012_OWNER_PERSISTENT_PAIR_NOT_CONFIGURED'});
+  assert.equal(f.state.prompts.length,0);
+ }finally{f.close();}
+});
+
+
+// Signed Worker auto-registration is part of the one owner decision:
+// no second native dialog for a fixed internally signed renewal route.
+test('owner-local enable-once includes fixed signed Worker registration, no second approval',async()=>{
+ const f=fixture({withPolicy:true,withSigner:true});
+ try{
+  const result=await f.controller.approvePersistentOwnerPair();
+  assert.deepEqual(result,{approved:true,alreadyActive:false,toolCount:3});
+  assert.equal(f.state.prompts.length,1);
+  assert.match(f.state.prompts[0].message,/worker.register/);
+  const registered=await f.controller.registerSignedWorker();
+  assert.equal(registered.registered,true);
+  assert.equal(f.state.prompts.length,1);
+  assert.equal(f.state.registrationCalls,1);
+  const again=await f.controller.approvePersistentOwnerPair();
+  assert.deepEqual(again,{approved:true,alreadyActive:true,toolCount:3});
+  assert.equal(f.state.prompts.length,1);
+ }finally{f.close();}
+});
+
+test('persistent policy revoke fences signed worker registration and requires fresh owner consent to re-enable',async()=>{
+ const f=fixture({withPolicy:true,withSigner:true});
+ try{
+  assert.deepEqual(await f.controller.approvePersistentOwnerPair(),
+    {approved:true,alreadyActive:false,toolCount:3});
+  assert.equal((await f.controller.registerSignedWorker()).registered,true);
+  assert.equal(f.state.prompts.length,1);
+  assert.deepEqual(await f.controller.revokeOperationPolicy(),
+    {revoked:true,toolCount:3});
+  assert.equal(f.state.prompts.length,2);
+  await assert.rejects(f.controller.registerSignedWorker(),
+    {code:'V012_OWNER_GRANT_WORKER_REGISTER_APPROVAL_REQUIRED'});
+  f.state.consent=false;
+  await assert.rejects(f.controller.approvePersistentOwnerPair(),
+    {code:'V2_OWNER_PAIR_NATIVE_APPROVAL_REQUIRED'});
+  assert.equal(f.state.prompts.length,3);
+  f.state.consent=true;
+  assert.deepEqual(await f.controller.approvePersistentOwnerPair(),
+    {approved:true,alreadyActive:false,toolCount:3});
+  assert.equal(f.state.prompts.length,4);
+  assert.deepEqual(await f.controller.approvePersistentOwnerPair(),
+    {approved:true,alreadyActive:true,toolCount:3});
+  assert.equal(f.state.prompts.length,4);
+  assert.equal((await f.controller.registerSignedWorker()).registered,true);
+ }finally{f.close();}
+});
+
+test('persistent owner reapproval refuses expanded source scopes without fresh enrollment epoch',async()=>{
+ const f=fixture({withPolicy:true});
+ try{
+  await f.controller.approvePersistentOwnerPair();
+  await f.controller.revokeOperationPolicy();
+  f.state.ownerPolicyScopes=[
+   {tool:'system_status',target:{kind:'host-shell',id:'core-direct'}},
+   {tool:'run_shell',target:{kind:'host-shell',id:'core-direct'}},
+   {tool:'read_text',target:{kind:'host-shell',id:'core-direct'}}
+  ];
+  const prompts=f.state.prompts.length;
+  await assert.rejects(f.controller.approvePersistentOwnerPair(),
+    {code:'V2_OWNER_PAIR_EXISTING_ACTIVE'});
+  assert.equal(f.state.prompts.length,prompts,'changed scope must not prompt or reactivate prior epoch');
+ }finally{f.close();}
+});
+
+test('ordinary short-lived policy revoke does not require missing signed-registration grant',async()=>{
+ const f=fixture({withPolicy:true,withSigner:true});
+ try{
+  await f.controller.approveWorker();
+  await f.controller.approveOperationPolicy();
+  assert.deepEqual(await f.controller.revokeOperationPolicy(),
+    {revoked:true,toolCount:2});
+  assert.equal(f.state.prompts.length,3);
+  assert.equal(f.state.registrationCalls,0);
+ }finally{f.close();}
+});
+
+test('owner evidence keeps short-lived native Worker witness fresh after slow pre-key J01 verification',async()=>{
+ const f=fixture();
+ try{
+  f.state.keyTtlMs=10000;
+  f.state.postKeyOwnerReadAdvanceMs=16000;
+  assert.deepEqual(await f.controller.inspect(),{
+   nativeOwnerBound:true,workerActive:false,exactBaseEnabled:false,
+   exactWorkerToolEnabled:false,readOnlyCanaryAllowed:false
+  });
+  assert.equal(f.state.prompts.length,0,'no owner prompt or policy change');
+ }finally{f.close();}
+});
+
+test('native owner evidence must still deny a genuinely expired Worker witness',async()=>{
+ const f=fixture();
+ try{
+  f.setEvidence(async()=>({
+   source:'native-worker-key-attestor',hostId:f.identity.hostId,
+   profileId:f.identity.profileId,ownerSidHash:OWNER,
+   keyId:KEY,deviceProvider:'native-key-store',
+   deviceIdHash:DEVICE,capabilityPolicyDigest:POLICY,
+   attestedAtMs:f.state.now-1000,expiresAtMs:f.state.now-1,
+   verified:true
+  }));
+  await assert.rejects(f.controller.inspect(),{code:'V012_OWNER_GRANT_EXACT_CANARY_REQUIRED'});
+  assert.equal(f.state.prompts.length,0);
+ }finally{f.close();}
 });

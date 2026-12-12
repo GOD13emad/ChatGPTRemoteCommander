@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {createWorkflowTools} from '../src/workflow-tools.mjs';
-import {createV012SharedPhysicalRootFence} from '../src/v012-shared-physical-root-fence.mjs';
+import {createV012SharedPhysicalRootFence} from '../src/shared-physical-root-fence.mjs';
 import {createV2PrivatePairOperationGate} from '../src/v2-private-pair-operation-gate.mjs';
 
 // These admission callbacks are synthetic; this tests composed data flow,

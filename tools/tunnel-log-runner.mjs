@@ -1,8 +1,11 @@
 #!/usr/bin/env node
 import fs from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
 import { spawn } from 'node:child_process';
 import { gzipSync, gunzipSync } from 'node:zlib';
+import { nativeTunnelChildEnvironment } from '../src/tunnel-child-environment.mjs';
+import { readBoundOwnerTunnelProfile } from '../src/file-write-guard.mjs';
 
 const fail = (message) => {
   process.stderr.write(String(message) + '\n');
@@ -13,6 +16,7 @@ function parse(argv) {
   const out = {
     logFile: '',
     statusFile: '',
+    profile: '',
     maxBytes: 8 * 1024 * 1024,
     maxFiles: 3,
     child: []
@@ -27,6 +31,12 @@ function parse(argv) {
     const value = argv[i + 1];
     if (arg === '--log-file') { out.logFile = value ?? ''; i += 1; continue; }
     if (arg === '--status-file') { out.statusFile = value ?? ''; i += 1; continue; }
+    if (arg === '--profile') {
+      if (out.profile || typeof value !== 'string'
+          || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(value) || value.includes('..'))
+        fail('TUNNEL_PROFILE_INVALID');
+      out.profile = value; i += 1; continue;
+    }
     if (arg === '--max-bytes') { out.maxBytes = Number(value); i += 1; continue; }
     if (arg === '--max-files') { out.maxFiles = Number(value); i += 1; continue; }
     fail('unknown argument: ' + arg);
@@ -60,6 +70,118 @@ function parse(argv) {
 }
 
 const cfg = parse(process.argv.slice(2));
+// Refuse owner credential locations writable by a different POSIX principal
+// before enumerating entries or launching a credential-bearing subprocess.
+function assertPosixOwnerPrivateDirectory(directory) {
+  let info;
+  try { info = fs.lstatSync(directory); }
+  catch { fail('TUNNEL_PROFILE_UNTRUSTED'); }
+  if (!info.isDirectory() || info.isSymbolicLink()
+      || info.uid !== process.getuid() || (info.mode & 0o022) !== 0)
+    fail('TUNNEL_PROFILE_UNTRUSTED');
+}
+function ownerTunnelProfilePath(profile) {
+  if (typeof profile !== 'string'
+      || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(profile) || profile.includes('..'))
+    fail('TUNNEL_PROFILE_INVALID');
+  // The caller supplies only a validated profile id, never an arbitrary path.
+  // Windows supervisors deliberately bind APPDATA to the selected owner profile;
+  // Linux follows the same XDG_CONFIG_HOME rule as autostart-linux.sh.
+  let directory;
+  if (process.platform === 'win32') {
+    const home = os.homedir();
+    if (!path.isAbsolute(home)) fail('TUNNEL_PROFILE_HOME_REQUIRED');
+    const roaming = path.join(home, 'AppData', 'Roaming');
+    const appData = process.env.APPDATA;
+    if (typeof appData !== 'string' || !path.isAbsolute(appData)
+        || path.resolve(appData).toLowerCase() !== path.resolve(roaming).toLowerCase())
+      fail('TUNNEL_PROFILE_CONFIG_ROOT_INVALID');
+    directory = path.join(roaming, 'tunnel-client');
+  } else {
+    // POSIX os.homedir() trusts HOME. Bind to the OS passwd record instead;
+    // HOME and XDG_CONFIG_HOME are ambient and may be attacker-controlled.
+    let nativeHome;
+    try { nativeHome = os.userInfo().homedir; }
+    catch { fail('TUNNEL_PROFILE_HOME_REQUIRED'); }
+    if (typeof nativeHome !== 'string' || !path.isAbsolute(nativeHome))
+      fail('TUNNEL_PROFILE_HOME_REQUIRED');
+    const home = path.resolve(nativeHome);
+    const ambientHome = process.env.HOME;
+    if (ambientHome && (typeof ambientHome !== 'string'
+        || path.resolve(ambientHome) !== home)) fail('TUNNEL_PROFILE_HOME_REQUIRED');
+    const configuredRoot = process.env.XDG_CONFIG_HOME;
+    const requestedRoot = configuredRoot || path.join(home, '.config');
+    if (typeof requestedRoot !== 'string' || !path.isAbsolute(requestedRoot))
+      fail('TUNNEL_PROFILE_CONFIG_ROOT_INVALID');
+    const relative = path.relative(home, path.resolve(requestedRoot));
+    if (!relative || relative === '..' || relative.startsWith('..' + path.sep)
+        || path.isAbsolute(relative) || relative.length > 1024)
+      fail('TUNNEL_PROFILE_CONFIG_ROOT_INVALID');
+    const parts = relative.split(path.sep);
+    if (parts.length > 16) fail('TUNNEL_PROFILE_CONFIG_ROOT_INVALID');
+    // Validate attacker-supplied syntax before checking owner directory metadata;
+    // owner admission still occurs before directory enumeration and child effects.
+    assertPosixOwnerPrivateDirectory(home);
+    // Never use the environment-derived path for filesystem I/O. Select only
+    // real direct-child directory entries under the trusted OS owner home.
+    let cursor = home;
+    for (const piece of parts) {
+      if (!piece || piece === '.' || piece === '..') fail('TUNNEL_PROFILE_CONFIG_ROOT_INVALID');
+      let children;
+      try { children = fs.readdirSync(cursor, { withFileTypes: true }); }
+      catch { fail('TUNNEL_PROFILE_UNTRUSTED'); }
+      const matches = children.filter(entry => entry.isDirectory() && entry.name === piece);
+      if (matches.length !== 1) fail('TUNNEL_PROFILE_UNTRUSTED');
+      cursor = path.join(cursor, matches[0].name);
+      assertPosixOwnerPrivateDirectory(cursor);
+    }
+    directory = path.join(cursor, 'tunnel-client');
+  }
+  const root = path.resolve(directory);
+  if (process.platform !== 'win32') assertPosixOwnerPrivateDirectory(root);
+  // Resolve only an existing direct child of the owner profile directory. The
+  // selected directory entry, not a caller-built path, supplies the filename.
+  // The pinned host-config reader still verifies alias, inode, size and race.
+  let entries;
+  try { entries = fs.readdirSync(root, { withFileTypes: true }); }
+  catch { fail('TUNNEL_PROFILE_UNTRUSTED'); }
+  const wanted = profile + '.yaml';
+  const matches = entries.filter(entry => entry.isFile()
+    && (process.platform === 'win32'
+      ? entry.name.toLowerCase() === wanted.toLowerCase()
+      : entry.name === wanted));
+  if (matches.length !== 1) fail('TUNNEL_PROFILE_NOT_FOUND');
+  const leaf = matches[0].name;
+  if (path.basename(leaf) !== leaf) fail('TUNNEL_PROFILE_INVALID');
+  const target = path.resolve(root, leaf);
+  if (path.dirname(target) !== root) fail('TUNNEL_PROFILE_INVALID');
+  return target;
+}
+let profileText = '';
+if (cfg.profile) {
+  if (typeof process.env.CONTROL_PLANE_API_KEY !== 'string'
+      || !process.env.CONTROL_PLANE_API_KEY.trim()) fail('TUNNEL_CHILD_CREDENTIAL_REQUIRED');
+  // Select an actual owner-local profile entry, then bind the opened YAML
+  // to the owner-scoped nofollow file reader instead of the host JSON reader.
+  let loaded;
+  try {
+    loaded = await readBoundOwnerTunnelProfile({
+      explicitProfilePath: ownerTunnelProfilePath(cfg.profile)
+    });
+  } catch (error) {
+    fail(typeof error?.code === 'string' ? error.code : 'TUNNEL_PROFILE_UNTRUSTED');
+  }
+  profileText = loaded.configRaw;
+} else if (typeof process.env.CONTROL_PLANE_API_KEY === 'string'
+    && process.env.CONTROL_PLANE_API_KEY.trim()) {
+  fail('TUNNEL_PROFILE_REQUIRED');
+}
+const childEnv = nativeTunnelChildEnvironment(
+  cfg.profile ? process.env.CONTROL_PLANE_API_KEY : null,
+  process.env,
+  profileText,
+  process.platform
+);
 const startedAt = new Date().toISOString();
 let child = null;
 let fd = null;
@@ -332,13 +454,8 @@ writeStatus(true, { lastRotationReason: rotations ? 'startup-legacy-oversize' : 
 
 const exe = cfg.executable;
 const args = cfg.child;
-const childEnv = { ...process.env };
-// The tunnel needs its control-plane credential, not a provider API key.
-// Filter before spawning; deleting from this object afterwards cannot
-// revoke the environment already copied into the child process.
-for (const key of Object.keys(childEnv)) {
-  if (key.toUpperCase() === 'OPENAI_API_KEY') delete childEnv[key];
-}
+// The shared builder admits only OS runtime values, one verified credential,
+// and environment names explicitly referenced by this pinned owner profile.
 child = spawn(exe, args, {
   stdio: ['ignore', 'pipe', 'pipe'],
   shell: false,
@@ -347,8 +464,8 @@ child = spawn(exe, args, {
 });
 delete process.env.CONTROL_PLANE_API_KEY;
 delete process.env.OPENAI_API_KEY;
-delete childEnv.CONTROL_PLANE_API_KEY;
-delete childEnv.OPENAI_API_KEY;
+child.once('spawn', () => { delete childEnv.CONTROL_PLANE_API_KEY; });
+child.once('error', () => { delete childEnv.CONTROL_PLANE_API_KEY; });
 writeStatus(true, { lastRotationReason: rotations ? 'startup-legacy-oversize' : null });
 
 child.stdout.on('data', writeChunk);

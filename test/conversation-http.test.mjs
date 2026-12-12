@@ -31,7 +31,8 @@ async function call(port,id,name,args){
 }
 
 test('HTTP conversation continuation binds without opening a tab and queues terminal handoff safely',async t=>{
-  const root=await fs.mkdtemp(path.join(os.tmpdir(),'rc-conversation-http-'));
+  const canonicalTemp=await fs.realpath(os.tmpdir());
+  const root=await fs.mkdtemp(path.join(canonicalTemp,'rc-conversation-http-'));
   const serverRoot=path.join(root,'server'),dataRoot=path.join(root,'data'),toolsRoot=path.join(serverRoot,'tools');
   const stateRoot=path.join(root,'operations');
   const port=await freePort();let child;

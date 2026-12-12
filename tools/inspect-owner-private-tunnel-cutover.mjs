@@ -37,12 +37,24 @@ async function main(){
     ?.slice('--profile-name='.length);
   const profileName=suppliedName??(process.platform==='win32'
     ?'chatgpt-remote-commander':null);
+  const result=inspectOwnerPrivateTunnelCutover({
+    profileName,protectedPort:port,staticMtls
+  });
+  process.stdout.write(JSON.stringify(result)+'\n');
+}
+// This is the same OS-owner-verified reader used by the CLI and the one
+// central native preflight. It has NO mutating operation or YAML output.
+export function inspectOwnerPrivateTunnelCutover({
+  profileName,protectedPort:port,staticMtls=false
+}={}){
   if(typeof profileName!=='string'
     ||!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(profileName)
     ||profileName==='.'||profileName==='..')
     fail('RC012_OWNER_EXACT_PROFILE_REQUIRED');
   if(!Number.isSafeInteger(port)||port<1024||port>65535)
     fail('RC012_OWNER_CUTOVER_PORT_INVALID');
+  if(typeof staticMtls!=='boolean')
+    fail('RC012_OWNER_STATIC_MTLS_MODE_INVALID');
   // A different ChatGPT account/profile may NEVER inherit the primary
   // Tunnel's mTLS client identity just because "default" credentials exist.
   // Historical single-profile Emad is compatible with default only while
@@ -103,13 +115,13 @@ async function main(){
   if(fs.readFileSync(profile,'utf8')!==currentYaml)
     fail('RC012_OWNER_TUNNEL_CHANGED_DURING_PLAN');
   const {candidateYaml,...evidence}=plan;
-  process.stdout.write(JSON.stringify({
+  return Object.freeze({
     ...evidence,profileName,
     candidateBytes:Buffer.byteLength(candidateYaml,'utf8'),
     originalTlsTarget:false,candidateTlsTarget:true,
     candidateYamlIncluded:false,
     ownerCredentialsInOutput:false
-  })+'\n');
+  });
 }
 if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url))
   main().catch(error=>{console.error(error?.code??'RC012_OWNER_CUTOVER_PLAN_FAILED');process.exitCode=1;});

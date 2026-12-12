@@ -1,8 +1,8 @@
 // Shared fail-closed numeric timeout policy for Shell and project commands.
 // Never let a non-finite, coerced or overlong duration reach a Node/native timer.
-export const MAX_COMMAND_TIMEOUT_MS = 3_600_000;
+export const MAX_COMMAND_TIMEOUT_MS = 86_400_000;
 
-export function boundedCommandTimeout(requested, configured = 300_000) {
+export function boundedCommandTimeout(requested, configured = 86_400_000) {
   if (!Number.isSafeInteger(configured) || configured < 1_000
     || configured > MAX_COMMAND_TIMEOUT_MS)
     throw new Error('COMMAND_TIMEOUT_POLICY_INVALID');

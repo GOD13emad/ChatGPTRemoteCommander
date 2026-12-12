@@ -6,7 +6,7 @@ import path from 'node:path';
 import {spawnSync,execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import crypto from 'node:crypto';
-import {verifyV012Publication,summarizeV012Readiness} from '../tools/verify-v012-publish-readiness.mjs';
+import {verifyV012Publication,summarizeV012Readiness} from '../tools/v012-publish-readiness-core.mjs';
 import {approvedRelease} from '../tools/universal-install/managed-updates.mjs';
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const normalizeNewlines=text=>text.replace(/\r\n?/g,'\n');
@@ -28,7 +28,7 @@ test('Release Sync skips stable asset publisher on ordinary main development pus
  const section=workflow.match(/^  publish:\n    if: ([^\n]+)/m);
  assert.ok(section,'publish job and explicit event guard required');
  assert.match(section[1],/github\.event_name\s*==\s*'push'/);
- assert.equal(section[1].trim(),"github.event_name == 'push' && github.ref == 'refs/tags/v0.12.0'");
+ assert.equal(section[1].trim(),"github.event_name == 'push' && github.ref == 'refs/tags/v0.12.1'");
  assert.doesNotMatch(section[1],/github\.ref\s*!=/);
 });
 
@@ -104,6 +104,8 @@ test('0.12 readiness report exposes all blockers read-only without claiming inst
  const manifest=JSON.parse(fs.readFileSync(path.join(root,'docs','release-train-0.12.json'),'utf8'));
  const report=summarizeV012Readiness(manifest);
  assert.equal(report.schema,'rc-v012-readiness-report-v1');
+ assert.equal(report.targetVersion,'0.12.1','first Stable target, never historical 0.12.0');
+ assert.equal(report.sourceVersion,manifest.sourceVersion);
  assert.equal(report.manifestEligibilityOnly,false);
  assert.equal(report.externalEvidenceRequired,true);
  assert.equal(report.verifiedComponents,0);
@@ -116,12 +118,16 @@ test('0.12 readiness report exposes all blockers read-only without claiming inst
  assert.equal(report.mappingVerified,false);
  assert.equal(report.bootLoginAndRollbackVerified,false);
  const cli=spawnSync(process.execPath,[
-   path.join(root,'tools/verify-v012-publish-readiness.mjs'),'--report'
+   path.join(root,'tools/report-v012-publish-readiness.mjs')
  ],{cwd:root,encoding:'utf8',timeout:9000});
  assert.equal(cli.status,0,cli.stderr);
  assert.deepEqual(JSON.parse(cli.stdout),report);
+ const forbiddenMode=spawnSync(process.execPath,[
+   path.join(root,'tools/verify-v012-publish-readiness.mjs'),'--report'
+ ],{cwd:root,encoding:'utf8',timeout:9000});
+ assert.equal(forbiddenMode.status,2,'publication gate must not admit report mode');
  const invalid=spawnSync(process.execPath,[
-   path.join(root,'tools/verify-v012-publish-readiness.mjs'),'--report','v0.12.0'
+   path.join(root,'tools/report-v012-publish-readiness.mjs'),'v0.12.0'
  ],{cwd:root,encoding:'utf8',timeout:9000});
  assert.equal(invalid.status,2);
 });
@@ -142,9 +148,9 @@ test('V1-08 v0.12 release requires exact accepted train before attestation and d
  assert.equal(current.status,2,'current development manifest must fail closed');
  assert.match(current.stderr,/V108_V012_PUBLICATION_DENIED/);
  const ready={
-   ...manifest,sourceVersion:'0.12.0',status:'RELEASE_APPROVED',
+   ...manifest,sourceVersion:'0.12.1',status:'RELEASE_APPROVED',
    channel:'stable',isStable:true,publishApproved:true,
-   autoupdateApproved:true,installedPromotionApproved:true,releaseTag:'v0.12.0',
+   autoupdateApproved:true,installedPromotionApproved:true,releaseTag:'v0.12.1',
    components:manifest.components.map(x=>({...x,verified:true})),
    acceptance:Object.fromEntries(Object.keys(manifest.acceptance).map(k=>[k,true])),
    fleetCoverage:{...manifest.fleetCoverage,
@@ -152,25 +158,25 @@ test('V1-08 v0.12 release requires exact accepted train before attestation and d
      mappingVerified:true,bootLoginAndRollbackVerified:true},
    distribution:{...manifest.distribution,noPublicStableAccepted:false}
  };
- assert.equal(verifyV012Publication('0.12.0','v0.12.0',ready),
+ assert.equal(verifyV012Publication('0.12.1','v0.12.1',ready),
    'V108_V012_RELEASE_APPROVED_MANIFEST_PASS');
  // Synthetic fixtures only: identical approved source train must satisfy publication and discovery.
  const release=tag=>({tag_name:tag,draft:false,prerelease:false,assets:['Windows-x64.exe','Linux-amd64.deb'].map((suffix,i)=>({name:'Remote-Commander-Unified-'+tag.slice(1)+'-'+suffix,state:'uploaded',size:1500,digest:'sha256:'+String(i+1).repeat(64)}))});
- assert.equal(approvedRelease({current:manifest.sourceVersion,releases:[release('v0.12.0')],
-   trainFor:()=>ready})?.tag,'v0.12.0');
- const successor={...ready,sourceVersion:'0.12.1',releaseTag:'v0.12.1'};
- assert.equal(verifyV012Publication('0.12.1','v0.12.1',successor),
+ assert.equal(approvedRelease({current:manifest.sourceVersion,releases:[release('v0.12.1')],
+   trainFor:()=>ready})?.tag,'v0.12.1');
+ const successor={...ready,sourceVersion:'0.12.2',releaseTag:'v0.12.2'};
+ assert.equal(verifyV012Publication('0.12.2','v0.12.2',successor),
    'V108_V012_RELEASE_APPROVED_MANIFEST_PASS');
- assert.equal(approvedRelease({current:'0.12.0',releases:[release('v0.12.1')],
-   trainFor:()=>successor})?.tag,'v0.12.1');
- assert.equal(summarizeV012Readiness(successor).targetVersion,'0.12.1');
+ assert.equal(approvedRelease({current:'0.12.1',releases:[release('v0.12.2')],
+   trainFor:()=>successor})?.tag,'v0.12.2');
+ assert.equal(summarizeV012Readiness(successor).targetVersion,'0.12.2');
  assert.equal(summarizeV012Readiness(successor).manifestEligibilityOnly,true);
  for(const version of ['0.13.0','0.12.01','0.12.1-dev.1','0.11.99'])
    assert.throws(()=>verifyV012Publication(version,'v'+version,
      {...successor,sourceVersion:version,releaseTag:'v'+version}),/V108_V012_RELEASE_APPROVAL_DENIED/);
- assert.equal(approvedRelease({current:manifest.sourceVersion,releases:[release('v0.12.0')],
+ assert.equal(approvedRelease({current:manifest.sourceVersion,releases:[release('v0.12.1')],
    trainFor:()=>manifest}),null);
- assert.throws(()=>verifyV012Publication('0.12.1','v0.12.1',
+ assert.throws(()=>verifyV012Publication('0.12.2','v0.12.2',
    {...successor,channel:'release'}),/V108_V012_RELEASE_APPROVAL_DENIED/);
  for(const patch of [
    {publishApproved:false},{autoupdateApproved:false},
@@ -187,12 +193,12 @@ test('V1-08 v0.12 release requires exact accepted train before attestation and d
    {fleetCoverage:{...ready.fleetCoverage,acceptedHostIds:ready.fleetCoverage.acceptedHostIds.slice(1)}},
    {fleetCoverage:{...ready.fleetCoverage,acceptedHostIds:['UNKNOWN',...ready.fleetCoverage.acceptedHostIds.slice(1)]}}
  ]){
-   assert.throws(()=>verifyV012Publication('0.12.0','v0.12.0',{...ready,...patch}),
+   assert.throws(()=>verifyV012Publication('0.12.1','v0.12.1',{...ready,...patch}),
      /V108_V012_RELEASE_APPROVAL_DENIED/);
-   assert.equal(approvedRelease({current:manifest.sourceVersion,releases:[release('v0.12.0')],
+   assert.equal(approvedRelease({current:manifest.sourceVersion,releases:[release('v0.12.1')],
      trainFor:()=>({...ready,...patch})}),null);
  }
- assert.throws(()=>verifyV012Publication('0.12.0','v0.12.1',ready),
+ assert.throws(()=>verifyV012Publication('0.12.1','v0.12.2',ready),
    /V108_V012_RELEASE_APPROVAL_DENIED/);
 });
 
@@ -205,14 +211,16 @@ test('v0.12 annotated tag cannot bypass NoPromote train in actual release identi
  const repo=path.join(dir,'repo');
  fs.mkdirSync(repo,{recursive:true});
  git(repo,'init','-q');
- fs.writeFileSync(path.join(repo,'package.json'),JSON.stringify({version:'0.12.0'})+'\n');
+ fs.writeFileSync(path.join(repo,'package.json'),JSON.stringify({version:'0.12.1'})+'\n');
  fs.mkdirSync(path.join(repo,'docs'));
- fs.writeFileSync(path.join(repo,'docs','RELEASE_0.12.0.md'),'synthetic release notes\n');
+ fs.writeFileSync(path.join(repo,'docs','RELEASE_0.12.1.md'),'synthetic release notes\n');
  fs.copyFileSync(path.join(root,'docs','release-train-0.12.json'),
    path.join(repo,'docs','release-train-0.12.json'));
  fs.mkdirSync(path.join(repo,'tools'));
  fs.copyFileSync(path.join(root,'tools','verify-v012-publish-readiness.mjs'),
    path.join(repo,'tools','verify-v012-publish-readiness.mjs'));
+ fs.copyFileSync(path.join(root,'tools','v012-publish-readiness-core.mjs'),
+   path.join(repo,'tools','v012-publish-readiness-core.mjs'));
  fs.mkdirSync(path.join(repo,'tools','universal-install'));
  fs.copyFileSync(path.join(root,'tools','universal-install','release-admission-0.12.mjs'),
    path.join(repo,'tools','universal-install','release-admission-0.12.mjs'));
@@ -229,12 +237,12 @@ test('v0.12 annotated tag cannot bypass NoPromote train in actual release identi
  git(repo,'-c','user.name=Fixture','-c','user.email=fixture@example.invalid',
    'commit','-qm','synthetic tag for publication gate regression');
  git(repo,'-c','user.name=Fixture','-c','user.email=fixture@example.invalid',
-   'tag','-a','v0.12.0','-m','synthetic not-approved tag');
+   'tag','-a','v0.12.1','-m','synthetic not-approved tag');
  const out=path.join(dir,'result.txt');
  fs.writeFileSync(out,'');
  const result=spawnSync(bash,['-s'],{input:script,
    cwd:repo,env:{...process.env,GITHUB_OUTPUT:out,GITHUB_EVENT_NAME:'push',
-     GITHUB_REF:'refs/tags/v0.12.0'},encoding:'utf8',timeout:16000
+     GITHUB_REF:'refs/tags/v0.12.1'},encoding:'utf8',timeout:16000
  });
  assert.equal(result.error,undefined,String(result.error));
  assert.notEqual(result.status,0,'NoPromote tagged source cannot be accepted');
@@ -249,7 +257,7 @@ test('release-sync PR path guard tolerates hosted Windows CRLF checkout',()=>{
  const normalized=normalizeNewlines(windowsText);
  const pr=normalized.split('  pull_request:\n')[1]?.split('\npermissions:')[0];
  assert.ok(pr,'Windows CRLF must not hide release-sync pull_request triggers');
- for(const f of ['docs/release-train-0.12.json','tools/verify-v012-publish-readiness.mjs','test/release-sync-posttag-guard.test.mjs'])
+ for(const f of ['docs/release-train-0.12.json','tools/verify-v012-publish-readiness.mjs','tools/v012-publish-readiness-core.mjs','tools/report-v012-publish-readiness.mjs','test/release-sync-posttag-guard.test.mjs'])
    assert.ok(pr.includes("      - '"+f+"'"),f);
 });
 test('release-sync PR scope includes development-train admission policy and regression test',()=>{
@@ -258,6 +266,8 @@ test('release-sync PR scope includes development-train admission policy and regr
  for(const path of [
   'docs/release-train-0.11.json','docs/release-train-0.12.json',
   'tools/verify-v012-publish-readiness.mjs',
+  'tools/v012-publish-readiness-core.mjs',
+  'tools/report-v012-publish-readiness.mjs',
   'test/release-sync-posttag-guard.test.mjs'
  ])assert.ok(pr.includes("      - '"+path+"'"),'missing release-sync PR trigger '+path);
 });
@@ -281,7 +291,7 @@ test('v0.12 development QA provenance uses a separate trusted integration-only j
    'V012_QA_GITHUB_ATTESTATION_VERIFIED_NO_PROMOTE'])
    assert.ok(qa.includes(field),'missing QA attestation safety gate: '+field);
  const publish=workflow.split('  publish:\n')[1];
- assert.ok(publish?.includes("if: github.event_name == 'push' && github.ref == 'refs/tags/v0.12.0'"),
+ assert.ok(publish?.includes("if: github.event_name == 'push' && github.ref == 'refs/tags/v0.12.1'"),
    'publishing job must refuse the development integration branch');
  assert.ok(publish.includes("steps.release_identity.outputs.accepted == 'true'"),
    'Stable tag-only publication gate must remain intact');
@@ -298,12 +308,12 @@ test('legacy publication must not distribute 0.12 even after the full admission 
 });
 
 
-test('Release Sync push accepts only first v0.12.0 tag and preserves NoPromote',()=>{
- assert.match(workflow,/^    tags: \['v0\.12\.0'\]$/m);
+test('Release Sync push accepts only first v0.12.1 tag and preserves NoPromote',()=>{
+ assert.match(workflow,/^    tags: \['v0\.12\.1'\]$/m);
  assert.doesNotMatch(workflow,/tags: \['v\*'\]/);
- assert.match(workflow,/^    if: github\.event_name == 'push' && github\.ref == 'refs\/tags\/v0\.12\.0'$/m);
+ assert.match(workflow,/^    if: github\.event_name == 'push' && github\.ref == 'refs\/tags\/v0\.12\.1'$/m);
  const pr=workflow.split('  pull_request:\n')[1]?.split('\npermissions:')[0]||'';
- assert.ok(pr.includes("      - 'docs/RELEASE_0.12.0.md'"));
+ assert.ok(pr.includes("      - 'docs/RELEASE_0.12.1.md'"));
  assert.ok(!pr.includes("      - 'docs/RELEASE_0.10.24.md'"));
  assert.match(workflow,/RC012_NATIVE_RELEASE_PIPELINE_REQUIRED/);
  assert.match(workflow,/node tools\/verify-v012-publish-readiness\.mjs/);

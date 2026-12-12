@@ -303,20 +303,20 @@ test('profile builder derives the same machine-global lease directory for isolat
 
 test('candidate delivery identity is stable across routed config-path rotation',()=>{
   const root=temp('rc-delivery-candidate-'),state=path.join(root,'state'),workflow=path.join(root,'workflow');
-  const project=path.join(root,'project');fs.mkdirSync(project,{recursive:true});fs.mkdirSync(state,{recursive:true});fs.mkdirSync(workflow,{recursive:true});
+  const project=path.join(root,'project');fs.mkdirSync(project,{recursive:true,mode:0o700});fs.mkdirSync(state,{recursive:true,mode:0o700});fs.mkdirSync(workflow,{recursive:true,mode:0o700});
   const defaults={
     deviceName:'linux-fixture',host:'127.0.0.1',port:47831,allowedRoots:[project],allowedPrograms:['node'],
     powerMode:{enabled:false,fullFilesystem:false,allowShell:false,allowProcessControl:false,allowPermanentDelete:false,guiControl:{enabled:false}},
     durableWorkflows:{enabled:true,directory:workflow,scheduler:{enabled:true,oneWriterPerRoot:true,maxConcurrentProjects:1}}
   };
   const defaultPath=path.join(root,'default.json'),existingPath=path.join(root,'existing-v1.json');
-  fs.writeFileSync(defaultPath,JSON.stringify(defaults));
+  fs.writeFileSync(defaultPath,JSON.stringify(defaults),{mode:0o600});
   const existing={...defaults,instance:{profile:'default',isolated:false},capabilityProfile:{id:'default',schemaVersion:1,tier:'STANDARD',capabilities:[],disabledCapabilities:[]}};
-  fs.writeFileSync(existingPath,JSON.stringify(existing));
+  fs.writeFileSync(existingPath,JSON.stringify(existing),{mode:0o600});
   try{
     const legacy=deliveryLocation(existing,existingPath);
     const out1=path.join(root,'runtime-a','config.json'),out2=path.join(root,'runtime-b','config.json');
-    fs.mkdirSync(path.dirname(out1),{recursive:true});fs.mkdirSync(path.dirname(out2),{recursive:true});
+    fs.mkdirSync(path.dirname(out1),{recursive:true,mode:0o700});fs.mkdirSync(path.dirname(out2),{recursive:true,mode:0o700});
     let run=spawnSync(process.execPath,['tools/build-candidate-config.mjs','--default',defaultPath,'--existing',existingPath,'--output',out1,'--profile-id','default','--port','48010','--state-dir',path.join(root,'runtime-a'),'--workflow-dir',workflow],{cwd:path.resolve('.'),encoding:'utf8'});
     assert.equal(run.status,0,run.stderr);
     const first=JSON.parse(fs.readFileSync(out1,'utf8'));
@@ -333,14 +333,14 @@ test('candidate delivery identity is stable across routed config-path rotation',
 
 test('candidate config pins shared lease directory under the supplied machine state root',()=>{
   const root=temp(),state=path.join(root,'state'),runtime=path.join(root,'runtime'),workflow=path.join(root,'workflow'),out=path.join(root,'candidate.json');
-  fs.mkdirSync(state,{recursive:true});fs.mkdirSync(runtime,{recursive:true});fs.mkdirSync(workflow,{recursive:true});
+  fs.mkdirSync(state,{recursive:true,mode:0o700});fs.mkdirSync(runtime,{recursive:true,mode:0o700});fs.mkdirSync(workflow,{recursive:true,mode:0o700});
   const project=path.join(root,'project');fs.mkdirSync(project);
   const defaults={
     host:'127.0.0.1',port:47831,allowedRoots:[project],allowedPrograms:['node'],
     powerMode:{enabled:false,fullFilesystem:false,allowShell:false,allowProcessControl:false,allowPermanentDelete:false,guiControl:{enabled:false}},
     durableWorkflows:{enabled:true,directory:workflow,scheduler:{enabled:true,oneWriterPerRoot:true,maxConcurrentProjects:1}}
   };
-  const defaultPath=path.join(root,'default.json');fs.writeFileSync(defaultPath,JSON.stringify(defaults));
+  const defaultPath=path.join(root,'default.json');fs.writeFileSync(defaultPath,JSON.stringify(defaults),{mode:0o600});
   try{
     const run=spawnSync(process.execPath,['tools/build-candidate-config.mjs','--default',defaultPath,'--output',out,'--profile-id','default','--port','48010','--state-dir',runtime,'--workflow-dir',workflow,'--provider-root',state],{cwd:path.resolve('.'),encoding:'utf8'});
     assert.equal(run.status,0,run.stderr);

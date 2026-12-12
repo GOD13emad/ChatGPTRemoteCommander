@@ -19,7 +19,7 @@ async function availablePort(){
 }
 
 async function isolatedServer(requireHostSignedOrigin,{tier='STANDARD',requireTrustedIngress=false,legacyPowerModeEnabled=false}={}){
-  const root=await fs.mkdtemp(path.join(os.tmpdir(),'v106-host-bootstrap-'));
+  const root=await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()),'v106-host-bootstrap-'));
   let child=null;
   try{
     const serverRoot=path.join(root,'server');

@@ -588,7 +588,7 @@ export async function prepareShellCommand(ctx, input) {
   const info = await stat(cwd);
   if (!info.isDirectory()) throw new Error('cwd is not a directory');
   const cfg = power(ctx);
-  const timeoutMs = boundedCommandTimeout(input.timeoutMs, cfg.maxCommandMs ?? 300000);
+  const timeoutMs = boundedCommandTimeout(input.timeoutMs, cfg.maxCommandMs ?? ctx.config.maxCommandMs ?? 86_400_000);
   const outputLimit = Math.max(4096, Math.min(Number(cfg.maxOutputBytes ?? 1048576), 8388608));
   const spec = shellSpec(command);
   return { file: spec.file, args: spec.args, cwd, timeoutMs, outputLimit, allowCodex };
@@ -823,6 +823,13 @@ const ro = { readOnlyHint: true, destructiveHint: false, openWorldHint: false };
 const additive = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
 const localDestructive = { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false };
 const openDestructive = { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true };
+// A mutable Core tool must advertise the same optional caller-generated retry
+// key required by the owner-pinned Native production route. The default local
+// API remains backward compatible; the route refuses missing keys in production.
+const ownerMutationRequestId = Object.freeze({
+  type: 'string', minLength: 1, maxLength: 128,
+  pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$'
+});
 const continuationInputSchema = {
   type: 'object',
   properties: {
@@ -848,7 +855,7 @@ export const powerToolDefinitions = [
   { name: 'delete_path', description: 'Delete in a durable detached operation with recoverable backup by default. Permanent deletion is separately policy-gated. When this exact chat is already conversation-bound, include continuation for terminal handoff.', inputSchema: { type: 'object', properties: { path: { type: 'string' }, permanent: { type: 'boolean' }, continuation: continuationInputSchema }, required: ['path'], additionalProperties: false }, annotations: localDestructive },
   { name: 'search_files', description: 'Search names and optionally bounded UTF-8 file content across Power Mode filesystem scope. The synchronous search is time-, result-, and entry-visit-bounded; recursive scans of a bare Windows volume root are refused.', inputSchema: { type: 'object', properties: { path: { type: 'string' }, pattern: { type: 'string' }, regex: { type: 'boolean' }, ignoreCase: { type: 'boolean' }, searchContent: { type: 'boolean' }, depth: { type: 'integer', minimum: 0, maximum: 32 }, maxResults: { type: 'integer', minimum: 1, maximum: 1000 }, maxContentBytes: { type: 'integer', minimum: 1024 }, maxDurationMs: { type: 'integer', minimum: 100, maximum: 10000 }, maxVisitedEntries: { type: 'integer', minimum: 1, maximum: 5000 } }, required: ['pattern'], additionalProperties: false }, annotations: ro },
   { name: 'codex_plugin_refresh', description: 'Force-refresh Codex local plugin marketplace/cache through a short-lived app-server sidecar. Maintenance only: no prompts, exec, review, agent delegation, or arbitrary Codex arguments are accepted. Requires explicit confirmation from the current user request.', inputSchema: { type: 'object', properties: { confirmCurrentRequest: { type: 'boolean', enum: [true] }, cwd: { type: 'string' }, pluginName: { type: 'string', minLength: 1, maxLength: 256 }, timeoutMs: { type: 'integer', minimum: 1000, maximum: 8000 } }, required: ['confirmCurrentRequest'], additionalProperties: false }, annotations: openDestructive },
-  { name: 'run_shell', description: 'Run a short bounded platform shell command (PowerShell 7 on Windows, Bash on Linux). Synchronous execution is hard-limited to 10 seconds with compact output. Use operation_start for longer/unknown/high-output work; if operation tools are not exposed by the client, use one-shot start_terminal + bounded read_terminal. Explicit Power Mode only.', inputSchema: { type: 'object', properties: { command: { type: 'string' }, cwd: { type: 'string' }, timeoutMs: { type: 'integer', minimum: 1000, maximum: 30000 } }, required: ['command'], additionalProperties: false }, annotations: openDestructive },
+  { name: 'run_shell', description: 'Run a platform shell command (PowerShell 7 on Windows, Bash on Linux). Explicit timeoutMs above 10000 routes through durable operation_start with requestId; short direct execution stays bounded to 10 seconds. For unknown-duration work prefer operation_start with stable requestId; use one-shot start_terminal + bounded read_terminal when operation tools are not exposed. Explicit Power Mode only.', inputSchema: { type: 'object', properties: { command: { type: 'string' }, cwd: { type: 'string' }, timeoutMs: { type: 'integer', minimum: 1000, maximum: 30000 } }, required: ['command'], additionalProperties: false }, annotations: openDestructive },
   { name: 'system_info', description: 'Return OS, CPU, memory, user, Node and runtime information.', inputSchema: { type: 'object', properties: {}, additionalProperties: false }, annotations: ro },
   { name: 'list_processes', description: 'List operating-system processes with PID and resource details when available.', inputSchema: { type: 'object', properties: {}, additionalProperties: false }, annotations: ro },
   { name: 'kill_process', description: 'Terminate a process by PID; protected/system PIDs and this server are refused.', inputSchema: { type: 'object', properties: { pid: { type: 'integer' }, signal: { type: 'string' } }, required: ['pid'], additionalProperties: false }, annotations: localDestructive },
@@ -856,7 +863,16 @@ export const powerToolDefinitions = [
   { name: 'read_terminal', description: 'Read a bounded page of buffered terminal stdout/stderr. By default consume=true advances session output cursors; use consume=false for a non-consuming observation. Default is 32 KiB per stream; maxChars is capped at 64 KiB. Optional waitMs long-polls for new output for at most 5 seconds. Use nextStdoutOffset/nextStderrOffset for absolute paging without skipping unread output.', inputSchema: { type: 'object', properties: { id: { type: 'string' }, consume: { type: 'boolean' }, stdoutOffset: { type: 'integer', minimum: 0 }, stderrOffset: { type: 'integer', minimum: 0 }, maxChars: { type: 'integer', minimum: 1, maximum: 65536 }, waitMs: { type: 'integer', minimum: 0, maximum: 5000 } }, required: ['id'], additionalProperties: false }, annotations: { ...ro, readOnlyHint: false } },
   { name: 'send_terminal', description: 'Send input to an explicitly interactive terminal session. One-shot command sessions reject input.', inputSchema: { type: 'object', properties: { id: { type: 'string' }, input: { type: 'string' }, newline: { type: 'boolean' } }, required: ['id', 'input'], additionalProperties: false }, annotations: openDestructive },
   { name: 'stop_terminal', description: 'Stop and optionally remove a persistent terminal session.', inputSchema: { type: 'object', properties: { id: { type: 'string' }, signal: { type: 'string' }, remove: { type: 'boolean' } }, required: ['id'], additionalProperties: false }, annotations: localDestructive }
-];
+].map(definition => definition.annotations?.readOnlyHint === true ? definition : ({
+  ...definition,
+  inputSchema: {
+    ...definition.inputSchema,
+    properties: {
+      ...definition.inputSchema.properties,
+      requestId: ownerMutationRequestId
+    }
+  }
+}));
 export async function prepareDeferredPowerMutation(ctx, name, input) {
   const cfg = power(ctx);
   if (name === 'copy_path' || name === 'move_path') {

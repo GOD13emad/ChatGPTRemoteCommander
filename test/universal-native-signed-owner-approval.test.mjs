@@ -4,17 +4,61 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
+import {spawnSync} from 'node:child_process';
 import {verifiedAttestationSubject,verifySignedNativeRelease,
   verifyPublicSignedNativeRelease,publicNativeAttestationBundles,
   officialNativeVerifierBinary,assertTrustedGhVerifierExecutable,
-  assertSafeGhAttestationVersion,publicAttestationHttpsAgent}
+  assertSafeGhAttestationVersion,publicAttestationHttpsAgent,createOwnerPrivateNativeScratch,windowsNativePowerShell}
   from '../tools/universal-install/signed-native-provenance.mjs';
 import {windowsGuiApprovalScript}
   from '../tools/universal-install/native-cli.mjs';
 
+test('public Sigstore and TUF scratch are owner-private before writing network material',()=>{
+ assert.throws(()=>createOwnerPrivateNativeScratch('unsafe-prefix-'),
+  {code:'UNIVERSAL_NATIVE_PRIVATE_SCRATCH_INVALID'});
+ for(const prefix of ['rc012-native-sigstore-','rc012-native-trusted-root-','rc012-release-pair-']){
+  const dir=createOwnerPrivateNativeScratch(prefix);
+  try{
+   assert.equal(fs.lstatSync(dir).isDirectory(),true);
+   assert.equal(fs.lstatSync(dir).isSymbolicLink(),false);
+   if(process.platform==='win32'){
+    assert.equal(path.win32.dirname(dir).toLowerCase(),
+     os.userInfo().homedir.toLowerCase());
+    assert.notEqual(path.win32.dirname(dir).toLowerCase(),os.tmpdir().toLowerCase());
+    const script=String.raw`
+$ErrorActionPreference='Stop'
+$user=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+$allowed=@($user,'S-1-5-18','S-1-5-32-544')
+$acl=([IO.DirectoryInfo]::new($env:RC012_SCRATCH_TEST_DIR)).GetAccessControl(
+ [Security.AccessControl.AccessControlSections]'Owner,Access')
+if(-not $acl.AreAccessRulesProtected -or
+ $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $user){
+ throw 'PRIVATE_ACL_NOT_PROTECTED'
+}
+foreach($r in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){
+ if($r.AccessControlType -ne 'Allow' -or
+  $r.IdentityReference.Value -notin $allowed){throw 'PRIVATE_ACL_UNTRUSTED'}
+}
+[Console]::Write('PRIVATE_ACL_TEST_PASS')
+`;
+    const result=spawnSync(windowsNativePowerShell(),
+     ['-NoLogo','-NoProfile','-NonInteractive','-Command',script],
+     {encoding:'utf8',timeout:15000,maxBuffer:2048,windowsHide:true,
+      env:{...process.env,RC012_SCRATCH_TEST_DIR:dir}});
+    assert.equal(result.status,0,'native DACL proof failed');
+    assert.equal(result.stdout,'PRIVATE_ACL_TEST_PASS');
+   }else{
+    const stat=fs.lstatSync(dir);
+    assert.equal(stat.uid,process.getuid());
+    assert.equal(stat.mode&0o077,0);
+   }
+  }finally{fs.rmSync(dir,{recursive:true,force:true});}
+  assert.equal(fs.existsSync(dir),false);
+ }
+});
 const candidateSha='b'.repeat(64),head='a'.repeat(40);
 const sourceRef='refs/heads/review';
-const workflowSan='https://github.com/TandemVector-Labs/ChatGPTRemoteCommander/.github/workflows/unified-installer-pilot.yml@'+sourceRef;
+const workflowSan='https://github.com/GOD13emad/ChatGPTRemoteCommander/.github/workflows/unified-installer-pilot.yml@'+sourceRef;
 const ghOk={status:0,stdout:'gh version 2.103.2 (2026-10-23)\n'};
 function verifiedJson(name,sha=candidateSha){
   return JSON.stringify([{
@@ -22,13 +66,13 @@ function verifiedJson(name,sha=candidateSha){
       statement:{predicateType:'https://slsa.dev/provenance/v1',
         subject:[{name,digest:{sha256:sha}}]},
       signature:{certificate:{
-        sourceRepositoryIdentifier:'1477266283',
-        sourceRepositoryOwnerIdentifier:'334108004',
-        sourceRepositoryURI:'https://github.com/TandemVector-Labs/ChatGPTRemoteCommander',
+        sourceRepositoryIdentifier:'1374266155',
+        sourceRepositoryOwnerIdentifier:'94546844',
+        sourceRepositoryURI:'https://github.com/GOD13emad/ChatGPTRemoteCommander',
         sourceRepositoryDigest:head,runnerEnvironment:'github-hosted',
         issuer:'https://token.actions.githubusercontent.com',
         sourceRepositoryRef:sourceRef,githubWorkflowRef:sourceRef,
-        githubWorkflowRepository:'TandemVector-Labs/ChatGPTRemoteCommander',
+        githubWorkflowRepository:'GOD13emad/ChatGPTRemoteCommander',
         githubWorkflowSHA:head,buildSignerDigest:head,
         buildSignerURI:workflowSan,buildConfigURI:workflowSan,
         subjectAlternativeName:workflowSan
@@ -234,59 +278,42 @@ test('public attestation stream enforces its size limit before materializing the
   }),/PUBLIC_ATTESTATION_UNTRUSTED/);
   assert.equal(consumed,5);
 });
-test('public offline bundle verifier demands official gh success and pinned subject',async()=>{
- const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-public-sigstore-test-'));
- const artifact=path.join(dir,'Remote-Commander-Unified-0.12.0-dev.10-Linux-amd64.deb');
- const manifest=path.join(dir,'receipt.json');
- try{
-  const bytes=Buffer.alloc(4096,80);
-  fs.writeFileSync(artifact,bytes,{flag:'wx'});
-  const sha=(await import('node:crypto')).createHash('sha256').update(bytes).digest('hex');
-  fs.writeFileSync(manifest,JSON.stringify({schema:1,sourceHead:head,
-    platform:'linux',candidate:{sha256:sha,bytes:4096}}),{flag:'wx'});
-  let url,verifiedBundlePath;
-  const fetcher=async u=>{
-   url=u;return {status:200,text:async()=>JSON.stringify({attestations:[
-     {bundle:{mediaType:'application/vnd.dev.sigstore.bundle.v0.3+json',
-       verificationMaterial:{},dsseEnvelope:{}}}]})};
-  };
-  const fakeVerifier=(_exe,args)=>{
-   if(args[0]==='--version'){
-     assert.deepEqual(args,['--version'],'gh version gate must never receive a Sigstore bundle');
-     return ghOk;
-   }
-   assert.deepEqual(args.slice(0,2),['attestation','verify']);
-   const i=args.indexOf('--bundle');
-   assert.ok(i>0);
-   verifiedBundlePath=args[i+1];
-   assert.match(fs.readFileSync(verifiedBundlePath,'utf8'),/dsseEnvelope/);
-   assert.ok(args.includes('--deny-self-hosted-runners'));
-   assert.ok(args.includes('--source-digest')&&args.includes(head));
-   return {status:0,stdout:verifiedJson(path.basename(artifact),sha)};
-  };
-  const result=await verifyPublicSignedNativeRelease({
-   manifestPath:manifest,candidatePath:artifact,
-   expectedCommit:head,platform:'linux'
-  },{fetcher,run:fakeVerifier});
-  assert.equal(result.signedCandidateVerified,true);
-  assert.ok(url.endsWith('sha256:'+sha));
-  assert.equal(fs.existsSync(verifiedBundlePath),false,'temp bundle must be removed');
-  let rejectedBundle;
-  await assert.rejects(verifyPublicSignedNativeRelease({
-   manifestPath:manifest,candidatePath:artifact,
-   expectedCommit:head,platform:'linux'
-  },{fetcher,run:(_exe,args)=>{
-    if(args[0]==='--version')return ghOk;
-    rejectedBundle=args[args.indexOf('--bundle')+1];
-    const fd=fs.openSync(rejectedBundle,'r');
-    try{if(process.platform!=='win32')assert.equal(fs.fstatSync(fd).mode&0o777,0o600);}
-    finally{fs.closeSync(fd);}
-    return {status:1,stdout:''};
-  }}),/SIGSTORE_VERIFICATION_FAILED/);
-  assert.ok(rejectedBundle,'official verifier received quarantined bundle');
-  assert.throws(()=>fs.openSync(rejectedBundle,'r'),{code:'ENOENT'});
-  assert.throws(()=>fs.readdirSync(path.dirname(rejectedBundle)),{code:'ENOENT'});
- }finally{fs.rmSync(dir,{recursive:true,force:true});}
+test('public verifier fetches directly via pinned gh and never writes a bundle',async()=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-public-sigstore-test-'));
+  const artifact=path.join(dir,'Remote-Commander-Unified-0.12.0-dev.10-Linux-amd64.deb');
+  const manifest=path.join(dir,'receipt.json');
+  try{
+    const bytes=Buffer.alloc(4096,80);
+    fs.writeFileSync(artifact,bytes,{flag:'wx'});
+    const sha=createHash('sha256').update(bytes).digest('hex');
+    fs.writeFileSync(manifest,JSON.stringify({schema:1,sourceHead:head,
+      platform:'linux',candidate:{sha256:sha,bytes:4096}}),{flag:'wx'});
+    let url,verifyCalls=0;
+    const fetcher=async u=>{
+      url=u;return {status:200,text:async()=>JSON.stringify({attestations:[
+        {bundle:{mediaType:'application/vnd.dev.sigstore.bundle.v0.3+json',
+          verificationMaterial:{},dsseEnvelope:{}}}]})};
+    };
+    const fakeVerifier=(_exe,args)=>{
+      if(args[0]==='--version')return ghOk;
+      verifyCalls++;
+      assert.deepEqual(args.slice(0,2),['attestation','verify']);
+      assert.equal(args.includes('--bundle'),false);
+      assert.ok(args.includes('--deny-self-hosted-runners'));
+      assert.ok(args.includes('--source-digest')&&args.includes(head));
+      return {status:0,stdout:verifiedJson(path.basename(artifact),sha)};
+    };
+    const args={manifestPath:manifest,candidatePath:artifact,expectedCommit:head,platform:'linux'};
+    const result=await verifyPublicSignedNativeRelease(args,{fetcher,run:fakeVerifier});
+    assert.equal(result.signedCandidateVerified,true);
+    assert.ok(url.endsWith('sha256:'+sha));
+    assert.equal(verifyCalls,1);
+    await assert.rejects(verifyPublicSignedNativeRelease(args,{
+      fetcher,run:(_exe,argv)=>argv[0]==='--version'?ghOk:{status:1,stdout:''}
+    }),/SIGSTORE_VERIFICATION_FAILED/);
+    assert.deepEqual(fs.readdirSync(dir).sort(),
+      [path.basename(artifact),path.basename(manifest)].sort());
+  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
 
 test('gh verifier is patched before --signer-workflow can authorize a candidate',()=>{
@@ -553,20 +580,23 @@ test('artifact drift is denied even when file metadata has coarse resolution',as
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-coarse-digest-'));
   const candidate=path.join(dir,'candidate.deb');
   const manifest=path.join(dir,'provenance.json');
+  let candidateFd;
   try{
     const bytes=Buffer.alloc(4096,71);
     const digest=createHash('sha256').update(bytes).digest('hex');
     fs.writeFileSync(candidate,bytes,{flag:'wx'});
     fs.writeFileSync(manifest,JSON.stringify({schema:1,sourceHead:head,
       platform:'linux',candidate:{sha256:digest,bytes:bytes.length}}),{flag:'wx'});
+    candidateFd=fs.openSync(candidate,fs.constants.O_RDWR|(fs.constants.O_NOFOLLOW??0));
+    const mutateFixture=(buffer)=>{
+      assert.equal(buffer.length,bytes.length);
+      assert.equal(fs.writeSync(candidateFd,buffer,0,buffer.length,0),buffer.length);
+    };
     const input={manifestPath:manifest,candidatePath:candidate,
       expectedCommit:head,platform:'linux'};
     const originalLstat=fs.lstatSync;
     const originalFstat=fs.fstatSync;
-    const fixtureFd=fs.openSync(candidate,'r');
-    let initial;
-    try{initial=originalFstat(fixtureFd,{bigint:true});}
-    finally{fs.closeSync(fixtureFd);}
+    const initial=originalFstat(candidateFd,{bigint:true});
     const sameFixture=st=>st.dev===initial.dev&&st.ino===initial.ino;
     // Freeze only timestamps of this disposable fixture. Real bytes and all
     // other identity/size checks remain active.
@@ -583,15 +613,21 @@ test('artifact drift is denied even when file metadata has coarse resolution',as
       {status:0,stdout:verifiedJson(path.basename(candidate),digest)};
     assert.equal(verifySignedNativeRelease(input,{run:good}).signedCandidateVerified,true);
     const changeDuringVerify=(exe,args)=>{
-      if(args[0]!=='--version')fs.writeFileSync(candidate,Buffer.alloc(bytes.length,75));
+      if(args[0]!=='--version')mutateFixture(Buffer.alloc(bytes.length,75));
       return good(exe,args);
     };
     assert.throws(()=>verifySignedNativeRelease(input,{run:changeDuringVerify}),
       /UNIVERSAL_NATIVE_SIGSTORE_CANDIDATE_CHANGED/);
-    fs.writeFileSync(candidate,bytes);
+    // Verify the same opened inode before restoration; no pathname re-open.
+    const observed=originalFstat(candidateFd,{bigint:true});
+    assert.equal(observed.dev,initial.dev);
+    assert.equal(observed.ino,initial.ino);
+    assert.equal(observed.size,BigInt(bytes.length));
+    mutateFixture(bytes);
+    fs.fsyncSync(candidateFd);
     let verifierCalls=0;
     const fetcher=async()=>{
-      fs.writeFileSync(candidate,Buffer.alloc(bytes.length,76));
+      mutateFixture(Buffer.alloc(bytes.length,76));
       return {status:200,text:async()=>JSON.stringify({attestations:[
         {bundle:{mediaType:'application/vnd.dev.sigstore.bundle.v0.3+json',
           verificationMaterial:{},dsseEnvelope:{}}}]})};
@@ -600,5 +636,63 @@ test('artifact drift is denied even when file metadata has coarse resolution',as
       verifierCalls++;return good(exe,args);
     }}),/UNIVERSAL_NATIVE_SIGSTORE_CANDIDATE_CHANGED/);
     assert.equal(verifierCalls,0);
-  }finally{t.mock.restoreAll();fs.rmSync(dir,{recursive:true,force:true});}
+  }finally{
+    t.mock.restoreAll();
+    if(candidateFd!==undefined)fs.closeSync(candidateFd);
+    fs.rmSync(dir,{recursive:true,force:true});
+  }
+});
+
+test('signed TUF mirror fallback accepts only pinned bootstrap, fresh TUF signatures and exact subject',()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-signed-tuf-fallback-'));
+ const candidate=path.join(dir,'Remote-Commander-Unified-0.12.0-dev.10-Linux-amd64.deb');
+ const manifest=path.join(dir,'provenance.json');
+ try{
+  const bytes=Buffer.alloc(4096,82),digest=createHash('sha256').update(bytes).digest('hex');
+  fs.writeFileSync(candidate,bytes,{flag:'wx',mode:0o600});
+  fs.writeFileSync(manifest,JSON.stringify({schema:1,sourceHead:head,platform:'linux',
+   candidate:{sha256:digest,bytes:4096}}),{flag:'wx',mode:0o600});
+  const args={manifestPath:manifest,candidatePath:candidate,expectedCommit:head,platform:'linux'};
+  const rootChecksum='27aea7e372aa7864065174f0661784fcf8b0e28b1dbfebeada31a0f1fb19167f';
+  let verifiedRoot,verifiedFinal,rootFile;
+  const run=(_bin,argv)=>{
+   if(argv[0]==='--version')return ghOk;
+   if(argv[0]==='attestation'&&argv[1]==='trusted-root'){
+    assert.deepEqual(argv.slice(2,4),['--tuf-url','https://sigstore.github.io/root-signing/']);
+    const bootstrap=argv[argv.indexOf('--tuf-root')+1];
+    assert.equal(createHash('sha256').update(fs.readFileSync(bootstrap)).digest('hex'),rootChecksum);
+    if(argv.includes('--verify-only')){verifiedRoot=true;return {status:0,stdout:''};}
+    assert.equal(verifiedRoot,true);
+    return {status:0,stdout:JSON.stringify({mediaType:'application/vnd.dev.sigstore.trustedroot+json'})+'\n'};
+   }
+   assert.deepEqual(argv.slice(0,3),['attestation','verify',candidate]);
+   assert.ok(argv.includes('--source-digest')&&argv.includes(head));
+   assert.ok(argv.includes('--deny-self-hosted-runners'));
+   if(!argv.includes('--custom-trusted-root'))
+    return {status:1,stderr:'public good verifier is not available (initialization may have failed)'};
+   rootFile=argv[argv.indexOf('--custom-trusted-root')+1];
+   assert.ok(fs.existsSync(rootFile));
+   assert.equal(fs.readFileSync(rootFile,'utf8').trim(),JSON.stringify({mediaType:'application/vnd.dev.sigstore.trustedroot+json'}));
+   verifiedFinal=true;
+   return {status:0,stdout:verifiedJson(path.basename(candidate),digest)};
+  };
+  assert.equal(verifySignedNativeRelease(args,{run}).signedCandidateVerified,true);
+  assert.equal(verifiedFinal,true);
+  assert.equal(fs.existsSync(rootFile),false,'private trusted-root temp file is cleaned');
+  assert.equal(fs.existsSync(path.dirname(rootFile)),false,'private trusted-root directory is cleaned');
+  let deniedCalls=0;
+  assert.throws(()=>verifySignedNativeRelease(args,{run:(_bin,argv)=>{
+    if(argv[0]==='--version')return ghOk;
+    if(argv[1]==='trusted-root'){deniedCalls++;return {status:1,stderr:'TUF signature invalid'};}
+    return {status:1,stderr:'public good verifier is not available'};
+  }}),/UNIVERSAL_NATIVE_SIGSTORE_TUF_SIGNATURE_INVALID/);
+  assert.equal(deniedCalls,1);
+  let mirrorCalled=false;
+  assert.throws(()=>verifySignedNativeRelease(args,{run:(_bin,argv)=>{
+    if(argv[0]==='--version')return ghOk;
+    if(argv[1]==='trusted-root')mirrorCalled=true;
+    return {status:1,stderr:'bad release signature'};
+  }}),/UNIVERSAL_NATIVE_SIGSTORE_VERIFICATION_FAILED/);
+  assert.equal(mirrorCalled,false,'a bad signature cannot trigger CDN fallback');
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });

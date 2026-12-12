@@ -1,19 +1,26 @@
 // V1-01 source-only, isolated compatibility gate for a separately pinned V2 tree.
-// Invoke with RC_V2_CANDIDATE_ROOT=<verified git-archive root>
-//   node --test tools/v101-v2-protected-ingress-interop.test.mjs
+// Only the independently Git-commit or SHA-256-pinned V1/V2 runner may import the staged source.
+// Direct test invocation fails closed, without importing any environment-selected module.
 // NEVER install the two unbound fixture listeners or interpret this as live G1 acceptance.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import {stat} from 'node:fs/promises';
-import path from 'node:path';
-import {pathToFileURL} from 'node:url';
 import {legacyPrivilegedMcpQuarantine, rejectLegacyPrivilegedMcp} from '../src/full-access-http-quarantine.mjs';
 import {createHash} from 'node:crypto';
-import {createV101V2ProtectedDispatcherFactory} from '../src/v101-v2-protected-dispatcher.mjs';
+import {createV101V2ProtectedDispatcherFactory} from '../src/protected-dispatcher.mjs';
 import {probeInstalledG1} from './v1-01/installed-g1-readonly-probe.mjs';
 
 
+// The test never imports any source chosen by environment. A pinned wrapper
+// stages source bytes from an exact Git commit or verified manifest digest,
+// then imports those bytes into its private isolated test entrypoint.
+let pinnedFactoryRegistered=false;
+process.nextTick(()=>{
+  if(!pinnedFactoryRegistered)
+    test('direct unpinned interop invocation is rejected without module import',()=>{
+      assert.fail('V101_INTEROP_PINNED_WRAPPER_REQUIRED');
+    });
+});
 const RESOURCE='https://commander.example.test/mcp-v2';
 const AUTH_SERVER='https://idp.example.test';
 const high={ok:true,isAdmin:true,isSystem:false,elevation:'high',source:'local-process-token'};
@@ -34,12 +41,12 @@ async function fetchRpc(base,pathName,msg,headers={}){
   });
   return {status:res.status,body:await res.json(),noStore:res.headers.get('cache-control')==='no-store'};
 }
+export function registerPinnedV101V2InteropTests({createV2CandidateHttpIngress}={}){
+  if(typeof createV2CandidateHttpIngress!=='function')
+    throw new Error('V101_INTEROP_VERIFIED_FACTORY_REQUIRED');
+  if(pinnedFactoryRegistered)throw new Error('V101_INTEROP_FACTORY_ALREADY_REGISTERED');
+  pinnedFactoryRegistered=true;
 test('V1-01 quarantined legacy and V2 transport-bound source ingress coexist without cross-route authority',async t=>{
-  const root=process.env.RC_V2_CANDIDATE_ROOT;
-  assert.ok(typeof root==='string'&&path.isAbsolute(root),'RC_V2_CANDIDATE_ROOT must be an explicit absolute isolated source path');
-  const file=path.join(root,'src','v2-mcp-http-ingress.mjs');
-  assert.equal((await stat(file)).isFile(),true,'V2 source snapshot must be present');
-  const {createV2CandidateHttpIngress}=await import(pathToFileURL(file).href);
   const strictLegacy=failDecision();
   assert.equal(strictLegacy.quarantine,true);
   let trusted=false,attestorCalls=0,dispatched=0,deniedActionCalls=0,legacyEffects=0;
@@ -161,11 +168,6 @@ test('V1-01 quarantined legacy and V2 transport-bound source ingress coexist wit
 
 
 test('V1 owner-bound dispatcher composes with pinned V2 HTTP ingress without trusting caller headers', async t=>{
-  const root=process.env.RC_V2_CANDIDATE_ROOT;
-  assert.ok(typeof root==='string'&&path.isAbsolute(root));
-  const file=path.join(root,'src','v2-mcp-http-ingress.mjs');
-  assert.equal((await stat(file)).isFile(),true);
-  const {createV2CandidateHttpIngress}=await import(pathToFileURL(file).href);
   const token='SYNTHETIC_OWNER_TOKEN_ONLY_ABCDEF0123456789';
   const digest=createHash('sha256').update(token).digest('hex');
   const T=1000000000000;
@@ -320,11 +322,6 @@ test('V1 owner-bound dispatcher composes with pinned V2 HTTP ingress without tru
   }
 });
 test('dev23 isolated candidate passes the exact six-request installed G1 negative preflight without action authority',async()=>{
-  const root=process.env.RC_V2_CANDIDATE_ROOT;
-  assert.ok(typeof root==='string'&&path.isAbsolute(root));
-  const file=path.join(root,'src','v2-mcp-http-ingress.mjs');
-  assert.equal((await stat(file)).isFile(),true);
-  const {createV2CandidateHttpIngress}=await import(pathToFileURL(file).href);
   let dispatched=0,attested=0;
   const candidate=createV2CandidateHttpIngress({
     resource:RESOURCE,authorizationServers:[AUTH_SERVER],
@@ -383,3 +380,4 @@ test('dev23 isolated candidate passes the exact six-request installed G1 negativ
     assert.equal(server.listening,false);
   }
 });
+}

@@ -29,7 +29,7 @@ foreach($requestedProfile in $TargetProfile){
 }
 $TargetProfile=@($TargetProfile|Select-Object -Unique)
 
-$Repo='https://github.com/TandemVector-Labs/ChatGPTRemoteCommander.git'
+$Repo='https://github.com/GOD13emad/ChatGPTRemoteCommander.git'
 if($SourceBundle){
   if($SourceBundleSha256 -notmatch '^[0-9a-fA-F]{64}$'){throw 'Source bundle SHA-256 is required.'}
   if(-not [IO.Path]::IsPathFullyQualified($SourceBundle)){throw 'Source bundle path must be absolute.'}
@@ -215,16 +215,134 @@ function Retain-PreviousBackend([string]$RoutePath,[object]$Old,[string]$Profile
 function Test-ProfileName([string]$Name){
   return ($Name -match '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$' -and $Name -notmatch '\.\.' -and $Name -notin @('.','..'))
 }
+# An existing app StateRoot need not have an owner-only *read* ACL. It must
+# have no foreign write principals before we create its protected child.
+# Never edit the existing ACL, and derive the expected parent from the OS.
+function Assert-OwnerPolicyParentNoForeignWrite([string]$Root) {
+  $expected=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'ChatGPTRemoteCommander'
+  if([string]::IsNullOrWhiteSpace($expected) -or
+    -not [IO.Path]::GetFullPath($Root).Equals([IO.Path]::GetFullPath($expected),
+      [StringComparison]::OrdinalIgnoreCase)){throw 'PRIMARY_POLICY_PARENT_UNTRUSTED'}
+  $dir=Get-Item -LiteralPath $Root -Force -ErrorAction Stop
+  if(-not $dir.PSIsContainer -or
+    ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint)){
+    throw 'PRIMARY_POLICY_PARENT_UNTRUSTED'
+  }
+  $acl=Get-Acl -LiteralPath $Root -ErrorAction Stop
+  $user=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+  if($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $user){
+    throw 'PRIMARY_POLICY_PARENT_UNTRUSTED'
+  }
+  $allowed=@($user,'S-1-5-18','S-1-5-32-544')
+  $write=[Security.AccessControl.FileSystemRights]::WriteData -bor
+    [Security.AccessControl.FileSystemRights]::AppendData -bor
+    [Security.AccessControl.FileSystemRights]::WriteAttributes -bor
+    [Security.AccessControl.FileSystemRights]::WriteExtendedAttributes -bor
+    [Security.AccessControl.FileSystemRights]::Delete -bor
+    [Security.AccessControl.FileSystemRights]::DeleteSubdirectoriesAndFiles -bor
+    [Security.AccessControl.FileSystemRights]::ChangePermissions -bor
+    [Security.AccessControl.FileSystemRights]::TakeOwnership
+  foreach($ace in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){
+    if($ace.AccessControlType -eq 'Allow' -and
+      $allowed -notcontains $ace.IdentityReference.Value -and
+      (($ace.FileSystemRights -band $write) -ne 0)){
+      throw 'PRIMARY_POLICY_PARENT_UNTRUSTED'
+    }
+  }
+}
+# Caller-selected owner-policy JSON must not be modifiable by foreign local
+# principals. A foreign READ ACE is permitted; a foreign WRITE ACE is not.
+# Use native Windows SID/DACL evidence before the private output stage.
+function Assert-OwnerPolicyInputNoForeignWrite([string]$File){
+  try{
+    if([string]::IsNullOrWhiteSpace($File) -or
+      $File -notmatch '^[A-Za-z]:\\' -or
+      -not [IO.Path]::GetFullPath($File).Equals($File,
+        [StringComparison]::OrdinalIgnoreCase)){
+      throw 'INVALID_INPUT_PATH'
+    }
+    $parent=[IO.Path]::GetDirectoryName($File)
+    $user=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    $trusted=@($user,'S-1-5-18','S-1-5-32-544')
+    $write=[Security.AccessControl.FileSystemRights]::WriteData -bor
+      [Security.AccessControl.FileSystemRights]::AppendData -bor
+      [Security.AccessControl.FileSystemRights]::WriteAttributes -bor
+      [Security.AccessControl.FileSystemRights]::WriteExtendedAttributes -bor
+      [Security.AccessControl.FileSystemRights]::Delete -bor
+      [Security.AccessControl.FileSystemRights]::DeleteSubdirectoriesAndFiles -bor
+      [Security.AccessControl.FileSystemRights]::ChangePermissions -bor
+      [Security.AccessControl.FileSystemRights]::TakeOwnership
+    foreach($target in @($parent,$File)){
+      $node=Get-Item -LiteralPath $target -Force -ErrorAction Stop
+      if(($node.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+        ($target -eq $File -and $node.PSIsContainer) -or
+        ($target -eq $parent -and -not $node.PSIsContainer)){
+        throw 'INPUT_NODE_UNTRUSTED'
+      }
+      # PowerShell 5.1 exposes the native FileInfo/DirectoryInfo instance
+      # ACL reader. PowerShell 7 exposes the same native SID/DACL evidence via
+      # the static .NET FileSystemAclExtensions API. Avoid module autoload.
+      $sections=[Security.AccessControl.AccessControlSections]'Owner,Access'
+      if($PSVersionTable.PSVersion.Major -lt 6){
+        if($node.PSIsContainer){
+          $acl=([IO.DirectoryInfo]::new($target)).GetAccessControl($sections)
+        }else{
+          $acl=([IO.FileInfo]::new($target)).GetAccessControl($sections)
+        }
+      }elseif($node.PSIsContainer){
+        $acl=[IO.FileSystemAclExtensions]::GetAccessControl(
+          [IO.DirectoryInfo]::new($target),$sections)
+      }else{
+        $acl=[IO.FileSystemAclExtensions]::GetAccessControl(
+          [IO.FileInfo]::new($target),$sections)
+      }
+      if($trusted -notcontains
+        $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value){
+        throw 'INPUT_OWNER_UNTRUSTED'
+      }
+      foreach($ace in $acl.GetAccessRules($true,$true,
+        [Security.Principal.SecurityIdentifier])){
+        if($ace.AccessControlType -eq 'Allow' -and
+          $trusted -notcontains $ace.IdentityReference.Value -and
+          (($ace.FileSystemRights -band $write) -ne 0)){
+          throw 'INPUT_FOREIGN_WRITE_ACCESS'
+        }
+      }
+    }
+  }catch{
+    # Never disclose filesystem paths, SIDs or inherited native exception text.
+    throw 'PRIMARY_POLICY_INPUT_ACL_UNTRUSTED'
+  }
+}
 function Get-RoutePath([string]$Profile){ Join-Path $RoutingRoot "$Profile.json" }
 function Read-Json([string]$Path){ Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json }
 function Merge-OwnerPolicyConfig([string]$Active,[string]$Canonical,[string]$Profile){
-  if(-not($Active -and (Test-Path -LiteralPath $Active -PathType Leaf))){return $Canonical}
+  if(-not($Active -and (Test-Path -LiteralPath $Active -PathType Leaf))){
+    if($Canonical -and (Test-Path -LiteralPath $Canonical -PathType Leaf)){
+      Assert-OwnerPolicyInputNoForeignWrite ([IO.Path]::GetFullPath($Canonical))
+    }
+    return $Canonical
+  }
   $activePath=[IO.Path]::GetFullPath($Active)
+  Assert-OwnerPolicyInputNoForeignWrite $activePath
   if(-not($Canonical -and (Test-Path -LiteralPath $Canonical -PathType Leaf))){return $activePath}
+  $canonicalPath=[IO.Path]::GetFullPath($Canonical)
+  Assert-OwnerPolicyInputNoForeignWrite $canonicalPath
   $mergeTool=Join-Path $PSScriptRoot 'tools\merge-primary-policy.mjs'
   if(-not(Test-Path -LiteralPath $mergeTool -PathType Leaf)){return $activePath}
   $safeProfile=if($Profile){$Profile}else{'default'}
-  $effective=Join-Path $StateRoot ("owner-policy-effective-{0}.json" -f $safeProfile)
+  if(-not (Test-ProfileName $safeProfile)){throw 'PRIMARY_POLICY_PROFILE_UNTRUSTED'}
+  Assert-OwnerPolicyParentNoForeignWrite $StateRoot
+  $privateTool=Join-Path $PSScriptRoot 'tools\owner-policy-private-root.mjs'
+  if(-not (Test-Path -LiteralPath $privateTool -PathType Leaf)){
+    throw 'PRIMARY_POLICY_PRIVATE_ROOT_HELPER_MISSING'
+  }
+  $proof=@(& node.exe $privateTool)
+  if($LASTEXITCODE -ne 0 -or
+    ([string]($proof|Select-Object -Last 1)) -ne 'PRIMARY_POLICY_PRIVATE_ROOT_READY'){
+    throw 'PRIMARY_POLICY_PRIVATE_ROOT_UNTRUSTED'
+  }
+  $effective=Join-Path (Join-Path $StateRoot 'owner-policy-private') ("owner-policy-effective-{0}.json" -f $safeProfile)
   $raw=@(& node.exe $mergeTool --active $activePath --local ([IO.Path]::GetFullPath($Canonical)) --output $effective)
   if($LASTEXITCODE-ne 0){throw "PRIMARY_POLICY_MERGE_FAIL profile=$safeProfile"}
   try{$summary=([string]($raw|Select-Object -Last 1))|ConvertFrom-Json}catch{throw "PRIMARY_POLICY_MERGE_RESULT_INVALID profile=$safeProfile"}
@@ -237,14 +355,23 @@ function Merge-OwnerPolicyConfig([string]$Active,[string]$Canonical,[string]$Pro
 function Get-PrimaryConfig {
   $route=Get-RoutePath 'default'
   $local=Join-Path $InstallDir 'config.local.json'
-  if(Test-Path $route){
+  if(Test-Path -LiteralPath $route -PathType Leaf){
+    Assert-OwnerPolicyInputNoForeignWrite ([IO.Path]::GetFullPath($route))
     $r=Read-Json $route
     if($r.active.configPath -and (Test-Path -LiteralPath $r.active.configPath -PathType Leaf)){
       return (Merge-OwnerPolicyConfig ([string]$r.active.configPath) $local 'default')
     }
   }
-  if(Test-Path -LiteralPath $local -PathType Leaf){ return [IO.Path]::GetFullPath($local) }
-  return (Join-Path $InstallDir 'config.json')
+  if(Test-Path -LiteralPath $local -PathType Leaf){
+    $localPath=[IO.Path]::GetFullPath($local)
+    Assert-OwnerPolicyInputNoForeignWrite $localPath
+    return $localPath
+  }
+  $basePath=[IO.Path]::GetFullPath((Join-Path $InstallDir 'config.json'))
+  if(Test-Path -LiteralPath $basePath -PathType Leaf){
+    Assert-OwnerPolicyInputNoForeignWrite $basePath
+  }
+  return $basePath
 }
 function Invoke-Mcp([int]$Port,[string]$Name,[hashtable]$Arguments=@{}){
   $body=@{jsonrpc='2.0';id=1;method='tools/call';params=@{name=$Name;arguments=$Arguments;_meta=@{'io.modelcontextprotocol/protocolVersion'='2026-07-28';'io.modelcontextprotocol/clientCapabilities'=@{};'io.modelcontextprotocol/clientInfo'=@{name='remote-commander-updater';version='0.9.10'}}}}|ConvertTo-Json -Depth 20 -Compress
@@ -287,7 +414,7 @@ function Wait-Health([int]$Port,[string]$Version,[string]$ConfigSha,[string]$Pro
       $stderrBytes=[Math]::Min(65535,[int64]$file.Length)
       if($file.Length -gt 32768){$stderrClass='OVERSIZE'}else{
         $raw=[IO.File]::ReadAllText($diagPath)
-        $classes=@('ERR_MODULE_NOT_FOUND','MODULE_NOT_FOUND','ERR_DLOPEN_FAILED','ERR_INVALID_ARG_TYPE','ERR_REQUIRE_ESM','EACCES','EPERM','ENOENT','EADDRINUSE','SQLITE_CANTOPEN','SyntaxError','TypeError','ReferenceError','RangeError','Error')
+        $classes=@('ERR_MODULE_NOT_FOUND','MODULE_NOT_FOUND','ERR_DLOPEN_FAILED','ERR_INVALID_ARG_TYPE','ERR_REQUIRE_ESM','EACCES','EPERM','ENOENT','EADDRINUSE','SQLITE_CANTOPEN','SyntaxError','TypeError','ReferenceError','RangeError','HOST_CONFIG_PATH_UNTRUSTED','Error')
         $stderrClass='UNCLASSIFIED'
         foreach($kind in $classes){if($raw.Contains($kind)){$stderrClass=$kind;break}}
       }
@@ -345,13 +472,13 @@ function Get-LatestTag {
   if($SourceRef){ return $SourceRef }
   $tag=''
   try{
-    $latest=Invoke-WebRequest -Method Head -Uri 'https://github.com/TandemVector-Labs/ChatGPTRemoteCommander/releases/latest' -MaximumRedirection 5 -TimeoutSec 20 -Headers @{'User-Agent'='ChatGPTRemoteCommander-Updater'}
+    $latest=Invoke-WebRequest -Method Head -Uri 'https://github.com/GOD13emad/ChatGPTRemoteCommander/releases/latest' -MaximumRedirection 5 -TimeoutSec 20 -Headers @{'User-Agent'='ChatGPTRemoteCommander-Updater'}
     $effective=[string]$latest.BaseResponse.RequestMessage.RequestUri.AbsoluteUri
     # Require canonical HTTPS GitHub release origin and exact repository path.
-    if($effective -cmatch '^https://github[.]com/TandemVector-Labs/ChatGPTRemoteCommander/releases/tag/(v\d+\.\d+\.\d+)$'){ $tag=[string]$Matches[1] }
+    if($effective -cmatch '^https://github[.]com/GOD13emad/ChatGPTRemoteCommander/releases/tag/(v\d+\.\d+\.\d+)$'){ $tag=[string]$Matches[1] }
   }catch{}
   if($tag -match '^v\d+\.\d+\.\d+$'){ return $tag }
-  $release=Invoke-RestMethod 'https://api.github.com/repos/TandemVector-Labs/ChatGPTRemoteCommander/releases/latest' -Headers @{'User-Agent'='ChatGPTRemoteCommander-Updater'} -TimeoutSec 20
+  $release=Invoke-RestMethod 'https://api.github.com/repos/GOD13emad/ChatGPTRemoteCommander/releases/latest' -Headers @{'User-Agent'='ChatGPTRemoteCommander-Updater'} -TimeoutSec 20
   if($release.draft -or $release.prerelease){ throw 'LATEST_RELEASE_NOT_STABLE' }
   $tag=[string]$release.tag_name
   if($tag -notmatch '^v\d+\.\d+\.\d+$'){ throw 'LATEST_RELEASE_TAG_INVALID' }
@@ -1446,7 +1573,7 @@ try{
   try{
     Run-Gate $stage.Dir 'check' @('run','check:qualification')
     Run-Gate $stage.Dir 'test' @('run','test:qualification')
-    Run-Gate $stage.Dir 'audit' @('run','audit')
+    Run-Gate $stage.Dir 'audit' @('run','audit:staged','--',$stage.Commit)
     Ensure-ProjectProvider (Get-PrimaryConfig)
     if($primaryConfig.powerMode.enabled-eq $true -and $primaryConfig.powerMode.guiControl.enabled-eq $true){
       # Unattended updates must not steal desktop focus. Full interactive GUI E2E
@@ -1455,6 +1582,37 @@ try{
     }
   }finally{Pop-Location}
   Clear-QualificationFailure $stage.Commit
+
+  # R157 hosted NoPromote candidate config must be admitted by the same
+  # production Host file guard, not exempted from it. Its state directory
+  # is a sibling of the isolated TEMP and USERPROFILE, not under either.
+  # Create an owner-native-private fresh child of the exact R157 TEMP only.
+  $r157PrivateConfigRoot=$null
+  if($NoPromote -and $env:CI -eq 'true' -and
+     $env:GITHUB_ACTIONS -eq 'true' -and
+     $env:RUNNER_ENVIRONMENT -eq 'github-hosted' -and
+     $env:RUNNER_OS -eq 'Windows' -and $env:RUNNER_TEMP){
+    $expectedState=[IO.Path]::GetFullPath((Join-Path $env:RUNNER_TEMP 'remote-commander-updater-r157\STATE\ChatGPTRemoteCommander'))
+    if($StateRoot.Equals($expectedState,[StringComparison]::OrdinalIgnoreCase)){
+      $helper=Join-Path $stage.Dir 'tools\r157-private-candidate-config-root.mjs'
+      if(-not(Test-Path -LiteralPath $helper -PathType Leaf)){
+        throw 'R157_PRIVATE_CONFIG_HELPER_MISSING'
+      }
+      $candidateConfigRoot=@(& node.exe $helper)
+      if($LASTEXITCODE -ne 0 -or $candidateConfigRoot.Count -ne 1){
+        throw 'R157_PRIVATE_CONFIG_ROOT_UNVERIFIED'
+      }
+      $candidateConfigRoot=[string]$candidateConfigRoot[0]
+      $expectedTemp=[IO.Path]::GetFullPath((Join-Path $env:RUNNER_TEMP 'remote-commander-updater-r157\TEMP'))
+      if(-not [IO.Path]::IsPathFullyQualified($candidateConfigRoot) -or
+         -not (Test-Path -LiteralPath $candidateConfigRoot -PathType Container) -or
+         -not ([IO.Path]::GetDirectoryName($candidateConfigRoot)).Equals($expectedTemp,[StringComparison]::OrdinalIgnoreCase)){
+        throw 'R157_PRIVATE_CONFIG_ROOT_UNVERIFIED'
+      }
+      $r157PrivateConfigRoot=$candidateConfigRoot
+      Log 'R157_PRIVATE_CANDIDATE_ROOT_READY'
+    }
+  }
 
   $targets=Get-Targets
   $used=[System.Collections.Generic.HashSet[int]]::new()
@@ -1508,7 +1666,7 @@ try{
       if($LASTEXITCODE-ne 0){throw "WORKFLOW_SHADOW_COPY_FAIL profile=$($t.Profile)"}
     }
 
-    $cfg=Join-Path $stateDir 'diagnostic-config.json'
+    $cfg=if($r157PrivateConfigRoot){Join-Path $r157PrivateConfigRoot ('diagnostic-'+$t.Profile+'-'+$port+'.json')}else{Join-Path $stateDir 'diagnostic-config.json'}
     $buildArgs=@((Join-Path $stage.Dir 'tools\build-candidate-config.mjs'),'--default',(Join-Path $stage.Dir 'config.json'),'--existing',$t.ExistingConfig,'--output',$cfg,'--profile-id',$t.Profile,'--port',[string]$port,'--state-dir',$stateDir,'--workflow-dir',$shadowWorkflowDir,'--provider-root',$StateRoot)
     if($PowerMode){$buildArgs+=@('--mode','full')}elseif($StandardMode){$buildArgs+=@('--mode','standard')}else{$buildArgs+=@('--mode','preserve')}
     if($GuiControl){$buildArgs+=@('--gui','on')}elseif($DisableGuiControl){$buildArgs+=@('--gui','off')}
@@ -1558,7 +1716,7 @@ try{
     Stop-OwnedCandidate $currentCandidate -Strict
     $currentCandidate=$null
     foreach($i in 1..40){Start-Sleep -Milliseconds 100;if(-not(Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue)){break}}
-    $finalCfg=Join-Path $stateDir 'config.json'
+    $finalCfg=if($r157PrivateConfigRoot){Join-Path $r157PrivateConfigRoot ('final-'+$t.Profile+'-'+$port+'.json')}else{Join-Path $stateDir 'config.json'}
     $finalArgs=@((Join-Path $stage.Dir 'tools\build-candidate-config.mjs'),'--default',(Join-Path $stage.Dir 'config.json'),'--existing',$t.ExistingConfig,'--output',$finalCfg,'--profile-id',$t.Profile,'--port',[string]$port,'--state-dir',$stateDir,'--provider-root',$StateRoot)
     if($liveWorkflowDir){$finalArgs+=@('--workflow-dir',$liveWorkflowDir)}
     if($PowerMode){$finalArgs+=@('--mode','full')}elseif($StandardMode){$finalArgs+=@('--mode','standard')}else{$finalArgs+=@('--mode','preserve')}

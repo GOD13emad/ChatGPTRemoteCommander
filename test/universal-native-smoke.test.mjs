@@ -52,13 +52,13 @@ test('commit/profile/platform mismatches fail closed; synthetic CI variables can
   assert.equal(admittedDisposableHost({spec,env:{}}),false);
 });
 
-test('Linux same-family rollback uses independently attested dev.45 rather than the current native component',()=>{
+test('Linux same-family rollback uses fully successful attested dev.88 rather than the current native component',()=>{
   const workflow=fs.readFileSync(path.join(root,'.github/workflows/unified-installer-pilot.yml'),'utf8');
   const shell=fs.readFileSync(path.join(root,'test/unified-native-upgrade-smoke.sh'),'utf8');
-  const oldHash='d4fd3ca5af538c946f88f2c2eda412f3f5d0ae4c740b28054dbbb125328c47bc';
-  const oldCommit='2d96f8c5a6831cffa119b94be662f0df6dedff05';
-  assert.ok(workflow.includes('48778978410'));
-  assert.ok(workflow.includes('gh run view "$run" --repo "$repo" --attempt 1 --json'));
+  const oldHash='9bcc854bec62eca946ae73a7f663c8608fcd1ed824d95fbebdfa6543cc1fa93d';
+  const oldCommit='17b586c0930b0051de14444696fd4de29e87ef7c';
+  assert.ok(workflow.includes('46696156234'));
+  assert.match(workflow,/\.conclusion=="success"/);
   assert.ok(workflow.includes(oldCommit));
   assert.ok(workflow.includes(oldHash));
   assert.match(workflow,/gh attestation verify /);
@@ -66,7 +66,15 @@ test('Linux same-family rollback uses independently attested dev.45 rather than 
   assert.match(workflow,/--signer-workflow/);
   assert.match(workflow,/--deny-self-hosted-runners/);
   assert.ok(shell.includes(oldHash));
-  assert.match(shell,/OLD="\$ROOT\/dist\/qa-historical\/Remote-Commander-Unified-0\.12\.0-dev\.45-Linux-amd64\.deb"/);
+  // Exact dev88 source and package checksum are trusted separately before
+  // the public Core allowlist. Both old and candidate carry only these two
+  // fixed installer documents, not arbitrary scripts or extension payloads.
+  assert.ok(shell.includes('installer_files={"installer/products.json","installer/universal-install-contract.json"}'));
+  assert.ok(shell.includes('or relative in installer_files:'));
+  assert.ok(shell.includes('or relative=="installer":'));
+  assert.ok(shell.includes('required.update(installer_files|{"installer"})'));
+  assert.doesNotMatch(shell,/candidate and relative in candidate_installer_files/);
+  assert.match(shell,/OLD="\$ROOT\/dist\/qa-historical\/Remote-Commander-Unified-0\.12\.0-dev\.88-Linux-amd64\.deb"/);
   assert.doesNotMatch(shell,/OLD="\$ROOT\/dist\/installer\//);
   assert.match(shell,/RC012_HISTORICAL_DEB_DIGEST_MISMATCH/);
   assert.match(shell,/RC012_NATIVE_UPGRADE_VERSION_ORDER_INVALID/);
@@ -103,9 +111,9 @@ test('historical DEB digest guard rejects changed bytes before any install and D
     assert.equal(run().status,3);
     const order=(a,b)=>spawnSync('dpkg',['--compare-versions',a,'gt',b],{
       encoding:'utf8',timeout:5000}).status;
-    assert.equal(order('0.12.0~dev.13','0.12.0~dev.12'),0);
-    assert.equal(order('0.12.0~dev.13','0.12.0~dev.13'),1);
-    assert.equal(order('0.12.0~dev.12','0.12.0~dev.13'),1);
+    assert.equal(order('0.12.0~dev.89','0.12.0~dev.88'),0);
+    assert.equal(order('0.12.0~dev.89','0.12.0~dev.89'),1);
+    assert.equal(order('0.12.0~dev.88','0.12.0~dev.89'),1);
   }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
 
@@ -229,11 +237,16 @@ test('Linux offline-source preflight works before Git installation and rejects w
  const docker=workflow.slice(workflow.indexOf('      - name: Exercise Linux bootstrap in clean Ubuntu container'));
  const begin=docker.indexOf('              test "$REMOTE_COMMANDER_REPO_URL"');
  const bootstrap=docker.indexOf('              bash /src/server-install-linux.sh');
- // The pre-Git, PATH-restricted harness tests only the Bash-only immutable
- // source identity checks. The separately reviewed test above asserts exact
- // Git trust config/ownership order; do not run those effects in this harness.
- const end=docker.indexOf('              # This clean container intentionally has NO Git',begin);
+ const end=docker.indexOf('              # A file:// Git transport',begin);
  assert.ok(begin>=0&&end>begin&&bootstrap>end);
+ const protectedGit=docker.slice(end,bootstrap);
+ assert.match(protectedGit,/test ! -e \/root\/\.gitconfig/);
+ assert.match(protectedGit,/echo "\[safe\]" > \/root\/\.gitconfig/);
+ assert.match(protectedGit,/echo "    directory = \/rc012-ci-source\.git" >> \/root\/\.gitconfig/);
+ assert.match(protectedGit,/chmod 600 \/root\/\.gitconfig/);
+ assert.doesNotMatch(protectedGit,/(?:^|\n)\s*git\s+/m,
+   'the disposable source mount must be trusted BEFORE Git is installed');
+ assert.doesNotMatch(protectedGit,/safe\.directory\s*[:=]\s*\*/);
  const preflight=docker.slice(begin,end).replaceAll('/rc012-ci-source.git/HEAD','"$RC_TEST_HEAD"');
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-no-git-'));
  const head=path.join(dir,'HEAD');
@@ -252,4 +265,21 @@ test('Linux offline-source preflight works before Git installation and rejects w
   fs.unlinkSync(head);
   assert.notEqual(run(url).status,0);
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
+
+test('native private Core broker QA cleanup remains shell-parseable and fail-closed',()=>{
+ const script=path.join(root,'tools/qa-v012-protected-broker-run-linux.sh');
+ const source=fs.readFileSync(script,'utf8');
+ assert.doesNotMatch(source,/\r/,'CR byte could merge two cleanup statements');
+ assert.match(source,/trap cleanup EXIT/);
+ assert.match(source,/RC012_CORE_BROKER_QA_SCOPE=NO_EFFECTS/);
+ assert.match(source,/-E REMOTE_COMMANDER_CONFIG="\$config"/);
+ const coreQA=fs.readFileSync(path.join(root,'tools/qa-v012-broker-core-no-grant-linux.mjs'),'utf8');
+ assert.match(coreQA,/createOwnerPrivatePairBootstrap\(\{profileId:coreProfile,configSha256\}\)/);
+ assert.doesNotMatch(coreQA,/createOwnerPrivatePairBootstrap\(\{profileId:pin\.profileId,configSha256\}\)/);
+ assert.match(source,/RC012_PRODUCTION_CORE_AND_TUNNEL_UNCHANGED_NO_GRANT_QA_COMPLETE/);
+ if(process.platform==='linux'){
+  const parsed=spawnSync('/bin/bash',['-n',script],{encoding:'utf8',timeout:4000});
+  assert.equal(parsed.status,0,parsed.stderr);
+ }
 });

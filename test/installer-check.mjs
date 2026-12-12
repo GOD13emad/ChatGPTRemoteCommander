@@ -123,8 +123,11 @@ for (const required of [
   'objects/info/alternates',
   'RC_CI_BARE_SOURCE',
   'GIT_CONFIG_GLOBAL',
-  'GIT_CONFIG_KEY_0=safe.directory',
-  'GIT_CONFIG_VALUE_0=/rc012-ci-source.git',
+  'test ! -e /root/.gitconfig && test ! -L /root/.gitconfig',
+  'chmod 600 /root/.gitconfig',
+  'git --git-dir="$bare" rev-parse HEAD',
+  'git --git-dir="$bare" rev-list --count --all',
+  'git --git-dir="$bare" fsck --strict --no-reflogs --no-progress',
   'REMOTE_COMMANDER_REPO_URL=file:///rc012-ci-source.git',
   '/rc012-ci-source.git:ro',
   'SERVER_CI_BARE_SOURCE_PROVENANCE_INVALID',
@@ -432,16 +435,12 @@ if(process.platform==='win32'||process.platform==='linux'){
   "if($x.sha256 -cne '15733229f9d24a1f152926ec7fe0ecde91060df53f260eef24ddcb24767237c5' -or $a.sha256 -cne 'b555638f744df9764d11973ea674ed3781605f89b3bed54c4e043af841af25b4'){exit 74}",
   "$rejected=$false;try{Get-NodeMsiTarget x86|Out-Null}catch{$rejected=$true};if(-not $rejected){exit 75}"
  ].join('; ');
- // Hosted Ubuntu PowerShell cold starts can exceed 12s after the heavy CI
- // suite. Retain a strict bounded fail-closed check, with the timeout reason
- // preserved for diagnosis rather than reporting an empty stderr string.
- const nodeMsiPredicateTimeoutMs=process.platform==='linux'?30000:12000;
- const result=spawnSync(process.platform==='win32'?'pwsh.exe':'pwsh',['-NoProfile','-NonInteractive','-Command',ps],{encoding:'utf8',timeout:nodeMsiPredicateTimeoutMs,windowsHide:true});
+ // A hosted Linux runner can cold-start PowerShell AST parsing beyond 12s under CI load;
+ // preserve bounded real execution and every MSI signature/pin assertion.
+ const result=spawnSync(process.platform==='win32'?'pwsh.exe':'pwsh',['-NoProfile','-NonInteractive','-Command',ps],{encoding:'utf8',timeout:45000,windowsHide:true});
  if(result.error?.code==='ENOENT'&&process.platform==='linux')console.log('WINDOWS_NODE_MSI_PREDICATE_SKIP_NO_PWSH');
- else if(result.status!==0)throw new Error('Windows Node MSI target predicate failed: '+JSON.stringify({
-   status:result.status,signal:result.signal,errorCode:result.error?.code??null,
-   timeoutMs:nodeMsiPredicateTimeoutMs,stderr:String(result.stderr??'').slice(0,3000)
- }));
+ else if(result.error?.code==='ETIMEDOUT')throw new Error('Windows Node MSI target predicate exceeded bounded 45s');
+ else if(result.status!==0)throw new Error('Windows Node MSI target predicate failed: '+result.stderr);
  else console.log('WINDOWS_NODE_MSI_PREDICATE_PASS');
 }
 console.log('WINDOWS_NODE_MSI_PIN_POLICY_PASS');

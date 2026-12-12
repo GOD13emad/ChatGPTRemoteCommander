@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync, execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, readFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, readFileSync, mkdirSync, writeFileSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -17,9 +17,22 @@ test('versioned ZIP wizards use exact source tag+commit rather than stale defaul
   const version = JSON.parse(readFileSync('package.json','utf8')).version;
   const commit = execFileSync('git', ['-c',`safe.directory=${repoRoot}`,'-C',repoRoot,'rev-parse','HEAD'], { encoding: 'utf8' }).trim();
   const out = join(temp, 'release');
+  const isStable=/^[0-9]+\.[0-9]+\.[0-9]+$/.test(version);
+  if(!isStable){
+    mkdirSync(out);
+    writeFileSync(join(out,'KEEP_EXISTING_OUTPUT'),'do not delete');
+  }
   const built = spawnSync('bash',['tools/build-release-assets.sh',out],{
     encoding: 'utf8', timeout: 25000, maxBuffer: 4*1024*1024
   });
+  if(!isStable){
+    assert.notEqual(built.status,0,'development source cannot produce stable release ZIPs');
+    assert.match(built.stderr,/RC012_STABLE_RELEASE_VERSION_REQUIRED/);
+    assert.deepEqual(readdirSync(out),['KEEP_EXISTING_OUTPUT'],
+      'rejected development release must not delete existing distribution files');
+    assert.equal(readFileSync(join(out,'KEEP_EXISTING_OUTPUT'),'utf8'),'do not delete');
+    return;
+  }
   assert.equal(built.status,0,(built.stderr || '') + (built.stdout || ''));
   const read = (name,path) => {
     const script = 'import sys,zipfile; z=zipfile.ZipFile(sys.argv[1]);sys.stdout.write(z.read(sys.argv[2]).decode())';

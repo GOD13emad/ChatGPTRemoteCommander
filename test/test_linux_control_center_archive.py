@@ -169,29 +169,6 @@ class LinuxGtkPreviewArchiveTests(unittest.TestCase):
             self.assertFalse((root / "no-file.zip").exists())
 
 
-    def test_refuse_intermediate_symlink_ancestor_before_creating_zip(self):
-        # The immediate output parent is an ordinary directory, but its own
-        # parent is a symlink. Checking only output.parent.is_symlink() is unsafe.
-        spec = importlib.util.spec_from_file_location("rc_gtk_deep_ancestor_guard", BUILDER)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        with tempfile.TemporaryDirectory(prefix="rc-gtk-deep-ancestor-") as t:
-            root = pathlib.Path(t)
-            actual = root / "actual"
-            deep = actual / "deep"
-            deep.mkdir(parents=True)
-            alias = root / "alias"
-            alias.symlink_to(actual, target_is_directory=True)
-            original = module.checked_git
-            def clean_fixture_git(*args):
-                if args[:2] == ("status", "--porcelain"):
-                    return ""
-                return original(*args)
-            with patch.object(module, "checked_git", side_effect=clean_fixture_git):
-                with self.assertRaisesRegex(ValueError, "OUTPUT_DIRECTORY_(MISSING_OR_SYMLINK|CHANGED)"):
-                    module.pack(alias / "deep" / BUNDLE_NAME)
-            self.assertFalse((deep / BUNDLE_NAME).exists(), "symlink ancestor redirected output")
-
     def test_pinned_output_directory_rejects_intermediate_alias_without_leaking_fd(self):
         spec = importlib.util.spec_from_file_location("rc012_descriptor_ancestor_guard", BUILDER)
         module = importlib.util.module_from_spec(spec)

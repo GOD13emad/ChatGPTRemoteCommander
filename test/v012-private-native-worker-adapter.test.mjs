@@ -16,13 +16,13 @@ import {createWorkflowStoreWorkerIdentityRegistry}
 import {deriveWorkerId,createWorkerIdentityAuthority}
   from '../src/worker-identity-authority.mjs';
 import {createV012PrivateNativeWorkerGrantAdapter}
-  from '../src/v012-private-native-worker-adapter.mjs';
+  from '../src/private-native-worker-adapter.mjs';
 import {deriveV101PrivatePairSessionHandle}
-  from '../src/v101-private-pair-native-owner-stack.mjs';
+  from '../src/private-pair-native-owner-stack.mjs';
 import {createV012NativeOwnerWorkerSecurityFactory}
-  from '../src/v012-native-owner-worker-security-factory.mjs';
+  from '../src/native-owner-worker-security-factory.mjs';
 import {createV012OwnerProductionOperationRoute,createV012OwnerProductionRouteVerifier}
-  from '../src/v012-production-operation-route.mjs';
+  from '../src/production-operation-route.mjs';
 
 const OWNER='a'.repeat(64),TUNNEL='b'.repeat(64);
 const DEVICE='c'.repeat(64),POLICY='d'.repeat(64);

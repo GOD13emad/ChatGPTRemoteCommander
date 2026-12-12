@@ -13,6 +13,19 @@ import { probeWindowsAdministrator } from '../src/windows-admin-token.mjs';
 import { processContainmentAvailable } from '../src/process-containment.mjs';
 const repo=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const pause=ms=>new Promise(r=>setTimeout(r,ms));
+// Never print raw fetch errors, sockets, paths or child stderr in hosted R157.
+function classifyMcpTransportFailure(error,phase,child){
+ const accepted=new Set(['ECONNREFUSED','ECONNRESET','ETIMEDOUT','EPIPE',
+   'EHOSTUNREACH','ENETUNREACH','UND_ERR_SOCKET','UND_ERR_CONNECT_TIMEOUT']);
+ const observed=error?.cause?.code;
+ const cause=typeof observed==='string'&&accepted.has(observed)
+   ?observed:error?.name==='TimeoutError'?'TIMEOUT':'UNCLASSIFIED';
+ const stage=phase==='JSON'?'JSON_INVALID':'FETCH_'+cause;
+ const childState=!child?'UNKNOWN':child.exitCode===null?'RUNNING':'EXITED';
+ const safe=new TypeError('WORKFLOW_HTTP_CLIENT_FAILURE');
+ safe.code='WORKFLOW_HTTP_'+stage+'_'+childState;
+ return safe;
+}
 // A configured Windows ephemeral range can include Fetch-forbidden ports
 // (observed 6667). Reserve an available high loopback port explicitly.
 async function port(){
@@ -32,6 +45,16 @@ async function port(){
 async function fixture(enabled,{forceNoCessation=false,forcedFirstBindError=null}={}){
  const root=fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(),'rc-wf-http-'))),app=path.join(root,'app'),project=path.join(root,'project');
  fs.mkdirSync(project);fs.mkdirSync(app);fs.cpSync(path.join(repo,'src'),path.join(app,'src'),{recursive:true});
+ if(forceNoCessation&&process.platform==='win32'){
+  // The trusted pinned interpreter is deliberately unavailable ONLY in this
+  // disposable fixture. Production code has no environment bypass switch.
+  const source=path.join(app,'src','process-containment.mjs');
+  const original=fs.readFileSync(source,'utf8');
+  const pins=original.split(/\r?\n/).filter(line=>line.startsWith('const WINDOWS_NATIVE_PWSH='));
+  assert.equal(pins.length,1,'fixture requires one pinned native shell source');
+  const impossible="const WINDOWS_NATIVE_PWSH="+JSON.stringify('C:\\rc012-qa-missing-native\\pwsh.exe')+';';
+  fs.writeFileSync(source,original.replace(pins[0],impossible));
+ }
  if(process.platform==='win32'){
   const runnerRoot=path.join(repo,'tools','windows-job-runner');
   const manifest=JSON.parse(fs.readFileSync(path.join(runnerRoot,'release-manifest.json'),'utf8'));
@@ -47,7 +70,7 @@ async function fixture(enabled,{forceNoCessation=false,forcedFirstBindError=null
  }
  let p=await port();const config={host:'127.0.0.1',port:p,deviceName:'WorkflowFixture',allowedRoots:[root],allowedPrograms:['node','git'],maxCommandMs:10000,maxReadBytes:524288,maxWriteBytes:524288,auditLog:'var/audit.jsonl',capabilityProfile:{tier:'STANDARD'},powerMode:{enabled:false,fullFilesystem:false,allowShell:false,allowProcessControl:false,backupRoot:path.join(root,'backups'),guiControl:{enabled:false}}};
  if(enabled)config.durableWorkflows={enabled:true,directory:path.join(root,'memory'),executionTools:['system_status','list_directory','read_text','write_text','run_project_command']};
- const cfg=path.join(root,'config.json');
+ const cfg=path.join(app,'config.json');
  const writeConfig=()=>{
   const raw=JSON.stringify(config);
   fs.writeFileSync(cfg,raw);
@@ -85,7 +108,7 @@ async function fixture(enabled,{forceNoCessation=false,forcedFirstBindError=null
      break;
     }
     try{
-     const response=await fetch(`http://127.0.0.1:${p}/health`,{signal:AbortSignal.timeout(500)});
+     const response=await fetch(`http://127.0.0.1:${p}/health`,{headers:{Connection:'close'},signal:AbortSignal.timeout(500)});
      const health=await response.json();
      assert.equal(health.configSha256,expectedHash);
      return;
@@ -96,7 +119,17 @@ async function fixture(enabled,{forceNoCessation=false,forcedFirstBindError=null
   }
  };
  const stop=async()=>{if(child&&child.exitCode===null){const closed=once(child,'close');child.kill();await closed;}};
- const rpc=async(name,args={})=>{const r=await fetch(`http://127.0.0.1:${p}/mcp`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}}),signal:AbortSignal.timeout(30000)});return r.json();};
+ const rpc=async(name,args={})=>{
+  const uri='http://127.0.0.1:'+p+'/mcp';
+  const init={method:'POST',headers:{'Content-Type':'application/json',Connection:'close'},
+    body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}}),
+    signal:AbortSignal.timeout(30000)};
+  let response;
+  try{response=await fetch(uri,init);}
+  catch(error){throw classifyMcpTransportFailure(error,'FETCH',child);}
+  try{return await response.json();}
+  catch(error){throw classifyMcpTransportFailure(error,'JSON',child);}
+ };
  const invoke=async(name,args)=>{const r=await rpc(name,args);assert.ok(!r.error,JSON.stringify(r));assert.equal(r.result.isError,false,JSON.stringify(r));return r.result.structuredContent;};
  return {root,project,get p(){return p;},config,invoke,rpc,start,stop,async dispose(){
   await stop();
@@ -174,32 +207,73 @@ async function nonElevatedPositiveOrSafeDenial(t,f){
  t.skip('elevated or unverified Windows token: secure MCP denial verified; positive requires non-admin host');
  return false;
 }
+test('Windows MCP denies process effects when pinned native containment is absent',async t=>{
+ if(process.platform!=='win32')return t.skip('Windows native process-denial contract');
+ const f=await fixture(true,{forceNoCessation:true});
+ try{
+  await f.start();
+  if(!(await nonElevatedPositiveOrSafeDenial(t,f)))return;
+  await f.invoke('workflow_create',{id:'unavailable_win',root:f.project,
+    goal:'Prove source-mocked native containment absence denies process effects',
+    acceptance:['No command executes'],steps:[{id:'command',title:'Do not execute'}]});
+  const reply=await f.rpc('workflow_call',{id:'unavailable_win',stepId:'command',
+    expectedRevision:1,tool:'run_project_command',
+    arguments:{program:'node',args:['--version'],cwd:f.project}});
+  assert.equal(reply.result?.isError,true);
+  assert.equal(reply.result?.content?.[0]?.text,'WORKFLOW_CESSATION_PROVIDER_UNAVAILABLE');
+  const state=await f.invoke('workflow_get',{id:'unavailable_win'});
+  assert.equal(state.state.steps[0].status,'pending');
+ }finally{await f.dispose();}
+});
 test('live MCP create/write/read/checkpoint/restart/resume without repeating side effect',async t=>{
- const f=await fixture(true);try{
-  await f.start();if(!(await nonElevatedPositiveOrSafeDenial(t,f)))return;const status=await f.invoke('system_status');assert.equal(status.durableWorkflows.revision,'durable-workflows-r2');
-  const meta=await f.invoke('workflow_status');assert.equal(meta.automaticReplay,false);
-  await f.invoke('workflow_create',{id:'e2e',root:f.project,goal:'Test durable MCP',acceptance:['readback verified'],steps:[{id:'write',title:'Write once'},{id:'read',title:'Read'},{id:'command',title:'Version'}]});
+ const f=await fixture(true);let phase='setup';try{
+  phase='server-start';await f.start();phase='owner-admission';if(!(await nonElevatedPositiveOrSafeDenial(t,f)))return;phase='system-status';const status=await f.invoke('system_status');assert.equal(status.durableWorkflows.revision,'durable-workflows-r2');
+  phase='workflow-status';const meta=await f.invoke('workflow_status');assert.equal(meta.automaticReplay,false);
+  phase='workflow-create';await f.invoke('workflow_create',{id:'e2e',root:f.project,goal:'Test durable MCP',acceptance:['readback verified'],steps:[{id:'write',title:'Write once'},{id:'read',title:'Read'},{id:'command',title:'Version'}]});
   const request={id:'e2e',stepId:'write',expectedRevision:1,tool:'write_text',arguments:{path:'proof.txt',mode:'append',content:'one'}};
-  let r=await f.invoke('workflow_call',request);assert.equal(r.outcome,'RECORDED_NOT_VALIDATED');assert.equal(r.revision,3);
-  r=await f.invoke('workflow_call',{id:'e2e',stepId:'read',expectedRevision:3,tool:'read_text',arguments:{path:'proof.txt'}});assert.equal(r.result.text,'one');
+  phase='write';let r=await f.invoke('workflow_call',request);assert.equal(r.outcome,'RECORDED_NOT_VALIDATED');assert.equal(r.revision,3);
+  phase='read';r=await f.invoke('workflow_call',{id:'e2e',stepId:'read',expectedRevision:3,tool:'read_text',arguments:{path:'proof.txt'}});assert.equal(r.result.text,'one');
   const commandRequest={id:'e2e',stepId:'command',expectedRevision:5,
     tool:'run_project_command',arguments:{program:'node',args:['--version'],cwd:f.project}};
-  if(!(await processContainmentAvailable())){
+  phase='containment-probe';const containmentAvailable=await processContainmentAvailable();
+  if(!containmentAvailable){phase='containment-unavailable-denial';
     // A rootless/ephemeral Linux container without a real systemd user cgroup
     // is not qualified to prove owned process cessation. Assert the production
     // fail-closed result instead of weakening oneWriterPerRoot or forging a
     // command success. Full positive execution runs on a qualified host.
     const denied=await f.rpc('workflow_call',commandRequest);
+    phase='containment-unavailable-assertions';
     assert.equal(denied.result?.isError,true,JSON.stringify(denied));
     assert.equal(denied.result.content?.[0]?.text,'WORKFLOW_CESSATION_PROVIDER_UNAVAILABLE');
     assert.equal(fs.readFileSync(path.join(f.project,'proof.txt'),'utf8'),'one');
     return t.skip('native process cessation unavailable; exact fail-closed refusal verified');
   }
-  r=await f.invoke('workflow_call',commandRequest);assert.equal(r.result.exitCode,0);
-  await f.invoke('workflow_checkpoint',{id:'e2e',expectedRevision:7,files:['proof.txt'],nextAction:'Review acceptance',summary:'Readback matches'});
-  await f.stop();await f.start();r=await f.invoke('workflow_call',request);assert.equal(r.cachedReceipt,true);assert.equal(fs.readFileSync(path.join(f.project,'proof.txt'),'utf8'),'one');
-  const resume=await f.invoke('workflow_resume',{id:'e2e'});assert.deepEqual(resume.blockers,[]);assert.equal(resume.acceptanceStatus,'UNVALIDATED');
-  const exported=await f.invoke('workflow_export',{id:'e2e'});assert.equal(exported.bundle.state.revision,8);
+  phase='containment-positive-command';r=await f.invoke('workflow_call',commandRequest);phase='command';assert.equal(r.result.exitCode,0);
+  phase='checkpoint';await f.invoke('workflow_checkpoint',{id:'e2e',expectedRevision:7,files:['proof.txt'],nextAction:'Review acceptance',summary:'Readback matches'});
+  phase='restart';await f.stop();await f.start();phase='replay';r=await f.invoke('workflow_call',request);assert.equal(r.cachedReceipt,true);assert.equal(fs.readFileSync(path.join(f.project,'proof.txt'),'utf8'),'one');
+  phase='resume';const resume=await f.invoke('workflow_resume',{id:'e2e'});assert.deepEqual(resume.blockers,[]);assert.equal(resume.acceptanceStatus,'UNVALIDATED');
+  phase='export';const exported=await f.invoke('workflow_export',{id:'e2e'});assert.equal(exported.bundle.state.revision,8);
+ }catch(error){
+  // R157 keeps raw test output private. Emit ONLY bounded, pre-allowlisted
+  // categorical diagnostics so a repeated hosted failure is actionable.
+  console.log('R157_WORKFLOW_HTTP_FAILURE_STAGE='+phase);
+  const code=typeof error?.code==='string'&&
+    /^(?:ERR_ASSERTION|WORKFLOW_[A-Z0-9_]{1,60}|EACCES|EPERM|ENOENT|EADDRINUSE)$/.test(error.code)
+    ?error.code:null;
+  if(code)console.log('R157_WORKFLOW_HTTP_FAILURE_CODE='+code);
+  const safeName=['AssertionError','TypeError','Error','AggregateError','SystemError','SyntaxError','ReferenceError'].includes(error?.name)
+    ?error.name:'UNCLASSIFIED';
+  console.log('R157_WORKFLOW_HTTP_FAILURE_NAME='+safeName);
+  if(code==='ERR_ASSERTION'){
+    const scalar=value=>typeof value==='boolean'||(typeof value==='number'&&Number.isFinite(value))
+      ?value:typeof value==='string'&&['QUEUED','RUNNING','SUCCEEDED','FAILED','TIMED_OUT','CANCELLED','UNCERTAIN','UNVERIFIED','RECORDED_NOT_VALIDATED'].includes(value)?value:null;
+    const operator=typeof error.operator==='string'&&/^[A-Za-z]{1,24}$/.test(error.operator)
+      ?error.operator:null;
+    console.log('R157_WORKFLOW_HTTP_FAILURE_ASSERTION='+JSON.stringify({
+      operator,actual:scalar(error.actual),expected:scalar(error.expected)
+    }));
+  }
+  throw error;
  }finally{await f.dispose();}
 });
 test('Linux MCP denies workflow process launch without native cessation proof',async t=>{
@@ -298,4 +372,16 @@ test('native MCP roadmap, owner placement, priority, pause, and restart preserve
   // Read-only calls never execute any approved or new step.
   assert.ok(paused.steps.every(s=>s.status==='pending'));
  }finally{await f.dispose();}
+});
+test('R157 MCP client transport categories exclude untrusted cause messages',()=>{
+ const credentialLike=new TypeError('fixture-secret-123 user-local path');
+ credentialLike.cause={code:'ECONNRESET'};
+ const reset=classifyMcpTransportFailure(credentialLike,'FETCH',{exitCode:null});
+ assert.equal(reset.code,'WORKFLOW_HTTP_FETCH_ECONNRESET_RUNNING');
+ assert.equal(reset.name,'TypeError');
+ assert.doesNotMatch(JSON.stringify(reset),/fixture-secret-123/);
+ const untrusted=classifyMcpTransportFailure({name:'TypeError',cause:{code:'HOME_PRIVATE_PATH'}},'FETCH',{exitCode:1});
+ assert.equal(untrusted.code,'WORKFLOW_HTTP_FETCH_UNCLASSIFIED_EXITED');
+ const badJson=classifyMcpTransportFailure(new SyntaxError('sensitive response text'),'JSON',null);
+ assert.equal(badJson.code,'WORKFLOW_HTTP_JSON_INVALID_UNKNOWN');
 });

@@ -132,14 +132,46 @@ cleanup(){ rm -rf -- "$STAGE"; }
 trap cleanup EXIT
 mkdir -p "$STAGE/download" "$STAGE/extract"
 BASE="https://github.com/trycua/cua/releases/download/$RELEASE_TAG"
-curl --fail --silent --show-error --location --connect-timeout 15 --max-time 180 --retry 3 --retry-delay 2 \
-  "$BASE/SHA256SUMS" -o "$STAGE/download/SHA256SUMS"
+cua_release_fetch() {
+  local name="$1" output="$2" attempt=1 request_url nonce http_code rc
+  if [[ "$name" == "SHA256SUMS" && "$output" == "$STAGE/download/SHA256SUMS" ]] ||
+     [[ "$name" == "$ASSET" && "$output" == "$STAGE/download/$ASSET" ]]; then
+    :
+  else
+    echo 'CUA_DRIVER_UNEXPECTED_RELEASE_RESOURCE' >&2
+    return 2
+  fi
+  while (( attempt <= 3 )); do
+    request_url="$BASE/$name"
+    if (( attempt > 1 )); then
+      nonce="$(od -An -N16 -tx1 /dev/urandom | tr -d '[:space:]')"
+      [[ "$nonce" =~ ^[0-9a-f]{32}$ ]] || return 1
+      # HTTP 618 can indicate an expired GitHub Release signed redirect.
+      # Never substitute a CDN URL or weaken the pinned digest checks below.
+      request_url+="?rc012_cua_retry=$nonce"
+    fi
+    if http_code="$(curl --fail --silent --show-error --location \
+      --proto '=https' --proto-redir '=https' \
+      --connect-timeout 15 --max-time 180 --retry 3 --retry-delay 2 \
+      --write-out '%{http_code}' "$request_url" -o "$output")"; then
+      return 0
+    else
+      rc=$?
+    fi
+    rm -f -- "$output"
+    if [[ "$http_code" != 618 || "$rc" -ne 22 || "$attempt" -eq 3 ]]; then
+      return "$rc"
+    fi
+    attempt=$((attempt+1))
+  done
+  return 22
+}
+cua_release_fetch SHA256SUMS "$STAGE/download/SHA256SUMS"
 ACTUAL_SUMS_SHA="$(sha256sum "$STAGE/download/SHA256SUMS" | awk '{print $1}')"
 [[ "$ACTUAL_SUMS_SHA" == "$SUMS_SHA" ]] || { echo 'CUA_DRIVER_SHA256SUMS_PIN_MISMATCH' >&2; exit 1; }
 EXPECTED_ASSET_SHA="$(awk -v f="$ASSET" '$2==f {print $1}' "$STAGE/download/SHA256SUMS" | head -n1)"
 [[ "$EXPECTED_ASSET_SHA" == "$ASSET_SHA" ]] || { echo 'CUA_DRIVER_RELEASE_ASSET_PIN_MISMATCH' >&2; exit 1; }
-curl --fail --silent --show-error --location --connect-timeout 15 --max-time 180 --retry 3 --retry-delay 2 \
-  "$BASE/$ASSET" -o "$STAGE/download/$ASSET"
+cua_release_fetch "$ASSET" "$STAGE/download/$ASSET"
 ACTUAL_ASSET_SHA="$(sha256sum "$STAGE/download/$ASSET" | awk '{print $1}')"
 [[ "$ACTUAL_ASSET_SHA" == "$ASSET_SHA" ]] || { echo 'CUA_DRIVER_ASSET_SHA_MISMATCH' >&2; exit 1; }
 tar -xzf "$STAGE/download/$ASSET" -C "$STAGE/extract" --no-same-owner --no-same-permissions

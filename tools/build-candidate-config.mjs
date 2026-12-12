@@ -3,7 +3,8 @@ import path from 'node:path';
 import os from 'node:os';
 import { createHash } from 'node:crypto';
 import { migrateCapabilityConfig, normalizeCapabilityProfile } from '../src/capability-profile.mjs';
-import { applyProjectRunnerConfig } from '../src/project-runner-config.mjs';
+import { applyProjectRunnerBoundary } from '../src/project-runner-config.mjs';
+import { readPinnedConfigInputSync } from '../src/pinned-file-read-sync.mjs';
 import { deliveryLocation, stableDeliveryScope } from '../src/delivery-store.mjs';
 
 function parse(argv){
@@ -29,6 +30,7 @@ function parse(argv){
     else if(a==='--provider-root')o.providerRoot=v;
     else if(a==='--browser-executable')o.browserExecutable=v;
     else if(a==='--browser-profile-root')o.browserProfileRoot=v;
+    else if(a==='--delivery-root')o.deliveryRoot=v;
     else if(a==='--delivery-directory')o.deliveryDirectory=v;
     else if(a==='--delivery-scope')o.deliveryScope=v;
     else throw new Error('CANDIDATE_CONFIG_ARGUMENT');
@@ -60,8 +62,9 @@ if(a.ownerPinProfile!==undefined){
     throw Error('CANDIDATE_OWNER_PIN_PROFILE_MISMATCH');
   a.deviceName=pin.hostId;
 }
-const defaults=JSON.parse(fs.readFileSync(a.defaultPath,'utf8'));
-const existing=a.existingPath ? JSON.parse(fs.readFileSync(a.existingPath,'utf8')) : null;
+const readInput=file=>JSON.parse(readPinnedConfigInputSync(file,'CANDIDATE_CONFIG_INPUT_UNTRUSTED').toString('utf8'));
+const defaults=readInput(a.defaultPath);
+const existing=a.existingPath ? readInput(a.existingPath) : null;
 const workflowDirectory=a.workflowDirectory ?? existing?.durableWorkflows?.directory ?? path.join(a.stateDirectory,'workflows');
 if(!['preserve','full','standard'].includes(a.mode))throw new Error('CANDIDATE_CONFIG_MODE');
 const migrated=migrateCapabilityConfig({
@@ -72,7 +75,6 @@ const migrated=migrateCapabilityConfig({
 let config=migrated.config;
 if(a.allowedRoots.length)config.allowedRoots=[...a.allowedRoots];
 if(a.allowedPrograms.length)config.allowedPrograms=[...a.allowedPrograms];
-if(a.deviceName)config.deviceName=a.deviceName;
 config.host='127.0.0.1';
 config.port=a.port;
 config.runtimeState=path.join(a.stateDirectory,'mcp-runtime.json');
@@ -85,8 +87,13 @@ if(config.durableWorkflows.enabled===true){
   config.durableWorkflows.directory=workflowDirectory;
   if(a.providerRoot) config.durableWorkflows.rootLeaseDirectory=path.join(path.resolve(a.providerRoot),'shared','root-leases');
 }
-const runner=applyProjectRunnerConfig(config);
+// One shared trusted-runner boundary is used by every profile/candidate path.
+const runner=applyProjectRunnerBoundary(config);
 config=runner.config;
+// A caller-supplied label is display/transport metadata, never input to
+// executable/runner permission admission. Pinned owner identity is applied
+// here as well, after the independent runner authority decision.
+if(a.deviceName)config.deviceName=a.deviceName;
 config.capabilityProfile=normalizeCapabilityProfile(config.capabilityProfile,config,{id:a.profileId,legacyExplicit:!!existing});
 if(a.profileId!=='default'){
   config.instance={profile:a.profileId,isolated:true};
@@ -105,7 +112,7 @@ if (a.deliveryDirectory && a.deliveryScope) {
 } else {
   const scope=stableDeliveryScope(config,a.profileId);
   config.durableDelivery={...(config.durableDelivery??{}),
-    directory:path.join(os.homedir(),'.chatgpt-remote-commander','delivery','profiles',scope),
+    directory:path.join(a.deliveryRoot ? path.resolve(a.deliveryRoot) : path.join(os.homedir(),'.chatgpt-remote-commander','delivery'),'profiles',scope),
     scope};
 }
 const text=JSON.stringify(config,null,2)+'\n';

@@ -195,6 +195,8 @@ export function safeText(value, max = 8000) {
   return value;
 }
 function noLinks(target, existing = true) {
+  // The target is an owner-configured local store/root; callers enforce its
+  // authorization scope and this walk rejects symbolic aliases.
   const resolved = path.resolve(target);
   let cursor = path.parse(resolved).root;
   for (const bit of resolved.slice(cursor.length).split(path.sep).filter(Boolean)) {
@@ -210,6 +212,8 @@ function rootWithin(target, roots) {
   if (typeof target !== 'string' || !path.isAbsolute(target)) fail('WORKFLOW_ABSOLUTE_ROOT_REQUIRED');
   // Reject out-of-scope input before probing the filesystem. The canonical
   // check below is still required after rejecting symbolic aliases.
+  // The target is checked against the owner-configured allowlist before any
+  // filesystem probe; the allowlist is the explicit authorization boundary.
   const resolved = path.resolve(target);
   if (!roots.some(r => inside(r, resolved))) fail('WORKFLOW_ROOT_OUT_OF_SCOPE');
   noLinks(resolved);

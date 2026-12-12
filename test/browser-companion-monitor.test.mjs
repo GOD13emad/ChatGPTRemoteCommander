@@ -5,8 +5,44 @@ import path from 'node:path';
 import {spawnSync} from 'node:child_process';
 import { mkdtemp, mkdir, readFile, stat, rm, symlink, writeFile } from 'node:fs/promises';
 import { renameSync, symlinkSync } from 'node:fs';
-import {ensureWindowsMonitorDirectories} from '../src/browser-companion-windows-private.mjs';
+import {ensureWindowsMonitorDirectories,classifyWindowsMonitorFailure} from '../src/browser-companion-windows-private.mjs';
 import { defaultBrowserCompanionRoot, sanitizeMonitorSnapshot, writeBrowserCompanionMonitor, browserCompanionInstanceRoot, writeBrowserCompanionInstanceMonitor, startBrowserCompanionMonitor, listBrowserCompanionInstances, selectBrowserCompanionInstance } from '../src/browser-companion-monitor.mjs';
+
+test('Windows monitor denial diagnostics expose only fixed categories',()=>{
+  const ok='RC_MONITOR_PRIVATE_DIRECTORIES_OK';
+  assert.equal(classifyWindowsMonitorFailure(null,'',ok),'NONE');
+  assert.equal(classifyWindowsMonitorFailure({killed:true},'private data',''),'NATIVE_TIMEOUT');
+  assert.equal(classifyWindowsMonitorFailure({code:'EACCES'},'private data',''),'NATIVE_EXECUTABLE_DENIED');
+  assert.equal(classifyWindowsMonitorFailure({},'ROOT_NOT_PRIVATE\r\nAt C:\\Users\\private\\file',''),'ROOT_NOT_PRIVATE');
+  assert.equal(classifyWindowsMonitorFailure({},'UnauthorizedAccessException: private data',''),'NATIVE_ACCESS_DENIED');
+  assert.equal(classifyWindowsMonitorFailure({},'unexpected private data',''),'NATIVE_ERROR_UNCLASSIFIED');
+  assert.equal(classifyWindowsMonitorFailure(null,'','unexpected receipt'),'NATIVE_RECEIPT_INVALID');
+});
+
+test('native private-directory proof keeps finite hosted-Windows budget and fail-closed result',async()=>{
+ const source=await readFile(new URL('../src/browser-companion-windows-private.mjs',import.meta.url),'utf8');
+ // A longer bounded security proof is NOT an ACL bypass or a retry that ignores denial.
+ assert.match(source,/windowsHide:true,timeout:45000,maxBuffer:4096,/);
+ assert.match(source,/if\(error\|\|stderr\.trim\(\)\|\|stdout!=='RC_MONITOR_PRIVATE_DIRECTORIES_OK'\)/);
+ assert.match(source,/return reject\(denied\)/);
+ assert.equal(classifyWindowsMonitorFailure({killed:true},'irrelevant',''),'NATIVE_TIMEOUT');
+ assert.equal(classifyWindowsMonitorFailure(null,'','INVALID_RECEIPT'),'NATIVE_RECEIPT_INVALID');
+});
+test('Windows private monitor admits only NTFS/ReFS with the owner-DACL proof intact',async()=>{
+  const source=await readFile(new URL('../src/browser-companion-windows-private.mjs',import.meta.url),'utf8');
+  assert.ok(source.includes("DriveFormat -notin @('NTFS','ReFS')"),
+    'only Windows ACL-capable NTFS and ReFS volumes can reach native owner proof');
+  assert.ok(source.includes("if(-not $own){throw 'ROOT_NOT_PRIVATE'}"),
+    'owner FullControl inherited ACL remains mandatory on both filesystems');
+  assert.ok(source.includes("$directoryOwner=$acl.GetOwner([Security.Principal.SecurityIdentifier]).Value"),
+    'the directory owner SID must still be inspected');
+  assert.ok(source.includes("$directoryOwner -ne $user.Value -and")
+    &&source.includes("$env:RC_MONITOR_DIRS_SYSTEM_OWNER -ne '1'"),
+    'default native proof must still reject non-owner directories');
+  assert.ok(source.includes("-not $acl.AreAccessRulesProtected")
+    &&source.includes("$rule.IdentityReference.Value -notin @($user.Value,'S-1-5-18')"),
+    'SYSTEM-owned exception must require a protected ACL with only user and SYSTEM');
+});
 
 test('default roots are platform-separated from Chromium profile data',()=>{
   assert.equal(defaultBrowserCompanionRoot({platform:'win32',env:{LOCALAPPDATA:'C:\\Users\\u\\AppData\\Local'},home:'C:\\Users\\u'}),'C:\\Users\\u\\AppData\\Local\\ChatGPTRemoteCommander\\browser-companion');

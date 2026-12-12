@@ -27,3 +27,36 @@ test('Windows and pinned Ubuntu 24.04 matrix identities, action pins and read-on
  assert.match(text,/node tools\/run-bounded-test-script\.mjs --script test --concurrency 1 --prioritize-sensitive 1/);
  assert.match(text,/npm run audit/);
 });
+test('mandatory V1/V2 and browser security gates remain standalone CI steps',()=>{
+ // This catches a malformed workflow where a new step is accidentally
+ // appended to the preceding scalar run line (GitHub then creates NO jobs).
+ assert.doesNotMatch(text,/^[ \t]*run:.* {3,}- name:/m);
+ const sequence=[
+  '      - name: Verify pinned G1 source digest and negative release admission',
+  '        run: node --test test/v101-g1-release-coverage.test.mjs test/v101-v2-protected-dispatcher.test.mjs',
+  '      - name: Verify V1/V2 source pin contract and browser path-admission negatives',
+  '        run: node --test test/v101-interop-source-pin-contract.test.mjs test/browser-owner-source-trust.test.mjs test/browser-trusted-executable-search.test.mjs && node --test --test-name-pattern="Firefox WebDriver helper ignores an untrusted geckodriver injected into PATH" test/browser-firefox-native.test.mjs',
+  '      - name: Execute Git-pinned V1/V2 source interoperability (NoPromote)',
+  '        run: node tools/v1-01/run-ci-pinned-v2-interop.mjs'
+ ].join('\n');
+ assert.ok(text.includes(sequence),'security steps must each occupy exact YAML lines');
+});
+test('integration retains PR824 and PR825 mandated test entries',()=>{
+ const pkg=JSON.parse(fs.readFileSync(path.join(root,'package.json'),'utf8'));
+ for(const script of ['test','check','test:profiles']){
+  assert.match(pkg.scripts[script],/test\/runner-policy-continuity-paths\.test\.mjs/,
+   'PR825 runner-policy regression missing from '+script);
+ }
+ assert.match(pkg.scripts['test:timeout-bounds'],/test\/async-fixture-timer-bounds\.test\.mjs/,
+  'PR824 async timer regression missing from timeout suite');
+});
+test('full-history audit has complete checkout and real Git fixture qualification on both platforms',()=>{
+ const checkout=text.indexOf('      - uses: actions/checkout@');
+ const full=text.indexOf('          fetch-depth: 0',checkout);
+ const setup=text.indexOf('      - uses: actions/setup-node@',checkout);
+ assert.ok(checkout>=0&&full>checkout&&full<setup);
+ const step='      - name: Verify full-history audit preflight on local Git fixtures\n'+
+   '        run: node --test test/security-audit-provenance.test.mjs';
+ assert.equal(text.split(step).length,2);
+ assert.ok(text.indexOf(step)<text.indexOf('      - run: npm run audit'));
+});

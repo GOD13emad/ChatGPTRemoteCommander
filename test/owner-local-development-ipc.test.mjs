@@ -8,6 +8,7 @@ import {spawnSync} from 'node:child_process';
 import {startOwnerLocalDevelopmentIpc} from '../src/owner-local-development-ipc.mjs';
 const config=()=>({
  host:'127.0.0.1',instance:{profile:'default-v012'},
+ ownerLocalDevelopmentIpc:{enabled:true},
  capabilityProfile:{tier:'FULL_POWER',explicitlyAuthorized:true},
  powerMode:{enabled:true,fullFilesystem:true,allowShell:true}
 });
@@ -72,6 +73,27 @@ test('dev socket rejects unapproved and externally bound configurations',
    config:c,accessStatus:access(),runtimeDirectory:dir,
    handleRpc:()=>{}
   }),{code:'RC012_DEV_IPC_EXPLICIT_LOCAL_POWER_REQUIRED'});
+ }
+}));
+test('server enrollment is read only from owner-pinned config, never inherited env',()=>{
+ const source=fs.readFileSync(new URL('../src/server-v0.3.mjs',import.meta.url),'utf8');
+ assert.match(source,/const ownerLocalDevRequested=ownerLocalDevSetting\?\.enabled===true;/);
+ assert.doesNotMatch(source,/process\.env\.REMOTE_COMMANDER_OWNER_LOCAL_DEV_IPC/);
+});
+test('an inherited legacy env flag cannot enable an owner-unapproved dev socket',
+ {skip:process.platform!=='linux'},()=>isolated(async dir=>{
+ const c=config();
+ c.ownerLocalDevelopmentIpc={enabled:false};
+ const previous=process.env.REMOTE_COMMANDER_OWNER_LOCAL_DEV_IPC;
+ process.env.REMOTE_COMMANDER_OWNER_LOCAL_DEV_IPC='1';
+ try{
+  await assert.rejects(startOwnerLocalDevelopmentIpc({
+   config:c,accessStatus:access(),runtimeDirectory:dir,handleRpc:()=>{}
+  }),{code:'RC012_DEV_IPC_OWNER_CONFIG_OPT_IN_REQUIRED'});
+  assert.equal(fs.readdirSync(dir).length,0);
+ }finally{
+  if(previous===undefined)delete process.env.REMOTE_COMMANDER_OWNER_LOCAL_DEV_IPC;
+  else process.env.REMOTE_COMMANDER_OWNER_LOCAL_DEV_IPC=previous;
  }
 }));
 test('dev socket rejects symlinked and shared runtime directories',

@@ -17,7 +17,7 @@ const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const read=f=>fs.readFileSync(path.join(root,f),'utf8');
 
 test('R205 retirement preflight is before any old release deletion on Windows and Linux',()=>{
- const win=read('auto-update-windows.ps1'),linux=read('auto-update-linux.sh'),helper=read('tools/release-retirement-gate-r205.mjs');
+ const win=read('auto-update-windows.ps1'),linux=read('auto-update-linux.sh'),helper=read('tools/release-retirement-gate-r205.mjs')+read('tools/release-retirement-inspection-r205.mjs');
  const w=win.slice(win.indexOf('function Cleanup-Releases {'),win.indexOf('if($SelfTest){',win.indexOf('function Cleanup-Releases {')));
  const l=linux.slice(linux.indexOf('cleanup_releases(){'),linux.indexOf('detach_from_commander_backend_if_needed',linux.indexOf('cleanup_releases(){')));
  for(const marker of ['release-retirement-gate-r205.mjs','RELEASE_RETIRE_DEFER','GUARD_NOT_INSTALLED','RELEASE_RETIRE_AUTHORIZED']){
@@ -375,6 +375,32 @@ test('Linux control promotion accepts CR-at-EOL-only drift but blocks staged or 
 
 
 
+test('Linux updater self-test creates private state despite inherited group umask',t=>{
+  if(process.platform!=='linux')return t.skip('POSIX updater state permissions');
+  const scratch=fs.mkdtempSync(path.join(os.tmpdir(),'rc-updater-umask-'));
+  t.after(()=>fs.rmSync(scratch,{recursive:true,force:true}));
+  const home=path.join(scratch,'home'),stateHome=path.join(home,'.local','state');
+  fs.mkdirSync(home,{mode:0o700});
+  // The command is constant: pass the checkout location as cwd, not shell input.
+  const run=spawnSync('/bin/bash',['-c',
+    'umask 0002; exec /bin/bash ./auto-update-linux.sh --self-test'],{
+    cwd:root,env:{...process.env,HOME:home,XDG_STATE_HOME:stateHome},encoding:'utf8',timeout:7000
+  });
+  assert.equal(run.status,0,run.stderr||run.stdout);
+  const state=path.join(stateHome,'chatgpt-remote-commander');
+  const dirs=[state,path.join(state,'releases'),path.join(state,'routing'),
+    path.join(state,'runtimes'),path.join(state,'update-backups'),
+    path.join(state,'update-logs'),path.join(home,'.local','share','ChatGPTRemoteCommander','var')];
+  for(const dir of dirs){
+    const stat=fs.lstatSync(dir);
+    assert.ok(stat.isDirectory(),dir);
+    assert.equal(stat.mode&0o077,0,dir+' must be owner-private');
+  }
+  const lock=fs.lstatSync(path.join(state,'auto-update.lock'));
+  assert.ok(lock.isFile());
+  assert.equal(lock.mode&0o077,0,'updater lock must be owner-private');
+});
+
 test('Linux updater writes an atomic durable completion receipt',t=>{
   const updater=read('auto-update-linux.sh');
   const start=updater.indexOf('write_update_result(){');
@@ -604,7 +630,7 @@ test('Linux updater is candidate-first, hardware-gated, routed and rollback-awar
     'stage_release',
     'run_gate "$STAGE_DIR" check npm run check:qualification',
     'run_gate "$STAGE_DIR" test npm run test:qualification',
-    'run_gate "$STAGE_DIR" audit npm run audit',
+    'run_gate "$STAGE_DIR" audit npm run audit:staged -- "$COMMIT"',
     'copy-workflow-store.mjs',
     'workflow-shadow',
     'hardware-selftest.mjs',
@@ -1345,7 +1371,7 @@ test('Linux tunnel-client is required before release promotion and profile enrol
   const maintenanceStage=updater.indexOf('prepare_staged_tunnel_client "$STAGE_DIR"',sameCommit);
   const maintenanceControl=updater.indexOf('CONTROL="$(git -C "$INSTALL_DIR" rev-parse HEAD',sameCommit);
   const stage=updater.lastIndexOf('prepare_staged_tunnel_client "$STAGE_DIR"');
-  const audit=updater.indexOf('run_gate "$STAGE_DIR" audit npm run audit');
+  const audit=updater.indexOf('run_gate "$STAGE_DIR" audit npm run audit:staged -- "$COMMIT"');
   const candidateStart=updater.indexOf('PORT="$(node "$STAGE_DIR/tools/find-free-port.mjs"');
   assert.ok(updater.includes('prepare_staged_tunnel_client(){'),'pinned stage preflight function must exist');
   assert.ok(updater.includes('TUNNEL_STAGE_VERIFIED'),'stage requires verified version and upstream commit');

@@ -26,7 +26,7 @@ async function rpc(port, method, params = undefined) {
   return result.json();
 }
 test('native Notion tools are discoverable by real Commander MCP route and fail closed without credentials', { timeout: 22000 }, async t => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'rc-notion-http-'));
+  const tmp = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 'rc-notion-http-'));
   const port = await freePort();
   const callbackPort = await freePort();
   const config = JSON.parse(fs.readFileSync(path.join(repo, 'config.json'), 'utf8'));

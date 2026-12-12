@@ -236,6 +236,47 @@ test('R470 sanitized diagnostic workflow persists no raw qualification log and k
   assert.ok(workflow.includes('run-r157-standard-user.ps1') && helper.includes('-NoPromote'),'keep original tested production path unchanged');
 });
 
+test('R470 reports only bounded staging root/child ACL failure categories',t=>{
+ if(process.platform!=='win32')return t.skip('Windows native PowerShell');
+ const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-r470-stage-category-'));
+ const sha='c'.repeat(40);
+ try{
+  const log=path.join(tmp,'STATE','ChatGPTRemoteCommander','update-logs');
+  fs.mkdirSync(log,{recursive:true});
+  const filename='qualification-output-qualification-test-'+sha.slice(0,12)+'-fixture.stdout.log';
+  const privateSentinel='S-1-5-21-1234567-000-333333';
+  // Generate REAL standalone Node spec output, not a fictional naked enum.
+  // Nested node:test inherits a binary child-v8 protocol; opt out only for
+  // this process so R470 receives its actual standalone stdout contract.
+  const source=[
+   "import test from 'node:test';",
+   "import assert from 'node:assert/strict';",
+   "test('Windows native updater staging is protected before release bytes and survives only by owner policy',()=>{",
+   "  assert.equal(1,0,'STAGING_CHILD_OWNER_UNPROVEN');",
+   "});"
+  ].join('\n');
+  const nativeEnv={...process.env};
+  delete nativeEnv.NODE_TEST_CONTEXT;
+  const actual=spawnSync(process.execPath,
+    ['--test-reporter=spec','--input-type=module','-e',source],
+    {env:nativeEnv,encoding:'utf8',timeout:10000,windowsHide:true});
+  assert.notEqual(actual.status,0);
+  assert.match(actual.stdout,/AssertionError \[ERR_ASSERTION\]: STAGING_CHILD_OWNER_UNPROVEN/);
+  fs.writeFileSync(path.join(log,filename),actual.stdout+'\n'
+    +'  AssertionError [ERR_ASSERTION]: STAGING_FAKE_CODE_IGNORED '+privateSentinel+'\n');
+  const r=spawnSync('pwsh.exe',['-NoProfile','-NonInteractive','-File',
+   path.join(root,'tools/diagnose-updater-gate-r470.ps1'),'-Root',tmp,'-ExpectedCommit',sha],
+   {encoding:'utf8',timeout:15000});
+  assert.equal(r.status,0,r.stderr);
+  const report=JSON.parse(fs.readFileSync(path.join(tmp,'DIAGNOSTIC_R470.json'),'utf8'));
+  assert.equal(report.status,'SPEC_SUMMARY_EXTRACTED');
+  assert.deepEqual(report.stagingAclFailureCodes,['STAGING_CHILD_OWNER_UNPROVEN']);
+  assert.ok(!JSON.stringify(report).includes(privateSentinel));
+  assert.ok(!JSON.stringify(report).includes(tmp));
+  assert.ok(!r.stdout.includes(privateSentinel));
+  assert.equal(report.rawLogIncluded,false);
+ }finally{fs.rmSync(tmp,{recursive:true,force:true});}
+});
 test('R470 Windows fixture extracts failing test and counters without persisting secrets, and refuses ambiguous logs', t=>{
   if(process.platform!=='win32') return t.skip('PowerShell native fixture is Windows-only; static workflow guard runs on both systems');
   const script=path.join(root,'tools','diagnose-updater-gate-r470.ps1');
@@ -618,9 +659,18 @@ test('concurrency smoke reserves an OS-assigned port per run with unique owned r
  const src=read('test/concurrency-smoke.mjs');
  assert.match(src,/reservation\.listen\(0,'127\.0\.0\.1',resolve\)/);
  assert.match(src,/const instanceId = randomUUID\(\);/);
- assert.match(src,/const tempRoot = realpathSync\.native\(await mkdtemp\(path\.join\(tmpdir\(\), 'rc-concurrency-smoke-'\)\)\);/);
- assert.match(src,/import \{ realpathSync, rmSync \} from 'node:fs';/,
-   'root canonicalization is a required part of the Windows fixture');
+ assert.match(src,/import \{ makeOwnerPrivateTestTemp \} from '\.\/helpers\/owner-private-temp\.mjs';/);
+ assert.match(src,/const tempRoot = await makeOwnerPrivateTestTemp\('rc-concurrency-smoke-'\);/);
+ assert.match(src,/import \{ rmSync \} from 'node:fs';/);
+ const ownerPrivateHelper=read('test/helpers/owner-private-temp.mjs');
+ assert.match(ownerPrivateHelper,/const parent=fs\.realpathSync\.native\(process\.platform==='win32'/,
+   'Windows fixture root must be canonicalized');
+ assert.match(ownerPrivateHelper,/\?os\.userInfo\(\)\.homedir:os\.tmpdir\(\)\);/,
+   'Windows fixture root must use the native owner home, not ambient TEMP');
+ assert.match(ownerPrivateHelper,/await ensureWindowsMonitorDirectories\(\[target\],\{create:true\}\);/,
+   'Windows fixture must create a private directory via the native ACL constructor');
+ assert.match(ownerPrivateHelper,/if\(fs\.existsSync\(target\)\)throw/,
+   'an existing fixture root must be rejected, not repaired');
  assert.match(src,/const root = path\.join\(tempRoot, 'root-' \+ instanceId\);/);
  assert.match(src,/const isolatedApp = path\.join\(tempRoot, 'app-' \+ instanceId\);/);
  assert.match(src,/const configPath = path\.join\(tempRoot, 'config-' \+ instanceId \+ '\.json'\);/);
@@ -762,7 +812,7 @@ test('V012 source regression retains every pinned test exactly once with bounded
   const ranges=[...runner.matchAll(/files\.slice\((\d+),\s*(\d+)\)/g)]
     .map(match=>[Number(match[1]),Number(match[2])]);
   const scheduled=ranges.flatMap(([from,to])=>files.slice(from,to));
-  assert.equal(files.length,58,'retain 57 previous suites and require native packaged PIN migration coverage');
+  assert.equal(files.length,63,'retain 62 previous suites plus independent Windows Canary same-byte replacement regression');
   for(const required of [
     'test/v012-host-global-operation-lease.test.mjs',
     'test/v012-windows-host-global-operation-lease.test.mjs',
@@ -793,8 +843,31 @@ test('V012 source regression retains every pinned test exactly once with bounded
       'test/native-tunnel-supervisor-linux.test.mjs',
       'test/linux-private-tunnel-owner-pin.test.mjs'
   ])assert.ok(files.includes(required),'required source QA missing: '+required);
-  assert.deepEqual(ranges.slice(16),[[30,31],[31,32],[32,33],[33,34],[34,35],[35,36],[36,37],[37,38],[38,39],[39,40],[40,41],[41,42],[42,43],[43,44],[44,45],[45,46],[46,47],[47,48],[48,49],[49,50],[50,51],[51,52],[52,53],[53,54],[54,55],[55,56],[56,57],[57,58]],
+  assert.deepEqual(ranges.slice(16),[[30,31],[31,32],[32,33],[33,34],[34,35],[35,36],[36,37],[37,38],[38,39],[39,40],[40,41],[41,42],[42,43],[43,44],[44,45],[45,46],[46,47],[47,48],[48,49],[49,50],[50,51],[51,52],[52,53],[53,54],[54,55],[55,56],[56,57],[57,58],[58,59],[59,60],[60,61],[61,62],[62,63]],
     'new native suites execute separately without changing the prior batch indices');
+  // A complete slice list can still silently misroute index-sensitive partitions.
+  // Pin their identities, not merely the number and order of scheduled files.
+  const sensitiveBatches = [
+    [5,['test/workflow-store.test.mjs']],
+    [9,['test/v2-private-tunnel-mtls-attestor.test.mjs','test/v2-private-tunnel-https-gateway.test.mjs']],
+    [13,['test/owner-dpapi-profile-recovery.test.mjs']],
+    [14,['test/owner-systemd-creds-profile-recovery.test.mjs']],
+    [16,['test/v012-host-global-operation-lease.test.mjs']],
+    [17,['test/v012-windows-host-global-operation-lease.test.mjs']],
+    [19,['test/v012-owner-native-host-lease-bootstrap.test.mjs']],
+    [26,['test/v012-native-deferred-lease.test.mjs']],
+    [27,['test/v012-native-async-root-lifetime.test.mjs']],
+    [28,['test/v012-native-deferred-proof-authenticity.test.mjs']],
+    [44,['test/j01-owner-snapshot.test.mjs']],
+    [45,['test/v101-j01-webauthn-standalone.test.mjs']],
+    [46,['test/rc012-windows-owner-no-grant-bootstrap.test.mjs']],
+    [47,['test/rc012-windows-canary-source-pin-negative.test.mjs']],
+    [48,['test/rc012-windows-canary-profile-race-negative.test.mjs']]
+  ];
+  for(const [index,expected] of sensitiveBatches)
+    assert.deepEqual(files.slice(...ranges[index]),expected,'pinned batch identity '+index);
+  assert.ok(files.includes('test/rc012-windows-owner-no-grant-bootstrap.test.mjs'),
+    'real native Windows owner pin/ancestor ACL fixture must be scheduled once');
   assert.ok(files.includes('test/windows-owner-tunnel-host-resolution.test.mjs'),'native Windows read-only exact owner host regression must run in CI');
   assert.ok(files.includes('test/v012-owner-local-canary.test.mjs'),'real owner-local canary and failed-bootstrap quarantine must run in CI');
   assert.ok(files.includes('test/owner-pinned-provenance.test.mjs'),'owner-pinned unsigned candidate and rollback integrity must run in CI');
@@ -812,7 +885,7 @@ test('V012 source regression retains every pinned test exactly once with bounded
   assert.deepEqual(scheduled,files,'each fixture must execute exactly once and in original order');
   assert.deepEqual(ranges.slice(12,15),[[20,21],[21,22],[22,23]],
     'protected Core, Windows DPAPI and Linux owner recovery must not share a short subprocess deadline');
-  assert.match(runner,/timeout: index === 13 \? 100000\s*: index === 14 \? \(part === 0 \? 55000 : 65000\)\s*: index === 16 \? 60000\s*: index === 17 \? 240000\s*: index === 19 \? 270000\s*: index === 26 \? 125000\s*: index === 27 \? 125000\s*: index === 28 \? 100000\s*: 30000/,
+  assert.match(runner,/timeout: index === 13 \? 100000\s*: index === 14 \? \(part === 0 \? 55000 : 65000\)\s*: index === 16 \? 60000\s*: index === 17 \? 240000\s*: index === 19 \? 270000\s*: index === 26 \? 125000\s*: index === 27 \? 125000\s*: index === 28 \? 100000\s*: index === 46 \? 150000[^\n]*\s*: 30000/,
     'retain previous deadlines; allow bounded aggregate budgets for native Linux, Windows and owner-bootstrap tests without relaxing per-test limits');
   assert.ok(runner.includes('index === 14 ? linuxOwnerRecoveryTests.map(name =>'),
     'only the named Linux native credential tests may use separate bounded deadlines');
@@ -820,7 +893,7 @@ test('V012 source regression retains every pinned test exactly once with bounded
     'Windows host TLS/Gateway fixtures must retain a separate process per file');
   const gateway=read('test/v2-private-tunnel-https-gateway.test.mjs');
   for(const name of [
-    'v0.12 protected Core composition uses J01 and signed worker before real readText',
+    'v0.12 protected Core composition denies owner J01 and Worker without protected consent',
     'real full-catalog 0.12 owner-local protected boot stays fail-closed without native grants'
   ]){
     assert.equal(gateway.split("test('"+name+"'").length,2,'exactly one pinned top-level fixture: '+name);
@@ -992,12 +1065,41 @@ test('R470 check failure emits bounded counts and contiguous unfinished phase wi
     const index=String(i).padStart(2,'0');
     return ['RC_QUAL_PHASE_START_'+index,'RC_QUAL_PHASE_PASS_'+index];
   }).flat();
-  const valid=probe('valid',[...phases,'RC_QUAL_PHASE_START_100','\u2716 synthetic-private-name (1ms)',
+  const valid=probe('valid',[...phases,'RC_QUAL_PHASE_START_100',
+    'R157_WORKFLOW_HTTP_FAILURE_STAGE=command',
+    'R157_WORKFLOW_HTTP_FAILURE_CODE=ERR_ASSERTION',
+    'R157_WORKFLOW_HTTP_FAILURE_ASSERTION={"operator":"strictEqual","actual":false,"expected":true}',
+    '\u2716 synthetic-private-name (1ms)',
     '\u2139 fail 1','fixture-secret-123']);
   assert.match(valid.out,/R470_SAFE_CHECK_SUMMARY_KIND=SPEC_SUMMARY_EXTRACTED/);
   assert.match(valid.out,/R470_SAFE_SPEC_FAIL_COUNT=1(?:\r?\n)/);
   assert.match(valid.out,/R470_SAFE_FAILURE_PHASE=100(?:\r?\n)/);
   assert.equal(valid.report.failurePhaseIndex,100);
+  assert.equal(valid.report.workflowHttpFailureStage,'command');
+  assert.equal(valid.report.workflowHttpFailureCode,'ERR_ASSERTION');
+  assert.deepEqual(valid.report.workflowHttpFailureAssertion,
+    {operator:'strictEqual',actual:false,expected:true});
+  assert.match(valid.out,/R470_SAFE_WORKFLOW_HTTP_STAGE=command/);
+  assert.match(valid.out,/R470_SAFE_WORKFLOW_HTTP_CODE=ERR_ASSERTION/);
+  const secretStage=probe('untrusted-error',[
+    'R157_WORKFLOW_HTTP_FAILURE_STAGE=containment-unavailable-assertions',
+    'R157_WORKFLOW_HTTP_FAILURE_NAME=TypeError',
+    'R157_WORKFLOW_HTTP_FAILURE_CODE=UNAUTHORIZED_SECRET_NAME',
+    'R157_WORKFLOW_HTTP_FAILURE_ASSERTION={"operator":"strictEqual","actual":"fixture-secret-123","expected":"/private-path"}',
+    '# fail 1']);
+  assert.equal(secretStage.report.workflowHttpFailureStage,'containment-unavailable-assertions');
+  assert.equal(secretStage.report.workflowHttpFailureName,'TypeError');
+  assert.equal(secretStage.report.workflowHttpFailureCode,null);
+  assert.deepEqual(secretStage.report.workflowHttpFailureAssertion,
+    {operator:'strictEqual',actual:null,expected:null});
+  assert.match(secretStage.out,/R470_SAFE_WORKFLOW_HTTP_NAME=TypeError/);
+  const malformed=probe('malformed-error',[
+    'R157_WORKFLOW_HTTP_FAILURE_STAGE=containment-positive-command',
+    'R157_WORKFLOW_HTTP_FAILURE_NAME=TypeError',
+    'R157_WORKFLOW_HTTP_FAILURE_ASSERTION={"operator":INVALID}',
+    '# fail 1']);
+  assert.equal(malformed.report.workflowHttpFailureAssertion,null);
+  assert.equal(malformed.report.workflowHttpFailureStage,'containment-positive-command');
   const invalid=probe('invalid',['RC_QUAL_PHASE_START_00','RC_QUAL_PHASE_PASS_00',
     'RC_QUAL_PHASE_START_02','\u2139 fail 1']);
   assert.equal(invalid.report.failurePhaseIndex,null);

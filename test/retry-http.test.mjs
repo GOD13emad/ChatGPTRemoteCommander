@@ -29,7 +29,7 @@ async function rawPost(port, id, name, args) {
 }
 
 test('HTTP retry hardening rejects long sync work before effect and bounds oversized responses', async t => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'rc-retry-http-'));
+  const root = await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), 'rc-retry-http-'));
   const serverRoot = path.join(root, 'server');
   const dataRoot = path.join(root, 'data');
   const port = await freePort();
@@ -74,7 +74,8 @@ test('HTTP retry hardening rejects long sync work before effect and bounds overs
     assert.equal(direct.response.status, 200);
     assert.ok(direct.elapsedMs < 1000, `long sync request was not rejected promptly: ${direct.elapsedMs}ms`);
     assert.equal(direct.body.result.isError, true);
-    assert.match(direct.body.result.content[0].text, /10000|bounded read_terminal|maximum/);
+    // Explicit long commands must carry a stable idempotency key before any effect.
+    assert.match(direct.body.result.content[0].text, /DURABLE_COMMAND_REQUEST_ID_REQUIRED/);
     await wait(1200);
     await assert.rejects(fs.stat(effect), { code: 'ENOENT' });
 

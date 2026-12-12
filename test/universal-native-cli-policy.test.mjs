@@ -1,6 +1,7 @@
 import './managed-update-scheduler.test.mjs';
 import './managed-updates-policy.test.mjs';
 import './universal-native-signed-owner-approval.test.mjs';
+import './universal-native-canary-upgrade-gate.test.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -13,21 +14,42 @@ import {fileURLToPath} from 'node:url';
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const cli=path.join(root,'tools/universal-install/native-cli.mjs');
 const osName=process.platform==='win32'?'windows':process.platform;
-function run(args,env=process.env){
-  const r=spawnSync(process.execPath,[cli,...args],{
-    encoding:'utf8',windowsHide:true,timeout:12000,
+// Node 22 emits an experimental node:sqlite warning on stderr after the
+// native CLI's structured JSON receipt. Silence ONLY ExperimentalWarning in
+// child test processes; preserve every other warning and production CLI output.
+const nativeCliTestNodeFlags=Number(process.versions.node.split('.')[0])===22
+  ?['--disable-warning=ExperimentalWarning']:[];
+function run(args,env=process.env,{timeoutMs=12000}={}){
+  const r=spawnSync(process.execPath,[...nativeCliTestNodeFlags,cli,...args],{
+    encoding:'utf8',windowsHide:true,timeout:timeoutMs,
     maxBuffer:8192,env
   });
   assert.equal(r.error,undefined,String(r.error||''));
   return r;
 }
+test('Node 22 native CLI fixture hides only experimental SQLite warnings',()=>{
+  if(!nativeCliTestNodeFlags.length)return;
+  // This is a synthetic process, not an owner grant or deployment.
+  const probe=spawnSync(process.execPath,[...nativeCliTestNodeFlags,
+    '--input-type=module','-e',
+    "import 'node:sqlite'; process.emitWarning('NATIVE_CLI_OTHER_WARNING_SENTINEL')"
+  ],{encoding:'utf8',windowsHide:true,timeout:12000,maxBuffer:8192});
+  assert.equal(probe.error,undefined);
+  assert.equal(probe.status,0,probe.stderr);
+  assert.doesNotMatch(probe.stderr,/ExperimentalWarning/);
+  assert.match(probe.stderr,/NATIVE_CLI_OTHER_WARNING_SENTINEL/);
+});
 test('common native CLI rejects wrong argument shape before any external effect',()=>{
   for(const args of [
     ['--apply','--manifest','relative.json'],
     ['--install','--manifest','/tmp/no'],
     ['--rollback'],
     ['--apply','--manifest','/tmp/a','--silent'],
-    ['--plan','--manifest','/tmp/a','--gui-approval']
+    ['--plan','--manifest','/tmp/a','--gui-approval'],
+    ['--constructor','--manifest','/tmp/a'],
+    ['--toString','--manifest','/tmp/a'],
+    ['--apply ','--manifest','/tmp/a'],
+    ['--dependency-verify-staged ','--manifest','/tmp/a']
   ]){
     const r=run(args);
     assert.equal(r.status,2);
@@ -245,29 +267,54 @@ test('native service status is inspection-only; cannot embed an owner approval o
   assert.equal(result.code,'UNIVERSAL_NATIVE_CLI_ARGUMENTS_INVALID');
  }
  if(process.platform==='win32'){
-  const r=run(['--activation-service-status']);
-  assert.equal(r.status,2);
-  const result=JSON.parse(r.stderr);
-  assert.equal(result.code,'RC012_NATIVE_WINDOWS_PRODUCTION_SERVICE_NOT_QUALIFIED');
-  assert.equal(result.liveCoreChanged,false);
- }
+    // The owner Task query has an independent 14s bounded timeout.
+    // Avoid killing the outer CLI subprocess at 12s before its
+    // structured fail-closed observation can be returned.
+    const r=run(['--activation-service-status'],process.env,{timeoutMs:24000});
+    // Windows now supports bounded owner Task inspection, never grant.
+    if(r.status===0){
+      const result=JSON.parse(r.stdout);
+      assert.equal(result.schema,'rc012-native-production-service-status-v1');
+      assert.equal(result.platform,'windows');
+      assert.equal(result.productionServiceEffectAuthorized,false);
+      assert.equal(result.workerGrantIssued,false);
+      assert.equal(result.mainMcpCutover,false);
+      assert.equal(result.changesApplied,false);
+      assert.equal(typeof result.taskRegistered,'boolean');
+    }else{
+      assert.equal(r.status,2);
+      const line=r.stderr.split(/\r?\n/).findLast(s=>
+        s.startsWith('{"status":"UNIVERSAL_NATIVE_DENIED"'));
+      assert.ok(line,'Windows must return structured denial');
+      const result=JSON.parse(line);
+      assert.match(result.code,/^(?:RC012_WINDOWS_OWNER_TASK_|RC012_NATIVE_WINDOWS_PRODUCTION_SERVICE_NOT_QUALIFIED)/);
+      assert.equal(result.liveCoreChanged,false);
+    }
+  }
 });
 
 test('read-only activation Witness status rejects invalid arguments and foreign paths',()=>{
   for(const args of [
     ['--activation-witness-status'],
     ['--activation-witness-status','test','/tmp/proof.sock'],
-    ['--activation-witness-status','test','/tmp/proof.sock','/tmp/public.pem','--apply']
+    ['--activation-witness-status','test','/tmp/proof.sock','/tmp/public.pem'],
+    ['--activation-witness-status','test','--apply']
   ]){
     const r=run(args);
     assert.equal(r.status,2);
     assert.equal(JSON.parse(r.stderr).code,'UNIVERSAL_NATIVE_CLI_ARGUMENTS_INVALID');
   }
-  const r=run(['--activation-witness-status','test','/tmp/proof.sock','/tmp/public.pem']);
+  const r=run(['--activation-witness-status','test']);
   assert.equal(r.status,2);
-  const result=JSON.parse(r.stderr);
+  // New Windows observer fails closed for non-enrolled profile; platform
+  // warnings may prefix a well-formed last-line denial on hosted Node.
+  const line=r.stderr.split(/\r?\n/).findLast(s=>
+    s.startsWith('{"status":"UNIVERSAL_NATIVE_DENIED"'));
+  assert.ok(line,'Witness must fail closed with one native denial record');
+  const result=JSON.parse(line);
   assert.match(result.code,process.platform==='linux'
-    ?/^RC012_OWNER_WITNESS_/:/^RC012_NATIVE_WINDOWS_WITNESS_STATUS_NOT_QUALIFIED$/);
+    ?/^RC012_(?:OWNER_WITNESS|NATIVE_WITNESS|OWNER_PAIR|SELECTED_OWNER_TUNNEL)_/
+    :/^RC012_WINDOWS_NO_GRANT_PROFILE_NOT_ENROLLED$/);
   assert.equal(result.liveCoreChanged,false);
 });
 
@@ -279,4 +326,26 @@ test('activation Witness emits only bounded broker denial categories',async()=>{
   }
   assert.equal(activationWitnessFailureCode(new Error('untrusted detail')),
     'RC012_ACTIVATION_WITNESS_PROOF_FAILED');
+});
+
+
+test('native approval always displays the effective rollback or removal destination',async()=>{
+ const {nativeApprovalDescription,windowsGuiApprovalScript}=await import('../tools/universal-install/native-cli.mjs');
+ const plan={installedVersion:'0.12.1',
+   candidate:{version:'0.12.1'},rollbackTarget:'0.12.0-dev.98',
+   transactionId:'review-rollback-identity'};
+ const upgrade=nativeApprovalDescription(plan,{action:'apply'});
+ assert.match(upgrade,/APPLY/);
+ assert.match(upgrade,/0.12.1 -> 0.12.1/);
+ const rollback=nativeApprovalDescription(plan,{action:'rollback'});
+ assert.match(rollback,/ROLLBACK/);
+ assert.match(rollback,/0.12.1 -> 0.12.0-dev.98/);
+ assert.doesNotMatch(rollback,/0.12.1 -> 0.12.1/);
+ const win=windowsGuiApprovalScript(plan,'rollback');
+ const encoded=win.match(/FromBase64String\('([^']+)'\)/)?.[1];
+ assert.ok(encoded);
+ assert.match(Buffer.from(encoded,'base64').toString('utf8'),/0.12.1 -> 0.12.0-dev.98/);
+ const absent=nativeApprovalDescription({...plan,rollbackTarget:'NATIVE_ABSENCE'},{action:'rollback'});
+ assert.match(absent,/NATIVE_ABSENCE.*uninstall/);
+ assert.throws(()=>nativeApprovalDescription(plan,{action:'erase'}),/UNIVERSAL_NATIVE_ACTION_INVALID/);
 });

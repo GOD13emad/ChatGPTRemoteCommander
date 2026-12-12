@@ -71,7 +71,7 @@ jobs:
           if($LASTEXITCODE -ne 0){throw 'SERVER_CI_BARE_SOURCE_FSCK_FAILED'}
           $localUri=([uri]::new([IO.Path]::GetFullPath($bare))).AbsoluteUri
           if(-not $localUri.StartsWith('file:///')){throw 'SERVER_CI_LOCAL_SOURCE_URI_INVALID'}
-          & git config --file $config ('url.'+$localUri+'.insteadOf') 'https://github.com/TandemVector-Labs/ChatGPTRemoteCommander.git'
+          & git config --file $config ('url.'+$localUri+'.insteadOf') 'https://github.com/GOD13emad/ChatGPTRemoteCommander.git'
           if($LASTEXITCODE -ne 0){throw 'SERVER_CI_REWRITE_CONFIG_FAILED'}
           Add-Content -LiteralPath $env:GITHUB_ENV -Value ('GIT_CONFIG_GLOBAL='+$config)
           Write-Output ('SERVER_CI_WINDOWS_PRIVATE_SOURCE_READY='+$sha)
@@ -169,6 +169,20 @@ jobs:
           test "$(git --git-dir="$bare" rev-list --count --all)" = 1
           test ! -e "$bare/objects/info/alternates"
           git --git-dir="$bare" fsck --strict --no-reflogs --no-progress
+          # Hosted Docker may not share the Actions checkout mount path even
+          # though its private RUNNER_TEMP bare snapshot is mounted. Materialize
+          # only these two exact committed source blobs beside that snapshot;
+          # verify each against its immutable Git blob before mounting read-only.
+          stage="$RUNNER_TEMP/rc012-server-canary-pinned-src"
+          test ! -e "$stage" && test ! -L "$stage"
+          install -d -m 700 "$stage"
+          for file in server-install-linux.sh package.json; do
+            git -C "$GITHUB_WORKSPACE" show "$sha:$file" > "$stage/$file"
+            test "$(git hash-object "$stage/$file")" = "$(git -C "$GITHUB_WORKSPACE" rev-parse "$sha:$file")"
+            chmod 600 "$stage/$file"
+          done
+          test "$(find "$stage" -mindepth 1 -maxdepth 1 -type f | wc -l)" = 2
+          printf 'RC_CI_STAGE_SOURCE=%s\n' "$stage" >> "$GITHUB_ENV"
           printf 'RC_CI_BARE_SOURCE=%s\n' "$bare" >> "$GITHUB_ENV"
           echo "SERVER_CI_LINUX_PRIVATE_SOURCE_READY=$sha"
       - name: Exercise Linux bootstrap in clean Ubuntu container
@@ -197,10 +211,15 @@ jobs:
             -e RC_SOURCE_REF="$RC_SOURCE_REF" \
             -e RC_EXPECTED_COMMIT="$RC_EXPECTED_COMMIT" \
             -e REMOTE_COMMANDER_REPO_URL=file:///rc012-ci-source.git \
-            -v "$GITHUB_WORKSPACE:/src:ro" \
+            --mount "type=bind,source=$RC_CI_STAGE_SOURCE,target=/src,readonly" \
             -v "$RC_CI_BARE_SOURCE:/rc012-ci-source.git:ro" \
             ubuntu:24.04 bash -lc '
               set -euo pipefail
+              # Fail before APT/network if Docker cannot see the exact staged
+              # installer. Bind with --mount, never -v (which creates absent
+              # directories instead of failing) on the trusted runner host.
+              test -f /src/server-install-linux.sh && test -r /src/server-install-linux.sh
+              test -f /src/package.json && test -r /src/package.json
               # Mirror the Linux CI helper dependency used by the D-Bus/Portal
               # contract tests. This is isolated QA-only setup, not a desktop
               # permission grant or a production GUI activation.
@@ -216,7 +235,19 @@ jobs:
               test -s /run/rc012-ci-host-ca.crt
               printf "%s\n" "Acquire::https::CaInfo \"/run/rc012-ci-host-ca.crt\";" > /etc/apt/apt.conf.d/99-rc012-ci-host-ca
               apt-config dump | grep -Fx "Acquire::https::CaInfo \"/run/rc012-ci-host-ca.crt\";"
-              apt-get -o Acquire::Retries=3 -o Acquire::https::Timeout=45 -o Acquire::https::CaInfo=/run/rc012-ci-host-ca.crt -o APT::Update::Error-Mode=any update
+              # A signed Ubuntu Release and its Packages.gz can briefly
+              # disagree during mirror sync (hosted run 46684859841 exit 100).
+              # Retry only catalog acquisition, not an uncertain package effect;
+              # keep APT signature, digest, HTTPS CA and Error-Mode=any intact.
+              catalog_ready=0
+              for attempt in 1 2 3; do
+                if apt-get -o Acquire::Retries=3 -o Acquire::https::Timeout=45 -o Acquire::https::CaInfo=/run/rc012-ci-host-ca.crt -o APT::Update::Error-Mode=any update; then
+                  catalog_ready=1
+                  break
+                fi
+                if [ "$attempt" -lt 3 ]; then sleep 5; fi
+              done
+              test "$catalog_ready" = 1 || { echo RC012_CI_SIGNED_APT_CATALOG_UNAVAILABLE >&2; exit 100; }
               DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 install --yes --no-install-recommends python3-gi gir1.2-glib-2.0 gir1.2-gdkpixbuf-2.0
               python3 -c "import gi; gi.require_version(\"GdkPixbuf\",\"2.0\"); from gi.repository import Gio, GLib, GdkPixbuf; print(\"LINUX_PORTAL_GI_QA_PREREQUISITE_PASS\")"
               # Trust only the SHA-verified, read-only host snapshot. The
@@ -228,16 +259,23 @@ jobs:
               test "$REMOTE_COMMANDER_REPO_URL" = file:///rc012-ci-source.git
               test -r /rc012-ci-source.git/HEAD
               test "$(< /rc012-ci-source.git/HEAD)" = "ref: refs/heads/rc012-ci-source"
-              # This clean container intentionally has NO Git before
-              # server-install-linux.sh installs verified signed prerequisites.
-              # Seed ONLY an absent root-home Git global configuration using
-              # Bash builtins (never the host config, no Git executable yet).
-              # The source is a verified, read-only, exact-SHA bare host mount.
+              # A file:// Git transport executes its own upload-pack process;
+              # the inline GIT_CONFIG_COUNT may not survive that subprocess.
+              # Trust ONLY this verified read-only SHA-pinned mount, using
+              # protected global Git config INSIDE the disposable container.
+              # This is not a host-wide or production safe.directory change.
               test "$(id -u)" = 0
               test ! -e /root/.gitconfig && test ! -L /root/.gitconfig
-              printf "%s\n" "[safe]" "  directory = /rc012-ci-source.git" > /root/.gitconfig
-              chmod 0600 /root/.gitconfig
-              test "$(< /root/.gitconfig)" = "$(printf "%s\n" "[safe]" "  directory = /rc012-ci-source.git")"
+              (
+                # Scope 077 to the protected Git config, not the public source/runtime
+                # used by unprivileged qualification after installation.
+                umask 077
+                echo "[safe]" > /root/.gitconfig
+                echo "    directory = /rc012-ci-source.git" >> /root/.gitconfig
+                chmod 600 /root/.gitconfig
+              )
+              test "$(stat -c '%a' /root/.gitconfig)" = 600
+              test "$(< /root/.gitconfig)" = "$(printf "%s\n" "[safe]" "    directory = /rc012-ci-source.git")"
               GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory \
               GIT_CONFIG_VALUE_0=/rc012-ci-source.git \
               bash /src/server-install-linux.sh \

@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# A root-only bootstrap must keep its *public* Core and Node executable
+# traversable by the dedicated unprivileged qualification account.
+# User-local installs and all private state retain owner-only defaults.
+if (( EUID == 0 )); then umask 022; else umask 077; fi
 
-REPO_URL="${REMOTE_COMMANDER_REPO_URL:-https://github.com/TandemVector-Labs/ChatGPTRemoteCommander.git}"
+REPO_URL="${REMOTE_COMMANDER_REPO_URL:-https://github.com/GOD13emad/ChatGPTRemoteCommander.git}"
 INSTALL_DIR="${HOME}/.local/share/ChatGPTRemoteCommander"
 POWER_MODE=0
 STANDARD_MODE=0
@@ -79,7 +83,7 @@ install_os_packages() {
     native_arch="$(dpkg --print-architecture)" || return 1
     [[ "$native_arch" =~ ^[a-z0-9][a-z0-9-]{0,31}$ && "$native_arch" != all ]] || return 1
     local attempt=1
-    local -a packages=(git curl unzip tar xz-utils ca-certificates python3 gpgv libatomic1 libx11-6 libxi6 libxkbcommon0)
+    local -a packages=(git curl unzip tar xz-utils ca-certificates python3 gpgv libx11-6 libxi6 libxkbcommon0 libatomic1)
     while ! $sudo_cmd apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update; do
       if (( attempt == 3 )); then
         echo 'APT_BOOTSTRAP_CATALOG_REFRESH_FAILED' >&2
@@ -409,6 +413,37 @@ ensure_project_provider() {
   echo 'PROJECT_PROVIDER_DISABLED policy=NO_CODEX_VIA_COMMANDER'
 }
 
+# Root bootstrap keeps public Core/Node traversable, but browser profiles
+# are owner-private even when the caller's global umask is 022. Do not repair
+# an existing permissive or aliased state root silently: fail closed.
+ensure_private_browser_profile_root() {
+  local private_parent="$1" profile_root="$2" entry metadata owner mode
+  [[ "$profile_root" == "$private_parent/browser-profiles" ]] || {
+    echo 'BROWSER_PROFILE_PRIVATE_ROOT_UNTRUSTED' >&2; return 1;
+  }
+  for entry in "$private_parent" "$profile_root"; do
+    if [[ -L "$entry" || ( -e "$entry" && ! -d "$entry" ) ]]; then
+      echo 'BROWSER_PROFILE_PRIVATE_ROOT_UNTRUSTED' >&2; return 1
+    fi
+    if [[ ! -d "$entry" ]]; then
+      ( umask 077; mkdir -p -m 700 -- "$entry" ) || {
+        echo 'BROWSER_PROFILE_PRIVATE_ROOT_CREATE_FAILED' >&2; return 1;
+      }
+    fi
+    [[ -d "$entry" && ! -L "$entry" ]] || {
+      echo 'BROWSER_PROFILE_PRIVATE_ROOT_UNTRUSTED' >&2; return 1;
+    }
+    metadata="$(stat -c '%u %a' -- "$entry")" || return 1
+    [[ "$metadata" =~ ^[0-9]+[[:space:]]+[0-7]{3,4}$ ]] || {
+      echo 'BROWSER_PROFILE_PRIVATE_ROOT_UNTRUSTED' >&2; return 1;
+    }
+    read -r owner mode <<< "$metadata"
+    if [[ "$owner" != "$EUID" ]] || (( (8#$mode & 077) != 0 )); then
+      echo 'BROWSER_PROFILE_PRIVATE_ROOT_UNTRUSTED' >&2; return 1
+    fi
+  done
+}
+
 ensure_browser_backend() {
   if [[ "$CUSTOM_NO_START" == 1 ]]; then
     echo 'Browser backend bootstrap deferred for custom/no-start installation.'
@@ -435,12 +470,14 @@ ensure_browser_backend() {
   driver="$(command -v geckodriver 2>/dev/null || true)"
   if [[ -n "$exe" && -x "$exe" && -n "$driver" && -x "$driver" ]]; then
     BROWSER_EXECUTABLE="$exe"
+    local private_browser_parent
     if command -v snap >/dev/null 2>&1 && snap list firefox >/dev/null 2>&1; then
-      BROWSER_PROFILE_ROOT="$HOME/snap/firefox/common/chatgpt-remote-commander/browser-profiles"
+      private_browser_parent="$HOME/snap/firefox/common/chatgpt-remote-commander"
     else
-      BROWSER_PROFILE_ROOT="$state_root/browser-profiles"
+      private_browser_parent="$state_root"
     fi
-    mkdir -p "$BROWSER_PROFILE_ROOT"
+    BROWSER_PROFILE_ROOT="$private_browser_parent/browser-profiles"
+    ensure_private_browser_profile_root "$private_browser_parent" "$BROWSER_PROFILE_ROOT" || return 1
     echo "BROWSER_BACKEND_PASS backend=firefox-webdriver executable=$exe driver=$driver profileRoot=$BROWSER_PROFILE_ROOT"
     return 0
   fi
@@ -479,6 +516,9 @@ install_cua_driver() {
 }
 
 write_local_config() {
+  local saved_umask
+  saved_umask="$(umask)"
+  umask 077
   local workspace="$HOME/source/repos"
   local state_root="${XDG_STATE_HOME:-$HOME/.local/state}/chatgpt-remote-commander"
   local backup_root="$HOME/.chatgpt-remote-commander/backups"
@@ -523,6 +563,7 @@ write_local_config() {
       --allowed-program git --allowed-program node --allowed-program npm
       --allowed-program npx --allowed-program python3 --allowed-program python
       --allowed-program dotnet --allowed-program cmake --allowed-program ninja)
+    [[ "$CUSTOM_NO_START" == 1 ]] && args+=(--delivery-root "$state_root/delivery")
   fi
   local cap
   [[ "$CUSTOM_NO_START" == 1 ]] || args+=(--provider-root "$state_root")
@@ -540,6 +581,7 @@ write_local_config() {
   else
     echo "Standard local policy active."
   fi
+  umask "$saved_umask"
 }
 
 install_linux_gui_backend() {
@@ -568,8 +610,13 @@ validate_installation() {
     qa_home="$(mktemp -d -t rc-install-qa-XXXXXXXX)" || return 1
     chmod 0700 "$qa_home"
     chown "$qa_user_uid:$qa_user_gid" "$qa_home"
-    for qa_script in check:qualification test:qualification audit; do
-      if ! runuser -u nobody -- env HOME="$qa_home" XDG_CACHE_HOME="$qa_home/.cache" PATH="$PATH" npm run "$qa_script"; then
+    local audit_head
+    audit_head="$(git -C "$INSTALL_DIR" rev-parse HEAD)" || return 1
+    [[ "$audit_head" =~ ^[0-9a-f]{40}$ ]] || return 1
+    for qa_script in check:qualification test:qualification audit:staged; do
+      local qa_args=()
+      if [[ "$qa_script" == audit:staged ]]; then qa_args=(-- "$audit_head"); fi
+      if ! runuser -u nobody -- env HOME="$qa_home" XDG_CACHE_HOME="$qa_home/.cache" PATH="$PATH" npm run "$qa_script" "${qa_args[@]}"; then
         echo "QUALIFICATION_UNPRIVILEGED_FAILED $qa_script" >&2
         qa_rc=1
         break
@@ -581,7 +628,9 @@ validate_installation() {
   fi
   npm run check:qualification
   npm run test:qualification
-  npm run audit
+  local audit_head
+  audit_head="$(git -C "$INSTALL_DIR" rev-parse HEAD)" || return 1
+  npm run audit:staged -- "$audit_head"
 }
 
 start_server() {

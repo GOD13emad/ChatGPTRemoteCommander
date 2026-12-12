@@ -134,6 +134,22 @@ export function createV2PrivatePairOperationGate({
     return c;
   }
 
+  // Both per-receipt admission and deferred native launch must reject an
+  // owner/epoch that changes while the asynchronous signed verifier runs.
+  async function verifyCurrentGrant({route,tool,args,ownerContext}){
+    const approved=await verifyExactNativeGrant(Object.freeze({
+      route,tool,arguments:args,ownerContext
+    }));
+    if(approved!==true)return false;
+    const currentSid=await readCurrentOwnerSidHash(),verifiedAt=now();
+    if(currentSid!==expectedOwnerSidHash)
+      fail('V2_PRIVATE_OPERATION_OWNER_CHANGED');
+    if(!Number.isSafeInteger(verifiedAt)
+      ||ownerContext.expiresAtMs<=verifiedAt)
+      fail('V2_PRIVATE_OPERATION_BINDING_REQUIRED');
+    return true;
+  }
+
   return Object.freeze({
     async execute({request,route,tool,arguments:args={}}={}){
       const frozenArgs=snapshotV2PrivateOperationArguments(args);
@@ -141,22 +157,35 @@ export function createV2PrivatePairOperationGate({
       if(r.hostId!==hostId||r.profileId!==profileId
         ||r.principalId!==principalId)
         fail('V2_PRIVATE_OPERATION_PAIR_MISMATCH');
-      // Do not run any caller-selected tool until the exact pair and native
-      // owner seat are reverified; a grant is *per action*, not per socket.
-      await verify(request,r);
+      // Each atomic pre-effect check samples fresh mTLS/native-owner proof
+      // exactly once, then binds that same immutable context to the exact
+      // signed grant check. The per-request WeakMap is never global, reused
+      // across checks, or supplied from RPC. The grant authority still
+      // independently verifies binding epoch, worker, route and revocation.
+      const currentCheck=new WeakMap();
       return executeV2BoundOperation(r,{
         observedCaller:async()=>{
-          await verify(request,r);
-          return Object.freeze({hostId,profileId,principalId,
-            conversationId:r.conversationId});
-        },
-        hasGrant:async(grantRoute,grantTool)=>{
           const c=await verify(request,r);
-          // This callback must check native signature, exact route/action,
-          // binding epoch, grant revision, expiry and revocation at each call.
-          return await verifyExactNativeGrant(Object.freeze({
-            route:grantRoute,tool:grantTool,arguments:frozenArgs,ownerContext:c
-          }))===true;
+          const identity=Object.freeze({hostId,profileId,principalId,
+            conversationId:r.conversationId});
+          currentCheck.set(identity,c);
+          return identity;
+        },
+        hasGrant:async(grantRoute,grantTool,identity)=>{
+          const c=currentCheck.get(identity);
+          if(!c)fail('V2_PRIVATE_OPERATION_OWNER_CONTEXT_REQUIRED');
+          currentCheck.delete(identity);
+          // Never rely on the prior owner WTS check if the seat changes
+          // between caller and grant checks (even with an injected verifier).
+          const currentSid=await readCurrentOwnerSidHash(),at=now();
+          if(currentSid!==expectedOwnerSidHash)
+            fail('V2_PRIVATE_OPERATION_OWNER_CHANGED');
+          if(!Number.isSafeInteger(at)||c.expiresAtMs<=at)
+            fail('V2_PRIVATE_OPERATION_BINDING_REQUIRED');
+          // Each receipt/lease stage re-attests a new owner identity;
+          // no cached pair/transport proof is used for the next stage.
+          return verifyCurrentGrant({route:grantRoute,tool:grantTool,
+            args:frozenArgs,ownerContext:c});
         },
         // Capture the already normalized and owner-verified route. A shared
         // physical-root coordinator must not reconstruct identity from a
@@ -172,9 +201,8 @@ export function createV2PrivatePairOperationGate({
         execute:r=>execute(r,frozenArgs,tool,Object.freeze({
           authorizeNativeLaunch:async()=>{
             const c=await verify(request,r);
-            return await verifyExactNativeGrant(Object.freeze({
-              route:r,tool,arguments:frozenArgs,ownerContext:c
-            }))===true;
+            return verifyCurrentGrant({route:r,tool,
+              args:frozenArgs,ownerContext:c});
           }
         }))
       },tool);

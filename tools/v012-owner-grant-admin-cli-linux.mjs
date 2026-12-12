@@ -13,6 +13,7 @@ const MODES=Object.freeze({
   '--approve-registration':'approve_worker_registration',
   '--register-signed-worker':'register_signed_worker',
   '--approve-operation-policy':'approve_operation_policy',
+  '--enable-once':'approve_persistent_owner_pair',
   '--revoke-operation-policy':'revoke_operation_policy',
   '--revoke-canary-worker':'revoke_canary_worker'
 });

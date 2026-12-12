@@ -1,3 +1,4 @@
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { access } from 'node:fs/promises';
@@ -15,7 +16,7 @@ export { guiToolDefinitions };
 
 const project = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const stopFile = path.join(project, 'var', 'GUI_STOP');
-const globalStopFile = process.platform === 'linux' ? path.join(process.env.XDG_STATE_HOME || path.join(process.env.HOME || '', '.local', 'state'), 'chatgpt-remote-commander', 'GUI_STOP') : null;
+const globalStopFile = process.platform === 'linux' ? path.join(os.homedir(),'.local','state','chatgpt-remote-commander','GUI_STOP') : null;
 const windowsHelper = path.join(project, 'tools', 'gui-control.ps1');
 // The Windows helper retains its existing process lifecycle. Linux routes are
 // selected on unleased admission, not when the boot-time MCP module imports.

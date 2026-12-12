@@ -64,8 +64,8 @@ test('owner-pinned private pair checks transport, native context and signed gran
   assert.equal(state.receipts,1);
   assert.equal(state.leases,1);
   assert.equal(state.grants,3);
-  assert.ok(state.attestations>=7);
-  assert.equal(state.ownerChecks,state.attestations*2);
+  assert.equal(state.attestations,3); // one fresh owner/transport proof at each grant stage
+  assert.equal(state.ownerChecks,state.attestations*4);
 });
 
 test('other account/host/profile cannot borrow same tunnel or invoke verifier',async t=>{
@@ -141,6 +141,31 @@ test('native owner changes during an awaited verification: no side effects',asyn
   assert.equal(state.leases,0);
 });
 
+test('OS owner change between verified caller and signed grant fails before lease',async()=>{
+  let reads=0;
+  const {gate,state}=setup({
+    readCurrentOwnerSidHash:async()=>++reads===3?'f'.repeat(64):SID
+  });
+  await assert.rejects(gate.execute(call()),{code:'V2_PRIVATE_OPERATION_OWNER_CHANGED'});
+  assert.equal(state.grants,0);
+  assert.equal(state.leases,0);
+  assert.equal(state.effects,0);
+});
+test('owner J01 epoch expiration during awaited grant preflight rejects without effects',async()=>{
+  let reads=0,clock=NOW;
+  const {gate,state}=setup({
+    now:()=>clock,
+    readCurrentOwnerSidHash:async()=>{
+      reads++;
+      if(reads===3)clock=NOW+60000;
+      return SID;
+    }
+  });
+  await assert.rejects(gate.execute(call()),{code:'V2_PRIVATE_OPERATION_BINDING_REQUIRED'});
+  assert.equal(state.grants,0);
+  assert.equal(state.leases,0);
+  assert.equal(state.effects,0);
+});
 test('malicious getter/proxy owner context is not evaluated',async()=>{
   let touched=0;
   for(const bad of [
@@ -289,7 +314,7 @@ test('two PRIVATE conversations on one pair resolve independent live owner bindi
   ]),[{chat:'chat1'},{chat:'chat2'}]);
   assert.ok(visited.includes('chat1')&&visited.includes('chat2'));
   assert.ok(grants.every(([requested,native])=>requested===native));
-  assert.equal(state.ownerChecks,state.attestations*2);
+  assert.equal(state.ownerChecks,state.attestations*4);
 });
 
 test('a stale native owner resolver cannot grant a second chat on the same PRIVATE tunnel',async()=>{
@@ -405,4 +430,56 @@ test('deferred launch capability rechecks the exact immutable action and live ow
     }
   });
   assert.deepEqual(await gate.execute({...call(),arguments:args}),{launches:0});
+});
+
+test('OS owner changes while final signed-grant verifier awaits: no Core effect',async()=>{
+  let changed=false,grants=0;
+  const {gate,state}=setup({
+    readCurrentOwnerSidHash:async()=>changed?'f'.repeat(64):SID,
+    verifyExactNativeGrant:async()=>{if(++grants===3)changed=true;return true;}
+  });
+  await assert.rejects(gate.execute(call()),{code:'V2_PRIVATE_OPERATION_OWNER_CHANGED'});
+  assert.equal(grants,3);
+  assert.equal(state.effects,0);
+});
+
+test('binding expires during final signed-grant verifier: no Core effect',async()=>{
+  let time=NOW,grants=0;
+  const {gate,state}=setup({
+    now:()=>time,
+    verifyExactNativeGrant:async()=>{if(++grants===3)time=NOW+60001;return true;}
+  });
+  await assert.rejects(gate.execute(call()),{code:'V2_PRIVATE_OPERATION_BINDING_REQUIRED'});
+  assert.equal(grants,3);
+  assert.equal(state.effects,0);
+});
+
+test('deferred signed grant must deny real launch when OS owner changes during verification',async()=>{
+  let changed=false,grants=0,launches=0;
+  const {gate}=setup({
+    readCurrentOwnerSidHash:async()=>changed?'f'.repeat(64):SID,
+    verifyExactNativeGrant:async()=>{if(++grants===4)changed=true;return true;},
+    execute:async(_route,_args,_tool,capability)=>{
+      if(await capability.authorizeNativeLaunch())launches++;
+      return {launches};
+    }
+  });
+  await assert.rejects(gate.execute(call()),{code:'V2_PRIVATE_OPERATION_OWNER_CHANGED'});
+  assert.equal(grants,4);
+  assert.equal(launches,0);
+});
+
+test('deferred signed grant must deny real launch if binding expires during verification',async()=>{
+  let time=NOW,grants=0,launches=0;
+  const {gate}=setup({
+    now:()=>time,
+    verifyExactNativeGrant:async()=>{if(++grants===4)time=NOW+60001;return true;},
+    execute:async(_route,_args,_tool,capability)=>{
+      if(await capability.authorizeNativeLaunch())launches++;
+      return {launches};
+    }
+  });
+  await assert.rejects(gate.execute(call()),{code:'V2_PRIVATE_OPERATION_BINDING_REQUIRED'});
+  assert.equal(grants,4);
+  assert.equal(launches,0);
 });

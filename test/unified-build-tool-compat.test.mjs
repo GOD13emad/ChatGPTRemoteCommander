@@ -31,3 +31,29 @@ test('installed electron-builder legacy glob and dir-compare retain callable min
     fs.rmSync(tmp,{force:true,recursive:true});
   }
 });
+
+// Validate the real ASAR creation path, not only glob.sync/dir-compare.
+// A direct glob v14 override with the legacy ASAR v3 silently deadlocks here.
+test('installed ASAR packs a real file using the secure glob dependency',async()=>{
+  const asar=pkg('@electron/asar');
+  const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-asar-dep-'));
+  try{
+    const source=path.join(tmp,'source'),output=path.join(tmp,'app.asar');
+    fs.mkdirSync(source);
+    fs.writeFileSync(path.join(source,'payload.txt'),'RC012_ASAR_COMPAT');
+    await asar.createPackage(source,output);
+    assert.ok(fs.statSync(output).size>0);
+    assert.equal(asar.extractFile(output,'payload.txt').toString('utf8'),'RC012_ASAR_COMPAT');
+  }finally{
+    fs.rmSync(tmp,{force:true,recursive:true});
+  }
+});
+
+test('the legacy temp cleanup path used by Squirrel dependencies remains functional',()=>{
+  const temp=pkg('temp').track();
+  const output=temp.mkdirSync('rc012-temp-clean-');
+  fs.writeFileSync(path.join(output,'receipt.txt'),'RC012');
+  const receipt=temp.cleanupSync();
+  assert.ok(receipt.dirs>=1);
+  assert.equal(fs.existsSync(output),false);
+});

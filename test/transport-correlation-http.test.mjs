@@ -38,7 +38,7 @@ async function stop(child){if(child&&child.exitCode===null){
 }}
 
 test('accepted tool audit maps forwarded transport request ID to durable correlation identity without raw arguments',async t=>{
-  const root=await fs.mkdtemp(path.join(os.tmpdir(),'rc-transport-correlation-'));
+  const root=await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()),'rc-transport-correlation-'));
   const serverRoot=path.join(root,'server'),dataRoot=path.join(root,'data'),deliveryRoot=path.join(root,'delivery');
   let running;
   try{
@@ -124,7 +124,7 @@ test('accepted tool audit maps forwarded transport request ID to durable correla
 // in test/async-operations.test.mjs. The legacy FULL_POWER HTTP listener must not
 // admit those actions without independently authenticated V2 ingress.
 test('legacy FULL_POWER HTTP cannot mint transport retries, execute file mutations or claim delivery',async()=>{
-  const root=await fs.mkdtemp(path.join(os.tmpdir(),'rc-transport-denied-'));
+  const root=await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()),'rc-transport-denied-'));
   const serverRoot=path.join(root,'server'),dataRoot=path.join(root,'data');
   let running;
   try{

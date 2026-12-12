@@ -46,18 +46,42 @@ function profileArgs(pid,profileId){
     &&args.filter(x=>x==='--profile').length===1;
 }
 
-function socketBelongsToPid(pid,port){
-  const key='0100007F:'+port.toString(16).toUpperCase().padStart(4,'0');
-  const tcp=fs.readFileSync('/proc/net/tcp','utf8');
-  let inode=null;
-  for(const line of tcp.split(/\r?\n/).slice(1)){
-    const fields=line.trim().split(/\s+/);
-    if(fields[1]===key&&fields[3]==='0A'){
-      if(inode!==null)return false;
-      inode=fields[9]; // kernel TCP inode (not a request-controlled identifier)
+// /proc/net/tcp and tcp6 both enumerate listening sockets. The health
+// endpoint is intentionally IPv4 loopback-only; any other listener on this
+// port (including wildcard or IPv6) invalidates the owner witness.
+export function resolveLinuxLoopbackListenerInode({tcpText,tcp6Text,port}={}){
+  if(typeof tcpText!=='string'||typeof tcp6Text!=='string'
+    ||!Number.isInteger(port)||port<1||port>65535)return null;
+  const portHex=port.toString(16).toUpperCase().padStart(4,'0');
+  const inodes=[];
+  function inspect(source,ipv4Only){
+    for(const line of source.split(/\r?\n/).slice(1)){
+      if(!line.trim())continue;
+      const fields=line.trim().split(/\s+/);
+      if(fields[3]!=='0A')continue;
+      const local=fields[1];
+      if(typeof local!=='string')return false;
+      const separator=local.lastIndexOf(':');
+      if(separator<=0)return false;
+      if(local.slice(separator+1).toUpperCase()!==portHex)continue;
+      if(!ipv4Only||local.slice(0,separator).toUpperCase()!=='0100007F'
+        ||fields.length<10||!/^\d+$/.test(fields[9]))return false;
+      inodes.push(fields[9]);
     }
+    return true;
   }
-  if(typeof inode!=='string'||!/^\d+$/.test(inode))return false;
+  // IPv6 is deliberately unsupported for this endpoint. Failing to read the
+  // tcp6 table is also fail-closed in socketBelongsToPid below.
+  if(!inspect(tcpText,true)||!inspect(tcp6Text,false)||inodes.length!==1)
+    return null;
+  return inodes[0];
+}
+function socketBelongsToPid(pid,port){
+  const inode=resolveLinuxLoopbackListenerInode({
+    tcpText:fs.readFileSync('/proc/net/tcp','utf8'),
+    tcp6Text:fs.readFileSync('/proc/net/tcp6','utf8'),port
+  });
+  if(typeof inode!=='string')return false;
   let found=0;
   for(const fd of fs.readdirSync('/proc/'+pid+'/fd')){
     try{if(fs.readlinkSync('/proc/'+pid+'/fd/'+fd)==='socket:['+inode+']')found++;}

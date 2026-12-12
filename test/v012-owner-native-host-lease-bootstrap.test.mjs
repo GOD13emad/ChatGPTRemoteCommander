@@ -6,7 +6,7 @@ import path from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
 import {createV012OwnerNativeHostLease}
-  from '../src/v012-owner-native-host-lease-bootstrap.mjs';
+  from '../src/owner-native-host-lease-bootstrap.mjs';
 import {ensureWindowsMonitorDirectories}
   from '../src/browser-companion-windows-private.mjs';
 

@@ -8,6 +8,7 @@ import { createInterface } from 'node:readline';
 import { resolveBrowserStagedUpload } from '../src/browser-file-transfer-guard.mjs';
 import { downloadSameOriginCdp } from './browser-transfer-native.mjs';
 import { validateWebDriverSessionId } from '../src/browser-local-endpoint-guard.mjs';
+import { findTrustedSystemBrowserExecutable as which, windowsOwnerBrowserRoots } from '../src/browser-trusted-executable-search.mjs';
 
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const safeCode=e=>/^[A-Z][A-Z0-9_]{1,79}$/.test(e?.browserCode??e?.message??'')?(e.browserCode??e.message):'BROWSER_NATIVE_FAILED';
@@ -33,18 +34,14 @@ const redactUrl=value=>{
  }catch{return {url:null,queryRedacted:false,fragmentRedacted:false,schemeRedacted:false};}
 };
 const exists=p=>{try{return fs.statSync(p).isFile();}catch{return false;}};
-function which(name){
- for(const dir of String(process.env.PATH??'').split(path.delimiter).filter(Boolean)){
-  const p=path.join(dir,name);if(exists(p))return p;
- }
- return null;
-}
+
 function detectFirefox(explicit){
  if(typeof explicit==='string'&&explicit&&exists(explicit)&&/firefox/i.test(path.basename(explicit)))return path.resolve(explicit);
- const winCandidates=process.platform==='win32'?[
-  path.join(process.env['ProgramFiles(x86)']||'C:\\Program Files (x86)','Mozilla Firefox','firefox.exe'),
-  path.join(process.env.ProgramFiles||'C:\\Program Files','Mozilla Firefox','firefox.exe'),
-  path.join(process.env.LOCALAPPDATA||path.join(os.homedir(),'AppData','Local'),'Mozilla Firefox','firefox.exe')
+ const roots=windowsOwnerBrowserRoots();
+ const winCandidates=roots?[
+  path.join(roots.programFilesX86,'Mozilla Firefox','firefox.exe'),
+  path.join(roots.programFiles,'Mozilla Firefox','firefox.exe'),
+  path.join(roots.localAppData,'Mozilla Firefox','firefox.exe')
  ]:[];
  for(const p of [which('firefox.exe'),which('firefox'),...winCandidates,'/usr/bin/firefox','/snap/bin/firefox'])if(p&&exists(p))return path.resolve(p);
  return null;
@@ -52,15 +49,23 @@ function detectFirefox(explicit){
 function detectGecko(){
  // PATH and LOCALAPPDATA are ambient input, not executable authorization.
  // Use only owner-installed adapter locations or known OS package paths.
- const home=os.homedir();
- const ownerLocal=path.join(home,'.local','share','chatgpt-remote-commander','adapters','geckodriver','geckodriver');
- const ownerBin=path.join(home,'.local','bin','geckodriver');
- const ownerLocalWin=path.join(home,'AppData','Local','ChatGPTRemoteCommander','adapters','geckodriver','geckodriver.exe');
+ // HOME/USERPROFILE can be changed by a caller and are not executable
+ // provenance. Use the OS-registered owner home, or fail closed for the
+ // owner-local discovery candidates.
+ let home=null;
+ try{
+  const ownerHome=os.userInfo().homedir;
+  if(typeof ownerHome==='string'&&path.isAbsolute(ownerHome))
+    home=path.resolve(ownerHome);
+ }catch{/* no ambient HOME fallback */}
+ const ownerLocal=home?path.join(home,'.local','share','chatgpt-remote-commander','adapters','geckodriver','geckodriver'):null;
+ const ownerBin=home?path.join(home,'.local','bin','geckodriver'):null;
+ const ownerLocalWin=home?path.join(home,'AppData','Local','ChatGPTRemoteCommander','adapters','geckodriver','geckodriver.exe'):null;
  const candidates=process.platform==='win32'
    ?[ownerLocalWin,'C:\\Program Files\\Mozilla Firefox\\geckodriver.exe',
      'C:\\Program Files (x86)\\Mozilla Firefox\\geckodriver.exe']
    :[ownerLocal,ownerBin,'/snap/bin/geckodriver','/usr/bin/geckodriver','/usr/local/bin/geckodriver'];
- for(const file of candidates)if(exists(file))return path.resolve(file);
+ for(const file of candidates)if(file&&exists(file))return path.resolve(file);
  return null;
 }
 async function freePort(){

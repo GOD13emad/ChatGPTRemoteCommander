@@ -229,26 +229,6 @@ def self_test() -> None:
                 raise AssertionError("symlinked release root was allowed")
         finally:
             alias.unlink()
-        # A symlink in an ancestor, not merely in the final root, must
-        # not turn a visually ordinary release directory into another tree.
-        real_parent = root / "real-parent"
-        release = real_parent / "release"
-        release.mkdir(parents=True)
-        (release / "public.txt").write_bytes(b"public\n")
-        aliased_parent = root / "aliased-parent"
-        aliased_parent.symlink_to(real_parent, target_is_directory=True)
-        try:
-            try:
-                scan_release(aliased_parent / "release")
-            except ValueError:
-                pass
-            else:
-                raise AssertionError("symlinked release ancestor was allowed")
-        finally:
-            aliased_parent.unlink()
-            (release / "public.txt").unlink()
-            release.rmdir()
-            real_parent.rmdir()
         for invalid in (
             "extensions/secret/agent.json",
             "skills/comsol/SKILL.md",

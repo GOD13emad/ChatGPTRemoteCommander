@@ -33,16 +33,44 @@ export function resolvePinnedWorkspaceDriverExecutable(platform=process.platform
  return path.join(os.homedir(),'.local','share',
    'chatgpt-remote-commander','adapters','cua-driver','v0.38.0','cua-driver');
 }
+export function isWindowsInteractiveLogonGroups(output){
+ // Only the OS token's third CSV field (the SID) is authoritative. A group
+ // display name containing S-1-5-4, or an ambient SESSIONNAME, proves nothing.
+ if(typeof output!=='string'||output.length>256*1024)return false;
+ const sids=new Set();
+ for(const row of output.split(/\r?\n/)){
+  const match=/^"(?:[^"]|"")*","(?:[^"]|"")*","(S-\d+(?:-\d+)+)","(?:[^"]|"")*"\s*$/.exec(row);
+  if(match)sids.add(match[1]);
+ }
+ return sids.has('S-1-5-4')&&!sids.has('S-1-5-6');
+}
 export async function defaultOwnerSession({platform=process.platform,env=process.env}={}){
  if(platform==='win32'){
-  let user;
-  try{({stdout:user}=await execFileAsync('whoami.exe',[],{timeout:3000,windowsHide:true}));}
-  catch{return false;}
-  return !/\\system\s*$/i.test(user.trim())&&user.trim().includes('\\')&&
-    env.SESSIONNAME!=='Services';
+  let user,groups;
+  try{
+   ({stdout:user}=await execFileAsync('whoami.exe',[],{timeout:3000,windowsHide:true}));
+   ({stdout:groups}=await execFileAsync('whoami.exe',['/groups','/fo','csv','/nh'],
+     {timeout:3000,windowsHide:true,maxBuffer:512*1024}));
+  }catch{return false;}
+  // A Windows service may supply SESSIONNAME=Console. Require native
+  // INTERACTIVE logon membership and exclude SERVICE logons instead.
+  return typeof user==='string'&&!/\\system\s*$/i.test(user.trim())&&
+    user.trim().includes('\\')&&isWindowsInteractiveLogonGroups(groups);
  }
- if(platform==='linux')return typeof process.getuid==='function'&&process.getuid()!==0&&
-   typeof env.XDG_RUNTIME_DIR==='string'&&env.XDG_RUNTIME_DIR.startsWith('/run/user/');
+ if(platform==='linux'){
+  // Ambient XDG_RUNTIME_DIR is not owner identity: bind it to the native UID
+  // and a private, canonical OS runtime directory before reporting readiness.
+  const uid=process.getuid?.();
+  if(!Number.isSafeInteger(uid)||uid<1)return false;
+  const dir='/run/user/'+uid;
+  if(env?.XDG_RUNTIME_DIR!==dir)return false;
+  try{
+   const st=await fs.lstat(dir);
+   if(!st.isDirectory()||st.isSymbolicLink()||st.uid!==uid||
+     (st.mode&0o077)!==0)return false;
+   return await fs.realpath(dir)===dir;
+  }catch{return false;}
+ }
  return false;
 }
 export function resolveOwnerCuaPipe(env=process.env){
@@ -326,9 +354,15 @@ export function createWorkspaceController({callDriver=defaultCuaCall,nativeCall=
    if(!['brave','chrome','msedge','firefox'].includes(input.application))
     throw fail('AGENTOS_NATIVE_APPLICATION_INVALID');
    if(name==='workspace_native_ui_observe'){
+    if(busy.has(id))throw fail('WORKSPACE_TARGET_BUSY');
+    busy.add(id);
+    try{
+    // A failed refresh must not leave the previous action snapshot usable.
+    nativeSnapshots.delete(id);
     const value=await nativeCall('Observe',input,{platform,env});
+    const targetUncertain=pending.has('native:'+id)||!!await journal.pending('native:'+id);
     const indexed=new Map();
-    for(const e of value.elements??[]){
+    for(const e of Array.isArray(value?.elements)?value.elements:[]){
      if(e.enabled===true&&typeof e.fingerprint==='string'&&
         (e.invokeAvailable===true||e.valueAvailable===true)){
       indexed.set(e.fingerprint,{name:e.name,enabled:e.enabled,
@@ -337,18 +371,21 @@ export function createWorkspaceController({callDriver=defaultCuaCall,nativeCall=
      }
     }
     const snapshotId='n'+randomBytes(4).toString('hex');
-    const ownerVerified=value.ok===true&&value.pid===input.pid&&
-      value.windowHandle===input.windowId&&value.provider==='windows-uia-native'&&
-      value.physicalInputTouched===false&&value.foregroundTouched===false&&
+    const ownerVerified=value?.ok===true&&Array.isArray(value.elements)&&value.mode==='NATIVE_UIA_OBSERVE'&&
+      value.pid===input.pid&&value.windowHandle===input.windowId&&
+      value.application===input.application&&value.provider==='windows-uia-native'&&
+      value.physicalInputTouched===false&&value.foregroundStatus==='PRESERVED'&&value.foregroundTouched===false&&
       typeof value.principalSid==='string'&&/^S-1-[0-9]+(?:-[0-9]+){2,15}$/.test(value.principalSid);
-    nativeSnapshots.set(id,{at:now(),elements:indexed,snapshotId,application:input.application,
-      ownerVerified,pid:input.pid,windowId:input.windowId,
-      ownerSid:ownerVerified?value.principalSid:null});
-    return {ok:true,mode:'NATIVE_UIA_READ_ONLY',target:id,application:input.application,
-      provider:'windows-uia-native',snapshotId,
-      targetUncertain:pending.has('native:'+id)||!!await journal.pending('native:'+id),
-      physicalInputTouched:false,focusChanged:value.foregroundTouched??null,
-      focusStatus:value.foregroundStatus,value};
+    const observedAt=now();
+    const usable=ownerVerified&&Number.isSafeInteger(observedAt)&&observedAt>=0;
+    if(usable)nativeSnapshots.set(id,{at:observedAt,elements:indexed,snapshotId,application:input.application,
+      ownerVerified,pid:input.pid,windowId:input.windowId,ownerSid:value.principalSid});
+    return {ok:usable,mode:'NATIVE_UIA_READ_ONLY',target:id,application:input.application,
+      provider:'windows-uia-native',snapshotId:usable?snapshotId:null,
+      targetUncertain,
+      physicalInputTouched:value?.physicalInputTouched??null,focusChanged:value?.foregroundTouched??null,
+      focusStatus:value?.foregroundStatus??null,...(usable?{value}:{})};
+    }finally{busy.delete(id);}
    }
    const isSetValue=name==='workspace_native_ui_set_value';
    const operation=isSetValue?'SetValue':'Invoke';
@@ -360,11 +397,14 @@ export function createWorkspaceController({callDriver=defaultCuaCall,nativeCall=
       (!isSetValue||(typeof input.value==='string'&&input.value.length>=1&&input.value.length<=1024&&!input.value.includes('\0')));
    if(!contractOk)throw fail(isSetValue?'AGENTOS_NATIVE_SET_VALUE_CONTRACT_INVALID':'AGENTOS_NATIVE_INVOKE_CONTRACT_INVALID');
    if(seen.has(input.requestId))throw fail('WORKSPACE_DUPLICATE_REQUEST_NO_REPLAY');
-   if(busy.has(id)||pending.has('native:'+id)||await journal.pending('native:'+id))
+   if(busy.has(id)||pending.has('native:'+id)||await journal.pending('native:'+id)||
+     busy.has(id)||pending.has('native:'+id))
     throw fail('WORKSPACE_TARGET_RECONCILIATION_REQUIRED');
    const snap=nativeSnapshots.get(id);
    const entry=snap?.elements.get(input.fingerprint);
-   if(!snap||snap.application!==input.application||now()-snap.at>60000||!entry||
+   const observedNow=now();
+   if(!snap||snap.ownerVerified!==true||snap.pid!==input.pid||snap.windowId!==input.windowId||
+     snap.application!==input.application||!Number.isSafeInteger(observedNow)||observedNow<snap.at||observedNow-snap.at>60000||!entry||
      entry.name!==input.controlName||entry.enabled!==true||
      (isSetValue?!entry.valueAvailable:!entry.invokeAvailable))
     throw fail('AGENTOS_FRESH_EXACT_UIA_ELEMENT_REQUIRED');
@@ -418,20 +458,49 @@ export function createWorkspaceController({callDriver=defaultCuaCall,nativeCall=
      {type:'text',text:JSON.stringify(details)}],__structuredContent:details};
   }
   if(name==='workspace_window_observe'){
-   const v=await call('get_window_state',{pid:input.pid,window_id:input.windowId,
-     include_screenshot:false,tree_format:'elements',max_elements:Math.min(input.maxElements??50,150),timeout_ms:4000,
-     session});
-   const sid=v?.snapshot_id??v?.snapshotId;
-   if(typeof sid==='string'&&/^s[0-9a-f]{8}$/.test(sid)){
-    const editable=Array.isArray(v?.elements)?v.elements.filter(x=>
+   // Share the target-local effect lock with observation. A concurrent read
+   // must not replace the driver's token generation during an admitted effect,
+   // and a second refresh must not complete out of order.
+   if(busy.has(id))throw fail('WORKSPACE_TARGET_BUSY');
+   busy.add(id);
+   try{
+    // An unsuccessful refresh must not leave the former action token admissible.
+    snapshots.delete(id);
+    const v=await call('get_window_state',{pid:input.pid,window_id:input.windowId,
+      include_screenshot:false,tree_format:'elements',max_elements:Math.min(input.maxElements??50,150),timeout_ms:4000,
+      session});
+    const sid=v?.snapshot_id??v?.snapshotId;
+    // CUA Linux may fall back to another same-name AT-SPI application when
+    // exact PID resolution fails. Matching response metadata alone is not
+    // independent tree attestation. Reject contradictory or missing frame
+    // evidence; never disclose a known-mismatched tree or admit its tokens.
+    const frames=Array.isArray(v?.elements)?v.elements.filter(e=>e?.depth===0&&
+      ['dialog','window','frame','alert','file chooser'].includes(e?.role)):[];
+    const frameConsistent=platform!=='linux'||(frames.length===1&&
+      typeof v?.window_title==='string'&&v.window_title.trim().length>0&&
+      typeof frames[0].label==='string'&&frames[0].label.trim()===v.window_title.trim());
+    const at=now();
+    const valid=v?.pid===input.pid&&v?.window_id===input.windowId&&v?.degraded!==true&&
+      v?.status!=='refused'&&typeof sid==='string'&&/^s[0-9a-f]{8}$/.test(sid)&&
+      Array.isArray(v.elements)&&frameConsistent&&Number.isSafeInteger(at)&&at>=0;
+    const targetUncertain=pending.has(id)||!!await journal.pending(id);
+    if(!valid)return {ok:false,mode:'READ_ONLY',code:'WORKSPACE_WINDOW_OBSERVATION_UNVERIFIED',
+      focusChanged:null,targetUncertain,snapshotId:null};
+    const counts=new Map();
+    for(const e of v.elements){
+      if(typeof e?.element_token==='string'&&TOKEN.test(e.element_token)&&e.element_token.startsWith(sid+':'))
+        counts.set(e.element_token,(counts.get(e.element_token)??0)+1);
+    }
+    const eligible=v.elements.filter(e=>e?.enabled===true&&counts.get(e?.element_token)===1);
+    const tokens=new Set(eligible.map(e=>e.element_token));
+    const editable=eligible.filter(x=>
       (x?.role==='entry'||(x?.role==='text'&&Array.isArray(x?.actions)&&x.actions.includes('SetFocus')))&&
-      typeof x?.element_token==='string'&&x.element_token.startsWith(sid+':')&&
       typeof x?.label==='string'&&x.label.length>0&&x.label.length<=150).map(x=>
-      ({token:x.element_token,label:x.label,enabled:x.enabled!==false})):[];
-    snapshots.set(id,{id:sid,at:now(),editable});
-   }
-   return {ok:true,mode:'READ_ONLY',focusChanged:false,targetUncertain:pending.has(id)||!!await journal.pending(id),
-     snapshotId:sid??null,value:v};
+      ({token:x.element_token,label:x.label,enabled:true}));
+    snapshots.set(id,{id:sid,at,editable,tokens});
+    return {ok:true,mode:'READ_ONLY',focusChanged:false,targetUncertain,
+      snapshotId:sid,value:v};
+   }finally{busy.delete(id);}
   }
   if(name==='workspace_browser_inspect'){
    const session='rcws-'+input.pid+'-'+input.windowId;
@@ -518,7 +587,7 @@ export function createWorkspaceController({callDriver=defaultCuaCall,nativeCall=
        native.windows.some(w=>w?.pid===input.pid&&w?.window_id===input.windowId))
      throw fail('WORKSPACE_TARGET_GONE_NOT_PROVEN');
    }else if(!shot||(isBrowser||isNative?shot.snapshotId:shot.id)!==input.snapshotId||
-             now()-shot.at>60000)
+             (isNative&&shot.ownerVerified!==true)||now()<shot.at||now()-shot.at>60000)
     throw fail('WORKSPACE_FRESH_SNAPSHOT_REQUIRED');
    await journal.resolve(key,p);
    pending.delete(key);if(isNative)nativeSnapshots.delete(id);
@@ -533,8 +602,11 @@ export function createWorkspaceController({callDriver=defaultCuaCall,nativeCall=
   if(pending.has(id)||await journal.pending(id))throw fail('WORKSPACE_TARGET_RECONCILIATION_REQUIRED');
   if(busy.has(id))throw fail('WORKSPACE_TARGET_BUSY');
   const shot=snapshots.get(id);
-  if(!shot||now()-shot.at>60000||!input.elementToken.startsWith(shot.id+':'))
+  const observedNow=now();
+  if(!shot||!Number.isSafeInteger(observedNow)||observedNow<shot.at||observedNow-shot.at>60000||
+     !input.elementToken.startsWith(shot.id+':'))
     throw fail('WORKSPACE_FRESH_SNAPSHOT_REQUIRED');
+  if(!shot.tokens?.has(input.elementToken))throw fail('WORKSPACE_ELEMENT_TARGET_UNVERIFIED');
   const typing=name==='workspace_window_type';
   if(typing){
    if(typeof input.text!=='string'||input.text.length<1||input.text.length>1024||
@@ -551,7 +623,7 @@ export function createWorkspaceController({callDriver=defaultCuaCall,nativeCall=
    handle=await journal.begin(id,name,input.requestId);
    const effect=await call(typing?'type_text':'click',{target:{kind:'window',pid:input.pid,window_id:input.windowId},
      element_token:input.elementToken,...(typing?{text:input.text}:{}),delivery_mode:'background',
-     session:'rcws-'+input.pid+'-'+input.windowId});
+     session});
    const refused=effect?.status==='refused'&&typeof effect?.refusal?.code==='string';
    if(refused){await journal.resolve(id,handle);return {ok:false,mode:'BACKGROUND_TARGETED',status:'REFUSED_NO_EFFECT',
      code:effect.refusal.code,scope:'TARGET_ONLY',replayed:false,
@@ -610,7 +682,7 @@ export function assertWorkspaceToolPolicy(config,name,args={}){
   // Power Mode + GUI enabled, exact target checks and per-effect owner authorization remain mandatory.
   if(['workspace_native_ui_set_value','workspace_native_ui_invoke'].includes(name)&&
     power.guiControl?.enabled!==true)throw fail('WORKSPACE_GUI_INPUT_POLICY_DENIED');
-  if(name==='workspace_native_ui_invoke'&&args.foregroundChangeAuthorized===true&&
+  if(['workspace_native_ui_set_value','workspace_native_ui_invoke'].includes(name)&&args.foregroundChangeAuthorized===true&&
     power.guiControl?.allowWindowFocus!==true)throw fail('WORKSPACE_GUI_WINDOW_FOCUS_POLICY_DENIED');
  }
 }

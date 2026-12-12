@@ -3,10 +3,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {spawn} from 'node:child_process';
-import {createV012HostGlobalOperationLease} from '../src/v012-host-global-operation-lease.mjs';
+import {spawn,spawnSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
+import {createV012HostGlobalOperationLease} from '../src/host-global-operation-lease.mjs';
 import {createV012SharedPhysicalRootFence}
-  from '../src/v012-shared-physical-root-fence.mjs';
+  from '../src/shared-physical-root-fence.mjs';
 import {WorkflowStore} from '../src/workflow-store.mjs';
 
 const HOST='fixture-host';
@@ -81,15 +82,29 @@ function waitExit(child,timeoutMs=10000){
   });
 }
 if(process.argv[2]==='--holder'){
-  const [root,owner]=process.argv.slice(3);
-  const lease=createV012HostGlobalOperationLease({directory:owner,hostId:HOST});
+  // Reopen only the dedicated owner-private disposable fixture selected
+  // by the parent process's cwd. An argv path cannot choose a lease root.
+  const deny=()=>{throw Error('ROOT_FENCE_PRIVATE_TEST_FIXTURE_REQUIRED');};
+  if(process.platform==='win32'||process.argv.length!==3)deny();
+  const top=fs.realpathSync.native(process.cwd());
+  const temporary=fs.realpathSync.native(os.tmpdir());
+  if(path.dirname(top)!==temporary||
+    !/^rc012-root-fence-[A-Za-z0-9]{6}$/.test(path.basename(top)))deny();
+  const f={top,owner:path.join(top,'owner'),data:path.join(top,'data'),root:path.join(top,'project')};
+  for(const directory of [f.top,f.owner,f.data,f.root]){
+    const st=fs.lstatSync(directory,{throwIfNoEntry:false});
+    if(!st?.isDirectory()||st.isSymbolicLink()||
+      fs.realpathSync.native(directory)!==directory||st.uid!==process.getuid()||
+      (st.mode&0o077)!==0)deny();
+  }
+  const lease=createV012HostGlobalOperationLease({directory:f.owner,hostId:HOST});
   const native={hostId:HOST,withLease:(resource,work)=>lease.withLease(resource,work)};
   const fence=createV012SharedPhysicalRootFence({
-    nativeHostLease:native,hostId:HOST,allowedRoots:[root],resolveTrustedRouteRoot:()=>root
+    nativeHostLease:native,hostId:HOST,allowedRoots:[f.root],resolveTrustedRouteRoot:()=>f.root
   });
   try{
     await fence.withDirectRouteLease(route(),async()=>{
-      process.stdout.write('HOLDER_ACQUIRED\n');
+      process.stdout.write('HOLDER_READY:'+JSON.stringify({top:f.top,owner:f.owner,data:f.data,root:f.root})+'\nHOLDER_ACQUIRED\n');
       await new Promise((resolve,reject)=>{
         process.stdin.once('data',resolve);process.stdin.once('error',reject);
       });
@@ -97,16 +112,41 @@ if(process.argv[2]==='--holder'){
     process.stdout.write('HOLDER_RELEASED\n');
   }finally{lease.close();}
 }else{
-  test('two physical OS processes contend for the same canonical root and resume after release', {skip:process.platform==='win32'?'Linux native factory; Windows native ACL suite is separate':false},async()=>{
-    const f=fixture();let child=null;const holder=newFence(f),worker=newFence(f);
-    let store;
+  test('holder refuses unrelated cwd and caller-supplied fixture roots before creating lease storage',
+    {skip:process.platform==='win32'?'Linux native fixture; Windows ACL separate':false},()=>{
+    const f=fixture();
+    const unrelated=fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()),'rc012-unrelated-'));
     try{
-      store=newStore(f,worker.fence);
-      child=spawn(process.execPath,[new URL(import.meta.url).pathname,'--holder',f.root,f.owner],{
-        stdio:['pipe','pipe','pipe']});
+      fs.mkdirSync(path.join(unrelated,'owner'),{mode:0o700});
+      const run=(cwd,args)=>spawnSync(process.execPath,[fileURLToPath(import.meta.url),'--holder',...args],{
+        cwd,input:'done\n',encoding:'utf8',timeout:5000
+      });
+      const invalid=run(unrelated,[f.top]);
+      assert.notEqual(invalid.status,0);
+      assert.match(invalid.stderr,/ROOT_FENCE_PRIVATE_TEST_FIXTURE_REQUIRED/);
+      assert.deepEqual(fs.readdirSync(f.owner),[]);
+      assert.deepEqual(fs.readdirSync(path.join(unrelated,'owner')),[]);
+      const cwdDenied=run(unrelated,[]);
+      assert.notEqual(cwdDenied.status,0);
+      assert.match(cwdDenied.stderr,/ROOT_FENCE_PRIVATE_TEST_FIXTURE_REQUIRED/);
+      assert.deepEqual(fs.readdirSync(path.join(unrelated,'owner')),[]);
+    }finally{f.cleanup();fs.rmSync(unrelated,{recursive:true,force:true});}
+  });
+  test('two physical OS processes contend for the same canonical root and resume after release', {skip:process.platform==='win32'?'Linux native factory; Windows native ACL suite is separate':false},async()=>{
+    let f,child=null,holder,worker,store;
+    try{
+      f=fixture();
+      child=spawn(process.execPath,[fileURLToPath(import.meta.url),'--holder'],{
+        cwd:f.top,stdio:['pipe','pipe','pipe']});
       let childErr='';
       child.stderr.on('data',v=>childErr+=v);
-      await waitMarker(child,'HOLDER_ACQUIRED');
+      const output=await waitMarker(child,'HOLDER_ACQUIRED');
+      const readyLine=output.split(/\r?\n/).find(line=>line.startsWith('HOLDER_READY:'));
+      if(!readyLine)throw Error('CHILD_ROOT_NOT_PUBLISHED');
+      const info=JSON.parse(readyLine.slice('HOLDER_READY:'.length));
+      assert.deepEqual(info,{top:f.top,owner:f.owner,data:f.data,root:f.root},
+        'holder must use the exact parent-owned disposable root');
+      holder=newFence(f);worker=newFence(f);store=newStore(f,worker.fence);
       let dispatched=0;
       await assert.rejects(
         ()=>invoke(store,async()=>{dispatched++;return{ok:true};}),
@@ -121,7 +161,7 @@ if(process.argv[2]==='--holder'){
       assert.equal(dispatched,1);
     }finally{
       if(child){child.kill();await waitExit(child).catch(()=>{});}
-      store?.close();worker.close();holder.close();f.cleanup();
+      store?.close();worker?.close();holder?.close();f?.cleanup();
     }
   });
 

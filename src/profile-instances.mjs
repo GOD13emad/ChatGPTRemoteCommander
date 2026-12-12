@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { migrateCapabilityConfig, FULL_WORKFLOW_EXECUTION_TOOLS, normalizeCapabilityProfile } from './capability-profile.mjs';
-import { applyProjectRunnerConfig } from './project-runner-config.mjs';
+import { applyProjectRunnerBoundary } from './project-runner-config.mjs';
 
 const PROFILE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const LOCAL_WIN = /^[A-Za-z]:[\\/]/;
@@ -92,7 +92,7 @@ export function buildProfileInstance({
   const hasLocalRunnerProvider = Boolean(config.durableWorkflows?.runner?.provider?.kind);
   const engineExplicitlyDisabled = config.capabilityProfile.disabledCapabilities.includes('workflow.project_engine');
   const runnerPolicy = hasLocalRunnerProvider || engineExplicitlyDisabled
-    ? applyProjectRunnerConfig(config)
+    ? applyProjectRunnerBoundary(config)
     : { config, status: config.durableWorkflows?.runner?.enabled === true ? 'NO_LOCAL_COMMAND_PROVIDER' : 'RUNNER_DISABLED' };
   const effectiveConfig = runnerPolicy.config;
   const json = JSON.stringify(effectiveConfig, null, 2) + '\n';
@@ -112,4 +112,37 @@ export function validateInstanceRecord(record) {
   validateLocalAbsolute(record.configPath);
   if (typeof record.configSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(record.configSha256)) throw new Error('PROFILE_INSTANCE_RECORD_INVALID');
   return record;
+}
+
+// A metadata-only naming preflight. Account labels come from an explicit
+// owner inventory, never from machine names or display aliases. This is
+// deliberately not a rename executor or an authorization decision.
+export function inspectProfileNaming({ current, desired, occupied = [], platform = process.platform } = {}) {
+  current = validateProfileName(current);
+  desired = validateProfileName(desired);
+  if (!['win32', 'linux', 'darwin'].includes(platform) || !Array.isArray(occupied) || occupied.length > 1000)
+    throw new Error('PROFILE_NAMING_INVENTORY_INVALID');
+  // Treat case-only collisions conservatively on every platform so that a
+  // portable account inventory can never propose two indistinguishable labels.
+  const key = name => name.toLowerCase();
+  const namespaces = new Set(['tunnel', 'instance', 'route', 'service', 'native', 'state']);
+  const conflicts = new Set();
+  for (const entry of occupied) {
+    if (!entry || !namespaces.has(entry.namespace))
+      throw new Error('PROFILE_NAMING_INVENTORY_INVALID');
+    const name = validateProfileName(entry.name);
+    if (key(name) === key(desired) && name !== current) conflicts.add(entry.namespace);
+  }
+  const reserved = ['default', 'chatgpt-remote-commander'].includes(key(desired));
+  const result = reserved ? 'RESERVED_TARGET'
+    : conflicts.size ? 'TARGET_OCCUPIED'
+    : current === desired ? 'ALREADY_NAMED'
+    : key(current) === key(desired) ? 'CASE_ONLY_REVIEW_REQUIRED'
+    : 'RENAME_REVIEW_REQUIRED';
+  return Object.freeze({
+    current, desired, result,
+    conflicts: Object.freeze([...conflicts].sort()),
+    technicalNameMatches: result === 'ALREADY_NAMED',
+    executionAuthorized: false
+  });
 }

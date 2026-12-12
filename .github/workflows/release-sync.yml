@@ -3,7 +3,7 @@ name: Release Sync
 on:
   push:
     branches: [main, integration/v012-unsigned-approval-20261110]
-    tags: ['v0.12.0']
+    tags: ['v0.12.1']
   pull_request:
     paths:
       - '.github/workflows/release-sync.yml'
@@ -12,6 +12,8 @@ on:
       - 'docs/release-train-0.11.json'
       - 'docs/release-train-0.12.json'
       - 'tools/verify-v012-publish-readiness.mjs'
+      - 'tools/v012-publish-readiness-core.mjs'
+      - 'tools/report-v012-publish-readiness.mjs'
       - 'tools/universal-install/release-admission-0.12.mjs'
       - 'tools/universal-install/managed-updates.mjs'
       - 'tools/universal-install/native-release-inventory.mjs'
@@ -41,7 +43,7 @@ on:
       - 'test/unsigned-windows-release-policy.test.mjs'
       - 'tools/verify-windows-release-policy.mjs'
       - 'docs/UNSIGNED_WINDOWS_RELEASE_POLICY.*'
-      - 'docs/RELEASE_0.12.0.md'
+      - 'docs/RELEASE_0.12.1.md'
 
 permissions:
   contents: read
@@ -115,10 +117,12 @@ jobs:
           "signed=$(([string]$valid).ToLowerInvariant())" >> $env:GITHUB_OUTPUT
           Write-Output ("FINAL_SETUP_AUTHENTICODE_STATUS=" + $signature.Status)
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: github.event_name != 'pull_request'
         with:
           name: remote-commander-windows-setup
           path: dist/installer/Remote-Commander-Setup-v*.exe
           if-no-files-found: error
+          retention-days: 7
 
   build-linux-bootstrap:
     runs-on: ubuntu-latest
@@ -221,7 +225,7 @@ jobs:
           echo "V012_QA_GITHUB_ATTESTATION_VERIFIED_NO_PROMOTE sha=$GITHUB_SHA"
 
   publish:
-    if: github.event_name == 'push' && github.ref == 'refs/tags/v0.12.0'
+    if: github.event_name == 'push' && github.ref == 'refs/tags/v0.12.1'
     needs: [build-windows-setup, build-linux-bootstrap]
     runs-on: ubuntu-latest
     permissions:

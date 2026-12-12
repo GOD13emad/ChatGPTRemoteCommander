@@ -35,11 +35,13 @@ test('read-only probe is before Administrator and ProgramData mutation guards',(
   assert.match(server,/exit 42/);
 });
 
-function withProgramData(value, original=process.env) {
-  // Windows env variables are case-insensitive. Reconstruct the fixture env
-  // without any spelling of PROGRAMDATA, then add exactly one fixed key.
-  const entries=Object.entries(original).filter(([key])=>key.toLowerCase()!=='programdata');
-  return {...Object.fromEntries(entries),PROGRAMDATA:value};
+function withProgramData(value) {
+  // Windows env variables are case-insensitive. Avoid duplicate PROGRAMDATA /
+  // ProgramData keys because the child process may retain the original.
+  const env=Object.fromEntries(Object.entries(process.env)
+    .filter(([key]) => key.toLowerCase() !== 'programdata'));
+  env.PROGRAMDATA=value;
+  return env;
 }
 
 test('fixture replaces all ProgramData spellings without modifying the input',()=>{

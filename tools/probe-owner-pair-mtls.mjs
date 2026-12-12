@@ -61,6 +61,9 @@ async function main(){
     function probe(authenticated){
       return new Promise(resolve=>{
         const req=https.request({
+          // Use an independent TLS socket for each client identity: otherwise
+          // Node 22 may reuse the prior authenticated HTTPS keep-alive socket.
+          agent:false,
           host:'127.0.0.1',port,path:'/mcp',method:'GET',
           secureContext:tls.createSecureContext({ca:certs['ca.crt'],
             ...(authenticated?{cert:certs['client.crt'],key:certs['client.key']}:{})}),

@@ -105,6 +105,39 @@ export function deriveCapabilitySet(config = {}) {
   return [...out].sort();
 }
 
+
+// RC-HYBRID-DUAL-AI-20261208: intent-only contract for the ONE Hybrid Router.
+// Capability profile is configuration, never a proof of current ChatGPT
+// identity, enrolled native owner, signed Worker scope, or OS authorization.
+// Consumers MUST use the central owner/client Broker before any effect.
+export function deriveHybridRouteIntent(config = {}) {
+  const profile = config?.capabilityProfile ?? {};
+  const rawTier = profile?.tier;
+  const tier = ['STANDARD', 'FULL_POWER', 'FULL_ACCESS'].includes(rawTier) ? rawTier : 'STANDARD';
+  const disabled = Array.isArray(profile?.disabledCapabilities) ? profile.disabledCapabilities : [];
+  const powerRequested = (tier === 'FULL_POWER' || tier === 'FULL_ACCESS')
+    && profile?.explicitlyAuthorized === true && config?.powerMode?.enabled === true;
+  const browserEligible = powerRequested && config?.powerMode?.browserControl?.enabled === true
+    && !disabled.includes('browser.background');
+  const workflowsRequested = browserEligible && config?.durableWorkflows?.enabled === true
+    && !disabled.includes('workflow.durable');
+  return Object.freeze({
+    contract: 'rc-hybrid-route-intent/1',
+    tier,
+    preferredBrowserRoute: browserEligible ? 'EXISTING_SAME_OWNER_VIA_BROKER' : 'OWNED_ISOLATED',
+    browserWorkflowsRequested: workflowsRequested,
+    backgroundFirst: true,
+    requireVerifiedCurrentAIClient: true,
+    requireNativeOwnerSession: true,
+    requireScopedSignedWorkerForEffects: true,
+    requireExactTargetAndRevocation: true,
+    nativeCredentialHandling: 'OWNER_OS_ONLY_NO_EXPORT',
+    foregroundPolicy: 'EXPLICIT_CURRENT_TARGET_ONLY',
+    effectiveSessionReuseGrant: false,
+    effectiveWorkflowGrant: false
+  });
+}
+
 export function normalizeCapabilityProfile(profile, config, { id = 'default', legacyExplicit = false } = {}) {
   const current = profile && typeof profile === 'object' && !Array.isArray(profile) ? clone(profile) : {};
   const inferredFull = config?.powerMode?.enabled === true && config?.powerMode?.fullFilesystem === true;
@@ -124,46 +157,32 @@ export function normalizeCapabilityProfile(profile, config, { id = 'default', le
 }
 
 export function mergeConfigDefaults(defaultConfig, existingConfig) {
-  const next = clone(defaultConfig);
-  const existing = clone(existingConfig);
-  // JSON values may introduce entirely new object branches or arrays. Inspect
-  // every descendant before copying any imported data, including branches
-  // that would otherwise be retained unchanged by the recursive merge.
-  const assertSafeTree = root => {
-    const pending = [root];
-    while (pending.length) {
-      const current = pending.pop();
-      if (!current || typeof current !== 'object') continue;
-      for (const [key, value] of Object.entries(current)) {
-        if (key === '__proto__' || key === 'constructor' || key === 'prototype') {
-          throw new Error('CAPABILITY_CONFIG_UNSAFE_KEY');
-        }
-        if (value && typeof value === 'object') pending.push(value);
-      }
+  // Use Map rather than writing arbitrary persisted keys to object properties.
+  // Object.fromEntries produces data properties, never prototype setters.
+  const forbidden = new Set(['__proto__', 'constructor', 'prototype']);
+  const safeCopy = value => {
+    if (Array.isArray(value)) return value.map(safeCopy);
+    if (value && typeof value === 'object') {
+      return Object.fromEntries(Object.entries(value)
+        .filter(([key]) => !forbidden.has(key))
+        .map(([key, nested]) => [key, safeCopy(nested)]));
     }
+    return value;
   };
-  assertSafeTree(next);
-  assertSafeTree(existing);
   const merge = (target, source) => {
-    // A Map never follows inherited object properties and does not expose an
-    // attacker-controlled JavaScript object setter during the merge.
-    const fields = new Map(Object.entries(target));
-    for (const [key, value] of Object.entries(source ?? {})) {
-      // Persisted JSON is data, never a route through Object.prototype or
-      // constructor.prototype. Reject at every nested merge boundary.
-      if (key === '__proto__' || key === 'constructor' || key === 'prototype') {
-        throw new Error('CAPABILITY_CONFIG_UNSAFE_KEY');
+    const result = new Map(Object.entries(target));
+    for (const [key, value] of Object.entries(source)) {
+      const previous = result.get(key);
+      if (value && typeof value === 'object' && !Array.isArray(value) &&
+          previous && typeof previous === 'object' && !Array.isArray(previous)) {
+        result.set(key, merge(previous, value));
+      } else {
+        result.set(key, value);
       }
-      const previous = fields.get(key);
-      const merged = value && typeof value === 'object' && !Array.isArray(value)
-        && previous && typeof previous === 'object' && !Array.isArray(previous)
-        ? merge(previous, value) : clone(value);
-      fields.set(key, merged);
     }
-    // Object.fromEntries defines own data properties without invoking setters.
-    return Object.fromEntries(fields);
+    return Object.fromEntries(result);
   };
-  return merge(next, existing);
+  return merge(safeCopy(clone(defaultConfig)), safeCopy(clone(existingConfig)));
 }
 
 export function migrateCapabilityConfig({
@@ -336,6 +355,11 @@ export function migrateCapabilityConfig({
     disabledCapabilities: [...disabled].sort(),
     source: requestFullAccess ? 'native-broker-verified-enrollment' : requestPower || requestStandard ? 'explicit-user-authorization' : prior.source
   }, next, { id: profileId, legacyExplicit: hadExisting });
+  // This is only a ROUTING PREFERENCE. The effective owner-profile and
+  // workflow permissions stay false until the independent native Broker
+  // admits the current owner, current AI client, scope and signed Worker.
+  next.powerMode.browserControl.requestedRoutePreference =
+    deriveHybridRouteIntent(next).preferredBrowserRoute;
 
   return {
     config: next,

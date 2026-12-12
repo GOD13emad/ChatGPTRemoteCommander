@@ -7,7 +7,7 @@ import {createHash} from 'node:crypto';
 import {mkdtempSync,rmSync,lstatSync,realpathSync,readFileSync,mkdirSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
-import {fileURLToPath} from 'node:url';
+import {fileURLToPath,pathToFileURL} from 'node:url';
 
 const SHA=/^[a-f0-9]{40}$/;
 const FILES=Object.freeze([
@@ -21,17 +21,17 @@ const TEST=fileURLToPath(new URL('../v101-v2-protected-ingress-interop.test.mjs'
 function fail(code){throw Object.assign(new Error(code),{code});}
 export function parseArgs(args){
   if(!Array.isArray(args)||args.length!==2)fail('V101_INTEROP_EXACT_SOURCE_AND_SHA_REQUIRED');
-  const result=Object.create(null);
+  const result=new Map();
   for(const input of args){
     if(typeof input!=='string')fail('V101_INTEROP_ARGUMENT_INVALID');
     const at=input.indexOf('='),key=input.slice(0,at),value=input.slice(at+1);
     if(at<=0||!value||!['--v2-repo','--commit'].includes(key)
-      ||Object.hasOwn(result,key))fail('V101_INTEROP_ARGUMENT_INVALID');
-    result[key]=value;
+      ||result.has(key))fail('V101_INTEROP_ARGUMENT_INVALID');
+    result.set(key,value);
   }
-  if(!path.isAbsolute(result['--v2-repo'])||!SHA.test(result['--commit']))
+  if(!path.isAbsolute(result.get('--v2-repo'))||!SHA.test(result.get('--commit')))
     fail('V101_INTEROP_PIN_REQUIRED');
-  return {repository:path.resolve(result['--v2-repo']),commit:result['--commit']};
+  return {repository:path.resolve(result.get('--v2-repo')),commit:result.get('--commit')};
 }
 function run(program,args,options={}){
   const result=spawnSync(program,args,{
@@ -52,6 +52,45 @@ function safeEnv(extra={}){
       out[key]=process.env[key];
   return {...out,...extra};
 }
+function runVerifiedInteropStage(stage){
+  // The trusted wrapper verifies an exact Git commit or an explicit
+  // content SHA-256 BEFORE this entrypoint is assembled. This runner never
+  // accepts an environment-selected source root.
+  const runner=path.join(stage,'pinned-source-interop.test.mjs');
+  const source=[
+    "import {createV2CandidateHttpIngress} from './src/v2-mcp-http-ingress.mjs';",
+    'import {registerPinnedV101V2InteropTests} from '+JSON.stringify(pathToFileURL(TEST).href)+';',
+    'registerPinnedV101V2InteropTests({createV2CandidateHttpIngress});',
+    ''
+  ].join('\n');
+  writeFileSync(runner,source,{flag:'wx',mode:0o600});
+  return spawnSync(process.execPath,['--test',runner],{
+    cwd:path.dirname(TEST),encoding:'utf8',windowsHide:true,
+    timeout:30000,maxBuffer:1024*1024,stdio:['ignore','pipe','pipe'],
+    env:safeEnv()
+  });
+}
+// Anchor freshly extracted bytes to the OS-canonical identity of the
+// exclusive staging directory. Windows pathname casing and runner TEMP
+// spelling are not a file alias, but a symlink/hardlink of extracted contents
+// still must fail. Never trust a parent or file created by the archive.
+export function verifyPinnedInteropExtractedStage(stage){
+  const root=lstatSync(stage);
+  if(!root.isDirectory()||root.isSymbolicLink())
+    fail('V101_INTEROP_EXTRACTED_SOURCE_INVALID');
+  const canonical=realpathSync.native(stage);
+  const same=(a,b)=>process.platform==='win32'
+    ?a.toLowerCase()===b.toLowerCase():a===b;
+  for(const relative of FILES){
+    const source=path.join(stage,relative),parent=path.dirname(source);
+    const entry=lstatSync(source),dir=lstatSync(parent);
+    if(!entry.isFile()||entry.isSymbolicLink()||entry.nlink!==1
+      ||!dir.isDirectory()||dir.isSymbolicLink()
+      ||!same(realpathSync.native(source),path.join(canonical,relative)))
+      fail('V101_INTEROP_EXTRACTED_SOURCE_INVALID');
+  }
+  return true;
+}
 export function runPinnedInterop({repository,commit}){
   const st=lstatSync(repository);
   if(!st.isDirectory()||st.isSymbolicLink())fail('V101_INTEROP_REPOSITORY_INVALID');
@@ -68,18 +107,9 @@ export function runPinnedInterop({repository,commit}){
     run('git',[...git,'archive','--format=tar','--output='+archive,
       commit,'--',...FILES],{env});
     run('tar',['-xf',archive,'-C',scratch],{env});
-    for(const relative of FILES){
-      const source=path.join(scratch,relative);
-      const entry=lstatSync(source);
-      if(!entry.isFile()||entry.isSymbolicLink()
-         ||realpathSync.native(source)!==path.resolve(source))
-        fail('V101_INTEROP_EXTRACTED_SOURCE_INVALID');
-    }
-    const test=spawnSync(process.execPath,['--test',TEST],{
-      cwd:path.dirname(TEST),encoding:'utf8',windowsHide:true,
-      timeout:30000,maxBuffer:1024*1024,stdio:['ignore','pipe','pipe'],
-      env:safeEnv({RC_V2_CANDIDATE_ROOT:scratch})
-    });
+    verifyPinnedInteropExtractedStage(scratch);
+
+    const test=runVerifiedInteropStage(scratch);
     if(test.stdout)process.stdout.write(test.stdout);
     if(test.stderr)process.stderr.write(test.stderr);
     if(test.error||test.signal||test.status!==0)
@@ -109,28 +139,28 @@ export function isVersionAtLeast(actual,required){
 }
 export function parseCandidateArgs(args){
   if(!Array.isArray(args)||args.length<2||args.length>3)fail('V101_CANDIDATE_ARGUMENTS_INVALID');
-  const values=Object.create(null);
+  const values=new Map();
   for(const s of args){
     if(typeof s!=='string')fail('V101_CANDIDATE_ARGUMENTS_INVALID');
     if(s==='--inspect'){
-      if(Object.hasOwn(values,'--inspect'))fail('V101_CANDIDATE_ARGUMENTS_INVALID');
-      values['--inspect']=true;continue;
+      if(values.has('--inspect'))fail('V101_CANDIDATE_ARGUMENTS_INVALID');
+      values.set('--inspect',true);continue;
     }
     const k=s.slice(0,s.indexOf('=')),v=s.slice(s.indexOf('=')+1);
     if(!['--candidate-root','--minimum-version','--source-sha256'].includes(k)
-       ||s.indexOf('=')<1||!v||Object.hasOwn(values,k))fail('V101_CANDIDATE_ARGUMENTS_INVALID');
-    values[k]=v;
+       ||s.indexOf('=')<1||!v||values.has(k))fail('V101_CANDIDATE_ARGUMENTS_INVALID');
+    values.set(k,v);
   }
-  if(!path.isAbsolute(values['--candidate-root']??''))fail('V101_CANDIDATE_ROOT_ABSOLUTE_REQUIRED');
-  versionParts(values['--minimum-version']);
-  if(values['--inspect']){
-    if(Object.hasOwn(values,'--source-sha256'))fail('V101_CANDIDATE_ARGUMENTS_INVALID');
-  }else if(!PIN_SHA.test(values['--source-sha256']??''))fail('V101_CANDIDATE_DIGEST_REQUIRED');
+  if(!path.isAbsolute(values.get('--candidate-root')??''))fail('V101_CANDIDATE_ROOT_ABSOLUTE_REQUIRED');
+  versionParts(values.get('--minimum-version'));
+  if(values.get('--inspect')){
+    if(values.has('--source-sha256'))fail('V101_CANDIDATE_ARGUMENTS_INVALID');
+  }else if(!PIN_SHA.test(values.get('--source-sha256')??''))fail('V101_CANDIDATE_DIGEST_REQUIRED');
   return {
-    root:path.resolve(values['--candidate-root']),
-    minimumVersion:values['--minimum-version'],
-    digest:values['--source-sha256']??null,
-    inspect:values['--inspect']===true
+    root:path.resolve(values.get('--candidate-root')),
+    minimumVersion:values.get('--minimum-version'),
+    digest:values.get('--source-sha256')??null,
+    inspect:values.get('--inspect')===true
   };
 }
 function candidateSource(root){
@@ -177,11 +207,7 @@ export function runVersionedCandidateInterop({root,minimumVersion,digest,inspect
     }
     if(candidateSource(scratch).digest!==digest||
       candidateSource(root).digest!==digest)fail('V101_CANDIDATE_CHANGED_DURING_STAGE');
-    const result=spawnSync(process.execPath,['--test',TEST],{
-      cwd:path.dirname(TEST),encoding:'utf8',windowsHide:true,
-      timeout:30000,maxBuffer:1024*1024,stdio:['ignore','pipe','pipe'],
-      env:safeEnv({RC_V2_CANDIDATE_ROOT:scratch})
-    });
+    const result=runVerifiedInteropStage(scratch);
     if(result.stdout)process.stdout.write(result.stdout);
     if(result.stderr)process.stderr.write(result.stderr);
     if(result.error||result.signal||result.status!==0)fail('V101_CANDIDATE_INTEROP_TEST_FAILED');

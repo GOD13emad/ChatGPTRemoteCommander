@@ -6,8 +6,8 @@ import path from 'node:path';
 import {generateKeyPairSync,createHash,sign} from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
 import {spawnSync} from 'node:child_process';
-import {NATIVE_CESSATION_CERTIFICATE_DOMAIN,encodeNativeCessationCertificateClaims} from '../src/v012-native-cessation-certificate.mjs';
-import {openNativeCessationEvidenceArchive as open} from '../src/v012-native-cessation-evidence-archive.mjs';
+import {NATIVE_CESSATION_CERTIFICATE_DOMAIN,encodeNativeCessationCertificateClaims} from '../src/native-cessation-certificate.mjs';
+import {openNativeCessationEvidenceArchive as open} from '../src/native-cessation-evidence-archive.mjs';
 const sha=x=>createHash('sha256').update(x).digest('hex');
 const now=1780000000000;
 function fixture(){
@@ -50,7 +50,7 @@ test('public evidence archive persists exact proof, refuses overwrite and revali
     const publicFile=path.join(root,'public-expectation.json');
     fs.writeFileSync(publicFile,JSON.stringify({expected:f.expected,publicKeyPem:f.publicKeyPem,now}),{mode:0o600,flag:'wx'});
     const child=spawnSync(process.execPath,['--input-type=module','-e',
-      "import fs from 'node:fs';import {openNativeCessationEvidenceArchive as open} from './src/v012-native-cessation-evidence-archive.mjs';"+
+      "import fs from 'node:fs';import {openNativeCessationEvidenceArchive as open} from './src/native-cessation-evidence-archive.mjs';"+
       "const a=open({directory:process.argv[1]});try{const r=a.read(JSON.parse(fs.readFileSync(process.argv[2],'utf8')));console.log(r?'ARCHIVE_RECOVERY_VERIFIED':'DENIED');}finally{a.close();}",
       root,publicFile],{cwd:path.resolve(import.meta.dirname,'..'),encoding:'utf8',timeout:10000});
     assert.equal(child.status,0,child.stderr);

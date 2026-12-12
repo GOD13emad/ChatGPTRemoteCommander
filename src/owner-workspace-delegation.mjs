@@ -7,6 +7,40 @@ const AUTH=/^[a-f0-9]{64}$/;
 const handle=/^[1-9][0-9]{0,18}$/;
 const firefox=/^firefox(?:\.exe)?$/i;
 const error=code=>{throw Error('OWNER_WORKSPACE_'+code);};
+// Bound native fetch response bytes before allocating the full reply. The
+// text-only injected response fallback preserves existing test doubles.
+async function readBoundedOwnerInventoryReply(response){
+ const body=response.body;
+ if(typeof body?.getReader!=='function'){
+  let text;
+  try{text=await response.text();}catch{error('TRANSPORT_UNAVAILABLE');}
+  if(typeof text!=='string'||text.length>192000)error('RESPONSE_TOO_LARGE');
+  return text;
+ }
+ const reader=body.getReader();
+ const decoder=new TextDecoder();
+ const parts=[];
+ let received=0,finished=false;
+ try{
+  while(true){
+   const {done,value}=await reader.read();
+   if(done){finished=true;break;}
+   if(!(value instanceof Uint8Array))error('RESPONSE_INVALID');
+   received+=value.byteLength;
+   if(received>192000)error('RESPONSE_TOO_LARGE');
+   parts.push(decoder.decode(value,{stream:true}));
+  }
+  parts.push(decoder.decode());
+  return parts.join('');
+ }catch(e){
+  if(e?.message==='OWNER_WORKSPACE_RESPONSE_TOO_LARGE'
+   ||e?.message==='OWNER_WORKSPACE_RESPONSE_INVALID')throw e;
+  error('TRANSPORT_UNAVAILABLE');
+ }finally{
+  if(!finished){try{void reader.cancel().catch(()=>{});}catch{}}
+  reader.releaseLock();
+ }
+}
 export function createOwnerWorkspaceReadOnlyProxy({
  config,primaryStatus,platform=process.platform,fetchImpl=globalThis.fetch,
  readFileImpl=async file=>(await readPinnedPowerFile(file,68)).toString('utf8')
@@ -15,10 +49,12 @@ export function createOwnerWorkspaceReadOnlyProxy({
  if(policy?.enabled!==true)return null;
  if(platform!=='win32')error('WINDOWS_ONLY');
  if(config?.powerMode?.guiControl?.enabled!==true)error('CORE_GUI_DISABLED');
- if(!Number.isSafeInteger(policy.port)||policy.port<1024||policy.port>65535)error('PORT_INVALID');
+ if(policy.port!==48838&&policy.port!==48839)error('PORT_INVALID');
  if(typeof policy.authFile!=='string'||!path.win32.isAbsolute(policy.authFile))error('AUTH_PATH_INVALID');
  if(typeof primaryStatus!=='function'||typeof fetchImpl!=='function')error('DEPENDENCIES_INVALID');
- const endpoint='http://127.0.0.1:'+policy.port+'/mcp';
+ // Fixed reviewed owner agent endpoint; arbitrary local ports are refused before auth read.
+ const endpoint=policy.port===48839
+  ?'http://127.0.0.1:48839/mcp':'http://127.0.0.1:48838/mcp';
  return {
   async execute(name,args={}){
    if(name!=='workspace_target_list')return {handled:false};
@@ -51,9 +87,7 @@ export function createOwnerWorkspaceReadOnlyProxy({
     });
    }catch{error('TRANSPORT_UNAVAILABLE');}
    if(response.status!==200)error('TRANSPORT_REJECTED');
-   let text;
-   try{text=await response.text();}catch{error('TRANSPORT_UNAVAILABLE');}
-   if(typeof text!=='string'||text.length>192000)error('RESPONSE_TOO_LARGE');
+   const text=await readBoundedOwnerInventoryReply(response);
    let data;
    try{data=JSON.parse(text);}catch{error('RESPONSE_INVALID');}
    if(data?.jsonrpc!=='2.0'||data?.id!==1||data.error||data.result?.isError===true)

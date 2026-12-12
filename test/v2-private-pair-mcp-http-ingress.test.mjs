@@ -68,7 +68,7 @@ test('PRIVATE MCP exposes discovery only over independently trusted mTLS',async(
   const list=await f.send(envelope('tools/list'));
   assert.equal(list.status,200);
   assert.deepEqual(list.data.result.tools.map(t=>t.name),
-    ['v2_private_owner_bind','v2_workflow_step']);
+    ['v2_private_status','v2_private_owner_bind','v2_workflow_step']);
   assert.equal(f.state.bound,0);
   assert.equal(f.state.operations,0);
   assert.equal(list.headers['cache-control'],'no-store');
@@ -246,7 +246,7 @@ test('one private Tunnel advertises multiple Core tools and resolves native rout
   const listed=await send(envelope('tools/list'));
   assert.equal(listed.status,200);
   assert.deepEqual(listed.data.result.tools.map(t=>t.name),[
-    'v2_private_owner_bind','v2_workflow_step',
+    'v2_private_status','v2_private_owner_bind','v2_workflow_step',
     'read_text','gui_click','browser_navigate'
   ]);
   assert.equal(log.canonical,0);
@@ -341,7 +341,7 @@ test('large owner-approved Core catalog remains available on one PRIVATE Tunnel'
   await ingress.handle(makeRequest(envelope('tools/list')),res);
   assert.equal(res.status,200);
   assert.ok(Number(res.headers['content-length'])>65536);
-  assert.equal(JSON.parse(String(res.buffer)).result.tools.length,50);
+  assert.equal(JSON.parse(String(res.buffer)).result.tools.length,51);
 });
 
 test('direct operations require distinct owner-issued routes, not a reused J01 enrollment or JSON-RPC id',async()=>{
@@ -433,7 +433,7 @@ test('PRIVATE MCP supports stateless modern 2026-07-28 discovery, list and exact
   const tools=await f.send(list,modernOptions(list));
   assert.equal(tools.status,200);
   assert.equal(tools.data.result.resultType,'complete');
-  assert.equal(tools.data.result.tools.length,2);
+  assert.equal(tools.data.result.tools.length,3);
   assert.equal(tools.data.result.cacheScope,'private');
   assert.equal(f.state.bound,0);
   const bind=modernMessage('tools/call',{name:'v2_private_owner_bind',arguments:{}});
@@ -778,4 +778,344 @@ test('private ingress diagnostics reveal only bounded machine error classes',()=
      new Proxy({},{get(){throw Error('SECRET');}})]){
   assert.equal(safePrivateIngressErrorCode(x),'UNCLASSIFIED');
  }
+});
+
+
+// Practical phone-optional policy: no J01 for authenticated connection
+// diagnostics; no ability to invoke any protected or host-level action.
+test('PRIVATE status is prompt-free on trusted mTLS+session; phone and Bluetooth optional',async()=>{
+  const f=fixture();
+  const result=await f.send(tool('v2_private_status',{}));
+  assert.equal(result.status,200);
+  assert.equal(result.data.result.isError,false);
+  const x=JSON.parse(result.data.result.content[0].text);
+  assert.equal(x.status,'AUTHENTICATED_PRIVATE_PAIR');
+  assert.equal(x.scope,'READ_ONLY_CONNECTION_DIAGNOSTIC');
+  assert.equal(x.phoneRequired,false);
+  assert.equal(x.bluetoothRequired,false);
+  assert.equal(x.ownerActionAuthorized,false);
+  assert.equal(x.workerGrantIssued,false);
+  assert.equal(x.hostToolExecuted,false);
+  assert.equal(f.state.bound,0);
+  assert.equal(f.state.operations,0);
+});
+
+test('PRIVATE status cannot bypass mTLS, attested conversation or input schema',async()=>{
+  const f=fixture();
+  for(const opts of [{tls:false},{authorized:false},
+    {headers:['Authorization','Bearer ordinary-user']}]) {
+    const r=await f.send(tool('v2_private_status',{}),opts);
+    assert.notEqual(r.status,200);
+  }
+  for(const params of [[],{command:'run_shell'},
+    {allowFullAccess:true},{phoneRequired:false},{bluetoothRequired:false}]){
+    const r=await f.send(tool('v2_private_status',params));
+    assert.equal(r.status,200);
+    assert.equal(r.data.result.isError,true);
+  }
+  const bad=createV2PrivatePairMcpIngress({
+    attestTransport:async()=>({authenticated:true,
+      peerType:'owner-pinned-private-tunnel-mtls',
+      sessionSource:'native-owner-private-pair'}),
+    resolveTrustedConversation:async()=>null,
+    ownerStack:{requestOwnerBinding:async()=>{throw Error('MUST_NOT_BIND');}},
+    operationGate:{execute:async()=>{throw Error('MUST_NOT_RUN');}}
+  });
+  const result=response();
+  await bad.handle(makeRequest(tool('v2_private_status',{})),result);
+  assert.equal(result.status,403);
+  assert.equal(f.state.bound,0);
+  assert.equal(f.state.operations,0);
+});
+
+test('PRIVATE status keeps real system_status and host tools on the original protected path',async()=>{
+  const f=fixture();
+  assert.equal((await f.send(tool('v2_private_status',{}))).status,200);
+  const raw=await f.send(tool('system_status',{}));
+  assert.equal(raw.status,200);
+  assert.equal(raw.data.result.isError,true);
+  assert.equal(f.state.operations,0);
+  const protectedCall=await f.send(tool('v2_workflow_step',{
+    route:route(),tool:'run_shell',arguments:{command:'echo safe'}
+  }));
+  assert.equal(protectedCall.data.result.isError,false);
+  assert.equal(f.state.operations,1);
+});
+
+test('no-argument private status and owner bind accept omitted or null MCP arguments',async()=>{
+  const f=fixture();
+  const noStatus=await f.send(tool('v2_private_status',undefined));
+  assert.equal(noStatus.status,200);
+  assert.equal(noStatus.data.result.isError,false);
+  const nullStatus=await f.send(tool('v2_private_status',null));
+  assert.equal(nullStatus.status,200);
+  assert.equal(nullStatus.data.result.isError,false);
+  assert.equal(f.state.bound,0);
+  assert.equal(f.state.operations,0);
+  const noBind=await f.send(tool('v2_private_owner_bind',undefined));
+  assert.equal(noBind.status,200);
+  assert.equal(noBind.data.result.isError,false);
+  const nullBind=await f.send(tool('v2_private_owner_bind',null));
+  assert.equal(nullBind.status,200);
+  assert.equal(nullBind.data.result.isError,false);
+  assert.equal(f.state.bound,2);
+  assert.equal(f.state.operations,0);
+});
+
+
+// Production direct tools may restore a previously enrolled pair from its
+// owner-controlled registry. No new native-owner prompt is requested via MCP.
+test('authenticated Core tool automatically restores the SAME prior owner-approved pair after Core restart',async()=>{
+ const state={restored:0,toolCalls:0,enabled:false};
+ const trustedRoute=route();
+ const ingress=createV2PrivatePairMcpIngress({
+   attestTransport:async()=>({authenticated:true,
+     peerType:'owner-pinned-private-tunnel-mtls',
+     sessionSource:'native-owner-private-pair'}),
+   resolveTrustedConversation:async()=>({
+     source:'native-conversation-attested',sessionHandle:'chat1'
+   }),
+   ownerStack:{
+     requestOwnerBinding:async()=>{throw Error('MUST_NOT_OPEN_NEW_OWNER_DIALOG');},
+     restoreOwnerBinding:async({sessionHandle})=>{
+       assert.equal(sessionHandle,'chat1');
+       state.restored++;
+       state.enabled=true;
+       return {restoredApprovedPair:true};
+     },
+     nativeSessionBindings:{
+       resolveNativeRoute:async()=>{
+         if(!state.enabled)throw Object.assign(Error('NO_BIND'),{
+           code:'V2_SESSION_NOT_BOUND'
+         });
+         return {...trustedRoute,operationId:'owner-bind'};
+       }
+     }
+   },
+   trustedToolCatalog:[{name:'read_text',description:'Allowed',
+     inputSchema:{type:'object',additionalProperties:false,
+       required:['path'],properties:{path:{type:'string'}}}}],
+   validateToolInput:async()=>true,
+   resolveTrustedToolRoute:async()=>trustedRoute,
+   operationGate:{execute:async({tool})=>{
+     assert.equal(tool,'read_text');state.toolCalls++;
+     return {ok:true};
+   }}
+ });
+ const invoke=async opts=>{
+  const res=response();
+  await ingress.handle(makeRequest(tool('read_text',{path:'hello'}),opts),res);
+  return res;
+ };
+ const noTLS=await invoke({tls:false});
+ assert.equal(noTLS.status,403);
+ assert.equal(state.restored,0);
+ const accepted=await invoke();
+ assert.equal(accepted.status,200);
+ assert.equal(JSON.parse(accepted.buffer).result.isError,false);
+ assert.equal(state.restored,1);
+ assert.equal(state.toolCalls,1);
+ const repeated=await invoke();
+ assert.equal(repeated.status,200);
+ assert.equal(state.restored,1,'no repeat lookup or dialog after initial restoration');
+ assert.equal(state.toolCalls,2);
+});
+test('direct Core tool never opens first-time owner approval if no persisted enrollment exists',async()=>{
+ const ingress=createV2PrivatePairMcpIngress({
+   attestTransport:async()=>({authenticated:true,
+     peerType:'owner-pinned-private-tunnel-mtls',
+     sessionSource:'native-owner-private-pair'}),
+   resolveTrustedConversation:async()=>({
+     source:'native-conversation-attested',sessionHandle:'chat1'}),
+   ownerStack:{
+     requestOwnerBinding:async()=>{throw Error('MUST_NOT_PROMPT');},
+     restoreOwnerBinding:async()=>{throw Object.assign(Error('not enrolled'),{
+       code:'V2_SESSION_PERSISTENT_GRANT_ABSENT'
+     });},
+     nativeSessionBindings:{
+       resolveNativeRoute:async()=>{throw Object.assign(Error('not bound'),{
+         code:'V2_SESSION_NOT_BOUND'
+       });}
+     }
+   },
+   trustedToolCatalog:[{name:'read_text',description:'Allowed',
+     inputSchema:{type:'object',additionalProperties:false,
+       required:['path'],properties:{path:{type:'string'}}}}],
+   validateToolInput:async()=>true,
+   resolveTrustedToolRoute:async()=>route(),
+   operationGate:{execute:async()=>{throw Error('UNAUTHORIZED_HOST_EFFECT');}}
+ });
+ const res=response();
+ await ingress.handle(makeRequest(tool('read_text',{path:'hello'})),res);
+ assert.equal(res.status,503);
+ assert.deepEqual(JSON.parse(res.buffer),{
+   error:'private_owner_admission_unavailable'
+ });
+});
+
+// Regression: a native Windows owner/PID observation may take 10+ seconds;
+// the exact pinned legacy startup handshake must deny before the Tunnel
+// client's 2-second probe expires. It must NEVER grant discovery or effects.
+test('slow native startup observer fails closed within client deadline',async()=>{
+ let resolveLate,attestCalls=0,ownerCalls=0,effects=0;
+ const slow=new Promise(resolve=>{resolveLate=resolve;});
+ const ingress=createV2PrivatePairMcpIngress({
+  isPinnedBootstrapPeer:()=>true,
+  attestTransport:async()=>{attestCalls++;return slow;},
+  resolveTrustedConversation:async()=>{throw Error('MUST_NOT_RESOLVE_CHAT');},
+  ownerStack:{requestOwnerBinding:async()=>{ownerCalls++;}},
+  operationGate:{execute:async()=>{effects++;}}
+ });
+ const msg=envelope('initialize',{protocolVersion:'2025-11-25',
+  capabilities:{},clientInfo:{name:'bounded-probe',version:'1'}});
+ const res=response(),started=Date.now();
+ try{
+  await ingress.handle(makeRequest(msg),res);
+  assert.equal(res.status,401);
+  assert.deepEqual(JSON.parse(String(res.buffer)),{error:'trusted_transport_required'});
+  assert.ok(Date.now()-started<1900,'pinned native startup must deny before 2s client timeout');
+  assert.equal(attestCalls,1);
+  assert.equal(ownerCalls,0);assert.equal(effects,0);
+ }finally{resolveLate({authenticated:true,peerType:'owner-pinned-private-tunnel-mtls',
+  sessionSource:'native-owner-private-pair'});}
+});
+
+// One 33-second control-plane retry after a two-second startup deadline must
+// be able to read protocol metadata using an independently COMPLETED native
+// owner witness. All actions keep their per-request full native attestation.
+test('late full native witness enables pinned retry metadata, not operations',async()=>{
+  let clock=Date.now(),finish,attests=0,binds=0,effects=0;
+  const pending=new Promise(resolve=>{finish=resolve;});
+  const valid={authenticated:true,
+    peerType:'owner-pinned-private-tunnel-mtls',
+    sessionSource:'native-owner-private-pair'};
+  const ingress=createV2PrivatePairMcpIngress({
+    now:()=>clock,isPinnedBootstrapPeer:()=>true,
+    attestTransport:async()=>{attests++;return attests===1?pending:{authenticated:false};},
+    resolveTrustedConversation:async()=>{throw Error('MUST_NOT_RESOLVE_CHAT');},
+    ownerStack:{requestOwnerBinding:async()=>{binds++;}},
+    operationGate:{execute:async()=>{effects++;}}
+  });
+  const init=envelope('initialize',{protocolVersion:'2025-11-25',
+    capabilities:{},clientInfo:{name:'retry-probe',version:'1'}});
+  const first=response();
+  await ingress.handle(makeRequest(init),first);
+  assert.equal(first.status,401,'the original slow probe must fail closed');
+  assert.equal(attests,1);
+  finish(valid);
+  await new Promise(resolve=>setImmediate(resolve));
+  clock+=34000;
+  const discover=modernMessage('server/discover');
+  const later=response();
+  await ingress.handle(makeRequest(discover,modernOptions(discover)),later);
+  assert.equal(later.status,200,'the 33-second retry uses only metadata lease');
+  const listing=modernMessage('tools/list');
+  const list=response();
+  await ingress.handle(makeRequest(listing,modernOptions(listing)),list);
+  assert.equal(list.status,200);
+  assert.equal(attests,1,'metadata retry must not repeat slow OS observation');
+  const operation=response();
+  await ingress.handle(makeRequest(tool('v2_private_status',{})),operation);
+  assert.equal(operation.status,403,'even diagnostic tool needs fresh full attestation');
+  assert.equal(attests,2);
+  clock+=11001;
+  const expired=response();
+  await ingress.handle(makeRequest(discover,modernOptions(discover)),expired);
+  assert.equal(expired.status,403,'retry lease expires, fail closed');
+  assert.equal(attests,3);
+  const alien=response();
+  await ingress.handle(makeRequest(discover,{...modernOptions(discover),authorized:false}),alien);
+  assert.equal(alien.status,403,'invalid mTLS cannot use metadata lease');
+  assert.equal(binds,0);assert.equal(effects,0);
+});
+
+test('fast trusted pinned initialize retains success, unpinned still denied',async()=>{
+ const authorized={authenticated:true,peerType:'owner-pinned-private-tunnel-mtls',
+  sessionSource:'native-owner-private-pair'};
+ const config={
+  attestTransport:async()=>authorized,
+  resolveTrustedConversation:async()=>({source:'native-conversation-attested',sessionHandle:'chat1'}),
+  ownerStack:{requestOwnerBinding:async()=>{throw Error('MUST_NOT_BIND');}},
+  operationGate:{execute:async()=>{throw Error('MUST_NOT_EXECUTE');}}
+ };
+ const msg=envelope('initialize',{protocolVersion:'2025-11-25',capabilities:{},
+  clientInfo:{name:'healthy-probe',version:'1'}});
+ const ok=createV2PrivatePairMcpIngress({...config,isPinnedBootstrapPeer:()=>true});
+ const res=response();await ok.handle(makeRequest(msg),res);
+ assert.equal(res.status,200);
+ assert.equal(JSON.parse(String(res.buffer)).result.protocolVersion,'2025-11-25');
+ const denied=createV2PrivatePairMcpIngress({...config,
+  isPinnedBootstrapPeer:()=>false,attestTransport:async()=>({authenticated:false})});
+ const fail=response();await denied.handle(makeRequest(msg),fail);
+ assert.equal(fail.status,403);
+});
+
+// A real native startup witness can accelerate only the pinned mTLS client's
+// non-effectful MCP metadata; each operation still needs LIVE native proof.
+test('short-lived native startup witness accelerates metadata, never host tools',async()=>{
+ let clock=Date.now(),attests=0,ownerCalls=0,effects=0;
+ const config={
+  startupOwnerTransportProof:Object.freeze({expiresAtMs:clock+12000}),
+  now:()=>clock,isPinnedBootstrapPeer:()=>true,
+  attestTransport:async()=>{attests++;return {authenticated:false};},
+  resolveTrustedConversation:async()=>{throw Error('NOT_REACHED');},
+  ownerStack:{requestOwnerBinding:async()=>{ownerCalls++;}},
+  operationGate:{execute:async()=>{effects++;}}
+ };
+ const ingress=createV2PrivatePairMcpIngress(config);
+ const init=envelope('initialize',{protocolVersion:'2025-11-25',
+  capabilities:{},clientInfo:{name:'trusted-bootstrap',version:'1'}});
+ const ready=response();await ingress.handle(makeRequest(init),ready);
+ assert.equal(ready.status,200);
+ assert.equal(JSON.parse(String(ready.buffer)).result.protocolVersion,'2025-11-25');
+ const catalog=response();await ingress.handle(makeRequest(envelope('tools/list')),catalog);
+ assert.equal(catalog.status,200);
+ assert.deepEqual(JSON.parse(String(catalog.buffer)).result.tools.map(t=>t.name),
+  ['v2_private_status','v2_private_owner_bind','v2_workflow_step']);
+ assert.equal(attests,0,'metadata must not start a slow native observation');
+ const status=response();await ingress.handle(makeRequest(tool('v2_private_status',{})),status);
+ assert.equal(status.status,403);
+ assert.equal(attests,1,'even low-risk private status needs a NEW native observation');
+ const bind=response();await ingress.handle(makeRequest(tool('v2_private_owner_bind',{})),bind);
+ assert.equal(bind.status,403);assert.equal(attests,2);
+ clock+=12001;
+ const stale=response();await ingress.handle(makeRequest(init),stale);
+ assert.equal(stale.status,401,'expired bootstrap witness must not authenticate');
+ assert.equal(attests,3);
+ assert.equal(ownerCalls,0);assert.equal(effects,0);
+ const alien=createV2PrivatePairMcpIngress({...config,isPinnedBootstrapPeer:()=>false});
+ const denied=response();await alien.handle(makeRequest(init),denied);
+ assert.equal(denied.status,403,'unpinned TLS leaf cannot use startup witness');
+});
+// Preserve the independently verified PR #936 single-flight fix (0e6adc75):
+// an abandoned 900ms HTTP deadline may not multiply 10s native OS observers.
+test('simultaneous pinned startup requests keep at most one unresolved native attestor',async()=>{
+ let nativeCalls=0,ownerCalls=0,effects=0,settle;
+ const stalled=new Promise(resolve=>{settle=resolve;});
+ const trusted={authenticated:true,peerType:'owner-pinned-private-tunnel-mtls',
+  sessionSource:'native-owner-private-pair'};
+ const ingress=createV2PrivatePairMcpIngress({
+  isPinnedBootstrapPeer:()=>true,
+  attestTransport:async()=>{nativeCalls++;return nativeCalls===1?stalled:trusted;},
+  resolveTrustedConversation:async()=>{throw Error('MUST_NOT_RESOLVE_CHAT');},
+  ownerStack:{requestOwnerBinding:async()=>{ownerCalls++;}},
+  operationGate:{execute:async()=>{effects++;}}
+ });
+ const init=envelope('initialize',{protocolVersion:'2025-11-25',
+  capabilities:{},clientInfo:{name:'concurrent-init-probe',version:'1'}});
+ try{
+  const statuses=await Promise.all(Array.from({length:5},async()=>{
+   const r=response();await ingress.handle(makeRequest(init),r);return r.status;
+  }));
+  assert.deepEqual(statuses,[401,401,401,401,401]);
+  assert.equal(nativeCalls,1,'timed-out HTTP requests must not multiply native work');
+  assert.equal(ownerCalls,0);assert.equal(effects,0);
+ }finally{
+  settle({authenticated:false});
+ }
+ await new Promise(resolve=>setImmediate(resolve));
+ const later=response();await ingress.handle(makeRequest(init),later);
+ assert.equal(later.status,200,'native admission must recover after pending work settles');
+ assert.equal(nativeCalls,2);
+ assert.equal(ownerCalls,0);assert.equal(effects,0);
 });

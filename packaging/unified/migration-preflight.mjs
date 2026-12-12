@@ -38,8 +38,17 @@ function unavailableOwnerInventory(platform){
 // unified GUI/native package. Reject an inconsistent or unrecognized train.
 export function candidateNativeDebianVersion(sourceVersion,guiVersion){
   if(typeof sourceVersion!=='string'||sourceVersion!==guiVersion||
-     !/^0\.12\.0-dev\.[1-9][0-9]*$/.test(sourceVersion))return null;
+    !(/^(?:0\.12\.0-dev\.[1-9][0-9]*|0\.12\.[1-9][0-9]*)$/.test(sourceVersion)))
+    return null;
+  // Read-only inventory of a future Stable package is not its release grant.
+  // Native publication and installed migration have separate owner gates.
   return sourceVersion.replace('-dev.','~dev.');
+}
+export function recognizedInstalledNativeDebianVersion(version){
+  // Recognition alone is not trust: package integrity and independent owner
+  // admission remain mandatory before any installation or cutover.
+  return typeof version==='string'
+    &&/^(?:0\.12\.0~dev\.[1-9][0-9]*|0\.12\.[1-9][0-9]*)$/.test(version);
 }
 function readCandidateNativeDebianVersion(){
   try{
@@ -639,12 +648,12 @@ export function assessMigration(facts){
 const NATIVE_V012_RUNTIME_FILES=Object.freeze([
  'runtime/node','tunnel/native-tunnel-launch.sh','tunnel/tunnel-client',
  'native-config-preflight.mjs','app/src/server-v0.3.mjs',
- 'app/src/v012-private-core-runtime.mjs',
+ 'app/src/private-core-runtime.mjs',
  'app/src/v2-private-pair-mcp-http-ingress.mjs',
  'app/src/v2-private-tunnel-https-gateway.mjs',
  'app/src/v2-private-pair-operation-gate.mjs',
  'app/src/v2-private-signed-worker-grant-adapter.mjs',
- 'app/src/v101-private-pair-native-owner-stack.mjs',
+ 'app/src/private-pair-native-owner-stack.mjs',
  'app/src/native-owner-session-provider-linux.mjs',
  'app/src/native-tunnel-attestor.mjs',
  'app/package.json'
@@ -669,7 +678,9 @@ export function inspectLinuxNativeCorePayload(
      ||(process.platform==='linux'&&fs.realpathSync(file)!==file))return false;
   }
   const pkg=JSON.parse(fs.readFileSync(path.join(nativeRoot,'app','package.json'),'utf8'));
-  return /^0\.12\.0-dev\.[1-9][0-9]*$/.test(pkg?.version??'');
+  // Embedded app/package.json carries the source SemVer, never Debian dpkg
+  // metadata such as 0.12.0~dev.N. Use the source validator at this boundary.
+  return candidateNativeDebianVersion(pkg?.version,pkg?.version)!==null;
  }catch{return false;}
 }
 function linuxFacts({profileName=null}={}){
@@ -735,7 +746,7 @@ function linuxFacts({profileName=null}={}){
         nativeTunnelCompatible:nativeTunnel&&!legacyTunnel});
     }
   }
-  const nativeVersionOK=exists&&/^0\.12\.0~dev/.test(version||'');
+  const nativeVersionOK=exists&&recognizedInstalledNativeDebianVersion(version);
   const knownNative=exec('test',['-f','/usr/lib/chatgpt-remote-commander/tunnel/native-tunnel-launch.sh']);
   const nativeProtectedCoreFilesPresent=nativeVersionOK
     &&inspectLinuxNativeCorePayload();

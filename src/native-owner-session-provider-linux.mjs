@@ -184,7 +184,11 @@ export function createLinuxNativeOwnerSessionProvider({
     ).digest('hex');
   }
 
-  async function getOwnerSessionSnapshot(){
+  // A read-only native Tunnel Witness must be able to observe an active
+  // Wayland seat without turning a synthesizable GUI action into consent.
+  // Privileged owner bindings/Worker grants still call the original strict
+  // getOwnerSessionSnapshot() and must fail closed on Wayland and X11.
+  async function resolveOwnerSessionSnapshot(readOnlyWitness=false){
     const uid=getuid();
     if(!Number.isSafeInteger(uid)||uid<0)fail('NATIVE_OWNER_UID_UNAVAILABLE');
     // A persistent *same-user* systemd service usually has no
@@ -234,9 +238,19 @@ export function createLinuxNativeOwnerSessionProvider({
       fail('NATIVE_OWNER_SESSION_NOT_ACTIVE');
     if(env.XDG_SESSION_TYPE!==undefined&&env.XDG_SESSION_TYPE!==p.Type)
       fail('NATIVE_OWNER_SESSION_TYPE_MISMATCH');
-    // An untyped systemd user manager may display the logind-pinned X11 seat,
-    // but must never guess a Wayland socket or trust a different user/session.
-    if(serviceSessionFallback&&env.XDG_SESSION_TYPE===undefined&&p.Type!=='x11')
+    // Native desktop GUI (including genuine GNOME Shell) is an untrusted
+    // approval channel for a same-UID attacker: user-writable extensions and
+    // injected process code can alter consent without changing logind, PID,
+    // executable path or Wayland SO_PEERCRED. Until a protected independent
+    // owner-confirmation channel is installed, never issue a Wayland owner
+    // snapshot for binding/enrollment or launch a GUI consent prompt.
+    if(p.Type==='wayland'&&!readOnlyWitness)
+      fail('NATIVE_OWNER_WAYLAND_APPROVAL_CHANNEL_UNTRUSTED');
+    // Do not guess Wayland GUI credentials. The read-only Witness requires
+    // only logind-verified local UID, seat, leader and session identity.
+    // The string below is NEVER a usable DISPLAY or proof of approval.
+    if(serviceSessionFallback&&env.XDG_SESSION_TYPE===undefined
+      &&p.Type!=='x11'&&!readOnlyWitness)
       fail('NATIVE_OWNER_SESSION_TYPE_REQUIRED');
 
     let displayId;
@@ -251,15 +265,23 @@ export function createLinuxNativeOwnerSessionProvider({
         fail('NATIVE_OWNER_DISPLAY_MISMATCH');
       displayId=p.Display;
     }else{
-      if(!clean(env.WAYLAND_DISPLAY,128))fail('NATIVE_OWNER_WAYLAND_DISPLAY_REQUIRED');
-      displayId=env.WAYLAND_DISPLAY;
+      if(!readOnlyWitness)
+        fail('NATIVE_OWNER_WAYLAND_APPROVAL_CHANNEL_UNTRUSTED');
+      displayId='WAYLAND_NATIVE_READ_ONLY_NO_GUI';
     }
     const ownerHash=ownerSidHash();
     return Object.freeze({
-      source:'native-linux-owner-session',ownerSidHash:ownerHash,
+      source:readOnlyWitness?'native-linux-owner-readonly-witness'
+        :'native-linux-owner-session',ownerSidHash:ownerHash,
       osSessionId:'linux-logind-'+p.Id,seatId:p.Seat,displayId,
       sessionType:p.Type,leaderPid:Number(p.Leader)
     });
+  }
+  async function getOwnerSessionSnapshot(){
+    return resolveOwnerSessionSnapshot(false);
+  }
+  async function getOwnerReadOnlyWitnessSnapshot(){
+    return resolveOwnerSessionSnapshot(true);
   }
 
   async function requestConsent(value){
@@ -275,6 +297,12 @@ export function createLinuxNativeOwnerSessionProvider({
       const before=await getOwnerSessionSnapshot();
       if(before.ownerSidHash!==request.expectedOwnerSidHash
         ||before.osSessionId!==request.expectedOsSessionId)return false;
+      // X11 trusted clients can synthesize real-looking mouse and keyboard
+      // input through XTEST. The same UID may click Zenity or even type a
+      // displayed KDialog challenge. This GUI cannot attest owner presence.
+      // Preserve read-only seat discovery; deny privileged consent until an
+      // independent, OS-protected owner confirmation channel is deployed.
+      if(before.sessionType==='x11')return false;
       let dialog=ZENITY;
       try{verifyNativeExecutable(ZENITY);}
       catch(error){
@@ -368,6 +396,7 @@ export function createLinuxNativeOwnerSessionProvider({
     resolveOwnerSidHash:async()=>ownerSidHash(),
     observedNativeSession,
     getOwnerSessionSnapshot,
+    getOwnerReadOnlyWitnessSnapshot,
     requestConsent,
     authorizeBinding,
     authorizeRevocation

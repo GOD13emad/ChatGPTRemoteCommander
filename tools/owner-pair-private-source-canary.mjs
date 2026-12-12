@@ -6,13 +6,15 @@ import {CORE_VERSION} from '../src/runtime-version.mjs';
 import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {mkdtemp,readFile,writeFile,rm} from 'node:fs/promises';
+import {mkdtemp,readFile,writeFile,rm,lstat} from 'node:fs/promises';
+import {lstatSync,realpathSync,statSync,opendirSync} from 'node:fs';
 import {spawn} from 'node:child_process';
 import net from 'node:net';
 import https from 'node:https';
 import tls from 'node:tls';
-import {X509Certificate,createHash} from 'node:crypto';
+import {X509Certificate,createHash,randomUUID} from 'node:crypto';
 import assert from 'node:assert/strict';
+import {ensureWindowsMonitorDirectories} from '../src/browser-companion-windows-private.mjs';
 import {createWindowsNativeOwnerSessionProvider}
   from '../src/native-owner-session-provider-windows.mjs';
 import {createLinuxNativeOwnerSessionProvider}
@@ -29,16 +31,82 @@ function ownerProvider(){
 function validPath(v){
   return typeof v==='string'&&path.isAbsolute(v)&&!v.includes('\0');
 }
+function ownerPath(value,roots,code){
+  if(!validPath(value))fail(code);
+  const resolved=path.resolve(value);
+  const same=(a,b)=>process.platform==='win32'
+    ?a.toLowerCase()===b.toLowerCase():a===b;
+  const root=roots.map(r=>path.resolve(r)).find(r=>
+    resolved.length>r.length&&same(resolved.slice(0,r.length+1),r+path.sep));
+  if(!root)fail(code);
+  try{
+    const base=lstatSync(root);
+    const canonicalRoot=realpathSync.native(root);
+    // Hosted OS temp roots may themselves be aliases; no nested alias is admitted.
+    const osTempRoot=same(root,path.resolve(os.tmpdir()));
+    if(!statSync(root).isDirectory()||
+      ((!base.isDirectory()||base.isSymbolicLink()||!same(canonicalRoot,root))
+        &&!osTempRoot))fail(code);
+    const parts=path.relative(root,resolved).split(path.sep).filter(Boolean);
+    if(parts.length<1||parts.length>64||parts.some(x=>x==='.'||x==='..'))
+      fail(code);
+    let cursor=root;
+    for(let i=0;i<parts.length;i++){
+      // Every child must be an entry observed in the currently opened parent.
+      // Compare the caller's component to the OS entry name, but never use
+      // the caller-provided bytes to construct a filesystem access path.
+      let observed=null,dir;
+      try{
+        dir=opendirSync(cursor);
+        for(let seen=0;seen<8192;seen++){
+          const entry=dir.readSync();
+          if(!entry)break;
+          if(same(entry.name,parts[i])){observed=entry.name;break;}
+        }
+      }finally{dir?.closeSync();}
+      if(!observed)fail(code);
+      cursor=path.join(cursor,observed);
+      const st=lstatSync(cursor,{bigint:true});
+      const physical=realpathSync.native(cursor);
+      const remainder=path.relative(canonicalRoot,physical);
+      if(st.isSymbolicLink()||(i<parts.length-1&&!st.isDirectory())
+        ||remainder==='..'||remainder.startsWith('..'+path.sep)
+        ||path.isAbsolute(remainder))fail(code);
+      // The temp parent is shared; every admitted child is owner-controlled.
+      if(process.platform!=='win32'&&
+        (st.uid!==BigInt(process.getuid())||(st.mode&0o022n)!==0n))fail(code);
+    }
+    return cursor;
+  }catch{fail(code);}
+}
 async function configState(){
   if(process.env.RC012_PROTECTED_CANARY_SCOPE!=='OWNER_LOCAL_NO_GRANT'
      ||!validPath(process.env.RC012_PROTECTED_CANARY_STATE))
     fail('RC012_PROTECTED_CANARY_SCOPE_REQUIRED');
-  const parsed=JSON.parse(await readFile(process.env.RC012_PROTECTED_CANARY_STATE,'utf8'));
+  const tmpRoot=path.resolve(os.tmpdir());
+  const stateFile=ownerPath(process.env.RC012_PROTECTED_CANARY_STATE,[tmpRoot],
+    'RC012_PROTECTED_CANARY_STATE_INVALID');
+  const parsed=JSON.parse(await readFile(stateFile,'utf8'));
   if(!Number.isInteger(parsed.tlsPort)||parsed.tlsPort<1024||parsed.tlsPort>65535
     ||!validPath(parsed.ownerCertDir)||!validPath(parsed.securityDir)
     ||!validPath(parsed.temporaryRoot))
     fail('RC012_PROTECTED_CANARY_STATE_INVALID');
-  return parsed;
+  const temporaryRoot=ownerPath(parsed.temporaryRoot,[tmpRoot],
+    'RC012_PROTECTED_CANARY_STATE_INVALID');
+  if(!stateFile.startsWith(temporaryRoot+path.sep))
+    fail('RC012_PROTECTED_CANARY_STATE_INVALID');
+  // Check all descendants from the OS-selected trusted temp root. Hosted
+  // Windows may canonicalize the private stage with a different spelling.
+  const securityDir=ownerPath(parsed.securityDir,[tmpRoot],
+    'RC012_PROTECTED_CANARY_STATE_INVALID');
+  if(!securityDir.startsWith(temporaryRoot+path.sep))
+    fail('RC012_PROTECTED_CANARY_STATE_INVALID');
+  const home=path.resolve(os.homedir());
+  const ownerPairRoot=path.resolve(home,'.local','state','chatgpt-remote-commander');
+  const ownerCertDir=ownerPath(parsed.ownerCertDir,[tmpRoot,
+    path.resolve(ownerPairRoot,'private-pair-security')],
+    'RC012_PROTECTED_CANARY_STATE_INVALID');
+  return {...parsed,ownerCertDir,securityDir,temporaryRoot};
 }
 // Dynamically imported by src/server-v0.3.mjs only when explicitly selected
 // by the temporary owner-controlled test child process.
@@ -142,28 +210,92 @@ export async function awaitPrivateCanaryHealth({
   }
   return health;
 }
+// Only fixed canary scratch classes select these OS-derived roots. On
+// Windows, create the private directory before any data is written;
+// the native helper must not repair or adopt a pre-existing directory.
+// Separate the native-owner private-config path constructor from OS temporary
+// staging. A caller selecting a config file must never inherit os.tmpdir().
+export async function createOwnerPrivateCanaryConfigTemp(){
+  const prefix='rc012-owner-canary-config-';
+  const parent=path.resolve(os.userInfo().homedir);
+  let parentInfo;
+  try{parentInfo=await lstat(parent);}
+  catch{fail('RC012_PROTECTED_CANARY_TEMP_PARENT_UNSAFE');}
+  if(!parentInfo.isDirectory()||parentInfo.isSymbolicLink())
+    fail('RC012_PROTECTED_CANARY_TEMP_PARENT_UNSAFE');
+  if(process.platform!=='win32'){
+    if(parentInfo.uid!==process.getuid()||(parentInfo.mode&0o022)!==0||
+      realpathSync.native(parent)!==parent)
+      fail('RC012_PROTECTED_CANARY_TEMP_PARENT_UNSAFE');
+    return mkdtemp(path.join(parent,prefix));
+  }
+  const dir=path.join(parent,prefix+randomUUID());
+  try{await lstat(dir);fail('RC012_PROTECTED_CANARY_TEMP_COLLISION');}
+  catch(error){if(error?.code!=='ENOENT')throw error;}
+  await ensureWindowsMonitorDirectories([dir],{create:true});
+  return dir;
+}
+export async function createPrivateCanaryTemp(kind){
+  if(kind==='owner-config')return createOwnerPrivateCanaryConfigTemp();
+  let prefix;
+  switch(kind){
+    case 'tls-fixture': prefix='rc012-real-core-tls-ci-';break;
+    case 'core': prefix='rc012-real-protected-core-';break;
+    default: fail('RC012_PROTECTED_CANARY_TEMP_KIND_INVALID');
+  }
+  const parent=path.resolve(os.tmpdir());
+  if(process.platform!=='win32')return mkdtemp(path.join(parent,prefix));
+  const parentInfo=await lstat(parent);
+  if(!parentInfo.isDirectory()||parentInfo.isSymbolicLink())
+    fail('RC012_PROTECTED_CANARY_TEMP_PARENT_UNSAFE');
+  const dir=path.join(parent,prefix+randomUUID());
+  try{await lstat(dir);fail('RC012_PROTECTED_CANARY_TEMP_COLLISION');}
+  catch(error){if(error?.code!=='ENOENT')throw error;}
+  await ensureWindowsMonitorDirectories([dir],{create:true});
+  return dir;
+}
+
 async function main(){
   if(process.argv.length!==3||!validPath(process.argv[2]))
     fail('RC012_OWNER_CERT_DIR_REQUIRED');
-  const temp=await mkdtemp(path.join(os.tmpdir(),'rc012-real-protected-core-'));
-  const tlsPort=await freePort();
-  let plainPort=await freePort();
-  while(tlsPort===plainPort)plainPort=await freePort();
-  const securityDir=path.join(temp,'native-security');
-  let child,stderr='',removed=false;
+  const tempRoot=path.resolve(os.tmpdir());
+  const home=path.resolve(os.homedir());
+  const ownerPairRoot=path.resolve(home,'.local','state','chatgpt-remote-commander');
+  const ownerCertDir=ownerPath(process.argv[2],[tempRoot,
+    path.resolve(ownerPairRoot,'private-pair-security')],
+    'RC012_OWNER_CERT_DIR_REQUIRED');
+  if(process.platform==='win32')
+    await ensureWindowsMonitorDirectories([ownerCertDir],{create:false});
+  let temp,child,stderr='',removed=false,configTemp;
   try{
+    temp=await createPrivateCanaryTemp('core');
+    const tlsPort=await freePort();
+    let plainPort=await freePort();
+    while(tlsPort===plainPort)plainPort=await freePort();
+    const securityDir=path.join(temp,'native-security');
     await import('node:fs/promises').then(({mkdir})=>mkdir(securityDir,{mode:0o700}));
-    const ownerCertDir=process.argv[2];
-    const ownerStat=await import('node:fs/promises').then(({lstat})=>lstat(ownerCertDir));
+    const ownerCertDirectory=ownerCertDir;
+    const ownerStat=await import('node:fs/promises').then(({lstat})=>lstat(ownerCertDirectory));
     if(!ownerStat.isDirectory()||ownerStat.isSymbolicLink())
       fail('RC012_PROTECTED_OWNER_CERT_DIRECTORY_UNSAFE');
-    const state=path.join(temp,'state.json'),configPath=path.join(temp,'config.json');
+    const state=path.join(temp,'state.json');
+    // The Windows alternate-config guard requires the first directory
+    // below its matched OS root to be private. A fresh direct child of the
+    // native owner home meets that contract without modifying AppData ACLs.
+    configTemp=process.platform==='win32'
+      ?await createPrivateCanaryTemp('owner-config'):temp;
+    const configPath=path.join(configTemp,'.local','state','chatgpt-remote-commander','profiles','qa-canary','config.json');
+    await import('node:fs/promises').then(({mkdir})=>mkdir(path.dirname(configPath),{recursive:true,mode:0o700}));
     await writeFile(state,JSON.stringify({tlsPort,ownerCertDir,securityDir,
       temporaryRoot:temp}),{mode:0o600});
     const config=JSON.parse(await readFile(path.join(root,'config.json'),'utf8'));
     config.host='127.0.0.1';
     config.port=plainPort;
-    config.allowedRoots=[temp];
+    // Only the disposable project workspace is a tool root; the owner-private
+    // delivery/state directories under temp must remain outside project roots.
+    const workspace=path.join(temp,'workspace');
+    await import('node:fs/promises').then(({mkdir})=>mkdir(workspace,{mode:0o700}));
+    config.allowedRoots=[workspace];
     config.auditLog=path.join(temp,'audit.jsonl');
     config.capabilityProfile={
       schemaVersion:4,id:'qa-owner-private',tier:'FULL_POWER',
@@ -181,7 +313,8 @@ async function main(){
     await writeFile(configPath,JSON.stringify(config),{mode:0o600});
     child=spawn(process.execPath,[path.join(root,'src','server-v0.3.mjs')],{
       cwd:root,windowsHide:true,stdio:['ignore','ignore','pipe'],
-      env:{...process.env,REMOTE_COMMANDER_CONFIG:configPath,
+      env:{...process.env,HOME:process.platform==='linux'?configTemp:temp,
+         USERPROFILE:temp,REMOTE_COMMANDER_CONFIG:configPath,
         REMOTE_COMMANDER_PRIVATE_BOOTSTRAP_MODULE:file,
         RC012_PROTECTED_CANARY_SCOPE:'OWNER_LOCAL_NO_GRANT',
         RC012_PROTECTED_CANARY_STATE:state}
@@ -203,8 +336,8 @@ async function main(){
       signal:AbortSignal.timeout(2500)
     });
     assert.equal(old.status,403);
-    const tlsWithClient=await probeTls(tlsPort,ownerCertDir,true);
-    const tlsAnonymous=await probeTls(tlsPort,ownerCertDir,false);
+    const tlsWithClient=await probeTls(tlsPort,ownerCertDirectory,true);
+    const tlsAnonymous=await probeTls(tlsPort,ownerCertDirectory,false);
     assert.equal(tlsWithClient.connected,true);
     assert.equal(tlsWithClient.tlsAuthorized,true);
     assert.notEqual(tlsWithClient.status,200,'No native J01/Worker grant was issued');
@@ -224,7 +357,9 @@ async function main(){
       child.kill();
       await Promise.race([stopped,new Promise(resolve=>setTimeout(resolve,3000))]);
     }
-    await rm(temp,{recursive:true,force:true});
+    if(temp)await rm(temp,{recursive:true,force:true});
+    if(configTemp&&configTemp!==temp)
+      await rm(configTemp,{recursive:true,force:true});
   }
 }
 if(process.argv[1]&&path.resolve(process.argv[1])===file)

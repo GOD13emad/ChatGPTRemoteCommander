@@ -73,6 +73,34 @@ function Write-CuaMetadata {
     if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
   }
 }
+function Receive-PinnedCuaReleaseAsset {
+  param([string]$Name,[string]$Destination)
+  if ($Name -cne 'SHA256SUMS' -and $Name -cne $asset) { throw 'CUA_DRIVER_DOWNLOAD_ASSET_UNEXPECTED' }
+  for ($attempt=1; $attempt -le 3; $attempt++) {
+    # GitHub public Releases can return an expired signed redirect (HTTP 618).
+    # Retry only that specific transient error with a fresh origin URL. Every
+    # successful response is STILL verified against fixed upstream SHA256 pins.
+    $uri = "$base/$Name"
+    if ($attempt -gt 1) { $uri += ('?rc012-refresh=' + [guid]::NewGuid().ToString('N')) }
+    try {
+      Invoke-WebRequest -Uri $uri -OutFile $Destination -TimeoutSec 180 -ErrorAction Stop
+      return
+    } catch {
+      $failure = $_
+      $httpCode = 0
+      try { $httpCode = [int]$failure.Exception.Response.StatusCode } catch {}
+      $expired = $httpCode -eq 618 -or ([string]$failure.Exception.Message) -match 'jwt:expired'
+      # An incomplete owned-stage download can never enter hash verification.
+      if (Test-Path -LiteralPath $Destination -PathType Leaf) {
+        Remove-Item -LiteralPath $Destination -Force -ErrorAction Stop
+      }
+      if (-not $expired -or $attempt -eq 3) { throw }
+      Start-Sleep -Seconds $attempt
+    }
+  }
+  throw 'CUA_DRIVER_PINNED_ASSET_DOWNLOAD_UNAVAILABLE'
+}
+
 if ($SelfTest) {
   [ordered]@{ok=$true;version=$version;releaseTag=$releaseTag;asset=$asset;assetSha256=$assetSha;binarySha256=$binarySha;target=$finalDir} | ConvertTo-Json -Compress
   exit 0
@@ -107,13 +135,13 @@ try {
   New-Item -ItemType Directory -Path $download,$extract | Out-Null
   $base = "https://github.com/trycua/cua/releases/download/$releaseTag"
   $sums = Join-Path $download 'SHA256SUMS'
-  Invoke-WebRequest -Uri "$base/SHA256SUMS" -OutFile $sums -TimeoutSec 180
+  Receive-PinnedCuaReleaseAsset -Name 'SHA256SUMS' -Destination $sums
   $sumsHash = (Get-FileHash -LiteralPath $sums -Algorithm SHA256).Hash.ToLowerInvariant()
   if ($sumsHash -cne ([string]$pin.sha256sumsSha256).ToLowerInvariant()) { throw 'CUA_DRIVER_SHA256SUMS_PIN_MISMATCH' }
   $line = Get-Content -LiteralPath $sums | Where-Object { $_ -match ('^[a-fA-F0-9]{64}\s+\*?' + [regex]::Escape($asset) + '$') } | Select-Object -First 1
   if (-not $line -or (($line -split '\s+')[0]).ToLowerInvariant() -cne $assetSha) { throw 'CUA_DRIVER_RELEASE_ASSET_PIN_MISMATCH' }
   $zip = Join-Path $download $asset
-  Invoke-WebRequest -Uri "$base/$asset" -OutFile $zip -TimeoutSec 180
+  Receive-PinnedCuaReleaseAsset -Name $asset -Destination $zip
   $zipHash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
   if ($zipHash -cne $assetSha) { throw 'CUA_DRIVER_ASSET_SHA_MISMATCH' }
   Expand-Archive -LiteralPath $zip -DestinationPath $extract

@@ -9,12 +9,17 @@ import {fileURLToPath} from 'node:url';
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const helper=path.join(root,'tools/qualification-failure-summary-r252.mjs');
 function fixture(t,content) {
- const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rc-r252-summary-'));
+ const dir=fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(),'rc-r252-summary-')));
  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
- const file=path.join(dir,'qualification-output-qualification-test-abcdef123456-deadbeef.stdout.log');
+ const folder=path.join(dir,'remote-commander-rollback-v025w','STATE',
+   'ChatGPTRemoteCommander','update-logs');
+ fs.mkdirSync(folder,{recursive:true,mode:0o700});
+ const file=path.join(folder,'qualification-output-qualification-test-abcdef123456-deadbeef.stdout.log');
  fs.writeFileSync(file,content);
  const digest=crypto.createHash('sha256').update(content).digest('hex');
- return {file,digest,exec:(given=digest)=>spawnSync(process.execPath,[helper,file,given],{encoding:'utf8',timeout:2000})};
+ return {file,digest,folder,dir,exec:(given=digest,target=file,extraEnv={})=>
+   spawnSync(process.execPath,[helper,target,given],{encoding:'utf8',timeout:2000,
+     env:{...process.env,CI:'true',RUNNER_TEMP:dir,...extraEnv}})};
 }
 test('sha-attested typed diagnostic reveals only test names, counts and codes',t=>{
  const f=fixture(t,'RC_QUAL_PHASE_START_00\nRC_QUAL_PHASE_PASS_00\nRC_QUAL_PHASE_START_01\n# Subtest: browser worker setup\nnot ok 4 - renderer wait timeout\n# fail 1\nWORKFLOW_TIMEOUT details hidden\n');
@@ -57,4 +62,20 @@ test('Windows isolated rollback invokes the redacted diagnostic after verified l
  const helper=source.indexOf("qualification-failure-summary-r252.mjs");
  assert.ok(hash>=0&&helper>hash);
  assert.ok(source.includes('R252_SUMMARY_FAILED_FAIL_CLOSED'));
+});
+
+test('validly named log cannot be read outside fixed CI rollback root',t=>{
+ const f=fixture(t,'# pass 1\n');
+ const sibling=path.join(f.dir,'untrusted');fs.mkdirSync(sibling);
+ const other=path.join(sibling,path.basename(f.file));fs.copyFileSync(f.file,other);
+ assert.equal(f.exec(f.digest,other).status,3);
+ assert.equal(f.exec(f.digest,f.file,{CI:'false'}).status,3);
+ assert.equal(f.exec(f.digest,f.file,{RUNNER_TEMP:''}).status,3);
+});
+test('symlinked rollback update-logs directory is rejected despite matching bytes',t=>{
+ const f=fixture(t,'# pass 1\n');
+ const elsewhere=f.folder+'-old';fs.renameSync(f.folder,elsewhere);
+ try{fs.symlinkSync(elsewhere,f.folder,process.platform==='win32'?'junction':'dir');}
+ catch(error){if(['EPERM','EACCES','ENOTSUP'].includes(error.code))return t.skip('Symlinks unavailable');throw error;}
+ assert.equal(f.exec().status,3);
 });

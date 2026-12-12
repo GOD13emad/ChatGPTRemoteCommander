@@ -8,6 +8,8 @@ files:
   - preload.cjs
   - pilot-runtime.cjs
   - browser-companion-bridge.cjs
+  - owner-access-bridge.cjs
+  - profile-display-names.cjs
   - companion-integrity.cjs
   - browser-companion-targets.cjs
   - migration-preflight.mjs

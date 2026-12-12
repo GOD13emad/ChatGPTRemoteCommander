@@ -1,12 +1,30 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
 import {discoverHybridCapabilities} from '../src/hybrid-capability-discovery.mjs';
-import {createWorkspaceController} from '../src/workspace-tools.mjs';
+import {createWorkspaceController,defaultOwnerSession,isWindowsInteractiveLogonGroups} from '../src/workspace-tools.mjs';
 import {createMemoryWorkspaceJournal} from '../src/workspace-target-journal.mjs';
 const now=1800000000000;
 const installed={nativeWindowsUIA:true,linuxATSPI:true,ownedBrowser:true,visualFallback:true};
 const receipt=(id)=>({providerId:id,ready:true,ownerSession:true,scope:'CURRENT_HOST',
  observedAtMs:now-1000,expiresAtMs:now+10000});
+test('Windows interactive identity requires OS token SID fields, never display labels',()=>{
+ const row=(name,sid,attrs='Mandatory group, Enabled group')=>
+   '"'+name+'","Well-known group","'+sid+'","'+attrs+'"';
+ const interactive=row('INTERACTIVE','S-1-5-4');
+ assert.equal(isWindowsInteractiveLogonGroups(interactive),true);
+ assert.equal(isWindowsInteractiveLogonGroups(interactive+'\n'+row('SERVICE','S-1-5-6')),false);
+ assert.equal(isWindowsInteractiveLogonGroups(row('S-1-5-4 forged label','S-1-5-11')),false);
+ assert.equal(isWindowsInteractiveLogonGroups(row('SERVICE','S-1-5-6')),false);
+ assert.equal(isWindowsInteractiveLogonGroups('S-1-5-4'),false);
+ assert.equal(isWindowsInteractiveLogonGroups(''),false);
+ assert.equal(isWindowsInteractiveLogonGroups(null),false);
+});
+test('ambient SESSIONNAME cannot change Windows native owner-session result',async()=>{
+ const service=await defaultOwnerSession({platform:'win32',env:{SESSIONNAME:'Services'}});
+ const forged=await defaultOwnerSession({platform:'win32',env:{SESSIONNAME:'Console'}});
+ assert.equal(service,forged);
+});
 test('installed native/owned browser scripts alone cannot assert live readiness',async()=>{
  const r=await discoverHybridCapabilities({platform:'win32',ownerSession:true,installed,nowMs:now});
  assert.equal(r.capabilities.windowsUIA,false);
@@ -85,6 +103,32 @@ test('planner may choose owner-verified native semantic route without changing e
 test('malformed inputs cannot spoof discovery receipts',async()=>{
  for(const x of [{platform:'darwin'},{platform:'linux',installed:[]},{platform:'linux',verify:1},{platform:'win32',nowMs:NaN}])
    await assert.rejects(discoverHybridCapabilities(x),/HYBRID_DISCOVERY_INPUT_INVALID/);
+});
+
+test('Linux owner runtime path never trusts caller-controlled XDG_RUNTIME_DIR alone',async()=>{
+ const uid=process.getuid?.()??0;
+ const canonical='/run/user/'+uid;
+ for(const env of [{},null,{XDG_RUNTIME_DIR:canonical+'-fake'},
+   {XDG_RUNTIME_DIR:canonical+'/subdir'},{XDG_RUNTIME_DIR:canonical+'/'},
+   {XDG_RUNTIME_DIR:'/tmp/run/user/'+uid},{XDG_RUNTIME_DIR:'/run/user/0'},
+   {XDG_RUNTIME_DIR:'/run/user/not-a-uid'}]){
+   assert.equal(await defaultOwnerSession({platform:'linux',env}),false,
+     'spoofed OS runtime cannot assert owner session '+JSON.stringify(env));
+ }
+});
+test('Linux owner runtime uses native uid, private directory mode and realpath',async t=>{
+ const uid=process.getuid?.();
+ if(process.platform!=='linux'||!Number.isSafeInteger(uid)||uid<1)
+   return t.skip('requires nonroot Linux native owner');
+ const dir='/run/user/'+uid;
+ let expected=false;
+ try{
+  const st=await fs.lstat(dir);
+  expected=st.isDirectory()&&!st.isSymbolicLink()&&st.uid===uid&&
+    (st.mode&0o077)===0&&(await fs.realpath(dir))===dir;
+ }catch{}
+ assert.equal(await defaultOwnerSession({platform:'linux',
+   env:{XDG_RUNTIME_DIR:dir,HOME:'/tmp/not-owner',SESSIONNAME:'Console'}}),expected);
 });
 
 import {chooseAgentOSProvider} from '../src/agentos-provider-router.mjs';
@@ -261,7 +305,8 @@ test('real native owner observer memory issues a short-lived exact Windows UIA t
   nativeCall:async(op,input)=>{
    calls++;
    assert.equal(op,'Observe');
-   return {ok:true,provider:'windows-uia-native',pid:input.pid,
+   return {ok:true,mode:'NATIVE_UIA_OBSERVE',application:input.application,foregroundStatus:'PRESERVED',
+     provider:'windows-uia-native',pid:input.pid,
      windowHandle:input.windowId,principalSid:'S-1-5-21-12345-67890-123456-1001',
      physicalInputTouched:false,foregroundTouched:false,elements:[]};
   }
@@ -291,10 +336,32 @@ test('native observe lacking target-token SID or preserved desktop state never i
    {principalSid:'not-a-SID',foregroundTouched:false}
  ]){
    const ctl=createWorkspaceController({platform:'win32',ownerSession:async()=>true,
-     nativeCall:async()=>({ok:true,provider:'windows-uia-native',pid:2345,windowHandle:4567,
+     nativeCall:async()=>({ok:true,mode:'NATIVE_UIA_OBSERVE',application:'brave',foregroundStatus:'PRESERVED',
+       provider:'windows-uia-native',pid:2345,windowHandle:4567,
        physicalInputTouched:false,elements:[],...sample})});
    await ctl.execute('workspace_native_ui_observe',{pid:2345,windowId:4567,application:'brave'});
    const outcome=await ctl.execute('workspace_agentos_plan',{target:'existing-app',pid:2345,windowId:4567});
    assert.equal(outcome.status,'BLOCKED',JSON.stringify(sample));
+ }
+});
+
+test('owned browser discovery never hides cleanup, uncertainty, busy or disabled behind idle memory',()=>{
+ const idle={ok:true,enabled:true,available:false,active:false,source:'CONTROLLER_MEMORY'};
+ for(const patch of [{uncertain:true},{sessionResetRequired:true},{cleanupPending:true},{enabled:false,cleanupPending:true}]){
+  const r=classifyOwnedBrowserStatus({...idle,...patch});
+  assert.equal(r.status,'BROWSER_OUTCOME_RECONCILIATION_REQUIRED',JSON.stringify(patch));assert.equal(r.ready,false);
+ }
+ assert.equal(classifyOwnedBrowserStatus({...idle,enabled:false}).status,'BROWSER_HELPER_UNAVAILABLE');
+ assert.equal(classifyOwnedBrowserStatus({...idle,busy:true}).status,'BROWSER_OPERATION_IN_PROGRESS');
+ assert.equal(classifyOwnedBrowserStatus({...idle,busy:true,cleanupPending:true}).status,'BROWSER_OUTCOME_RECONCILIATION_REQUIRED');
+ assert.equal(classifyOwnedBrowserStatus({...idle,ok:false,cleanupPending:true}).status,'BROWSER_HELPER_UNAVAILABLE');
+ assert.equal(classifyOwnedBrowserStatus({...idle,available:true,active:true,leased:true,backgroundOnly:true,userDesktopTouched:false,busy:true}).status,'BROWSER_OPERATION_IN_PROGRESS');
+});
+test('hybrid discovery preserves browser busy and reconciliation diagnostics without granting authority',async()=>{
+ for(const patch of [{busy:true},{cleanupPending:true}]){
+  const status=classifyOwnedBrowserStatus({source:'CONTROLLER_MEMORY',ok:true,enabled:true,active:false,...patch});
+  const d=await discoverHybridCapabilities({platform:'linux',ownerSession:true,installed:{ownedBrowser:true},verify:async()=>status,nowMs:now});
+  assert.equal(d.capabilities.commanderOwnedBrowser,false);
+  assert.equal(d.evidence['commander-owned-browser'].status,patch.busy?'BROWSER_OPERATION_IN_PROGRESS':'BROWSER_OUTCOME_RECONCILIATION_REQUIRED');
  }
 });
