@@ -275,6 +275,7 @@ jobs:
                 chmod 600 /root/.gitconfig
               )
               test "$(stat -c '%a' /root/.gitconfig)" = 600
+              test "$(< /root/.gitconfig)" = "$(printf "%s\n" "[safe]" "    directory = /rc012-ci-source.git")"
               GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory \
               GIT_CONFIG_VALUE_0=/rc012-ci-source.git \
               bash /src/server-install-linux.sh \
