@@ -115,7 +115,7 @@ export function windowsGuiApprovalScript(plan,action='apply'){
       ?'\nRoute switching requires authenticated current-chat witness.\n'+
         'Old healthy route stays available for verified rollback.\n'+
         'No J01/Worker grant or changes to other accounts.\n'
-      :'\nActive 0.11 Core and Tunnel stay untouched.\n'+
+      :'\nNo running Core/Tunnel cutover or Owner/Worker grant is authorized.\n'+
         'No account enrollment, Worker grant or chat binding.\n')+
     'Approve '+action+'?';
   const b64=Buffer.from(message,'utf8').toString('base64');
@@ -245,7 +245,7 @@ export async function nativeApproval(plan,{
       nativeApprovalDescription(plan,{action})+'\nTransaction: '+plan.transactionId+
       (withRoute
         ?'\nAuthenticated ChatGPT ingress and route readback required; old route retained.\n'
-        :'\nActive 0.11 Tunnel remains untouched.\n')+
+        :'\nNo running Core/Tunnel cutover or Owner/Worker grant is authorized.\n')+
       'Approve this owner operation?';
     const result=spawnSync('/usr/bin/zenity',[
       '--question','--title=ChatGPT Commander - Owner approval',

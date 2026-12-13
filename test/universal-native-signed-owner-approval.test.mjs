@@ -162,6 +162,11 @@ test('Windows package-owner approval is a fully visible bounded Form with No def
   assert.doesNotMatch(script,/\$\(\$evil\)/,
     'an untrusted transaction string cannot become a PowerShell expression');
   const encoded=script.match(/FromBase64String\('([^']+)'\)/)?.[1];
+const nativeOwnerText=Buffer.from(encoded,'base64').toString('utf8');
+  assert.doesNotMatch(nativeOwnerText,/Active 0\.11 Core|Active 0\.11 Tunnel/);
+  assert.match(nativeOwnerText,/No running Core\/Tunnel cutover or Owner\/Worker grant is authorized/);
+  const linuxApprovalSource=fs.readFileSync(new URL('../tools/universal-install/native-cli.mjs',import.meta.url),'utf8');
+  assert.doesNotMatch(linuxApprovalSource,/Active 0\.11 Core|Active 0\.11 Tunnel/);
   assert.ok(encoded);
   assert.match(Buffer.from(encoded,'base64').toString('utf8'),/user-manifest-'\$\(\$evil\)/);
   const nativeSource=fs.readFileSync(new URL('../tools/universal-install/native-cli.mjs',import.meta.url),'utf8');
