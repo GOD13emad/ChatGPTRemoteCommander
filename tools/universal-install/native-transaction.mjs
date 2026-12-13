@@ -336,10 +336,11 @@ export async function executeNativeTransaction({
     }:{})
   });
   if(action==='plan')return outcome(atCandidate
-    ?routeBaseline?'READY_TO_ROUTE_CUTOVER':'ALREADY_INSTALLED'
+    ?routeBaseline?'READY_TO_ROUTE_CUTOVER':'VERSION_MATCH_SOURCE_UNVERIFIED'
     :spec.installationKind==='fresh'?'READY_TO_FIRST_INSTALL':'READY_TO_APPLY',plan,{
     plan,packageOnly:routeBaseline===null,approvalIssued:false,
     connectionMigrationVerified:false,
+    candidateVersionMatchesInstalled:atCandidate,
     sourceCommitVerified:false,independentReleaseProvenanceVerified:false
   });
   assert(journal&&['claim','write','close'].every(k=>typeof journal[k]==='function')
