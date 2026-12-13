@@ -30,7 +30,7 @@ function fixture(options={}){
       controlPlanePollOk:true,healthzStatus:200,readyzStatus:200,
       lastPollAtMs:1_799_999_999_000,expiresAtMs:1_800_000_060_000,lastPollAtMsOverride:null
     },
-    transportTtlMs:60000,deviceTtlMs:300000,
+    transportTtlMs:60000,deviceTtlMs:options.deviceTtlMs??300000,
     policyDigest:D,grantRevoked:false,grantRevision:1,grantMissingRevision:false,grantPolicyDigest:null,grantExpiresAtMs:null,
     allowedTools:new Set(['worker.register','worker.revoke','read_text']),
     onAuthorize:null
@@ -86,9 +86,23 @@ function fixture(options={}){
         (options.advanceClockDuringDeviceAttestation?state.now:state.now-1000),
         expiresAtMs:state.now+state.deviceTtlMs};},
     resolveTransportIdentity:async()=>{const {lastPollAtMsOverride,...transport}=state.transport;return{...transport,lastPollAtMs:lastPollAtMsOverride??state.now-1000,expiresAtMs:state.now+state.transportTtlMs};},
-    resolveOwnerContext:async()=>({...state.context}),
+    resolveOwnerContext:async()=>{
+      if(options.delayContextPastDeviceTtlMs&&!state.contextDelayed){
+        await Promise.resolve();
+        state.now+=31_000;
+        state.contextDelayed=true;
+      }
+      return {...state.context};
+    },
     resolveOwnerGrant:async request=>ownerGrant(request),
-    resolveCapabilityPolicyDigest:async()=>state.policyDigest,
+    resolveCapabilityPolicyDigest:async()=>{
+      if(options.delayPolicyPastDeviceTtlMs&&!state.policyDelayed){
+        await Promise.resolve();
+        state.now+=31_000;
+        state.policyDelayed=true;
+      }
+      return state.policyDigest;
+    },
     authorizeExactInvocation:async(route,invocation,workerContext)=>{
       if(state.onAuthorize)await state.onAuthorize(route,invocation,workerContext);
       return state.allowedTools.has(invocation.tool);
@@ -708,4 +722,17 @@ test('genuinely future-stamped native device is still rejected',async()=>{
  f.state.device.attestedAtMsOverride=f.state.now+5000;
  await rejectsCode(f.authority.registerWorker({privateKey:pair().privateKey}),
    'WORKER_IDENTITY_DEVICE_UNVERIFIED');
+});
+
+test('readTrust refreshes native device evidence after delayed owner context without relaxing expiry',async()=>{
+  const f=fixture({deviceTtlMs:30000,delayContextPastDeviceTtlMs:true});
+  const registered=await f.authority.registerWorker({privateKey:pair().privateKey});
+  assert.equal(registered.claims.deviceProvider,'native-key-store');
+  assert.equal(f.registry.inspect().records.size,1);
+});
+test('readTrust refreshes device and transport after delayed policy evidence without new grants',async()=>{
+  const f=fixture({deviceTtlMs:30000,delayPolicyPastDeviceTtlMs:true});
+  const registered=await f.authority.registerWorker({privateKey:pair().privateKey});
+  assert.equal(registered.claims.deviceProvider,'native-key-store');
+  assert.equal(f.registry.inspect().records.size,1);
 });

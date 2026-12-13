@@ -299,8 +299,14 @@ export function createWorkerIdentityAuthority({
 
   const getTime=()=>clock(now);
   async function readTrust(){
-    const [contextRaw,deviceRaw,transportRaw,policyRaw]=await Promise.all([
-      resolveOwnerContext(),resolveDeviceIdentity(),resolveTransportIdentity(),resolveCapabilityPolicyDigest()
+    // Owner/policy resolution can outlast the short-lived native device witness.
+    // Resolve these prerequisites first, then sample live device/Tunnel evidence
+    // together. The same strict post-sample expiry and SID checks remain below.
+    const [contextRaw,policyRaw]=await Promise.all([
+      resolveOwnerContext(),resolveCapabilityPolicyDigest()
+    ]);
+    const [deviceRaw,transportRaw]=await Promise.all([
+      resolveDeviceIdentity(),resolveTransportIdentity()
     ]);
     // Validate against the clock AFTER native async evidence collection.
     // Otherwise genuine fresh device/Tunnel samples appear future-stamped.
