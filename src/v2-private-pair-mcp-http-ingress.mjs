@@ -107,6 +107,19 @@ function header(req,name){
   }
   return found;
 }
+function browserOriginPresent(req){
+ // Private mTLS Tunnel is not a browser CORS endpoint. Every Origin
+ // (including duplicate, null or empty) is denied before route disclosure.
+ const raw=req.rawHeaders;
+ if(!Array.isArray(raw)||raw.length%2!==0)
+   fail('PRIVATE_MCP_HEADERS_INVALID');
+ for(let i=0;i<raw.length;i+=2){
+   if(typeof raw[i]!=='string'||typeof raw[i+1]!=='string')
+     fail('PRIVATE_MCP_HEADERS_INVALID');
+   if(raw[i].toLowerCase()==='origin')return true;
+ }
+ return false;
+}
 function classifyProtocol(req,message){
   const hv=header(req,'mcp-protocol-version');
   const meta=message?.params?._meta;
@@ -288,6 +301,9 @@ export function createV2PrivatePairMcpIngress({
       if(!req?.socket||req.socket.encrypted!==true
         ||req.socket.authorized!==true){
         noteDenial('TLS_CLIENT_CERT_REJECTED');json(res,403,{error:'trusted_transport_required'});return;
+      }
+      if(browserOriginPresent(req)){
+        json(res,403,{error:'origin_not_allowed'});return;
       }
       if(req.url!=='/mcp'){
         json(res,404,{error:'not_found'});return;
