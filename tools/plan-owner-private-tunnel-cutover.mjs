@@ -17,7 +17,7 @@ const ownerCertFile=p=>{
 /**
  * Build a candidate YAML entirely in memory from an owner-controlled old
  * main-channel profile. The default adds only the mTLS keys and URL.
- * Explicit static-mTLS mode is limited to the qualified v0.0.21 client and
+ * Explicit static-mTLS mode is limited to the qualified v0.0.23 client and
  * the canonical, single-channel input, where all requests still require mTLS.
  * This only stages OAuth discovery behavior; it never authorizes a live route.
  * Never print returned candidateYaml (may include key references).
@@ -44,8 +44,8 @@ export function planOwnerPrivateTunnelCutover({
   const end=next===-1?lines.length:next;
   if(staticMtls){
     const pin=JSON.parse(readFileSync(new URL('./tunnel-client-pin.json',import.meta.url),'utf8'));
-    if(pin.version!=='0.0.21'||pin.releaseTag!=='v0.0.21'
-      ||pin.upstreamCommit!=='714f2d67844b660af25754f1d19b0360b346b13b')
+    if(pin.version!=='0.0.23'||pin.releaseTag!=='v0.0.23'
+      ||pin.upstreamCommit!=='72a71696e39463b60e1b9a9eb87fe98d75c3aec1')
       fail('RC012_OWNER_TUNNEL_STATIC_MTLS_VERSION_UNQUALIFIED');
     // OAuth discovery is global to the MCP block in this upstream client.
     // Accept ONLY the canonical single main binding, not extra channels,
@@ -112,7 +112,7 @@ export function planOwnerPrivateTunnelCutover({
     originalApiKeyReferencePreserved:true,
     ownerNativeConsentRequired:true,rollbackRequired:true,
     activeTunnelChanged:false,
-    ...(staticMtls?{oauthDiscoveryMode:'disabled',requiredTunnelVersion:'0.0.21',
+    ...(staticMtls?{oauthDiscoveryMode:'disabled',requiredTunnelVersion:'0.0.23',
       staticMtlsOnly:true}:{}),
     candidateYaml
   });
