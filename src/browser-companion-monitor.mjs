@@ -352,7 +352,11 @@ export async function writeBrowserCompanionInstanceMonitor(base, instance, input
 // Advisory discovery only. CEF still enforces its own native private-file
 // checks; neither a fresh snapshot nor the selection confers any authority.
 const SCOPE_ID=/^[a-f0-9]{64}$/;
+// Count only live, verified records against the selection limit. Historical
+// instances are retained for custody, but cannot prevent new Core discovery.
 const MAX_SCOPES=128;
+const MAX_SCANNED_SCOPES=8192;
+const MONITOR_RECENT_FILE_MS=30000;
 async function inspectExistingPrivateDirectory(root) {
   if(process.platform!=='win32')await assertLinuxUnaliasedAncestors(root);
   const st=await lstat(root);
@@ -452,12 +456,32 @@ export async function listBrowserCompanionInstances({base=defaultBrowserCompanio
   if(typeof base!=='string'||!path.isAbsolute(base))throw Error('BROWSER_COMPANION_ROOT_INVALID');
   try{await inspectExistingPrivateDirectory(base);await inspectExistingPrivateDirectory(path.join(base,'instances'));}
   catch(error){if(error.code==='ENOENT')return [];throw error;}
-  const found=[];let count=0;
-  const dir=await opendir(path.join(base,'instances'));
+  const found=[];
+  let scanned=0;
+  // The filesystem mtime filters obviously expired files without opening
+  // thousands of old snapshots. The authenticated monitor contents are still
+  // revalidated below, including their own clock/TTL and profile+port binding.
+  const wallClock=Date.now();
+  const instances=path.join(base,'instances');
+  const dir=await opendir(instances);
   for await(const entry of dir){
-    if(++count>MAX_SCOPES)throw Error('BROWSER_COMPANION_SCOPE_LIMIT');
+    if(++scanned>MAX_SCANNED_SCOPES)
+      throw Error('BROWSER_COMPANION_HISTORICAL_SCOPE_LIMIT');
     if(!entry.isDirectory()||entry.isSymbolicLink()||!SCOPE_ID.test(entry.name))continue;
-    try{const {root,...metadata}=await readInstanceSelection(base,entry.name,now);found.push(metadata);}catch{}
+    try{
+      const sidecar=await lstat(path.join(instances,entry.name,'commander-monitor.json'));
+      if(!sidecar.isFile()||sidecar.isSymbolicLink()||sidecar.nlink!==1
+        ||sidecar.size<1||sidecar.size>MAX_BYTES
+        ||sidecar.mtimeMs<wallClock-MONITOR_RECENT_FILE_MS
+        ||sidecar.mtimeMs>wallClock+5000)continue;
+      const {root,...metadata}=await readInstanceSelection(base,entry.name,now);
+      if(found.length>=MAX_SCOPES)throw Error('BROWSER_COMPANION_SCOPE_LIMIT');
+      found.push(metadata);
+    }catch(error){
+      if(error?.message==='BROWSER_COMPANION_SCOPE_LIMIT')throw error;
+      // A stale, malformed, inaccessible or otherwise untrusted candidate
+      // contributes no record. It never downgrades private file validation.
+    }
   }
   return found.sort((a,b)=>a.profile.localeCompare(b.profile)||a.port-b.port);
 }
