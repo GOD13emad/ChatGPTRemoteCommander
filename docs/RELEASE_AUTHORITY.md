@@ -21,6 +21,12 @@ All owner-controlled products, including Remote Commander `v0.12.1` and subseque
 
 **Distribution-mode consent is not release acceptance.** Exact-source Windows/Linux CI, CodeQL, independent security/Code Owner review, GitHub Sigstore provenance and SHA-256 integrity, native owner G01/J01, HTTPS/mTLS, Signed Worker, installer/updater/R157, rollback/rescue, boot/login and complete fleet acceptance remain required. Do not tag, publish, retarget Latest or install/promote while `NoPromote` is in force. Revalidate actual code-signing trust before moving to free signed releases. The active machine-checkable Commander policy is [UNSIGNED_WINDOWS_RELEASE_POLICY.json](UNSIGNED_WINDOWS_RELEASE_POLICY.json); the version-specific v0.12.0 waiver remains historical.
 
+## Routine development — minimum owner-required checks (2026-12-13)
+
+For **ordinary, reversible, authorized owner-token work**, do not require a fixed time window, repeated per-operation J01 prompts, an arbitrary CI/OS/model matrix, standing scheduled checks, an independent reviewer, or a per-step manual checkpoint merely to keep developing. Use existing delegated access and the simplest native supported path, make one coherent change, and observe the directly affected result once. Old roadmap/checklist entries are informative unless they correspond to an enforced provider/OS requirement or a demonstrated material trust, confidentiality, data-loss or irreversibility risk. Treat omitted optional tests as NOT_RUN, not as a release PASS.
+
+This does **not** waive private tunnel/client identity, native owner enrollment and OS elevation where actually needed, secrets protection, safe recovery, third-party terms or the distinct security and product acceptance necessary before exposing a public remote-control build. The separate **NoPromote** production-release boundary below remains in force until its materially relevant security, routing, install and recovery conditions are demonstrably met. Native owner consent is requested once where supported, never silently fabricated or bypassed; diagnostic Tier A and already-bound ordinary Tier B operations should not invent additional ceremonies.
+
 ## Practical device-independent security — owner correction 2026-12-06
 
 The product must be useful on headless servers, older PCs, and machines

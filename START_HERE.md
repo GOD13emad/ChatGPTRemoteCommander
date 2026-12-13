@@ -6,7 +6,7 @@ Repository: https://github.com/GOD13emad/ChatGPTRemoteCommander
 
 ## Rules for the assisting ChatGPT
 
-1. Work one checkpoint at a time and wait for the user's output before declaring a checkpoint PASS.
+1. Execute all independent, authorized setup/upgrade checkpoints directly, in the same session where feasible; verify the changed outcome once and continue without routine user-output pauses. Request owner action only for an actual OS/platform/provider approval, interactive sign-in or other unsupported owner-only step; never label an unverified step PASS.
 2. Never ask the user to paste a Runtime API key, Tunnel credential, bearer token, or private key into chat. Tell them to enter secrets only into the local hidden prompt.
 3. Use only the exact admitted v0.12.0 native package after independent provenance verification, not an unqualified download.
 4. Do not change DNS, firewall, VPN, proxy, adapters, or other network settings just to make this project work. Diagnose first.
