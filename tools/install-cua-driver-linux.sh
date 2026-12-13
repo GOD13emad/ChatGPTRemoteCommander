@@ -30,7 +30,7 @@ VERSION="$(node "$JSON_FIELD" --file "$PIN_FILE" --field version)"
 RELEASE_TAG="$(node "$JSON_FIELD" --file "$PIN_FILE" --field releaseTag)"
 UPSTREAM_COMMIT="$(node "$JSON_FIELD" --file "$PIN_FILE" --field upstreamCommit)"
 SUMS_SHA="$(node "$JSON_FIELD" --file "$PIN_FILE" --field sha256sumsSha256)"
-[[ "$VERSION" == 0.38.0 && "$RELEASE_TAG" == "cua-driver-rs-v$VERSION" ]] || { echo 'CUA_DRIVER_PIN_VERSION_INVALID' >&2; exit 1; }
+[[ "$VERSION" == 0.73.7 && "$RELEASE_TAG" == "cua-driver-rs-v$VERSION" ]] || { echo 'CUA_DRIVER_PIN_VERSION_INVALID' >&2; exit 1; }
 [[ "$UPSTREAM_COMMIT" =~ ^[0-9a-f]{40}$ && "$SUMS_SHA" =~ ^[0-9a-f]{64}$ ]] || { echo 'CUA_DRIVER_PIN_PROVENANCE_INVALID' >&2; exit 1; }
 
 case "$(uname -m)" in

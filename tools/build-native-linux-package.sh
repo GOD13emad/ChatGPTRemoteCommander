@@ -4,9 +4,9 @@
 set -euo pipefail
 ROOT="$(cd -- "$(dirname -- "$0")/.." && pwd -P)"
 OUT="$ROOT/dist/installer/Remote-Commander-Linux-amd64.deb"
-NODE_VERSION=26.14.0
+NODE_VERSION=26.15.0
 NODE_ASSET="node-v$NODE_VERSION-linux-x64.tar.xz"
-NODE_SHA256=9d71dc178e15eb59247e7acfc863b1ad501d0c8feffbec81ff775d43cfb0e8f1
+NODE_SHA256=8cca2e7a67e8e7d21ba7929638b18c5ad1c77a3229c1105b687dd1522b7c3fc6
 PACKAGE_DIR=/usr/lib/chatgpt-remote-commander
 for executable in git node curl tar unzip sha256sum dpkg-deb python3; do
   command -v "$executable" >/dev/null || { echo "Missing native package build prerequisite $executable" >&2; exit 2; }
@@ -154,7 +154,7 @@ test "$("$RUNTIME/node" --version)" = "v$NODE_VERSION"
 # a credential, opens a public listener, or starts a service as part of dpkg installation.
 TUNNEL_VERSION="$(node "$APP/tools/json-field.mjs" --file "$APP/tools/tunnel-client-pin.json" --field version)"
 TUNNEL_UPSTREAM="$(node "$APP/tools/json-field.mjs" --file "$APP/tools/tunnel-client-pin.json" --field upstreamCommit)"
-[[ "$TUNNEL_VERSION" == 0.0.21 && "$TUNNEL_UPSTREAM" == 714f2d67844b660af25754f1d19b0360b346b13b ]] || {
+[[ "$TUNNEL_VERSION" == 0.0.23 && "$TUNNEL_UPSTREAM" == 72a71696e39463b60e1b9a9eb87fe98d75c3aec1 ]] || {
   echo 'NATIVE_TUNNEL_UNAPPROVED_PIN' >&2; exit 8;
 }
 /bin/bash "$APP/tools/install-tunnel-client-linux.sh" --install-dir "$STAGE/tunnel-download"

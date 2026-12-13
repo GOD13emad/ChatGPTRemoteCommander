@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   official-tunnel-artifact:
-    name: "Official v0.0.21 / ${{ matrix.os }} / ${{ matrix.asset_platform }}"
+    name: "Official v0.0.23 / ${{ matrix.os }} / ${{ matrix.asset_platform }}"
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
@@ -41,7 +41,7 @@ jobs:
         with:
           repository: openai/tunnel-client
           path: upstream
-          ref: v0.0.21
+          ref: v0.0.23
           persist-credentials: false
           fetch-depth: 1
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
@@ -52,8 +52,8 @@ jobs:
         working-directory: upstream
         env:
           GH_TOKEN: ${{ github.token }}
-          RC_RELEASE: v0.0.21
-          RC_SOURCE_SHA: 714f2d67844b660af25754f1d19b0360b346b13b
+          RC_RELEASE: v0.0.23
+          RC_SOURCE_SHA: 72a71696e39463b60e1b9a9eb87fe98d75c3aec1
           RC_PLATFORM: ${{ matrix.asset_platform }}
         run: |
           set -euo pipefail
