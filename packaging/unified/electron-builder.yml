@@ -1,5 +1,7 @@
 appId: io.tandemvector.commander
 productName: Remote Commander
+# Informational product copyright and authors, NOT an Authenticode trust identity.
+copyright: "Copyright (c) 2026 TandemVector Labs. Authors: Aliakbar Emadoddin; Mohammad Mohammadzadeh"
 directories:
   output: ../../dist/unified
 files:
