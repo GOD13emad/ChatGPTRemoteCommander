@@ -23,7 +23,7 @@ public static class Fixture {
   public static int Main(string[] args) {
     if(args.Length != 1 || args[0] != "--version") return 2;
     File.WriteAllText(Environment.GetEnvironmentVariable("RC_QA_TUNNEL_MARKER"), "invoked");
-    Console.WriteLine("0.0.21+714f2d67844b660af25754f1d19b0360b346b13b");
+    Console.WriteLine("0.0.23+72a71696e39463b60e1b9a9eb87fe98d75c3aec1");
     return 0;
   }
 }
@@ -35,7 +35,7 @@ public static class Fixture {
     try {
       $fixture=Join-Path $root $case
       $tools=Join-Path $fixture 'tools'
-      $dir=Join-Path $tools "tunnel-client-v0.0.21-windows-$arch"
+      $dir=Join-Path $tools "tunnel-client-v0.0.23-windows-$arch"
       $var=Join-Path $fixture 'var'
       New-Item -ItemType Directory -Path $dir,$var -Force | Out-Null
       $helper=Join-Path $tools 'install-tunnel-client-windows.ps1'

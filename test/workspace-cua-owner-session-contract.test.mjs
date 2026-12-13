@@ -147,9 +147,9 @@ test('CUA driver path is owner-home pinned and ignores forged LOCALAPPDATA',asyn
   const {resolvePinnedWorkspaceDriverExecutable}=await import('../src/workspace-tools.mjs');
   assert.equal(typeof resolvePinnedWorkspaceDriverExecutable,'function');
   const win=path.win32.join(os.homedir(),'AppData','Local',
-    'ChatGPTRemoteCommander','adapters','cua-driver','v0.38.0','cua-driver.exe');
+    'ChatGPTRemoteCommander','adapters','cua-driver','v0.73.7','cua-driver.exe');
   const linux=path.join(os.homedir(),'.local','share',
-    'chatgpt-remote-commander','adapters','cua-driver','v0.38.0','cua-driver');
+    'chatgpt-remote-commander','adapters','cua-driver','v0.73.7','cua-driver');
   assert.equal(resolvePinnedWorkspaceDriverExecutable('win32'),win);
   assert.equal(resolvePinnedWorkspaceDriverExecutable('linux'),linux);
   const prior=process.env.LOCALAPPDATA;

@@ -804,7 +804,7 @@ test('offline one-Tunnel owner inspection never emits profile contents or writes
       '--profile-name='+profileName,'--static-mtls'],options);
     assert.equal(staticMode.status,0,staticMode.stderr);
     const staticSummary=JSON.parse(staticMode.stdout);
-    assert.equal(staticSummary.requiredTunnelVersion,'0.0.21');
+    assert.equal(staticSummary.requiredTunnelVersion,'0.0.23');
     assert.equal(staticSummary.oauthDiscoveryMode,'disabled');
     assert.equal(staticSummary.activeTunnelChanged,false);
     assert.equal(staticSummary.ownerCredentialsInOutput,false);
@@ -1158,7 +1158,7 @@ test('explicit static mTLS cutover mode only applies to the exact single private
  assert.doesNotMatch(standard.candidateYaml,/oauth_discovery/);
  const planned=planOwnerPrivateTunnelCutover({...options,staticMtls:true});
  assert.equal(planned.oauthDiscoveryMode,'disabled');
- assert.equal(planned.requiredTunnelVersion,'0.0.21');
+ assert.equal(planned.requiredTunnelVersion,'0.0.23');
  assert.equal(planned.activeTunnelChanged,false);
  assert.equal(planned.ownerNativeConsentRequired,true);
  assert.equal(planned.rollbackRequired,true);
