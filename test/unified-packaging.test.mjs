@@ -203,6 +203,16 @@ test('one installer definition uses Windows NSIS per user and Linux DEB, not old
  assert.match(nsis,/!macro customInit/);
  assert.equal((nsis.match(/Uninstall\\RemoteCommander/g)||[]).length,3);
  assert.equal((nsis.match(/Abort "RC012_LEGACY_INNO_PRESENT/g)||[]).length,3);
+ // A source-pinned, owner-managed Native installation must never be overwritten
+ // by the standalone (unsigned/no-promotion) NSIS setup. Its private config
+ // needs a separate qualified rollback-capable owner transaction.
+ assert.ok(nsis.includes(String.raw`IfFileExists "$LOCALAPPDATA\Programs\remote-commander-unified\Remote Commander.exe"`));
+ assert.ok(nsis.includes(String.raw`IfFileExists "$APPDATA\ChatGPTRemoteCommander\unified-profiles\*.*"`));
+ assert.equal((nsis.match(/Abort "RC012_OWNER_NATIVE_UPGRADE_TRANSACTION_REQUIRED/g)||[]).length,2);
+ assert.ok(nsis.indexOf('RC012_OWNER_NATIVE_UPGRADE_TRANSACTION_REQUIRED')>
+   nsis.indexOf('RC012_LEGACY_INNO_PRESENT'));
+ assert.doesNotMatch(nsis,/\b(?:ExecWait|Exec|Delete|RMDir|WriteRegStr|WriteINIStr)\b/,
+   'NSIS initialization guard must only observe and abort, never mutate');
  assert.match(y,/migration-preflight[.]mjs/);
  assert.match(y,/from: .stage\/core/);
 });
