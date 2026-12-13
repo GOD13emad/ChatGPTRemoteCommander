@@ -31,7 +31,7 @@ function Invoke-WebRequest {
  }
  [IO.File]::WriteAllText($OutFile,'NONPRODUCTION_FIXTURE')
 }
-$base='https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.38.0'
+$base='https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.73.7'
 $asset='NONPRODUCTION_ZIP_FIXTURE'
 $uri="$base/SHA256SUMS"
 $denied=$false
@@ -94,7 +94,7 @@ test('Linux CUA HTTP618 recovery retries only the pinned asset and discards part
   const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-cua-618-'));
   const mock=path.join(tmp,'curl'),counter=path.join(tmp,'attempts'),urls=path.join(tmp,'urls');
   const output=path.join(tmp,'download','SHA256SUMS');
-  const base='https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.38.0';
+  const base='https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.73.7';
   const lines=[
     '#!/usr/bin/env bash',
     'set -euo pipefail',
