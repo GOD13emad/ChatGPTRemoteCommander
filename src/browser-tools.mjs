@@ -61,6 +61,20 @@ function resolveProfileRoot(cfg){
  const raw=typeof cfg.profileRoot==='string'&&cfg.profileRoot.trim()?cfg.profileRoot.trim():defaultProfileRoot(cfg.executable);
  return path.resolve(raw.replace(/%([^%]+)%/g,(_,k)=>process.env[k]??process.env[k.toUpperCase()]??''));
 }
+// Firefox DNS over HTTPS is an explicit opt-in for a Commander-owned profile only.
+// Do not modify OS DNS settings or a user's existing browser profile.
+function resolveFirefoxDoh(cfg){
+ const setting=cfg?.dnsOverHttps;
+ if(setting?.enabled!==true)return null;
+ if(!isFirefoxExecutable(cfg?.executable))throw browserError('BROWSER_DOH_FIREFOX_ONLY');
+ const raw=setting.providerUrl;
+ if(typeof raw!=='string'||raw.length>2048)throw browserError('BROWSER_DOH_PROVIDER_INVALID');
+ let url;try{url=new URL(raw);}catch{throw browserError('BROWSER_DOH_PROVIDER_INVALID');}
+ if(url.protocol!=='https:'||!url.hostname||url.username||url.password||url.port||
+    url.search||url.hash||url.pathname!=='/dns-query'||url.href!==raw)
+   throw browserError('BROWSER_DOH_PROVIDER_INVALID');
+ return {mode:3,uri:url.href};
+}
 export function reapBrowserOrphans(ctx){
  const cfg=ctx.config?.powerMode?.browserControl??{};
  const root=resolveProfileRoot(cfg),instance=instanceSegment(ctx.config?.instance?.profile??'default');
@@ -162,9 +176,11 @@ export function createBrowserController({invoke=defaultInvoke,closeInvoke=defaul
     const dir=mode==='isolated'
       ? path.join(root,instance,'isolated-'+Date.now().toString(36)+'-'+token().slice(0,12))
       : path.join(root,instance,safeSegment(profile));
+    const doh=resolveFirefoxDoh(cfg);
     let native,createdAt,expiresAt;
     try{
-      native=await invoke({action:'start',profileDir:dir,isolated:mode==='isolated',executable:cfg.executable});
+      native=await invoke({action:'start',profileDir:dir,isolated:mode==='isolated',executable:cfg.executable,
+        ...(doh?{firefoxDnsOverHttps:doh}:{})});
       if(native?.ok!==true)throw browserError('BROWSER_SESSION_START_UNCONFIRMED');
     }catch(error){
       // A failed start may have created a native process. Keep backend affinity
