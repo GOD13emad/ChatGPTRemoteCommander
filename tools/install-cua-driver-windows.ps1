@@ -9,7 +9,7 @@ $ErrorActionPreference = 'Stop'
 $pinPath = Join-Path $PSScriptRoot 'cua-driver-pin.json'
 if (-not (Test-Path -LiteralPath $pinPath -PathType Leaf)) { throw 'CUA_DRIVER_PIN_METADATA_MISSING' }
 $pin = Get-Content -LiteralPath $pinPath -Raw | ConvertFrom-Json
-if ([int]$pin.schema -ne 1 -or [string]$pin.version -cne '0.38.0' -or
+if ([int]$pin.schema -ne 1 -or [string]$pin.version -cne '0.73.7' -or
     [string]$pin.releaseTag -cne ('cua-driver-rs-v' + [string]$pin.version) -or
     [string]$pin.upstreamCommit -notmatch '^[a-f0-9]{40}$' -or
     [string]$pin.sha256sumsSha256 -notmatch '^[a-f0-9]{64}$') {
