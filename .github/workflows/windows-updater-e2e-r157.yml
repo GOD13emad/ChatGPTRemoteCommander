@@ -11,6 +11,9 @@ on:
       - 'tools/diagnose-updater-gate-r470.ps1'
       - 'src/**'
       - 'test/**'
+      # Browser-only source/tests retain Unified Installer Pilot; no R157 native updater impact.
+      - '!src/browser-*.mjs'
+      - '!test/browser-*.mjs'
       - 'package.json'
       - 'config.json'
   workflow_dispatch:
