@@ -68,6 +68,24 @@ test('one OS-neutral plan identity and DENY-by-default for Windows/Linux',async(
     assert.equal(f.invocations.length,0);
   }
 });
+test('same native version does not attest installed package bytes or source commit on either OS',async()=>{
+ for(const platform of ['windows','linux']){
+  const f=fixture(platform);
+  f.setVersion(f.input.candidate.version);
+  const plan=await executeNativeTransaction({
+    action:'plan',input:f.input,adapter:f.adapter
+  });
+  assert.equal(plan.status,'VERSION_MATCH_SOURCE_UNVERIFIED');
+  assert.equal(plan.candidateVersionMatchesInstalled,true);
+  assert.equal(plan.sourceCommitVerified,false);
+  assert.equal(plan.independentReleaseProvenanceVerified,false);
+  assert.equal(plan.approvalIssued,false);
+  assert.deepEqual(f.invocations,[]);
+  await assert.rejects(executeNativeTransaction({action:'apply',...f}),
+    {code:'UNIVERSAL_NATIVE_ACTION_BASELINE_MISMATCH'});
+  assert.deepEqual(f.invocations,[]);
+ }
+});
 test('one identical shared upgrade + verify + explicit rollback state machine per OS',async()=>{
   for(const platform of ['windows','linux']){
     const f=fixture(platform);
@@ -82,7 +100,7 @@ test('one identical shared upgrade + verify + explicit rollback state machine pe
     const already=await executeNativeTransaction({
       action:'plan',input:f.input,adapter:f.adapter
     });
-    assert.equal(already.status,'ALREADY_INSTALLED');
+    assert.equal(already.status,'VERSION_MATCH_SOURCE_UNVERIFIED');
     await assert.rejects(executeNativeTransaction({
       action:'apply',...f
     }),{code:'UNIVERSAL_NATIVE_ACTION_BASELINE_MISMATCH'});
@@ -463,7 +481,7 @@ test('same scoped approval cannot be replayed for rollback on either OS',async()
     const installed=await executeNativeTransaction({
       action:'plan',input:f.input,adapter:f.adapter
     });
-    assert.equal(installed.status,'ALREADY_INSTALLED');
+    assert.equal(installed.status,'VERSION_MATCH_SOURCE_UNVERIFIED');
     assert.notEqual(installed.transactionId,first.transactionId);
     const count=f.invocations.length;
     await assert.rejects(executeNativeTransaction({
@@ -493,7 +511,7 @@ test('fresh first install and native uninstall require distinct owner approval',
     const installed=await executeNativeTransaction({
       action:'plan',input:f.input,adapter:f.adapter
     });
-    assert.equal(installed.status,'ALREADY_INSTALLED');
+    assert.equal(installed.status,'VERSION_MATCH_SOURCE_UNVERIFIED');
     assert.notEqual(first.transactionId,installed.transactionId);
     const count=f.invocations.length;
     await assert.rejects(executeNativeTransaction({
