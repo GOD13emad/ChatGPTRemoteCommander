@@ -52,6 +52,8 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha || github.sha }}"
+      - name: Verify Private MCP, Owner and Extension security before packaging
+        run: npm run test:release-critical
       - name: Prepare exact committed Core
         run: node packaging/unified/prepare.mjs
       - name: Preserve exact native Core inventory for cross-OS byte comparison

@@ -66,6 +66,9 @@ jobs:
       - name: Test exact-version unsigned release policy
         shell: pwsh
         run: node --test test/unsigned-windows-release-policy.test.mjs
+      - name: Verify Private MCP, Owner and Extension security before Windows packaging
+        shell: pwsh
+        run: npm run test:release-critical
       - name: Install verified pinned Inno Setup compiler
         shell: pwsh
         run: |
@@ -140,6 +143,9 @@ jobs:
           set -euo pipefail
           bash -n setup-wizard.sh tools/build-linux-single-file.sh
           node --test test/installer-product-plan.test.mjs test/linux-single-file-installer.test.mjs
+      - name: Verify Private MCP, Owner and Extension security before Linux packaging
+        shell: bash
+        run: npm run test:release-critical
       - name: Build verified Linux single-file bootstrap for QA
         shell: bash
         run: |

@@ -87,3 +87,33 @@ test('source-pinned manual NoPromote workflow is SHA-isolated from later manual 
   assert.equal(group('pull_request','a'.repeat(40),'refs/pull/936/merge'),
     group('pull_request','b'.repeat(40),'refs/pull/936/merge'));
 });
+
+test('critical security suites gate both Native and release packaging before effects',()=>{
+  const scripts=json('package.json').scripts;
+  const cmd=scripts['test:release-critical'];
+  assert.equal(typeof cmd,'string');
+  assert.ok(cmd.startsWith('node --test --test-concurrency=1 '));
+  const required=[
+    'test/v2-private-pair-mcp-http-ingress.test.mjs',
+    'test/v2-private-pair-operation-gate.test.mjs',
+    'test/agent-extensions.test.mjs'
+  ];
+  for(const file of required){
+    assert.ok(cmd.includes(file),'missing release-critical test '+file);
+  }
+  const unified=readFileSync(join(root,'.github/workflows/unified-installer-pilot.yml'),'utf8');
+  const nativePackage=unified.split('  package:\n')[1]?.split('\n  exact-source-parity:')[0]??'';
+  const security=nativePackage.indexOf('run: npm run test:release-critical');
+  const prepared=nativePackage.indexOf('name: Prepare exact committed Core');
+  assert.ok(security>0&&prepared>security,
+    'native security gate must run on both OS matrix runners before packaging');
+  const release=readFileSync(join(root,'.github/workflows/release-sync.yml'),'utf8');
+  const win=release.split('  build-windows-setup:\n')[1]?.split('\n  build-linux-bootstrap:')[0]??'';
+  const linux=release.split('  build-linux-bootstrap:\n')[1]?.split('\n  qa-provenance:')[0]??'';
+  assert.ok(win.indexOf('run: npm run test:release-critical')>0
+    &&win.indexOf('run: npm run test:release-critical')<win.indexOf('name: Install verified pinned Inno Setup compiler'),
+    'Windows installer release must reject private security regression before build');
+  assert.ok(linux.indexOf('run: npm run test:release-critical')>0
+    &&linux.indexOf('run: npm run test:release-critical')<linux.indexOf('name: Build verified Linux single-file bootstrap'),
+    'Linux installer release must reject private security regression before build');
+});
