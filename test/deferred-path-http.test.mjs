@@ -54,25 +54,27 @@ async function startServer(serverRoot,configPath,port) {
   });
   let stderr=''; child.stderr.on('data',c=>{stderr+=c.toString('utf8');});
   let foreignListener=false;
-  const readinessDeadline=Date.now()+10000;
+  const readinessDeadline=Date.now()+(process.platform==='win32'?30000:10000);
   while(Date.now()<readinessDeadline) {
-    if(child.exitCode!==null) break;
+    if(child.exitCode!==null||child.signalCode!==null) break;
     try {
       const response=await fetch(`http://127.0.0.1:${port}/health`,{
         signal:AbortSignal.timeout(Math.max(1,Math.min(1000,readinessDeadline-Date.now())))
       });
       if(response.ok) {
         const health=await response.json();
-        if(matchesFixtureHealth(health,configSha256) && child.exitCode===null)
+        if(matchesFixtureHealth(health,configSha256) && child.exitCode===null && child.signalCode===null)
           return {child,stderr:()=>stderr};
         foreignListener=true;
       }
     } catch {}
     await wait(25);
   }
-  if(child.exitCode===null) child.kill();
+  const fixtureExited=child.exitCode!==null||child.signalCode!==null;
+  if(!fixtureExited) child.kill();
   throw new Error('fixture server did not become healthy with its own config identity'+
-    (foreignListener?' (unexpected listener on reserved port)':'')+': '+stderr);
+    (foreignListener?' (unexpected listener on reserved port)':'')+
+    (fixtureExited?' (fixture exited)':' (readiness deadline exceeded)')+': '+stderr);
 }
 
 test('fixture readiness rejects healthy but unrelated local listeners', () => {

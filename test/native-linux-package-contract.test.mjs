@@ -129,9 +129,9 @@ linuxOnlyTest('native pinned Node downloader retries only expired 618 and preser
     const curl=path.join(bin,'curl');
     fs.writeFileSync(curl,"#!/bin/sh\nn=0\ntest -f \"$RC_COUNTER\" && n=\"$(cat \"$RC_COUNTER\")\"\nn=$((n+1))\nprintf %s \"$n\" > \"$RC_COUNTER\"\ndest=''\nwhile test \"$#\" -gt 0; do\n  if test \"$1\" = --output; then dest=\"$2\"; shift 2; else shift; fi\ndone\nif { test \"$RC_MODE\" = one618 && test \"$n\" = 1; } || test \"$RC_MODE\" = always618; then printf 618; exit 22; fi\nif test \"$RC_MODE\" = always403; then printf 403; exit 22; fi\nprintf fixture > \"$dest\"\nprintf 200\n",{mode:0o755});
     const counter=path.join(tmp,'count'),output=path.join(tmp,'artifact');
-    const base='https://nodejs.org/dist/v26.14.0';
+    const base='https://nodejs.org/dist/v26.15.0';
     const prelude=['set -euo pipefail','BASE='+base,
-      'NODE_ASSET=node-v26.14.0-linux-x64.tar.xz',helper];
+      'NODE_ASSET=node-v26.15.0-linux-x64.tar.xz',helper];
     // Exact fixture script travels on stdin; bash argv is constant.
     // The untrusted URL remains process environment data and cannot execute.
     const scriptInput=[...prelude,
@@ -362,9 +362,9 @@ test('native per-owner tunnel unit loads existing credentials and never autostar
 });
 
 
-test('native Linux QA package pins Node 26.14.0 signed November 2026 LTS release',()=>{
-  assert.match(source,/^NODE_VERSION=26\.14\.0$/m);
-  assert.match(source,/^NODE_SHA256=9d71dc178e15eb59247e7acfc863b1ad501d0c8feffbec81ff775d43cfb0e8f1$/m);
+test('native Linux QA package pins Node 26.15.0 signed December 2026 LTS security release',()=>{
+  assert.match(source,/^NODE_VERSION=26\.15\.0$/m);
+  assert.match(source,/^NODE_SHA256=8cca2e7a67e8e7d21ba7929638b18c5ad1c77a3229c1105b687dd1522b7c3fc6$/m);
   assert.match(source,/^NODE_ASSET="node-v\$NODE_VERSION-linux-x64\.tar\.xz"$/m);
   assert.match(source,/actual_manifest_line/);
   assert.match(source,/sha256sum -c --status/);

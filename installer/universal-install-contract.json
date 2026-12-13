@@ -250,7 +250,7 @@
     "automaticOsUpgrade": false,
     "liveEffectAccepted": false,
     "completeDependencyClosureAccepted": false,
-    "linuxNodeVersion": "26.14.0",
+    "linuxNodeVersion": "26.15.0",
     "linuxPackages": [
       {
         "id": "os-libc6",
