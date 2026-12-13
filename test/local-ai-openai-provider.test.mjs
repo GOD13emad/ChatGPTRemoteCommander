@@ -215,3 +215,33 @@ test('Ollama dispatch refuses a bearer key rather than silently ignoring it',asy
     code:'LOCAL_AI_API_KEY_UNSUPPORTED'
   });
 });
+
+// Bounded response regression for the official loopback API. No real model or daemon.
+test('Colibri catalog overflow stops streaming before the next chunk',async()=>{
+ let reads=0,closed=false,calls=0;
+ const fetchImpl=async url=>{calls++;if(url.endsWith('/health'))return json({status:'ok'});
+  return {ok:true,headers:{get:()=>null},body:(async function*(){
+   try{reads++;yield Buffer.alloc(128*1024);reads++;yield Buffer.alloc(1);reads++;yield Buffer.from('unreachable');}
+   finally{closed=true;}
+  })()};};
+ const result=await probeLocalColibri({fetchImpl});
+ assert.equal(result.available,false);assert.equal(result.reason,'LOCAL_AI_RESPONSE_TOO_LARGE');
+ assert.equal(calls,2);assert.equal(reads,2);assert.equal(closed,true);
+});
+test('Colibri refuses redirected or oversized generation without a follow-up call',async()=>{
+ for(const kind of ['redirect','oversized']){
+  const f=colibriFetch();let generationCalls=0,reads=0,closed=false;
+  const fetchImpl=async(url,init)=>{
+   assert.equal(init.redirect,'error');
+   if(!url.endsWith('/v1/chat/completions'))return f.fetchImpl(url,init);
+   generationCalls++;
+   if(kind==='redirect')throw new TypeError('synthetic redirect failure');
+   return {ok:true,headers:{get:()=>null},body:(async function*(){try{
+    reads++;yield Buffer.alloc(64*1024);reads++;yield Buffer.alloc(1);reads++;yield Buffer.from('unreachable');
+   }finally{closed=true;}})()};
+  };
+  await assert.rejects(generateLocalColibri({model:'qwen36-35b',prompt:'QA',fetchImpl}),
+    {code:kind==='redirect'?'LOCAL_AI_UNAVAILABLE':'LOCAL_AI_RESPONSE_TOO_LARGE'});
+  assert.equal(generationCalls,1);if(kind==='oversized'){assert.equal(reads,2);assert.equal(closed,true);}
+ }
+});

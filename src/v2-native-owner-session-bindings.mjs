@@ -39,6 +39,18 @@ export function safeNativeOwnerBindingLossCode(error){
     ?x:'UNKNOWN_CAUSE';
  }catch{return 'UNKNOWN_CAUSE';}
 }
+// An absent native observation (WTS timeout or pinned Tunnel probe outage)
+// is not positive proof of owner, seat or durable grant revocation.
+// Every affected request is DENIED; the same epoch is usable only after
+// complete fresh SID/seat/route and persistent grant re-attestation.
+const TRANSIENT_NATIVE_OBSERVATION_CODES=new Set([
+  'NATIVE_OWNER_LOGIND_UNAVAILABLE',
+  'NATIVE_OWNER_LOGIND_RESPONSE_INCOMPLETE',
+  'NATIVE_OWNER_LOGIND_RESPONSE_INVALID',
+  'NATIVE_OWNER_WINDOWS_SNAPSHOT_FAILED',
+  'RC012_WINDOWS_PERSISTENT_TUNNEL_UNVERIFIED'
+]);
+const transientObservation=e=>TRANSIENT_NATIVE_OBSERVATION_CODES.has(e?.code);
 const valid=v=>typeof v==='string'&&ID.test(v)&&v!=='.'&&v!=='..';
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 function exactPlatformSession(value){
@@ -63,6 +75,7 @@ function exactPlatformSession(value){
 export function createV2NativeOwnerSessionBindings({
   attestPlatformSession,resolveOwnerRoute,observedNativeSession,
   resolveOwnerSidHash,authorizeBinding,authorizeRevocation,
+  resolveOwnerSnapshot=null,
   resolvePersistentPairGrant=null,now=Date.now,
   ttlMs=300000,maxBindings=256
 }={}){
@@ -71,6 +84,7 @@ export function createV2NativeOwnerSessionBindings({
       .some(v=>typeof v!=='function')
     ||!Number.isSafeInteger(ttlMs)||ttlMs<1000||ttlMs>3600000
     ||!Number.isSafeInteger(maxBindings)||maxBindings<1||maxBindings>10000
+    ||(resolveOwnerSnapshot!==null&&typeof resolveOwnerSnapshot!=='function')
     ||(resolvePersistentPairGrant!==null
       &&typeof resolvePersistentPairGrant!=='function'))
     fail('V2_SESSION_OWNER_BOOTSTRAP_REQUIRED');
@@ -88,9 +102,38 @@ export function createV2NativeOwnerSessionBindings({
     if(!Number.isSafeInteger(t)||t<0)fail('V2_SESSION_CLOCK_INVALID');
     return t;
   }
+  function trustedSnapshot(value){
+    // Only the trusted OS provider supplies this native SID+seat pair.
+    // Never invoke untrusted getters or accept client/transport projections.
+    if(!value||typeof value!=='object'||Array.isArray(value)||isProxy(value)
+      ||![Object.prototype,null].includes(Object.getPrototypeOf(value)))
+      fail('V2_SESSION_NATIVE_SEAT_REQUIRED');
+    const sid=Object.getOwnPropertyDescriptor(value,'ownerSidHash');
+    const seat=Object.getOwnPropertyDescriptor(value,'osSessionId');
+    if(!sid?.enumerable||!Object.hasOwn(sid,'value')
+      ||typeof sid.value!=='string'||!HASH.test(sid.value))
+      fail('V2_SESSION_OWNER_IDENTITY_REQUIRED');
+    if(!seat?.enumerable||!Object.hasOwn(seat,'value')
+      ||!valid(seat.value))fail('V2_SESSION_NATIVE_SEAT_REQUIRED');
+    return Object.freeze({ownerSidHash:sid.value,seat:seat.value});
+  }
   async function trustedState(handle){
-    // Read identity on both sides of the route/seat observation. A user switch
-    // during any awaited lookup invalidates the entire native snapshot.
+    // Windows native WTS exposes the current owner SID and OS seat in ONE
+    // independent OS snapshot. Read it before AND after the owner route:
+    // two complete attestations, not three separately spawned PS processes.
+    // The comparison still refuses a SID or WTS seat switch during the route.
+    if(resolveOwnerSnapshot!==null){
+      const first=trustedSnapshot(await resolveOwnerSnapshot());
+      const route=normalizeV2Route(await resolveOwnerRoute(handle));
+      const second=trustedSnapshot(await resolveOwnerSnapshot());
+      if(second.ownerSidHash!==first.ownerSidHash)
+        fail('V2_SESSION_OWNER_CHANGED');
+      if(second.seat!==first.seat)
+        fail('V2_SESSION_NATIVE_SEAT_REQUIRED');
+      return Object.freeze({route,seat:first.seat,
+        ownerSidHash:first.ownerSidHash});
+    }
+    // Compatibility for native providers that lack an atomic SID+seat read.
     const ownerBefore=await resolveOwnerSidHash();
     if(typeof ownerBefore!=='string'||!HASH.test(ownerBefore))
       fail('V2_SESSION_OWNER_IDENTITY_REQUIRED');
@@ -118,9 +161,7 @@ export function createV2NativeOwnerSessionBindings({
       // A transient native logind observation failure is not evidence of
       // an owner/seat switch. Deny THIS request, retain the old epoch only
       // for a fresh full recheck; no effect or automatic regrant occurs.
-      if(['NATIVE_OWNER_LOGIND_UNAVAILABLE',
-          'NATIVE_OWNER_LOGIND_RESPONSE_INCOMPLETE',
-          'NATIVE_OWNER_LOGIND_RESPONSE_INVALID'].includes(error?.code))
+      if(transientObservation(error))
         fail('V2_SESSION_TRUST_OBSERVATION_UNAVAILABLE');
       if(active.get(handle)===record){
         active.delete(handle);
@@ -137,6 +178,8 @@ export function createV2NativeOwnerSessionBindings({
           ownerSidHash:observed.ownerSidHash,sessionHandle:handle,
           tokenSha256:record.tokenSha256})));}
       catch(error){
+        if(transientObservation(error))
+          fail('V2_SESSION_TRUST_OBSERVATION_UNAVAILABLE');
         active.delete(handle);
         throw error;
       }

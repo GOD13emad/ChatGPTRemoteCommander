@@ -35,8 +35,8 @@ test('RC012 owner-facing four-component development label maps to valid three-co
   ]) {
     assert.equal(version, manifest.sourceVersion, name + ' version must match exactly');
   }
-  assert.equal(manifest.displayVersion, '0.12.0.124');
-  assert.equal(manifest.sourceVersion, '0.12.0-dev.124');
+  assert.equal(manifest.displayVersion, '0.12.0.148');
+  assert.equal(manifest.sourceVersion, '0.12.0-dev.148');
   assert.equal(manifest.firstStable, '0.12.1');
   assert.equal(manifest.status, 'INTEGRATION_CANDIDATE_NOT_FINAL');
   assert.equal(manifest.channel, 'development');
@@ -98,7 +98,8 @@ test('critical security suites gate both Native and release packaging before eff
     'test/v2-private-pair-operation-gate.test.mjs',
     'test/agent-extensions.test.mjs',
     'test/owner-unsigned-publisher-and-local-signing.test.mjs',
-    'test/owner-local-signed-artifact-verify.test.mjs'
+    'test/owner-local-signed-artifact-verify.test.mjs',
+    'test/owner-native-recovery-readonly.test.cjs'
   ];
   for(const file of required){
     assert.ok(cmd.includes(file),'missing release-critical test '+file);

@@ -212,7 +212,7 @@ async function payload(req,limit){
 const TOOLS=Object.freeze([
   Object.freeze({
     name:'v2_private_status',
-    description:'Read the authenticated private-pair connection state only. No OS tools, native-owner prompt, signed grant, phone or Bluetooth are required.',
+    description:'Read authenticated private-pair transport state only. Durable owner consent, Worker authorization and Full Access are not evaluated by this diagnostic. No host action or approval is requested.',
     inputSchema:{type:'object',additionalProperties:false,properties:{}}
   }),
   Object.freeze({
@@ -482,6 +482,9 @@ export function createV2PrivatePairMcpIngress({
             transport:'owner-pinned-private-tunnel-mtls',
             ownerSessionRequiredForHostActions:true,
             phoneRequired:false,bluetoothRequired:false,
+            // Legacy false values mean no action or authorization by this diagnostic.
+            ownerAuthorization:'NOT_EVALUATED',workerGrantStatus:'NOT_EVALUATED',
+            fullAccessStatus:'NOT_EVALUATED',ownerApprovalRequestedByDiagnostic:false,
             ownerActionAuthorized:false,workerGrantIssued:false,
             fullAccessConfirmed:false,hostToolExecuted:false
           }))

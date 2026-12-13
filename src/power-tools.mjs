@@ -67,7 +67,7 @@ function checkShell(ctx, command) {
   return assertAllowedShellCommand(command,cfg.blockedShellPatterns ?? []);
 }
 async function capture(command, cwd, timeoutMs, outputLimit) {
-  const child = spawn('pwsh.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', command], {
+  const child = spawn('pwsh.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', command], {
     cwd, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe']
   });
   let stdout = '';
@@ -315,7 +315,7 @@ export async function startTerminal(ctx, input) {
   const cwd = resolveTarget(ctx, input.cwd ?? ctx.roots[0]);
   const info = await stat(cwd);
   if (!info.isDirectory()) throw new Error('cwd is not a directory');
-  const child = spawn('pwsh.exe', ['-NoLogo', '-NoProfile'], {
+  const child = spawn('pwsh.exe', ['-NoLogo', '-NoProfile', '-WindowStyle', 'Hidden'], {
     cwd, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe']
   });
   const id = `term-${terminalCounter++}`;

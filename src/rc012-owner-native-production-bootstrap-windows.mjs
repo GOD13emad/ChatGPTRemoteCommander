@@ -119,6 +119,41 @@ export function isWindowsOwnerProductionMutation(catalog,tool){
     ?.annotations?.readOnlyHint!==true;
 }
 
+export async function verifyWindowsProductionOwnerEvidence({
+  nativeSessionBindings,resolveOwnerSidHash,sessionHandle,
+  expectedOwnerSidHash,hostId,profileId,principalId
+}={}){
+  if(typeof nativeSessionBindings?.resolveNativeOwnerEvidence!=='function'
+    ||typeof resolveOwnerSidHash!=='function')
+    fail('RC012_WINDOWS_PRODUCTION_OWNER_STACK_NOT_READY');
+  const before=await resolveOwnerSidHash();
+  if(before!==expectedOwnerSidHash)
+    fail('RC012_WINDOWS_PRODUCTION_OWNER_CHANGED');
+  const proof=await nativeSessionBindings.resolveNativeOwnerEvidence(sessionHandle);
+  if(!proof||!Object.isFrozen(proof)||!proof.ownerContext
+    ||!Object.isFrozen(proof.ownerContext))
+    fail('RC012_WINDOWS_PRODUCTION_OWNER_BINDING_CHANGED');
+  const context=proof.ownerContext;
+  const route=normalizeV2Route(proof.nativeRoute);
+  const after=await resolveOwnerSidHash();
+  if(after!==before||context.ownerSidHash!==expectedOwnerSidHash
+    ||context.hostId!==hostId
+    ||context.profileId!==profileId
+    ||context.principalId!==principalId
+    ||context.conversationId!==sessionHandle
+    ||context.source!=='native-owner-attested'
+    ||typeof context.bindingId!=='string'||!HEX.test(context.bindingId)
+    ||!Number.isSafeInteger(context.expiresAtMs)
+    ||context.expiresAtMs<=Date.now()
+    ||route.hostId!==hostId||route.profileId!==profileId
+    ||route.principalId!==principalId
+    ||route.conversationId!==sessionHandle
+    ||route.operationId!=='owner-bind'
+    ||route.target.kind!=='desktop-seat'
+    ||route.target.id!=='current-owner')
+    fail('RC012_WINDOWS_PRODUCTION_OWNER_BINDING_CHANGED');
+  return context;
+}
 export async function createOwnerPrivatePairBootstrap({
   profileId,configSha256,projectDir,trustedCoreHostId,
   trustedCoreBindAddress,ownerWorkerRegistry,
@@ -219,23 +254,12 @@ export async function createOwnerPrivatePairBootstrap({
 
   async function currentOwnerContext(){
     if(!stackRef)fail('RC012_WINDOWS_PRODUCTION_OWNER_STACK_NOT_READY');
-    const before=await owner.resolveOwnerSidHash();
-    if(before!==expectedOwnerSidHash)
-      fail('RC012_WINDOWS_PRODUCTION_OWNER_CHANGED');
-    const context=await stackRef.nativeSessionBindings
-      .resolveNativeOwnerContext(sessionHandle);
-    const route=normalizeV2Route(await stackRef.nativeSessionBindings
-      .resolveNativeRoute(sessionHandle));
-    const after=await owner.resolveOwnerSidHash();
-    if(after!==before||context.hostId!==hostId
-      ||context.profileId!==tunnelProfileId
-      ||context.principalId!==principalId
-      ||context.conversationId!==sessionHandle
-      ||route.operationId!=='owner-bind'
-      ||route.target.kind!=='desktop-seat'
-      ||route.target.id!=='current-owner')
-      fail('RC012_WINDOWS_PRODUCTION_OWNER_BINDING_CHANGED');
-    return context;
+    return verifyWindowsProductionOwnerEvidence({
+      nativeSessionBindings:stackRef.nativeSessionBindings,
+      resolveOwnerSidHash:owner.resolveOwnerSidHash,
+      sessionHandle,expectedOwnerSidHash,
+      hostId,profileId:tunnelProfileId,principalId
+    });
   }
   async function trustedRoute({ownerContext,tool,arguments:args}={}){
     const context=await currentOwnerContext();

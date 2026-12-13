@@ -94,7 +94,10 @@ trap 'rm -rf -- "$WORK"' EXIT
 mkdir "$WORK/native" "$WORK/gui"
 dpkg-deb --raw-extract "$NATIVE" "$WORK/native"
 dpkg-deb --raw-extract "$GUI" "$WORK/gui"
-python3 - "$WORK/native" "$WORK/gui" <<'PY'
+# Use the exact committed control hook, never a mutable build input.
+git -C "$BASE" show HEAD:packaging/unified/debian-apparmor-postinst.sh > "$WORK/rc-postinst"
+sh -n "$WORK/rc-postinst"
+python3 - "$WORK/native" "$WORK/gui" "$WORK/rc-postinst" <<'PY'
 import hashlib, json, os, pathlib, shutil, stat, sys
 native=pathlib.Path(sys.argv[1])
 gui=pathlib.Path(sys.argv[2])
@@ -241,6 +244,34 @@ for p in sorted((gui/'DEBIAN').iterdir()):
 for p in (native/'DEBIAN').iterdir():
     if p.name not in allowed_control:
         raise SystemExit('RC012_MERGE_NATIVE_CONTROL_UNEXPECTED '+p.name)
+# Preserve the already qualified Electron AppArmor policy as a dpkg
+# conffile, not a root-running vendor hook. Existing site edits remain
+# under the normal Debian conffile decision. No kernel policy load here.
+profile_source=gui/'opt/Remote Commander/resources/apparmor-profile'
+if (not profile_source.is_file() or profile_source.is_symlink()
+    or hashlib.sha256(profile_source.read_bytes()).hexdigest()
+       !='855c0a71685d3cb4cee174f0c103491672af9eb712cfc7e99cbdee3ba594ff72'):
+    raise SystemExit('RC012_MERGE_APPARMOR_PROFILE_UNQUALIFIED')
+profile_rel=pathlib.Path('etc/apparmor.d/remote-commander-unified')
+profile_dest=native/profile_rel
+for directory in (native/'etc',native/'etc/apparmor.d'):
+    if directory.is_symlink() or (directory.exists() and not directory.is_dir()):
+        raise SystemExit('RC012_MERGE_APPARMOR_DIRECTORY_UNSAFE')
+    directory.mkdir(mode=0o755,exist_ok=True)
+if os.path.lexists(profile_dest):
+    raise SystemExit('RC012_MERGE_APPARMOR_DESTINATION_CONFLICT')
+profile_dest.write_bytes(profile_source.read_bytes())
+profile_dest.chmod(0o644)
+(native/'DEBIAN/conffiles').write_text('/'+profile_rel.as_posix()+'\n')
+print('RC012_MERGE_APPARMOR_CONFFILE_STAGED')
+# The only generated executable control is the source-pinned native
+# configure hook. Vendor controls above remain excluded.
+postinst_source=pathlib.Path(sys.argv[3])
+postinst=native/'DEBIAN/postinst'
+if os.path.lexists(postinst):
+    raise SystemExit('RC012_MERGE_APPARMOR_HOOK_CONFLICT')
+postinst.write_bytes(postinst_source.read_bytes())
+postinst.chmod(0o755)
 # Recalculate the final merged payload, not the input GUI DEB.
 # Debian Policy 5.6.20: per-file KiB rounding; count hardlinked data once.
 def installed_size_kib(root):
@@ -306,8 +337,19 @@ done
 [[ "$(pkg "$TARGET" Version)" == "$(pkg "$GUI" Version)" ]] || exit 5
 # Independently inspect the built archive as well as the staging tree.
 CONTROL_NAMES="$(dpkg-deb --ctrl-tarfile "$TARGET" | tar -tf - | sed 's#^\./##' | grep -v '^$' | sort)"
-[[ "$CONTROL_NAMES" == $'control\nmd5sums' ]] || {
+[[ "$CONTROL_NAMES" == $'conffiles\ncontrol\nmd5sums\npostinst' ]] || {
   echo RC012_MERGED_PACKAGE_UNEXPECTED_MAINTAINER >&2; exit 5;
+}
+[[ "$(dpkg-deb --ctrl-tarfile "$TARGET" | tar -xOf - ./conffiles)" == '/etc/apparmor.d/remote-commander-unified' ]] || {
+  echo RC012_MERGED_APPARMOR_CONFFILE_INVALID >&2; exit 5;
+}
+PROFILE_SHA="$(dpkg-deb --fsys-tarfile "$TARGET" | tar -xOf - ./etc/apparmor.d/remote-commander-unified | sha256sum | cut -d' ' -f1)"
+[[ "$PROFILE_SHA" == 855c0a71685d3cb4cee174f0c103491672af9eb712cfc7e99cbdee3ba594ff72 ]] || {
+  echo RC012_MERGED_APPARMOR_PROFILE_DRIFT >&2; exit 5;
+}
+HOOK_SHA="$(dpkg-deb --ctrl-tarfile "$TARGET" | tar -xOf - ./postinst | sha256sum | cut -d ' ' -f1)"
+[[ "$HOOK_SHA" == "$(sha256sum "$WORK/rc-postinst"|cut -d ' ' -f1)" ]] || {
+  echo RC012_MERGED_APPARMOR_HOOK_DRIFT >&2; exit 5;
 }
 BEFORE="$(sha256sum "$GUI"|cut -d' ' -f1)"
 AFTER="$(sha256sum "$TARGET"|cut -d' ' -f1)"

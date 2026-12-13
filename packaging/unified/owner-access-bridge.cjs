@@ -6,6 +6,7 @@
 const fs=require('node:fs');
 const path=require('node:path');
 const {execFile}=require('node:child_process');
+const {inspectOwnerNativeRecoveryReadOnly}=require('./owner-recovery-inspector.cjs');
 const CLIENT='chatgpt-remote-commander';
 const SCRIPT='tools/v012-owner-grant-admin-cli-windows.mjs';
 const HASH=/^[a-f0-9]{64}$/;
@@ -15,7 +16,7 @@ const fail=code=>{throw error(code);};
 function createOwnerAccessBridge({
  platform=process.platform,packaged=false,coreRoot,
  validateCore,executable=process.execPath,run=execFile,
- environment=process.env
+ inspectRecovery=inspectOwnerNativeRecoveryReadOnly,environment=process.env
 }={}){
  let mutating=false;
  function trustedCli(){
@@ -70,19 +71,47 @@ function createOwnerAccessBridge({
   });
  }
  async function status(){
-  const raw=await invoke('--status');
+  // Local preview is a separate, unprivileged lane. Linux must not
+  // invoke a Windows-only remote owner-policy client or imply a grant.
+  if(platform==='linux')return Object.freeze({
+   schema:'rc012-owner-access-ui-v1',
+   code:'RC012_LINUX_OWNER_ACCESS_CHANNEL_NOT_QUALIFIED',
+   channelReady:false,nativeOwnerBound:false,workerActive:false,
+   canaryAllowed:false,currentChatBound:false,administratorGranted:false,
+   authorizationAssessment:'NOT_EVALUATED',localPreviewIndependent:true});
+  let raw;
+  try{raw=await invoke('--status');}
+  catch(e){
+   if(e?.code!=='RC012_WINDOWS_ADMIN_CLIENT_CHANNEL_UNAVAILABLE')throw e;
+   // Diagnostic only: a disconnected owner channel is never an access grant.
+   let ownerRecovery;
+   try{ownerRecovery=inspectRecovery({platform,packaged,coreRoot,validateCore});}
+   catch{ownerRecovery={status:'NOT_READY',readOnly:true,
+    blockers:['RECOVERY_INSPECTION_UNAVAILABLE'],autoInstallAuthorized:false};}
+   return Object.freeze({schema:'rc012-owner-access-ui-v1',
+    code:'RC012_WINDOWS_ADMIN_CLIENT_CHANNEL_UNAVAILABLE',
+    channelReady:false,nativeOwnerBound:false,workerActive:false,
+    canaryAllowed:false,currentChatBound:false,administratorGranted:false,
+    authorizationAssessment:'NOT_EVALUATED',ownerRecovery});
+  }
   let s;
   try{s=JSON.parse(raw);}catch{fail('RC012_OWNER_ACCESS_STATUS_UNTRUSTED');}
-  if(!s||Object.keys(s).sort().join(',')!==
-      'canaryAllowed,nativeOwnerBound,result,workerActive'||
-     s.result!=='RC012_WINDOWS_ADMIN_STATUS_PASS'||
-     ['nativeOwnerBound','workerActive','canaryAllowed']
-       .some(k=>typeof s[k]!=='boolean'))
+  const fields=s&&Object.keys(s).sort().join(',');
+  const legacy=fields==='canaryAllowed,nativeOwnerBound,result,workerActive';
+  const current=fields==='authorizationAssessment,canaryAllowed,nativeOwnerBound,result,workerActive';
+  if(!s||(!legacy&&!current)||s.result!=='RC012_WINDOWS_ADMIN_STATUS_PASS'||
+     ['nativeOwnerBound','workerActive','canaryAllowed'].some(k=>typeof s[k]!=='boolean'))
+   fail('RC012_OWNER_ACCESS_STATUS_UNTRUSTED');
+  const assessment=current?s.authorizationAssessment:
+   (s.nativeOwnerBound?'CURRENT_BINDING_EVALUATED':'NOT_EVALUATED');
+  if(!['CURRENT_BINDING_EVALUATED','NOT_EVALUATED'].includes(assessment)||
+    (assessment==='NOT_EVALUATED'&&(s.nativeOwnerBound||s.workerActive||s.canaryAllowed))||
+    (assessment==='CURRENT_BINDING_EVALUATED'&&!s.nativeOwnerBound))
    fail('RC012_OWNER_ACCESS_STATUS_UNTRUSTED');
   return Object.freeze({schema:'rc012-owner-access-ui-v1',
    channelReady:true,nativeOwnerBound:s.nativeOwnerBound,
    workerActive:s.workerActive,canaryAllowed:s.canaryAllowed,
-   currentChatBound:false,administratorGranted:false});
+   authorizationAssessment:assessment,currentChatBound:false,administratorGranted:false});
  }
  async function mutate(action,expected){
   if(mutating)fail('RC012_OWNER_ACCESS_MUTATION_BUSY');

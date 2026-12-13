@@ -999,8 +999,10 @@ test('v0.12 protected Core composition denies owner J01 and Worker without prote
     });
     assert.equal(runtime.status.phase,'CONSTRUCTED');
     assert.equal(typeof runtime.ownerAdministration.inspect,'function');
-    await assert.rejects(runtime.ownerAdministration.inspect(),
-      {code:'V2_SESSION_NOT_BOUND'});
+    assert.deepEqual(await runtime.ownerAdministration.inspect(),{
+      nativeOwnerBound:false,workerActive:false,exactBaseEnabled:false,
+      exactWorkerToolEnabled:false,readOnlyCanaryAllowed:false,
+      authorizationAssessment:'NOT_EVALUATED'});
     const live=await runtime.start();
     const send=(id,name,args,timeoutMs=2500)=>privatePairRequest(live.port,
       f.clientCert,f.clientKey,{jsonrpc:'2.0',id,method:'tools/call',
@@ -1015,8 +1017,10 @@ test('v0.12 protected Core composition denies owner J01 and Worker without prote
       assert.equal(bound.status,503);
       assert.equal(state.consents,0);
       assert.equal(state.effects,0);
-      await assert.rejects(runtime.ownerAdministration.inspect(),
-        {code:'V2_SESSION_NOT_BOUND'});
+      assert.deepEqual(await runtime.ownerAdministration.inspect(),{
+        nativeOwnerBound:false,workerActive:false,exactBaseEnabled:false,
+        exactWorkerToolEnabled:false,readOnlyCanaryAllowed:false,
+        authorizationAssessment:'NOT_EVALUATED'});
       return;
     }
     assert.equal(bound.status,200);

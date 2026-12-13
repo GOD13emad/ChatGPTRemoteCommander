@@ -39,13 +39,13 @@ function fixture({withSigner=false,withPolicy=false,withAutoRenew=false,withAtom
     displayId:':0',sessionType:'x11',leaderPid:3519});
   const nativeBindings={
     resolveNativeOwnerContext:async()=>{
-      if(!state.bound)throw Error('NOT_BOUND');
+      if(!state.bound)throw Object.assign(Error('NOT_BOUND'),state.nativeUnavailableCode?{code:state.nativeUnavailableCode}:{});
       state.nativeBindingReads++;
       if(state.nativeBindingReads===2)state.now+=state.postKeyOwnerReadAdvanceMs;
       return owner();
     },
     resolveNativeRoute:async()=>{
-      if(!state.bound)throw Error('NOT_BOUND');
+      if(!state.bound)throw Object.assign(Error('NOT_BOUND'),state.nativeUnavailableCode?{code:state.nativeUnavailableCode}:{});
       return {hostId:identity.hostId,profileId:identity.profileId,
         principalId:identity.principalId,conversationId:pair,
         operationId:'owner-bind',target:{kind:'desktop-seat',id:'current-owner'}};
@@ -69,7 +69,7 @@ function fixture({withSigner=false,withPolicy=false,withAutoRenew=false,withAtom
     nativeSessionBindings:nativeBindings,
     ...(withAtomic?{
       resolveOwnerContextAndRoute:async()=>{
-        if(!state.bound)throw Error('NOT_BOUND');
+        if(!state.bound)throw Object.assign(Error('NOT_BOUND'),state.nativeUnavailableCode?{code:state.nativeUnavailableCode}:{});
         state.atomicReads++;
         return Object.freeze({
           ownerContext:Object.freeze({...owner(),tunnelIdHash:TUNNEL}),
@@ -171,6 +171,21 @@ test('batched native owner route and context recheck the same epoch before and a
     await assert.rejects(f.controller.inspect(),
       {code:'V012_OWNER_GRANT_OWNER_CHANGED'});
   }finally{f.close();}
+});
+
+test('diagnostic distinguishes absent or expired native binding without granting consent',async()=>{
+ const f=fixture();
+ try{
+  f.state.bound=false;
+  for(const code of ['V2_SESSION_NOT_BOUND','V2_SESSION_BINDING_EXPIRED']){
+   f.state.nativeUnavailableCode=code;
+   assert.deepEqual(await f.controller.inspect(),{nativeOwnerBound:false,workerActive:false,
+    exactBaseEnabled:false,exactWorkerToolEnabled:false,readOnlyCanaryAllowed:false,
+    authorizationAssessment:'NOT_EVALUATED'});
+   await assert.rejects(f.controller.approveWorker());
+  }
+  assert.equal(f.state.prompts.length,0);
+ }finally{f.close();}
 });
 
 test('live J01 and fresh native owner consent are required for exact read-only canary',async()=>{

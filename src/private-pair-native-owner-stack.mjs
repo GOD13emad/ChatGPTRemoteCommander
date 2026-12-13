@@ -95,6 +95,17 @@ export function createV101PrivatePairNativeOwnerStack({
       const capability=await proof.issue({request,sessionHandle});
       return stack.nativeSessionBindings.restoreTrusted(capability);
     };
+    const verifiedExistingPairBinding=async()=>{
+      // Another same-owner transport may have completed the persisted grant
+      // restoration while this request was in flight. Revalidate the CURRENT
+      // J01, owner and binding epoch; a mere duplicate error is never approval.
+      const current=await stack.nativeSessionBindings
+        .resolveNativeOwnerContext(pairHandle);
+      return Object.freeze({
+        sessionHandle:pairHandle,bindingId:current.bindingId,
+        expiresAtMs:current.expiresAtMs,alreadyBound:true
+      });
+    };
     return Object.freeze({
       async resolveTrustedConversation(transport){
         if(closed)fail('V101_PRIVATE_OWNER_STACK_CLOSED');
@@ -123,14 +134,8 @@ export function createV101PrivatePairNativeOwnerStack({
         // Multiple ChatGPT chats on the SAME account+host pair share the
         // owner-approved pair binding. Never re-prompt while its native OS
         // owner, route, binding epoch and expiry still validate.
-        try{
-          const current=await stack.nativeSessionBindings
-            .resolveNativeOwnerContext(pairHandle);
-          return Object.freeze({
-            sessionHandle:pairHandle,bindingId:current.bindingId,
-            expiresAtMs:current.expiresAtMs,alreadyBound:true
-          });
-        }catch(error){
+        try{return await verifiedExistingPairBinding();}
+        catch(error){
           if(!['V2_SESSION_NOT_BOUND','V2_SESSION_BINDING_EXPIRED']
             .includes(error?.code))throw error;
         }
@@ -143,11 +148,23 @@ export function createV101PrivatePairNativeOwnerStack({
               request,sessionHandle:pairHandle
             });}
             catch(error){
-              if(error?.code!=='V2_SESSION_PERSISTENT_GRANT_ABSENT')
-                throw error;
+              if(error?.code==='V2_SESSION_BINDING_EXISTS')
+                return verifiedExistingPairBinding();
+              // A stale restoration witness cannot restore an old grant.
+              // On an EXPLICIT owner-bind request only, a fresh native
+              // transport/seat proof plus real OS-owner consent may instead
+              // establish a NEW J01 binding. Other restoration failures,
+              // especially owner, PIN and grant changes, remain fail-closed.
+              if(!['V2_SESSION_PERSISTENT_GRANT_ABSENT',
+                'RC012_WINDOWS_PERSISTENT_TUNNEL_UNVERIFIED']
+                .includes(error?.code))throw error;
             }
           }
-          return issueBinding(request,pairHandle);
+          try{return await issueBinding(request,pairHandle);}
+          catch(error){
+            if(error?.code!=='V2_SESSION_BINDING_EXISTS')throw error;
+            return verifiedExistingPairBinding();
+          }
         })();
         pendingPairBinding=work;
         try{return await work;}

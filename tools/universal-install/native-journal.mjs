@@ -9,6 +9,25 @@ const id=/^[a-f0-9]{64}$/;
 const finiteString=s=>typeof s==='string'&&s.length<180
   &&!/[\u0000-\u001f\u007f]/.test(s);
 const fail=c=>{throw Object.assign(new Error(c),{code:c});};
+
+const OWNER_TASK_ACTION_STAGES=new Set(['OWNER_TASK_ACTION_PREIMAGE',
+  'OWNER_TASK_ACTION_CHANGE_INTENT','OWNER_TASK_ACTION_CHANGE_VERIFIED',
+  'OWNER_TASK_ACTION_RECONCILED']);
+function ownerTaskActionReceipt(v){
+  const keys=['schema','taskName','generation','state','xmlSha256','nonActionSha256',
+    'securitySha256','lastRunTime'];
+  if(!v||Object.getPrototypeOf(v)!==Object.prototype
+    ||Object.keys(v).length!==keys.length||keys.some(k=>!Object.hasOwn(v,k))
+    ||v.schema!=='rc012-owner-task-action-preimage-v1'
+    ||typeof v.taskName!=='string'||!/^ChatGPTRemoteCommander-Unified-(?:Production-Pilot-v012|NativeOwner-v012(?:-[A-Za-z0-9][A-Za-z0-9._-]{0,63})?)$/.test(v.taskName)
+    ||!['legacy','windowless'].includes(v.generation)
+    ||!['Ready','Disabled'].includes(v.state)
+    ||!['xmlSha256','nonActionSha256','securitySha256'].every(k=>typeof v[k]==='string'&&id.test(v[k]))
+    ||typeof v.lastRunTime!=='string'||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,7})?(?:Z|[+-]\d{2}:\d{2})?$/.test(v.lastRunTime))
+    fail('UNIVERSAL_NATIVE_JOURNAL_DATA_REJECTED');
+  return Object.fromEntries(keys.map(k=>[k,v[k]]));
+}
+
 // Native account identity is the authority. Environment overrides must not
 // select a second lock or make an unrelated directory appear owner-local.
 function nativeHome(){
@@ -80,7 +99,22 @@ export function createNativeFileJournal({
         fail('UNIVERSAL_NATIVE_PRE_EFFECT_ABORT_INVALID');
       // Never journal full manifests, absolute account paths or authorization.
       const summary=Object.create(null);
+      const actionStage=OWNER_TASK_ACTION_STAGES.has(stage);
+      const actionIntent=stage==='OWNER_TASK_ACTION_CHANGE_INTENT';
+      if(actionStage){
+        const expected=['action','version','taskActionReceipt',...(actionIntent?['targetGeneration']:[])];
+        if(terminal||!recordAttempted||Object.keys(data).length!==expected.length
+          ||expected.some(k=>!Object.hasOwn(data,k))
+          ||!['apply','rollback'].includes(data.action)
+          ||typeof data.version!=='string'||!/^\d+\.\d+\.\d+(?:-dev\.[1-9]\d*)?$/.test(data.version)
+          ||(actionIntent&&(!['legacy','windowless'].includes(data.targetGeneration)
+            ||data.targetGeneration===data.taskActionReceipt?.generation)))
+          fail('UNIVERSAL_NATIVE_JOURNAL_DATA_REJECTED');
+      }else if(Object.hasOwn(data,'taskActionReceipt')||Object.hasOwn(data,'targetGeneration'))
+        fail('UNIVERSAL_NATIVE_JOURNAL_DATA_REJECTED');
       for(const [k,v] of Object.entries(data)){
+        if(actionStage&&k==='taskActionReceipt'){summary[k]=ownerTaskActionReceipt(v);continue;}
+        if(actionIntent&&k==='targetGeneration'){summary[k]=v;continue;}
         // An optional digest-only activation baseline is evidence, never
         // authorization. Accept it only on the first activation intent.
         if(k==='baselineServiceSha256'){

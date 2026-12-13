@@ -14,7 +14,9 @@ if(-not [IO.Path]::IsPathRooted($env:APPDATA)){throw 'RC012_OWNER_APPDATA_REQUIR
 $owner=[Security.Principal.WindowsIdentity]::GetCurrent()
 if(-not $owner.User){throw 'RC012_OWNER_SID_UNAVAILABLE'}
 $sid=$owner.User.Value
-$sourceRoot=$env:APPDATA
+# Source APPDATA may use a Windows 8.3 alias; normalize using the
+# actual .NET owner-local directory before any filesystem operation.
+$sourceRoot=([IO.DirectoryInfo]::new($env:APPDATA)).FullName
 $backupRoot=Join-Path $sourceRoot 'ChatGPTRemoteCommander\owner-recovery'
 # Legacy no-ProfileName capsule remains unchanged, explicit owner profiles
 # get their own namespaced encrypted backup and same-owner TLS private pair.

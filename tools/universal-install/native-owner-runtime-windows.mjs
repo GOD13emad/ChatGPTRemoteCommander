@@ -17,7 +17,11 @@ import {windowsNativePowerShell}
   from './signed-native-provenance.mjs';
 import {inspectConnectionStatus}
   from './native-connection-preflight.mjs';
+import {inspectConnectionIngress} from './native-connection-ingress.mjs';
+import {readWindowsOwnerTunnelBinding} from '../../packaging/unified/migration-preflight.mjs';
 import {proposedOwnerProfile} from './native-owner-canary-profile-windows.mjs';
+import {inspectInstalledOwnerTaskHost,windowsOwnerTaskActionBinding,windowsOwnerTaskParentProofLines}
+  from './native-owner-task-host-windows.mjs';
 
 export const WINDOWS_CANARY_ATTESTATION_SCHEMA='rc-native-owner-canary-attestation-v1';
 const SHA=/^[a-f0-9]{64}$/;
@@ -125,9 +129,13 @@ $p=Get-CimInstance Win32_Process -Filter ('ProcessId='+[int]$a.OwningProcess) -E
 if($null -eq $p -or $p.Name -ne 'Remote Commander.exe') {throw 'PROCESS_MISMATCH'}
 $own=(Invoke-CimMethod -InputObject $p -MethodName GetOwnerSid -ErrorAction Stop)
 if($own.ReturnValue -ne 0 -or $own.Sid -ne [Security.Principal.WindowsIdentity]::GetCurrent().User.Value) {throw 'OWNER_MISMATCH'}
-if(-not $p.ExecutablePath.Equals($Exe,[StringComparison]::OrdinalIgnoreCase) -or $p.CommandLine.IndexOf($Entrypoint,[StringComparison]::OrdinalIgnoreCase) -lt 0){throw 'SOURCE_MISMATCH'}
+$exact='"'+$Exe+'" "'+$Entrypoint+'"'
+$bare=if($Entrypoint -notmatch '\s'){'"'+$Exe+'" '+$Entrypoint}else{$null}
+if([string]$p.ExecutablePath -ine $Exe -or ($p.CommandLine.Trim() -ine $exact -and ($null -eq $bare -or $p.CommandLine.Trim() -ine $bare))){throw 'SOURCE_MISMATCH'}
 $parent=Get-CimInstance Win32_Process -Filter ('ProcessId='+[int]$p.ParentProcessId) -ErrorAction Stop
-if($null -eq $parent -or $parent.Name -ne 'powershell.exe' -or $parent.CommandLine.IndexOf($Launcher,[StringComparison]::OrdinalIgnoreCase) -lt 0){throw 'TASK_PARENT_MISMATCH'}
+$proc=$p
+$expectedOwnerSid=$own.Sid
+__RC_TASK_PARENT_PROOF__
 [pscustomobject]@{
  schema='rc-native-owner-process-observation-v1'
  pid=[int]$p.ProcessId
@@ -146,6 +154,16 @@ export function inspectWindowsCanaryProcess(binding){
     fail('RC_NATIVE_CANARY_PROCESS_INPUT_INVALID');
   // The trusted native paths are passed as base64 JSON, never interpreted
   // as PowerShell source, option flags, or an external executable command.
+  const home=os.userInfo().homedir;
+  const action=windowsOwnerTaskActionBinding({home,mode:'canary',profile:binding.profile});
+  const generation=inspectInstalledOwnerTaskHost(action.core,{allowLegacy:true});
+  if(generation.sourceHead!==binding.sourceHead||
+    !eq(binding.coreEntrypoint,path.win32.join(action.core,'src','server-v0.3.mjs'))||
+    !eq(binding.ownerLauncher,path.win32.join(action.core,'tools','universal-install','native-owner-service-launcher-windows.ps1')))
+    fail('RC_NATIVE_CANARY_PROCESS_INPUT_INVALID');
+  const parentProof=windowsOwnerTaskParentProofLines({
+    home,mode:'canary',profile:binding.profile,generation:generation.mode
+  }).join('\n');
   const parameters=[
     binding.corePort,binding.protectedPort,binding.installedExecutable,
     binding.coreEntrypoint,binding.ownerLauncher
@@ -155,10 +173,11 @@ export function inspectWindowsCanaryProcess(binding){
     /^\$ErrorActionPreference='Stop'\nparam\([\s\S]*?\)\n/,
     `$ErrorActionPreference='Stop'\n$decoded=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${payload}'))\n$inputValues=ConvertFrom-Json -InputObject $decoded\n$CorePort=[int]$inputValues[0];$ProtectedPort=[int]$inputValues[1]\n$Exe=[string]$inputValues[2];$Entrypoint=[string]$inputValues[3];$Launcher=[string]$inputValues[4]\n`
   );
-  if(invocation===PS)fail('RC_NATIVE_CANARY_PROCESS_SCRIPT_INVALID');
+  if(invocation===PS||!invocation.includes('__RC_TASK_PARENT_PROOF__'))fail('RC_NATIVE_CANARY_PROCESS_SCRIPT_INVALID');
+  const qualifiedInvocation=invocation.replace('__RC_TASK_PARENT_PROOF__',parentProof);
   const result=spawnSync(windowsNativePowerShell(),[
     '-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',
-    Buffer.from(invocation,'utf16le').toString('base64')
+    Buffer.from(qualifiedInvocation,'utf16le').toString('base64')
   ],{encoding:'utf8',windowsHide:true,timeout:14000,maxBuffer:8192});
   if(result.error||result.signal||result.status!==0){
     const reason=/LISTENER_MISMATCH|PID_MISMATCH|PROCESS_MISMATCH|OWNER_MISMATCH|SOURCE_MISMATCH|TASK_PARENT_MISMATCH|ParserError|MethodException|Method invocation|ConvertFrom-Json|ParameterBindingException|Cannot convert|Exception calling|Unexpected token/.exec(result.stderr??'')?.[0]??'UNCLASSIFIED';
@@ -208,6 +227,8 @@ export async function inspectWindowsNativeOwnerCanary({
   readProfile=readInstalledWindowsCanary,
   observeProcess=inspectWindowsCanaryProcess,
   qualifyTransport=inspectConnectionStatus,
+  readMainTunnelBinding=readWindowsOwnerTunnelBinding,
+  inspectCanaryIngress=inspectConnectionIngress,
   readHealth=boundedHealth
 }={}){
   if(process.platform!=='win32')
@@ -223,10 +244,18 @@ export async function inspectWindowsNativeOwnerCanary({
     ||task.schedulerRunning!==true||task.runtimeVerified!==false
     ||task.changesApplied!==false)
     fail('RC_NATIVE_CANARY_OWNER_TASK_NOT_READY');
+  // The production main Tunnel and the isolated Canary HTTPS listener differ.
+  const main=readMainTunnelBinding({profileName:binding.profile});
+  if(main?.profilePresent!==true||main.valid!==true||main.tls!==true
+    ||!Number.isSafeInteger(main.port)||main.port<1024||main.port>65535
+    ||main.port===binding.protectedPort||main.port===binding.corePort)
+    fail('RC_NATIVE_CANARY_MAIN_TUNNEL_UNTRUSTED');
   const before=await observeProcess(binding);
-  const [canary,transport]=await Promise.all([
+  const [canary,transport,canaryIngress]=await Promise.all([
     readHealth(binding.corePort),
     qualifyTransport({profile:binding.profile,
+      protectedPort:main.port,platform:'windows'}),
+    inspectCanaryIngress({profile:binding.profile,
       protectedPort:binding.protectedPort,platform:'windows'})
   ]);
   if(!canary||canary.ok!==true||!VERSION.test(canary.version??'')
@@ -241,12 +270,26 @@ export async function inspectWindowsNativeOwnerCanary({
     ||canary.protectedIngress?.ready!==false
     ||transport?.schema!=='rc-native-connection-status-v1'
     ||transport.platform!=='windows'||transport.profile!==binding.profile
-    ||transport.protectedPort!==binding.protectedPort
+    ||transport.protectedPort!==main.port
     ||transport.pinnedPrivateMcpStatusAuthenticated!==true
     ||transport.ownerNativeTunnelWitnessAuthenticated!==true
     ||transport.authenticatedCurrentChatConnectorVerified!==false
     ||transport.mainChatCutoverVerified!==false
-    ||transport.noChangesApplied!==true)
+    ||transport.noChangesApplied!==true
+    ||canaryIngress?.schema!=='rc-native-connection-ingress-v1'
+    ||canaryIngress.platform!=='windows'
+    ||canaryIngress.profile!==binding.profile
+    ||canaryIngress.protectedPort!==binding.protectedPort
+    ||canaryIngress.readOnlyPrivateStatusVerified!==true
+    ||canaryIngress.authenticatedOwnerPair!==true
+    ||canaryIngress.localPinnedTlsServerVerified!==true
+    ||canaryIngress.authenticatedCurrentChatConnectorVerified!==false
+    ||canaryIngress.ownerConsentGranted!==false
+    ||canaryIngress.workerGrantIssued!==false
+    ||canaryIngress.hostToolExecuted!==false
+    ||canaryIngress.mainRouteChanged!==false
+    ||canaryIngress.mainChatCutoverVerified!==false
+    ||canaryIngress.connectionReady!==false)
     fail('RC_NATIVE_CANARY_TRANSPORT_NOT_QUALIFIED');
   const old=await readHealth(transport.sourcePort);
   if(old?.ok!==true||typeof old.version!=='string'

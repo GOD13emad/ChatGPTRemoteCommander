@@ -99,10 +99,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(node -p "require('./packaging/unified/node_modules/electron/package.json').version")" = "45.3.0"
+          test "$(node -p "require('./packaging/unified/node_modules/electron/package.json').version")" = "45.7.0"
           # Keep the checksum authority in the locked npm package, not the mirror.
           unset electron_use_remote_checksums npm_config_electron_use_remote_checksums
-          test "$(node -p "require('./packaging/unified/node_modules/electron/checksums.json')['electron-v45.3.0-linux-x64.zip']")" = "4930ece46f988e5874df77e943d98a10655d3da9e268e66ed86c1250bdca089c"
+          test "$(node -p "require('./packaging/unified/node_modules/electron/checksums.json')['electron-v45.7.0-linux-x64.zip']")" = "12d485d751fd7b301898d7186704f8826e639d9d246be12edc7f3bb0090e768d"
           # First use the locked official Electron installer. GitHub Releases
           # can return HTTP 403 to transient hosted runners. Electron officially
           # supports an alternate mirror; @electron/get retains the embedded
@@ -236,7 +236,7 @@ jobs:
           set -euo pipefail
           timeout 45s xvfb-run -a packaging/unified/node_modules/.bin/electron packaging/unified/companion-electron-smoke.cjs
       - name: Test exact source, privilege boundaries and embedded runtime
-        run: node --test test/unified-packaging.test.mjs test/unified-electron-runtime.test.mjs test/unified-migration-preflight.test.mjs test/unified-profile-recovery.test.mjs test/rc012-historical-asset-recovery.test.mjs
+        run: node --test test/unified-packaging.test.mjs test/unified-electron-runtime.test.mjs test/native-apparmor-package.test.mjs test/unified-migration-preflight.test.mjs test/unified-profile-recovery.test.mjs test/rc012-historical-asset-recovery.test.mjs
       - name: Real Windows Electron GUI and restricted Core Start/Stop
         if: runner.os == 'Windows'
         env:

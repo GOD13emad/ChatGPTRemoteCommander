@@ -19,28 +19,42 @@ const NATIVE_HELLO_BIN=path.join(HERE,'..','tools','native-owner-hello-windows.e
 // Hash-pin the source-owned, statically linked WinRT helper. No external
 // executable, PowerShell approval or client-supplied path can authorize J01.
 const NATIVE_HELLO_SHA256='42b07810614916cf0c08ad418503af6cb462602236bc004a080142503e8aefdd';
-function verifyNativeHelloHelper(){
+// Read-only Windows owner SID + active WTS snapshot without PowerShell startup.
+// This helper is deliberately distinct from the Windows Hello consent binary.
+const NATIVE_SNAPSHOT_BIN=path.join(HERE,'..','tools','native-owner-session-snapshot-windows.exe');
+const NATIVE_SNAPSHOT_SHA256='80cd0b6d98854075c54c375c99ac499be8db021b497d8620962918b97ccae2ca';
+function verifyPinnedNativeHelper({binary,expectedSha256,expectedBytes,errorCode}){
   let fd;
   try{
-    // Verify the exact opened helper bytes; pathname checks alone are
-    // vulnerable to substitution between lstat and readFile.
-    fd=fs.openSync(NATIVE_HELLO_BIN,fs.constants.O_RDONLY
+    fd=fs.openSync(binary,fs.constants.O_RDONLY
       |(process.platform==='win32'?0:fs.constants.O_NOFOLLOW));
-    const st=fs.fstatSync(fd),leaf=fs.lstatSync(NATIVE_HELLO_BIN);
-    if(!st.isFile()||st.nlink!==1||st.size!==239616
+    const st=fs.fstatSync(fd),leaf=fs.lstatSync(binary);
+    if(!st.isFile()||st.nlink!==1||st.size!==expectedBytes
       ||!leaf.isFile()||leaf.isSymbolicLink()
       ||leaf.dev!==st.dev||leaf.ino!==st.ino)
-      fail('NATIVE_OWNER_WINDOWS_HELLO_HELPER_UNTRUSTED');
-    const actual=path.win32.normalize(fs.realpathSync.native(NATIVE_HELLO_BIN)).toLowerCase();
-    if(actual!==path.win32.normalize(NATIVE_HELLO_BIN).toLowerCase()
+      fail(errorCode);
+    const actual=path.win32.normalize(fs.realpathSync.native(binary)).toLowerCase();
+    if(actual!==path.win32.normalize(binary).toLowerCase()
       ||createHash('sha256').update(fs.readFileSync(fd)).digest('hex')
-        !==NATIVE_HELLO_SHA256)
-      fail('NATIVE_OWNER_WINDOWS_HELLO_HELPER_UNTRUSTED');
-    // Signed installed helper custody and CreateProcess race remain separate
-    // release gates; a descriptor-scoped digest alone is not owner consent.
-    return NATIVE_HELLO_BIN;
-  }catch{fail('NATIVE_OWNER_WINDOWS_HELLO_HELPER_UNTRUSTED')}
+        !==expectedSha256)
+      fail(errorCode);
+    // Pinned bytes are read from the opened descriptor. The CreateProcess
+    // pathname race remains an independent packaging/custody release gate.
+    return binary;
+  }catch{fail(errorCode)}
   finally{if(fd!==undefined)fs.closeSync(fd);}
+}
+function verifyNativeHelloHelper(){
+  return verifyPinnedNativeHelper({
+    binary:NATIVE_HELLO_BIN,expectedSha256:NATIVE_HELLO_SHA256,
+    expectedBytes:239616,errorCode:'NATIVE_OWNER_WINDOWS_HELLO_HELPER_UNTRUSTED'
+  });
+}
+function verifyNativeSnapshotHelper(){
+  return verifyPinnedNativeHelper({
+    binary:NATIVE_SNAPSHOT_BIN,expectedSha256:NATIVE_SNAPSHOT_SHA256,
+    expectedBytes:172544,errorCode:'NATIVE_OWNER_WINDOWS_SNAPSHOT_HELPER_UNTRUSTED'
+  });
 }
 const SID=/^(?:S-1-5-21-(?:[0-9]+-){3}[0-9]+|S-1-12-1-(?:[0-9]+-){4})$/;
 const ID=/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
@@ -181,7 +195,20 @@ export function createWindowsNativeOwnerSessionProvider({
   function inspectFiles(){
     verifyFile(powershell);verifyFile(script);
   }
+  // Production owner evidence is a freshly spawned, hash-pinned Win32/WTS
+  // observation. Injected test runners remain on their existing mock path;
+  // callers cannot select a helper executable or make a synthetic consent.
+  const nativeSnapshot=process.platform==='win32'&&process.arch==='x64'
+    &&platform===process.platform
+    &&execFileImpl===execFileDefault&&verifyFile===trustedFile
+    &&powershell===selectWindowsNativeOwnerPowerShell()&&script===SCRIPT;
   async function getOwnerSessionSnapshot(){
+    if(nativeSnapshot){
+      const binary=verifyNativeSnapshotHelper();
+      const result=await execute(execFileImpl,binary,['--snapshot'],snapshotTimeoutMs);
+      verifyNativeSnapshotHelper();
+      return parseSnapshot(result);
+    }
     inspectFiles();
     return parseSnapshot(await execute(execFileImpl,powershell,[
       '-NoLogo','-NoProfile','-NonInteractive','-File',script,

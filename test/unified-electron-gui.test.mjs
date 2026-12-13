@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {createRequire} from 'node:module';
+import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {readBoundHostConfiguration} from '../src/file-write-guard.mjs';
 import {makeOwnerPrivateTestTemp} from './helpers/owner-private-temp.mjs';
@@ -14,8 +15,12 @@ const root=path.resolve(here,'..');
 const exe=process.platform==='linux'
   ? '/opt/Remote Commander/remote-commander-unified'
   : path.join(root,'dist','unified','win-unpacked','Remote Commander.exe');
-const enabled=(process.platform==='win32' && process.env.RC_TEST_PACKAGED_GUI==='1')
-  ||(process.platform==='linux' && process.env.RC_TEST_INSTALLED_GUI==='1');
+// A focused proof can inspect a pre-existing installed baseline without
+// starting Core, Companion or an external browser. Full candidate acceptance
+// always uses the exact source commit and never substitutes the baseline.
+const sandboxOnly=process.env.RC_TEST_GUI_SANDBOX_ONLY==='1';
+const enabled=!sandboxOnly&&((process.platform==='win32' && process.env.RC_TEST_PACKAGED_GUI==='1')
+  ||(process.platform==='linux' && process.env.RC_TEST_INSTALLED_GUI==='1'));
 const require=createRequire(path.join(root,'packaging','unified','package.json'));
 
 async function previewFixtureRoot(){
@@ -23,6 +28,90 @@ async function previewFixtureRoot(){
   // never using mkdtemp's inherited owner-home DACL as proof of privacy.
   return makeOwnerPrivateTestTemp('rc-unified-');
 }
+
+function sourceIdentity({baseline=false}={}){
+  const version=baseline?process.env.RC_TEST_GUI_EXPECTED_VERSION:
+    JSON.parse(fs.readFileSync(path.join(root,'package.json'),'utf8')).version;
+  const head=baseline?process.env.RC_TEST_GUI_EXPECTED_HEAD:
+    execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim();
+  assert.match(version??'',/^0\.12\.0-dev\.[1-9][0-9]*$/);
+  assert.match(head??'',/^[a-f0-9]{40}$/);
+  const manifest=JSON.parse(fs.readFileSync(path.join(path.dirname(exe),
+    'resources','core','source-manifest.json'),'utf8'));
+  assert.equal(manifest.head,head,'GUI Core source must match intended test identity');
+  return {version,head};
+}
+function sandboxLaunchEnv(env){
+  const result={...env};
+  for(const key of Object.keys(result)){
+    if(/^(ELECTRON_DISABLE_SANDBOX|NODE_OPTIONS|NODE_PATH)$/i.test(key))delete result[key];
+  }
+  return result;
+}
+function procSandboxStatus(pid){
+  assert.ok(Number.isSafeInteger(pid)&&pid>0);
+  const content=fs.readFileSync('/proc/'+pid+'/status','utf8');
+  const field=name=>content.match(new RegExp('^'+name+':[^\\S\\n]*(.+)$','m'))?.[1]?.trim();
+  return {seccomp:field('Seccomp'),filters:Number(field('Seccomp_filters')),
+    noNewPrivs:field('NoNewPrivs'),namespace:field('NSpid')?.split(/\s+/)};
+}
+function verifyLinuxKernelSandbox(renderer,main){
+  assert.equal(renderer.seccomp,'2','renderer must use kernel seccomp filtering');
+  assert.equal(renderer.noNewPrivs,'1','renderer must prohibit privilege gain');
+  assert.ok(Number.isSafeInteger(renderer.filters)&&Number.isSafeInteger(main.filters)
+    &&renderer.filters>main.filters,'renderer must add its own seccomp filter');
+  assert.ok(renderer.namespace?.length>main.namespace?.length,
+    'renderer must run in a nested PID namespace');
+}
+async function attestGuiSandbox(app,page,isolated,identity){
+  const d=await app.evaluate(({app,BrowserWindow})=>{
+    const w=BrowserWindow.getAllWindows()[0],p=w.webContents.getLastWebPreferences();
+    const pid=w.webContents.getOSProcessId();
+    return {version:app.getVersion(),packaged:app.isPackaged,userData:app.getPath('userData'),
+      noSandbox:app.commandLine.hasSwitch('no-sandbox'),
+      disableSetuid:app.commandLine.hasSwitch('disable-setuid-sandbox'),
+      sandbox:p.sandbox,nodeIntegration:p.nodeIntegration,contextIsolation:p.contextIsolation,
+      pid,mainPid:process.pid,osSandboxed:app.getAppMetrics().find(m=>m.pid===pid)?.sandboxed};
+  });
+  const relative=path.relative(isolated,d.userData);
+  assert.ok(!relative.startsWith('..')&&!path.isAbsolute(relative),'isolated GUI userData required');
+  assert.equal(d.version,identity.version);
+  assert.equal(d.packaged,true);assert.equal(d.noSandbox,false);assert.equal(d.disableSetuid,false);
+  assert.equal(d.sandbox,true);assert.equal(d.nodeIntegration,false);assert.equal(d.contextIsolation,true);
+  assert.equal(await page.evaluate(()=>typeof require==='undefined'&&typeof process==='undefined'),true);
+  if(process.platform==='linux'){
+    verifyLinuxKernelSandbox(procSandboxStatus(d.pid),procSandboxStatus(d.mainPid));
+  }else if(process.platform==='win32'){
+    assert.equal(d.osSandboxed,true,'OS renderer sandbox proof required');
+  }else assert.fail('Unsupported sandbox proof platform');
+  console.log('RC012_REAL_GUI_SANDBOX_PASS '+identity.version+' '+identity.head);
+}
+test('Linux sandbox evidence rejects inherited filters, missing namespace and disabled seccomp',()=>{
+  const main={seccomp:'0',filters:0,noNewPrivs:'1',namespace:['10']};
+  const renderer={seccomp:'2',filters:1,noNewPrivs:'1',namespace:['11','1']};
+  verifyLinuxKernelSandbox(renderer,main);
+  for(const patch of [{filters:0},{namespace:['11']},{seccomp:'0'},{noNewPrivs:'0'}])
+    assert.throws(()=>verifyLinuxKernelSandbox({...renderer,...patch},main));
+});
+test('focused real packaged sandbox proof, no preview or chat actions',
+  {skip:!sandboxOnly,timeout:50000},async()=>{
+    const identity=sourceIdentity({baseline:true});
+    const {_electron}=require('playwright-core');
+    const isolated=await previewFixtureRoot();
+    let app;
+    try{
+      const home=path.join(isolated,'home');fs.mkdirSync(home,{mode:0o700});
+      const env=sandboxLaunchEnv({...process.env,APPDATA:isolated,LOCALAPPDATA:isolated,
+        HOME:home,XDG_CONFIG_HOME:path.join(home,'config'),XDG_STATE_HOME:path.join(home,'state'),
+        XDG_CACHE_HOME:path.join(home,'cache'),XDG_DATA_HOME:path.join(home,'data')});
+      app=await _electron.launch({executablePath:exe,chromiumSandbox:true,
+        args:['--user-data-dir='+isolated],env,timeout:20000});
+      const page=await app.firstWindow({timeout:12000});
+      await attestGuiSandbox(app,page,isolated,identity);
+    }finally{
+      try{if(app)await app.close();}finally{fs.rmSync(isolated,{recursive:true,force:true,maxRetries:8,retryDelay:180});}
+    }
+  });
 
 test('Windows preview fixture config is admitted only under its native owner root',
   {skip:process.platform!=='win32'},async()=>{
@@ -52,10 +141,11 @@ test('real packaged GUI: sandboxed renderer and preview Start/Stop, isolated fro
       ...(nativeMonitorCI?{}:{LOCALAPPDATA:isolated,XDG_STATE_HOME:isolated})};
     let app=null,monitorFixturePath=null;
     try{
-      app=await _electron.launch({executablePath:exe,args:['--user-data-dir='+isolated],
-        env:launchEnv,timeout:25000});
+      app=await _electron.launch({executablePath:exe,chromiumSandbox:true,args:['--user-data-dir='+isolated],
+        env:sandboxLaunchEnv(launchEnv),timeout:25000});
       const page=await app.firstWindow({timeout:20000});
       assert.match(await page.title(),/Remote Commander/);
+      await attestGuiSandbox(app,page,isolated,sourceIdentity());
       // The stylesheet must be loaded by the real packaged renderer under CSP,
       // rather than merely be present in the source or the installer manifest.
       const workspace=await page.locator('.shell').evaluate(el=>({
@@ -214,9 +304,10 @@ test('real packaged owned chat window: owner compose/send/answer/reopen on local
     const conversation='/c/11111111-1111-4111-8111-111111111111';
     let app=null;
     try{
-      app=await _electron.launch({executablePath:exe,args:['--user-data-dir='+isolated],env:launchEnv,timeout:25000});
+      app=await _electron.launch({executablePath:exe,chromiumSandbox:true,args:['--user-data-dir='+isolated],env:sandboxLaunchEnv(launchEnv),timeout:25000});
       const gui=await app.firstWindow({timeout:20000});
       assert.match(await gui.title(),/Remote Commander/);
+      await attestGuiSandbox(app,gui,isolated,sourceIdentity());
       await gui.locator('#chat-open').waitFor({timeout:10000});
       // Test process only: intercept HTTPS in the ACTUAL app-owned partition.
       // Fail closed on all other HTTPS hosts. No production code, account,

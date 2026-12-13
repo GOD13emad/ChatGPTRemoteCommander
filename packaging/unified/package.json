@@ -1,6 +1,6 @@
 {
   "name": "remote-commander-unified",
-  "version": "0.12.0-dev.124",
+  "version": "0.12.0-dev.148",
   "private": true,
   "productName": "Remote Commander",
   "main": "main.cjs",
@@ -9,9 +9,9 @@
     "build:win": "electron-builder --win --x64 --dir --publish never && electron-builder --win nsis --x64 --prepackaged ../../dist/unified/win-unpacked --publish never"
   },
   "devDependencies": {
-    "electron": "45.3.0",
+    "electron": "45.7.0",
     "electron-builder": "26.18.1",
-    "playwright-core": "1.65.0"
+    "playwright-core": "1.66.0"
   },
   "description": "Cross-platform Remote Commander pilot with source-pinned isolated Core",
   "author": "TandemVector Labs",

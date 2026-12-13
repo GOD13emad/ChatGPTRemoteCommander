@@ -811,6 +811,10 @@ test('PRIVATE status is prompt-free on trusted mTLS+session; phone and Bluetooth
   assert.equal(x.scope,'READ_ONLY_CONNECTION_DIAGNOSTIC');
   assert.equal(x.phoneRequired,false);
   assert.equal(x.bluetoothRequired,false);
+  assert.equal(x.ownerAuthorization,'NOT_EVALUATED');
+  assert.equal(x.workerGrantStatus,'NOT_EVALUATED');
+  assert.equal(x.fullAccessStatus,'NOT_EVALUATED');
+  assert.equal(x.ownerApprovalRequestedByDiagnostic,false);
   assert.equal(x.ownerActionAuthorized,false);
   assert.equal(x.workerGrantIssued,false);
   assert.equal(x.hostToolExecuted,false);

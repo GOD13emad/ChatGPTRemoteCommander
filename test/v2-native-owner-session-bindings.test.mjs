@@ -375,3 +375,38 @@ test('legacy native sessions remain short-lived and cannot be auto-restored with
   assert.equal(f.bindings.size,0);
  }finally{f.close();}
 });
+
+test('transient Windows WTS and pinned-tunnel observations deny only the request, not verified owner consent',async()=>{
+ let failure=null,sid=OWNER,seat='windows-wts-17',snapshots=0,consents=0;
+ const b=createV2NativeOwnerSessionBindings({
+  attestPlatformSession:async()=>({source:'native-platform-session',sessionHandle:'qa-chat',tokenSha256:TOKEN_SHA}),
+  resolveOwnerRoute:async()=>route,
+  observedNativeSession:async()=>{throw Error('INDEPENDENT_SEAT_READ');},
+  resolveOwnerSidHash:async()=>{throw Error('INDEPENDENT_SID_READ');},
+  resolveOwnerSnapshot:async()=>{
+   snapshots++;
+   if(failure)throw Object.assign(Error('SYNTHETIC_TRANSIENT_ONLY'),{code:failure});
+   return Object.freeze({ownerSidHash:sid,osSessionId:seat});
+  },
+  authorizeBinding:async()=>{consents++;return true;},
+  authorizeRevocation:async()=>true,
+  now:()=>1800000000000,ttlMs:60000
+ });
+ try{
+  const first=await b.bindTrusted('platform-proof');
+  assert.equal(consents,1);
+  for(const code of ['NATIVE_OWNER_WINDOWS_SNAPSHOT_FAILED','RC012_WINDOWS_PERSISTENT_TUNNEL_UNVERIFIED']){
+   failure=code;
+   await assert.rejects(b.resolveNativeOwnerContext('qa-chat'),{code:'V2_SESSION_TRUST_OBSERVATION_UNAVAILABLE'});
+   assert.equal(b.size,1,'transient probe cannot revoke durable owner authorization');
+   assert.equal(consents,1,'transient probe cannot cause synthetic fresh consent');
+   failure=null;
+   const current=await b.resolveNativeOwnerContext('qa-chat');
+   assert.equal(current.bindingId,first.bindingId);
+  }
+  sid=OTHER;
+  await assert.rejects(b.resolveNativeOwnerContext('qa-chat'),{code:'V2_SESSION_TRUST_LOST'});
+  assert.equal(b.size,0,'real owner switch must revoke admission');
+  assert.ok(snapshots>=8);
+ }finally{b.close();}
+});

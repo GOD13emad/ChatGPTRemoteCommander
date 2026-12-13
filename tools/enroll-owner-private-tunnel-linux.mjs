@@ -15,7 +15,8 @@ import {createNativeTunnelAttestor}
   from '../src/native-tunnel-attestor.mjs';
 import {readLinuxOwnerTunnelPin,enrollLinuxOwnerTunnelPin,
   LINUX_PACKAGED_TUNNEL_EXECUTABLE,planLinuxPackagedTunnelPinMigration,
-  migrateLinuxPackagedTunnelPin,selectOwnerEnrollmentProfile}
+  migrateLinuxPackagedTunnelPin,selectOwnerEnrollmentProfile,
+  verifyLinuxOfficialTunnelPinUpgradeFiles,migrateLinuxOfficialTunnelPinUpgrade}
   from '../src/linux-private-tunnel-owner-pin.mjs';
 import {resolveLinuxNativeWitnessEnrollmentMode}
   from '../src/linux-native-witness-enrollment-mode.mjs';
@@ -141,13 +142,16 @@ function sameSeat(a,b){
 // packaged-executable migration branch. Canonicalize it to a code-owned
 // operation before any credential, process or OS-owner consent checks.
 const ENROLL_OPERATIONS=Object.freeze({
-  '--migrate-packaged-executable':'migrate-packaged'
+  '--migrate-packaged-executable':'migrate-packaged',
+  '--plan-official-binary-upgrade':'plan-official-binary',
+  '--migrate-official-binary':'migrate-official-binary'
 });
 async function main(){
   const args=process.argv.slice(2);
   const operation=Object.hasOwn(ENROLL_OPERATIONS,args[0])
     ?ENROLL_OPERATIONS[args[0]]:'enroll-existing';
   if(operation==='migrate-packaged')args.shift();
+  else if(operation==='plan-official-binary'||operation==='migrate-official-binary')args.shift();
   if(process.platform!=='linux'||args.length!==2)
     fail('RC012_LINUX_TUNNEL_OWNER_ENROLL_ARGS_REQUIRED');
   const [requestedProfile,hostId]=args;
@@ -253,6 +257,63 @@ async function main(){
           &&sameSeat(seat,await owner.getOwnerSessionSnapshot());
       }
     });
+  }else if(operation==='plan-official-binary'||operation==='migrate-official-binary'){
+    if(!enrolledPin)fail('RC012_LINUX_TUNNEL_UPGRADE_SCOPE');
+    const proposed=verifyLinuxOfficialTunnelPinUpgradeFiles({old:enrolledPin,observed:record,ownerUid:uid});
+    if(transport.controlPlanePollOk!==true)fail('RC012_NATIVE_OWNER_TUNNEL_NOT_ATTESTED');
+    const seat=await owner.getOwnerSessionSnapshot();
+    if(seat.ownerSidHash!==ownerSidHash)fail('RC012_NATIVE_OWNER_TUNNEL_NOT_ATTESTED');
+    const verifyCurrent=async()=>{
+      if(!sameSeat(seat,await owner.getOwnerSessionSnapshot()))return false;
+      verifyLinuxOfficialTunnelPinUpgradeFiles({old:enrolledPin,observed:proposed,ownerUid:uid});
+      const live=await native.resolveTransportIdentity();
+      const current=currentTunnelExecutable(profileId,uid);
+      return live.authenticated===true&&live.controlPlanePollOk===true
+        &&live.tunnelIdHash===transport.tunnelIdHash
+        &&live.ownerSidHash===ownerSidHash&&current.exe===executable.exe
+        &&current.sha256===executable.sha256
+        &&activeHealthPort(profileId,uid).yamlSha256===profile.yamlSha256
+        &&hash(ownerFile(path.join(directory,'client.crt'),uid))===hash(clientPem)
+        &&sameSeat(seat,await owner.getOwnerSessionSnapshot());
+    };
+    // A successful technical plan is not proof that an owner can approve it.
+    // The current native provider denies X11 consent and denies Wayland
+    // privileged snapshots. Report the blocker without relaxing either rule.
+    const consentChannel=seat.sessionType==='x11'
+      ?'BLOCKED_X11_INDEPENDENT_APPROVAL_REQUIRED':'UNQUALIFIED_NATIVE_APPROVAL_CHANNEL';
+    if(operation==='plan-official-binary'){
+      if(!await verifyCurrent())fail('RC012_LINUX_OWNER_TRUST_CHANGED_DURING_CONSENT');
+      const latest=readLinuxOwnerTunnelPin({directory});
+      if(JSON.stringify(latest)!==JSON.stringify(enrolledPin))
+        fail('RC012_LINUX_OWNER_TRUST_CHANGED_DURING_CONSENT');
+      console.log(JSON.stringify({result:'RC012_LINUX_OFFICIAL_BINARY_UPGRADE_PLAN_PASS',
+        host:hostId,profile:profileId,oldBinaryVerified:true,newOfficialBinarySetVerified:true,
+        currentNativeTransportAttested:true,profileRename:false,ownerConsentRequired:true,
+        ownerConsentRequested:false,ownerConsentChannel:consentChannel,
+        ownerConsentChannelAvailable:false,readyForLiveMigration:false,
+        noMutation:true,workerGrantIssued:false}));
+      return;
+    }
+    result=await migrateLinuxOfficialTunnelPinUpgrade({
+      directory,record:proposed,expectedOld:enrolledPin,verifyCurrent,
+      authorizeOwner:async()=>owner.requestConsent({
+        title:'Commander - Approve current official Tunnel binary upgrade',
+        message:[
+          'Approve the current native Tunnel instance for this ONE existing profile?',
+          'Host: '+hostId,'Profile: '+profileId,
+          'Previously pinned executable: '+enrolledPin.expectedExecutablePath,
+          'Previous SHA-256: '+enrolledPin.expectedExecutableSha256,
+          'Current official executable: '+executable.exe,
+          'Current SHA-256: '+executable.sha256,
+          'Same local owner, profile, host, certificate and health port.',
+          'The old PIN does not prove a persistent upstream Tunnel identifier.',
+          'Approve only if this is the intended current Tunnel for this account.',
+          'The previous PIN is backed up. No profile rename, service restart,',
+          'account/Worker grant or Full Access is authorized by this operation.'
+        ].join('\n'),
+        expectedOwnerSidHash:ownerSidHash,expectedOsSessionId:seat.osSessionId
+      })
+    });
   }else if(enrolledPin){
     const enrolled=enrolledPin;
     for(const key of Object.keys(record).filter(k=>k!=='enrolledAtMs')){
@@ -303,8 +364,10 @@ async function main(){
     ||final.authenticated!==true)fail('RC012_OWNER_TUNNEL_PIN_READBACK_FAILED');
   console.log(JSON.stringify({
     result:operation==='migrate-packaged'?'RC012_LINUX_PACKAGED_TUNNEL_PIN_MIGRATED_PASS'
+      :operation==='migrate-official-binary'?'RC012_LINUX_OFFICIAL_BINARY_UPGRADE_PIN_MIGRATED_PASS'
       :'RC012_LINUX_OWNER_SINGLE_TUNNEL_PIN_ENROLLED_PASS',
     packagedExecutableMigration:operation==='migrate-packaged',
+    officialBinaryUpgrade:operation==='migrate-official-binary',
     host:hostId,profile:profileId,
     source:'actual-native-process-and-owner-consent',
     ownerConsentRequested:result.ownerConsentRequested,

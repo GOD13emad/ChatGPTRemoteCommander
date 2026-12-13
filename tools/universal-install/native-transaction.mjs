@@ -70,6 +70,9 @@ const DIAGNOSTIC_NATIVE_FAILURE_CODES=new Set([
   'RC012_CANARY_TRANSITION_RECOVERY_INVALID',
   'RC012_CANARY_TRANSITION_RECOVERY_PACKAGE_CHANGED',
   'RC012_CANARY_TRANSITION_RECOVERY_UNVERIFIED',
+  'RC012_OWNER_TASKS_RECOVERY_UNVERIFIED',
+  'RC012_OWNER_TASK_ACTION_TRANSITION_UNVERIFIED',
+  'RC012_OWNER_TASK_HOST_UNTRUSTED',
   'RC012_CANARY_TRANSITION_RECOVERY_WITNESS_DENIED',
   'RC012_CANARY_TRANSITION_REPLACE_FAILED',
   'RC012_CANARY_TRANSITION_REPLACE_NOT_VERIFIED',
@@ -339,8 +342,8 @@ export async function executeNativeTransaction({
     ?routeBaseline?'READY_TO_ROUTE_CUTOVER':'VERSION_MATCH_SOURCE_UNVERIFIED'
     :spec.installationKind==='fresh'?'READY_TO_FIRST_INSTALL':'READY_TO_APPLY',plan,{
     plan,packageOnly:routeBaseline===null,approvalIssued:false,
-    connectionMigrationVerified:false,
     candidateVersionMatchesInstalled:atCandidate,
+    connectionMigrationVerified:false,
     sourceCommitVerified:false,independentReleaseProvenanceVerified:false
   });
   assert(journal&&['claim','write','close'].every(k=>typeof journal[k]==='function')
@@ -380,15 +383,29 @@ export async function executeNativeTransaction({
     await journal.write('INTENT_COMMITTED',{
       transactionId:plan.transactionId,action,version:desiredVersion
     });
+    // The existing exclusive journal is the ONLY durable action preimage
+    // authority. The adapter may record bounded native Task observations,
+    // never grant consent or manufacture an OS effect receipt.
+    const effectContext=Object.freeze({
+      async recordOwnerTaskAction({stage,receipt,version,target}={}){
+        assert(spec.platform==='windows'&&spec.installationKind==='upgrade'
+          &&['OWNER_TASK_ACTION_PREIMAGE','OWNER_TASK_ACTION_CHANGE_INTENT',
+            'OWNER_TASK_ACTION_CHANGE_VERIFIED','OWNER_TASK_ACTION_RECONCILED'].includes(stage)
+          &&[spec.candidate.version,spec.previous?.version].includes(version),
+          'UNIVERSAL_NATIVE_JOURNAL_DATA_REJECTED');
+        await journal.write(stage,{action,version,taskActionReceipt:receipt,
+          ...(target===undefined?{}:{targetGeneration:target})});
+      }
+    });
     let primaryFailureReason='FAILED_VERIFICATION',routeEffectStarted=false,
-      routeBaselineDriftObserved=false,phase='NATIVE_EFFECT';
+      routeBaselineDriftObserved=false,phase='NATIVE_EFFECT',commitRecorded=false;
     const nativeEffectNeeded=!(routeBaseline&&atCandidate);
     try{
       if(nativeEffectNeeded){
         await journal.write('NATIVE_EFFECT_STARTED',{action,version:desiredVersion});
-        if(action==='apply')await adapter.install(primary,plan);
+        if(action==='apply')await adapter.install(primary,plan,effectContext);
         else if(spec.installationKind==='fresh')await adapter.uninstall(spec.candidate,plan);
-        else await adapter.restore(primary,plan);
+        else await adapter.restore(primary,plan,effectContext);
       }else{
         // Already-installed 0.12 is the baseline. Do not reinstall it merely
         // because ChatGPT has not yet been routed to the proven Native Core.
@@ -427,6 +444,12 @@ export async function executeNativeTransaction({
         await journal.write('ROUTE_VERIFIED',{action:'apply',version:desiredVersion});
       }
       await journal.write('VERIFIED',{action,version:desiredVersion});
+      commitRecorded=true;
+      if(typeof adapter.commitVerified==='function'){
+        const finalized=await adapter.commitVerified({action,plan});
+        assert(finalized?.nativeOwnerTaskFinalizationVerified===true,
+          'RC012_OWNER_TASKS_POST_COMMIT_FINALIZATION_UNVERIFIED');
+      }
       return outcome(action==='apply'
         ?spec.installationKind==='fresh'
           ?'NATIVE_PACKAGE_FIRST_INSTALLED':routeBaseline
@@ -440,6 +463,16 @@ export async function executeNativeTransaction({
         observedVersion:after.version,reversible:action==='apply'
       });
     }catch(error){
+      // Never roll back an already VERFIED and journal-committed native package
+      // merely because optional owner-private backup finalization failed.
+      // Keep its bounded record for explicit reconciliation; next native
+      // upgrade must reject any unresolved backup before Task mutation.
+      if(commitRecorded){
+        await journal.write('MAINTENANCE_PENDING',{
+          action,reason:'OWNER_TASKS_FINALIZATION_UNVERIFIED'
+        });
+        fail('RC012_OWNER_TASKS_POST_COMMIT_FINALIZATION_UNVERIFIED');
+      }
       // A caller-controlled code getter may change or throw: read it once.
       let primaryCode=null;
       try{primaryCode=error?.code;}catch{}
@@ -451,9 +484,11 @@ export async function executeNativeTransaction({
       // Owner Canary recovery is a separate protected runtime invariant.
       // An unchanged NSIS version or generic process digest cannot prove it.
       // Do not release the journal lock or replay an uncertain package effect.
-      if(primaryCode==='RC012_CANARY_TRANSITION_RECOVERY_UNVERIFIED'){
+      if(primaryCode==='RC012_CANARY_TRANSITION_RECOVERY_UNVERIFIED'
+        ||primaryCode==='RC012_OWNER_TASKS_RECOVERY_UNVERIFIED'){
         await journal.write('NEEDS_MANUAL_RECONCILIATION',{
-          action,reason:'CANARY_RECOVERY_UNVERIFIED'
+          action,reason:primaryCode==='RC012_OWNER_TASKS_RECOVERY_UNVERIFIED'
+            ?'OWNER_TASKS_RECOVERY_UNVERIFIED':'CANARY_RECOVERY_UNVERIFIED'
         });
         throw error;
       }
@@ -501,10 +536,11 @@ export async function executeNativeTransaction({
       await journal.write('ROLLBACK_STARTED',{
         reason:primaryFailureReason
       });
+      let rollbackRecorded=false;
       try{
         if(spec.installationKind==='fresh')
           await adapter.uninstall(spec.candidate,plan);
-        else await adapter.restore(spec.previous,plan);
+        else await adapter.restore(spec.previous,plan,effectContext);
         const restored=exactSnapshot(await adapter.verify(spec.previous,plan));
         assert(restored.version===before.version
           &&restored.registeredInstallCount===before.registeredInstallCount
@@ -513,7 +549,19 @@ export async function executeNativeTransaction({
         await journal.write('ROLLBACK_VERIFIED',{
           reason:primaryFailureReason
         });
+        rollbackRecorded=true;
+        if(typeof adapter.commitVerified==='function'){
+          const finalized=await adapter.commitVerified({action:'rollback',plan});
+          assert(finalized?.nativeOwnerTaskFinalizationVerified===true,
+            'RC012_OWNER_TASKS_POST_COMMIT_FINALIZATION_UNVERIFIED');
+        }
       }catch{
+        if(rollbackRecorded){
+          await journal.write('MAINTENANCE_PENDING',{
+            action:'rollback',reason:'OWNER_TASKS_FINALIZATION_UNVERIFIED'
+          });
+          fail('RC012_OWNER_TASKS_POST_COMMIT_FINALIZATION_UNVERIFIED');
+        }
         await journal.write('NEEDS_MANUAL_RECONCILIATION',{
           action,reason:'ROLLBACK_UNVERIFIED'
         });fail('UNIVERSAL_NATIVE_ROLLBACK_UNVERIFIED');

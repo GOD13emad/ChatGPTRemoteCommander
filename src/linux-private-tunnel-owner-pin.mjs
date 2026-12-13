@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import {readPinnedFileSync} from './pinned-file-read-sync.mjs';
 import path from 'node:path';
 import {isProxy} from 'node:util/types';
-import {randomBytes} from 'node:crypto';
+import {createHash,randomBytes} from 'node:crypto';
 import {createLinuxTunnelClientObserver}
   from './native-tunnel-client-observer-linux.mjs';
 import {createNativeTunnelAttestor}
@@ -132,6 +132,81 @@ export function planLinuxPackagedTunnelPinMigration({old,observed,nowMs=Date.now
     fail('RC012_LINUX_PACKAGED_TUNNEL_PIN_MIGRATION_SCOPE');
   return after;
 }
+// Separate, explicit same-profile binary upgrade. Never use this for a
+// profile rename, arbitrary executable relocation, or a Worker grant.
+function officialLinuxTunnelRelease(){
+  const arch={x64:'amd64',arm64:'arm64'}[process.arch];
+  if(!arch)fail('RC012_LINUX_TUNNEL_UPGRADE_ARCH');
+  const pin=JSON.parse(fs.readFileSync(new URL('../tools/tunnel-client-pin.json',import.meta.url),'utf8'));
+  const asset=pin.assets?.['linux-'+arch];
+  if(pin.schema!==1||typeof pin.version!=='string'||!/^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$/.test(pin.version)
+    ||pin.releaseTag!=='v'+pin.version||!/^[a-f0-9]{40}$/.test(pin.upstreamCommit)
+    ||!HASH.test(pin.sha256sumsSha256)||!asset
+    ||asset.file!=='tunnel-client-v'+pin.version+'-linux-'+arch+'.zip'
+    ||asset.binary!=='tunnel-client'||![asset.sha256,asset.binarySha256,asset.cloudflaredSha256].every(v=>typeof v==='string'&&HASH.test(v)))
+    fail('RC012_LINUX_TUNNEL_UPGRADE_RELEASE_PIN_INVALID');
+  return Object.freeze({arch,version:pin.version,binarySha256:asset.binarySha256,cloudflaredSha256:asset.cloudflaredSha256});
+}
+function versionBefore(a,b){
+  const x=a.split('.').map(Number),y=b.split('.').map(Number);
+  for(let i=0;i<3;i++){if(x[i]!==y[i])return x[i]<y[i];}
+  return false;
+}
+export function planLinuxOfficialTunnelPinUpgrade({old,observed,nowMs=Date.now()}={}){
+  const before=normalizeLinuxOwnerTunnelPin(old,{nowMs});
+  const after=normalizeLinuxOwnerTunnelPin(observed,{nowMs});
+  const release=officialLinuxTunnelRelease();
+  const oldPath=before.expectedExecutablePath,newPath=after.expectedExecutablePath;
+  const oldDir=path.dirname(oldPath),newDir=path.dirname(newPath);
+  const oldVersion=/^tunnel-client-v([0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3})-linux-(amd64|arm64)$/.exec(path.basename(oldDir));
+  if(path.resolve(oldPath)!==oldPath||path.resolve(newPath)!==newPath
+    ||path.basename(oldPath)!=='tunnel-client'||path.basename(newPath)!=='tunnel-client'
+    ||!oldVersion||oldVersion[2]!==release.arch||!versionBefore(oldVersion[1],release.version)
+    ||path.dirname(oldDir)!==path.dirname(newDir)||path.basename(path.dirname(newDir))!=='tools'
+    ||path.basename(newDir)!=='tunnel-client-v'+release.version+'-linux-'+release.arch
+    ||before.expectedExecutableSha256===after.expectedExecutableSha256
+    ||after.expectedExecutableSha256!==release.binarySha256
+    ||KEYS.some(k=>!['expectedExecutablePath','expectedExecutableSha256','enrolledAtMs'].includes(k)&&before[k]!==after[k])
+    ||after.enrolledAtMs<before.enrolledAtMs)
+    fail('RC012_LINUX_TUNNEL_UPGRADE_SCOPE');
+  return after;
+}
+function verifiedUpgradeDigest(file,uid){
+  const code='RC012_LINUX_TUNNEL_UPGRADE_BINARY_UNTRUSTED';
+  const chain=()=>{
+    if(path.resolve(file)!==file||fs.realpathSync.native(file)!==file)fail(code);
+    const result=[];
+    for(let dir=path.dirname(file);;dir=path.dirname(dir)){
+      const st=fs.lstatSync(dir,{bigint:true});
+      const sticky=st.uid===0n&&(dir==='/tmp'||dir==='/var/tmp')&&(st.mode&0o1000n)!==0n;
+      if(!st.isDirectory()||st.isSymbolicLink()||![0n,BigInt(uid)].includes(st.uid)
+        ||((st.mode&0o022n)!==0n&&!sticky))fail(code);
+      result.push([dir,st.dev,st.ino,st.uid,st.mode]);
+      if(dir==='/')break;
+    }
+    return result;
+  };
+  const before=chain(),st=fs.lstatSync(file,{bigint:true});
+  if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1n
+    ||![0n,BigInt(uid)].includes(st.uid)||(st.mode&0o022n)!==0n
+    ||(st.mode&0o111n)===0n||st.size<10000n||st.size>128n*1024n*1024n)fail(code);
+  const sha=createHash('sha256').update(readPinnedFileSync(file,128*1024*1024,st,code)).digest('hex');
+  const after=chain();
+  if(before.length!==after.length||before.some((row,i)=>row.some((v,j)=>v!==after[i][j])))fail(code);
+  return sha;
+}
+export function verifyLinuxOfficialTunnelPinUpgradeFiles({old,observed,ownerUid=process.getuid?.(),nowMs=Date.now()}={}){
+  const next=planLinuxOfficialTunnelPinUpgrade({old,observed,nowMs});
+  if(process.platform!=='linux'||!Number.isSafeInteger(ownerUid)||ownerUid!==process.getuid())
+    fail('RC012_LINUX_TUNNEL_UPGRADE_OWNER_REQUIRED');
+  const release=officialLinuxTunnelRelease();
+  if(verifiedUpgradeDigest(old.expectedExecutablePath,ownerUid)!==old.expectedExecutableSha256
+    ||verifiedUpgradeDigest(next.expectedExecutablePath,ownerUid)!==release.binarySha256
+    ||verifiedUpgradeDigest(path.join(path.dirname(next.expectedExecutablePath),'cloudflared'),ownerUid)!==release.cloudflaredSha256)
+    fail('RC012_LINUX_TUNNEL_UPGRADE_BINARY_UNTRUSTED');
+  return next;
+}
+
 function replacePinBytes({directory,ownerUid,expected,bytes,nowMs,expectedDirectory}){
   const dest=path.join(directory,FILE);
   const check=()=>readPinSnapshot({directory,ownerUid,nowMs,expectedDirectory}).bytes.equals(expected);
@@ -161,21 +236,38 @@ function replacePinBytes({directory,ownerUid,expected,bytes,nowMs,expectedDirect
     if(fs.existsSync(temp))fs.unlinkSync(temp);
   }
 }
-export async function migrateLinuxPackagedTunnelPin({
+export async function migrateLinuxPackagedTunnelPin(options={}){
+  return migrateLinuxTunnelPinWithPlan(options,planLinuxPackagedTunnelPinMigration,
+    'owner-tunnel-trust.before-packaged-executable.json');
+}
+export async function migrateLinuxOfficialTunnelPinUpgrade(options={}){
+  const expected=normalizeLinuxOwnerTunnelPin(options.expectedOld,{nowMs:options.nowMs??Date.now()});
+  const plan=args=>{
+    if(JSON.stringify(args.old)!==JSON.stringify(expected))
+      fail('RC012_LINUX_TUNNEL_UPGRADE_PREVIOUS_PIN_CHANGED');
+    return planLinuxOfficialTunnelPinUpgrade(args);
+  };
+  return migrateLinuxTunnelPinWithPlan(options,plan,
+    'owner-tunnel-trust.before-official-binary-upgrade.json',verifyLinuxOfficialTunnelPinUpgradeFiles);
+}
+async function migrateLinuxTunnelPinWithPlan({
   directory,record,authorizeOwner,verifyCurrent,ownerUid=process.getuid?.(),nowMs=Date.now()
-}={}){
+}={},plan,backupName,verifyFiles){
   if(typeof authorizeOwner!=='function'||typeof verifyCurrent!=='function')
     fail('RC012_LINUX_OWNER_TRUST_ENROLLMENT_REQUIRED');
   const original=readPinSnapshot({directory,ownerUid,nowMs});
   const expectedDirectory=original.directoryIdentity;
   const snapshot=()=>readPinSnapshot({directory,ownerUid,nowMs,expectedDirectory});
-  const next=planLinuxPackagedTunnelPinMigration({old:original.record,observed:record,nowMs});
+  const next=plan({old:original.record,observed:record,nowMs});
+  const verifyBinaryFiles=()=>{if(verifyFiles)verifyFiles({old:original.record,observed:next,ownerUid,nowMs});};
+  verifyBinaryFiles();
   const unchanged=()=>snapshot().bytes.equals(original.bytes);
   if(await authorizeOwner(next)!==true)fail('RC012_LINUX_OWNER_TRUST_CONSENT_REQUIRED');
   if(!unchanged()||await verifyCurrent(next)!==true||!unchanged())
     fail('RC012_LINUX_OWNER_TRUST_CHANGED_DURING_CONSENT');
+  verifyBinaryFiles();
   safeDirectory(directory,ownerUid,expectedDirectory);
-  const backup=path.join(directory,'owner-tunnel-trust.before-packaged-executable.json');
+  const backup=path.join(directory,backupName);
   let fd;
   try{
     fd=fs.openSync(backup,fs.constants.O_WRONLY|fs.constants.O_CREAT
@@ -206,6 +298,8 @@ export async function migrateLinuxPackagedTunnelPin({
     if(await verifyCurrent(next)!==true
       ||!snapshot().bytes.equals(bytes))
       fail('RC012_LINUX_OWNER_TRUST_CHANGED_DURING_CONSENT');
+    verifyBinaryFiles();
+    if(!snapshot().bytes.equals(bytes))fail('RC012_LINUX_OWNER_TRUST_CHANGED_DURING_CONSENT');
   }catch(error){
     const current=snapshot().bytes;
     if(current.equals(bytes))

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  assertWindowsOwnerProductionConfig,createOwnerPrivatePairBootstrap
+  assertWindowsOwnerProductionConfig,createOwnerPrivatePairBootstrap,verifyWindowsProductionOwnerEvidence
 } from '../src/rc012-owner-native-production-bootstrap-windows.mjs';
 import {createWindowsNoGrantSecurity}
   from '../src/rc012-owner-enrolled-no-grant-bootstrap-windows.mjs';
@@ -106,4 +106,38 @@ test('Windows production rejects all silently dropped Core catalog entries',()=>
   assert.throws(()=>assertWindowsOwnerProductionConfig({
     ...input,coreToolCatalog:[...cap,{name:'invalid/tool'}]
   }),{code:'RC012_WINDOWS_PRODUCTION_CATALOG_INVALID'});
+});
+
+test('Windows production owner evidence uses one coherent native J01 snapshot and denies changed identities',async()=>{
+ const OWNER='a'.repeat(64);
+ const context=Object.freeze({source:'native-owner-attested',hostId:'qa-host',
+  profileId:'qa-profile',principalId:'qa-owner',conversationId:'qa-pair',
+  ownerSidHash:OWNER,bindingId:'b'.repeat(64),expiresAtMs:1800000060000});
+ const route=Object.freeze({hostId:'qa-host',profileId:'qa-profile',
+  principalId:'qa-owner',conversationId:'qa-pair',operationId:'owner-bind',
+  target:Object.freeze({kind:'desktop-seat',id:'current-owner'})});
+ const invoke=async(evidence,reader=async()=>OWNER)=>{
+  let count=0;
+  const result=await verifyWindowsProductionOwnerEvidence({
+   nativeSessionBindings:{resolveNativeOwnerEvidence:async()=>{
+    count++;return evidence;
+   }},resolveOwnerSidHash:reader,sessionHandle:'qa-pair',
+   expectedOwnerSidHash:OWNER,hostId:'qa-host',profileId:'qa-profile',principalId:'qa-owner'
+  });
+  return {result,count};
+ };
+ const valid=await invoke(Object.freeze({ownerContext:context,nativeRoute:route}));
+ assert.equal(valid.count,1);
+ assert.deepEqual(valid.result,context);
+ let called=0;
+ await assert.rejects(invoke(Object.freeze({ownerContext:context,nativeRoute:route}),
+  async()=>{called++;return called===1?OWNER:'c'.repeat(64);}),
+  {code:'RC012_WINDOWS_PRODUCTION_OWNER_BINDING_CHANGED'});
+ for(const evidence of [
+  {ownerContext:{...context},nativeRoute:route},
+  Object.freeze({ownerContext:context,nativeRoute:{...route,profileId:'wrong'}}),
+  Object.freeze({ownerContext:Object.freeze({...context,ownerSidHash:'d'.repeat(64)}),nativeRoute:route})
+ ]){
+  await assert.rejects(invoke(evidence),{code:'RC012_WINDOWS_PRODUCTION_OWNER_BINDING_CHANGED'});
+ }
 });

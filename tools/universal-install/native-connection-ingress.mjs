@@ -1,7 +1,7 @@
-// Native-owner, READ-ONLY, exact mTLS candidate MCP proof. Never inspects
-// an arbitrary URL or Tunnel profile, issues owner consent, binds ChatGPT,
-// requests J01 or a Worker action. A real ChatGPT connector Cutover still
-// needs an independent current-chat witness and owner-approved transaction.
+// Native-owner, default READ-ONLY pinned mTLS candidate diagnostic.
+// A separately exported, explicit owner-visible J01 pair-binding request
+// requires the actual Windows WTS consent UI. It never grants Worker tools,
+// switches the main ChatGPT connector or accepts a caller-selected target.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -9,7 +9,8 @@ import https from 'node:https';
 import tls from 'node:tls';
 import {createHash,X509Certificate} from 'node:crypto';
 import {readPinnedFileSync} from '../../src/pinned-file-read-sync.mjs';
-import {resolveWindowsNativeOwnerRoamingDirectory}
+import {resolveWindowsNativeOwnerRoamingDirectory,
+  createWindowsNativeOwnerSessionProvider}
   from '../../src/native-owner-session-provider-windows.mjs';
 import {resolveWindowsEnrolledPairPaths}
   from '../../src/rc012-owner-enrolled-no-grant-bootstrap-windows.mjs';
@@ -39,6 +40,7 @@ export function classifyConnectionIngressFailure(error){
   return 'CONNECTION_AUTHENTICATION_FAILED';
 }
 
+
 export function verifyReadOnlyPrivateStatusResponse({httpStatus,body}={}){
   if(httpStatus!==200||!Buffer.isBuffer(body)||body.length>4096||body.length<64)
     fail('CONNECTION_INGRESS_RESPONSE_NOT_VERIFIED');
@@ -58,8 +60,20 @@ export function verifyReadOnlyPrivateStatusResponse({httpStatus,body}={}){
   const keys=['status','scope','transport','ownerSessionRequiredForHostActions',
     'phoneRequired','bluetoothRequired','ownerActionAuthorized',
     'workerGrantIssued','fullAccessConfirmed','hostToolExecuted'];
-  if(!details||Object.getPrototypeOf(details)!==Object.prototype
-    ||Object.keys(details).sort().join(',')!==keys.sort().join(',')
+  const diagnosticKeys=['ownerAuthorization','workerGrantStatus','fullAccessStatus',
+    'ownerApprovalRequestedByDiagnostic'];
+  if(!details||Object.getPrototypeOf(details)!==Object.prototype)
+    fail('CONNECTION_INGRESS_RESPONSE_NOT_VERIFIED');
+  const actual=Object.keys(details).sort().join(',');
+  const legacy=actual===[...keys].sort().join(',');
+  const current=actual===[...keys,...diagnosticKeys].sort().join(',');
+  // The additional status fields describe unevaluated authorization only.
+  // Neither format is a grant or owner binding proof; reject any other fields.
+  if((!legacy&&!current)||(current&&(
+    details.ownerAuthorization!=='NOT_EVALUATED'
+    ||details.workerGrantStatus!=='NOT_EVALUATED'
+    ||details.fullAccessStatus!=='NOT_EVALUATED'
+    ||details.ownerApprovalRequestedByDiagnostic!==false))
     ||details.status!=='AUTHENTICATED_PRIVATE_PAIR'
     ||details.scope!=='READ_ONLY_CONNECTION_DIAGNOSTIC'
     ||details.transport!=='owner-pinned-private-tunnel-mtls'
@@ -148,7 +162,7 @@ function requestReadOnlyPrivateStatus(port,credentials){
         const error=tls.checkServerIdentity(hostname,cert);
         if(error)return error;
         if(!cert?.raw||sha(cert.raw)!==credentials.serverLeafSha256)
-          return requestFailure('CONNECTION_INGRESS_SERVER_PIN_MISMATCH');
+          return Error('CONNECTION_INGRESS_SERVER_PIN_MISMATCH');
       },
       headers:{'content-type':'application/json','content-length':content.length,
         'mcp-protocol-version':'2026-07-28',
@@ -157,7 +171,7 @@ function requestReadOnlyPrivateStatus(port,credentials){
       const chunks=[];let total=0;
       res.on('data',bytes=>{
         total+=bytes.length;
-        if(total>4096){req.destroy(requestFailure('CONNECTION_INGRESS_BODY_TOO_LARGE'));return;}
+        if(total>4096){req.destroy(Error('CONNECTION_INGRESS_BODY_TOO_LARGE'));return;}
         chunks.push(bytes);
       });
       res.on('end',()=>resolve({
@@ -165,7 +179,7 @@ function requestReadOnlyPrivateStatus(port,credentials){
       }));
       res.on('error',reject);
     });
-    req.on('timeout',()=>req.destroy(requestFailure('CONNECTION_INGRESS_TIMEOUT')));
+    req.on('timeout',()=>req.destroy(Error('CONNECTION_INGRESS_TIMEOUT')));
     req.on('error',reject);
     req.end(content);
   });
@@ -197,4 +211,213 @@ export async function inspectConnectionIngress({
   }catch(error){
     fail(classifyConnectionIngressFailure(error));
   }
+}
+
+
+// Deliberate user-visible native J01 request, distinct from all read-only
+// connection and Native CLI status calls. Caller cannot select profile, port,
+// TLS endpoint, conversation ID, permission, Worker, or an approval answer.
+// The installed Native Core itself performs the Windows owner GUI challenge.
+export async function requestExplicitWindowsOwnerJ01Binding(){
+  if(process.platform!=='win32')
+    fail('RC012_OWNER_J01_BIND_WINDOWS_REQUIRED');
+  const owner=createWindowsNativeOwnerSessionProvider();
+  const before=await owner.getOwnerSessionSnapshot();
+  if(!before||typeof before.ownerSidHash!=='string'
+    ||!SHA.test(before.ownerSidHash)
+    ||typeof before.osSessionId!=='string')
+    fail('RC012_OWNER_J01_BIND_OWNER_UNVERIFIED');
+  const port=53198;
+  const profile='chatgpt-remote-commander';
+  let credentials;
+  try{
+    credentials=await nativeOwnerCredentials('windows',profile);
+    const payload=Buffer.from(JSON.stringify({
+      jsonrpc:'2.0',id:93116,method:'tools/call',
+      params:{name:'v2_private_owner_bind',arguments:{},
+        _meta:{'io.modelcontextprotocol/protocolVersion':'2026-07-28',
+          'io.modelcontextprotocol/clientCapabilities':{},
+          'io.modelcontextprotocol/clientInfo':{
+            name:'rc012-native-owner-visible-j01',version:'1.0.0'}}}
+    }));
+    const response=await new Promise((resolve,reject)=>{
+      const req=https.request({
+        hostname:'127.0.0.1',port,path:'/mcp',method:'POST',
+        cert:credentials.cert,key:credentials.key,ca:credentials.ca,
+        rejectUnauthorized:true,minVersion:'TLSv1.3',agent:false,
+        timeout:180000,
+        checkServerIdentity:(hostname,cert)=>{
+          const err=tls.checkServerIdentity(hostname,cert);
+          if(err)return err;
+          if(!cert?.raw||sha(cert.raw)!==credentials.serverLeafSha256)
+            return Error('RC012_OWNER_J01_BIND_SERVER_PIN_CHANGED');
+        },
+        headers:{'content-type':'application/json',
+          'content-length':payload.length,
+          'mcp-protocol-version':'2026-07-28',
+          'mcp-method':'tools/call',
+          'mcp-name':'v2_private_owner_bind'}
+      },res=>{
+        const parts=[];let total=0;
+        res.on('data',bytes=>{
+          total+=bytes.length;
+          if(total>4096){req.destroy(Error('RC012_OWNER_J01_RESPONSE_TOO_LARGE'));return;}
+          parts.push(bytes);
+        });
+        res.on('error',reject);
+        res.on('end',()=>resolve({
+          code:res.statusCode,
+          authenticated:res.socket.authorized===true,
+          body:Buffer.concat(parts,total)
+        }));
+      });
+      req.on('timeout',()=>req.destroy(Error('RC012_OWNER_J01_BIND_TIMEOUT')));
+      req.on('error',reject);
+      req.end(payload);
+    });
+    let value;
+    try{value=JSON.parse(response.body.toString('utf8'));}
+    catch{fail('RC012_OWNER_J01_BIND_RESPONSE_INVALID');}
+    if(response.code!==200||response.authenticated!==true
+      ||value?.jsonrpc!=='2.0'||value.id!==93116
+      ||value.result?.resultType!=='complete'
+      ||value.result?.isError!==false
+      ||!Array.isArray(value.result.content)
+      ||value.result.content.length!==1
+      ||value.result.content[0]?.type!=='text'
+      ||value.result.content[0].text!==
+        'Native owner session approved. Exact tool grants are still required.')
+      fail('RC012_OWNER_J01_BIND_NOT_APPROVED');
+    const after=await owner.getOwnerSessionSnapshot();
+    if(after.ownerSidHash!==before.ownerSidHash
+      ||after.osSessionId!==before.osSessionId)
+      fail('RC012_OWNER_J01_BIND_OWNER_CHANGED');
+    return Object.freeze({
+      schema:'rc012-owner-j01-explicit-local-bind-result-v1',
+      profile,protectedPort:port,
+      nativeOwnerSessionBound:true,
+      ownerVisibleConsentGranted:true,
+      tlsPinned:true,
+      signedWorkerGrantIssued:false,
+      currentChatConnectorVerified:false,
+      mainChatRouteChanged:false
+    });
+  }catch(error){
+    if(typeof error?.code==='string'
+      &&/^RC012_OWNER_J01_[A-Z0-9_]{3,110}$/.test(error.code))
+      throw error;
+    fail('RC012_OWNER_J01_BIND_DENIED');
+  }finally{
+    credentials?.key?.fill?.(0);
+  }
+}
+
+
+// Actual product full-power read-only tool trial through the pinned owner mTLS
+// lane, not the current ChatGPT connector. Fixed canonical repository README:
+// success proves the signed Worker policy actually admitted a non-reserved
+// host tool, while it NEVER proves current-chat G01 or a route cutover.
+export async function inspectWindowsProductionProtectedTool(){
+  if(process.platform!=='win32')
+    fail('RC012_PROTECTED_TOOL_WINDOWS_REQUIRED');
+  const profile='chatgpt-remote-commander';
+  const port=53198;
+  const file=path.win32.join(os.userInfo().homedir,
+    'source','repos','.rc012-product-finalization-worktree','README.md');
+  if(!fs.existsSync(file)||!fs.lstatSync(file).isFile())
+    fail('RC012_PROTECTED_TOOL_FIXED_README_UNAVAILABLE');
+  let credentials;
+  try{
+    credentials=await nativeOwnerCredentials('windows',profile);
+    const payload=Buffer.from(JSON.stringify({
+      jsonrpc:'2.0',id:93117,method:'tools/call',
+      params:{name:'read_text',arguments:{path:file},
+        _meta:{'io.modelcontextprotocol/protocolVersion':'2026-07-28',
+          'io.modelcontextprotocol/clientCapabilities':{},
+          'io.modelcontextprotocol/clientInfo':{
+            name:'rc012-native-protected-readonly-tool-probe',version:'1.0.0'}}}
+    }));
+    const response=await new Promise((resolve,reject)=>{
+      const req=https.request({
+        hostname:'127.0.0.1',port,path:'/mcp',method:'POST',
+        cert:credentials.cert,key:credentials.key,ca:credentials.ca,
+        rejectUnauthorized:true,minVersion:'TLSv1.3',agent:false,
+        timeout:12000,signal:AbortSignal.timeout(14000),
+        checkServerIdentity:(hostname,cert)=>{
+          const err=tls.checkServerIdentity(hostname,cert);
+          if(err)return err;
+          if(!cert?.raw||sha(cert.raw)!==credentials.serverLeafSha256)
+            return Error('RC012_PROTECTED_TOOL_SERVER_PIN_MISMATCH');
+        },
+        headers:{'content-type':'application/json',
+          'content-length':payload.length,
+          'mcp-protocol-version':'2026-07-28',
+          'mcp-method':'tools/call','mcp-name':'read_text'}
+      },res=>{
+        let total=0;const chunks=[];
+        res.on('data',bytes=>{
+          total+=bytes.length;
+          if(total>131072){
+            req.destroy(Error('RC012_PROTECTED_TOOL_RESPONSE_TOO_LARGE'));return;
+          }
+          chunks.push(bytes);
+        });
+        res.on('error',reject);
+        res.on('end',()=>resolve({
+          httpStatus:res.statusCode,
+          authenticated:res.socket.authorized===true,
+          body:Buffer.concat(chunks,total)
+        }));
+      });
+      req.on('timeout',()=>req.destroy(Error('RC012_PROTECTED_TOOL_TIMEOUT')));
+      req.on('error',reject);
+      req.end(payload);
+    });
+    let decoded;
+    try{decoded=JSON.parse(response.body.toString('utf8'));}
+    catch{fail('RC012_PROTECTED_TOOL_RESPONSE_INVALID');}
+    const approved=response.httpStatus===200
+      &&response.authenticated===true
+      &&decoded?.jsonrpc==='2.0'&&decoded.id===93117
+      &&decoded.result?.resultType==='complete'
+      &&decoded.result?.isError===false
+      &&Array.isArray(decoded.result.content)
+      &&decoded.result.content.length>=1
+      &&decoded.result.content[0]?.type==='text'
+      &&typeof decoded.result.content[0].text==='string'
+      &&decoded.result.content[0].text.length>0;
+    return Object.freeze({
+      schema:'rc012-owner-protected-readonly-host-tool-v1',
+      platform:'windows',profile,protectedPort:port,
+      ownerPinnedMtlsAuthenticated:response.authenticated===true,
+      fixedReadTextAdmitted:approved,
+      nonReservedHostToolExecuted:approved,
+      productionReadOnlyToolReady:approved,
+      protocolStatusClass:[200,400,401,403,404,429,500,502,503,504]
+        .includes(response.httpStatus)?'MCP_'+response.httpStatus:'MCP_OTHER',
+      rejectionClass:new Set(['private_session_required',
+        'private_session_mismatch','private_session_route_mismatch',
+        'private_operation_route_mismatch','trusted_transport_required',
+        'untrusted_tool_route','not_found','method_not_allowed'])
+        .has(decoded?.error)?decoded.error:'UNCLASSIFIED',
+      rpcResultClass:decoded?.result?.resultType==='complete'?'COMPLETE':
+        decoded?.error?'RPC_ERROR':'NO_COMPLETED_RESULT',
+      rpcErrorCode:Number.isSafeInteger(decoded?.error?.code)?decoded.error.code:null,
+      signedWorkerGrantIssuedHere:false,
+      ownerApprovalRequestedHere:false,
+      currentChatConnectorVerified:false,
+      mainChatRouteChanged:false
+    });
+  }catch(error){
+    // The fixed read-only diagnostic cannot wait beyond Commander transport.
+    // Distinguish an idle or unresponsive protected RPC from a verified denial.
+    // Never print error messages, TLS material or owner identity.
+    if(error?.code==='ABORT_ERR'||error?.code==='ETIMEDOUT'
+      ||error?.message==='RC012_PROTECTED_TOOL_TIMEOUT')
+      fail('RC012_PROTECTED_TOOL_TIMEOUT');
+    if(typeof error?.code==='string'
+      &&/^RC012_PROTECTED_TOOL_[A-Z0-9_]{3,110}$/.test(error.code))
+      throw error;
+    fail('RC012_PROTECTED_TOOL_NOT_ADMITTED');
+  }finally{credentials?.key?.fill?.(0);}
 }

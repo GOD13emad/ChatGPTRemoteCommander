@@ -76,9 +76,10 @@ export function createV012PrivateNativeWorkerGrantAdapter({
     'expectedTunnelIdHash','expectedOwnerSidHash']);
   if(![i.hostId,i.profileId,i.principalId].every(safeId)
     ||![i.expectedTunnelIdHash,i.expectedOwnerSidHash].every(digest)
-    ||typeof ownerStack?.nativeSessionBindings?.resolveNativeOwnerContext!=='function'
-    ||typeof ownerStack?.nativeSessionBindings?.resolveNativeRoute!=='function'
-    ||typeof ownerStack?.resolveOwnerContext!=='function'
+    // One coherent, already native-attested route+context snapshot.
+    // Three separately sampled WTS/DPAPI reads can exceed the signed
+    // Worker's 120s scope before the registry CAS even begins.
+    ||typeof ownerStack?.resolveOwnerContextAndRoute!=='function'
     ||typeof ownerStack?.readCurrentOwnerSidHash!=='function'
     ||typeof ownerStack?.grantRegistry?.readWorkerGrant!=='function'
     ||typeof ownerStack?.grantRegistry?.isWorkerAllowed!=='function'
@@ -118,15 +119,18 @@ export function createV012PrivateNativeWorkerGrantAdapter({
       if(before!==i.expectedOwnerSidHash)
         fail('V012_NATIVE_WORKER_OWNER_CHANGED');
       stage='BINDING_READ';
-      const raw=await ownerStack.nativeSessionBindings
-        .resolveNativeOwnerContext(pair);
+      // Built by the native owner stack from ONE read of the live binding
+      // epoch, verified owner SID, pinned pair and route. No caching.
+      const combined=exact(
+        await ownerStack.resolveOwnerContextAndRoute(pair),
+        ['ownerContext','nativeRoute']);
       stage='BINDING_SCHEMA';
-      const o=exact(raw,OWNER_FIELDS);
-      stage='PAIR_CONTEXT_READ';
-      const pairOwner=await ownerStack.resolveOwnerContext(pair);
+      const pairOwner=exact(combined.ownerContext,
+        [...OWNER_FIELDS,'tunnelIdHash']);
+      const o=Object.freeze(Object.fromEntries(
+        OWNER_FIELDS.map(key=>[key,pairOwner[key]])));
       stage='ROUTE_READ';
-      const nativeRoute=normalizeV2Route(
-        await ownerStack.nativeSessionBindings.resolveNativeRoute(pair));
+      const nativeRoute=normalizeV2Route(combined.nativeRoute);
       stage='SID_POST';
       const after=await ownerStack.readCurrentOwnerSidHash();
       stage='SID_CHANGED';
@@ -141,8 +145,7 @@ export function createV012PrivateNativeWorkerGrantAdapter({
       stage='BINDING_EXPIRED';
       if(o.expiresAtMs<=clock())fail('V012_NATIVE_WORKER_OWNER_CONTEXT_REQUIRED');
       stage='PAIR_CONTEXT';
-      if(!pairOwner||pairOwner.tunnelIdHash!==i.expectedTunnelIdHash
-        ||!OWNER_FIELDS.every(key=>pairOwner[key]===o[key]))
+      if(pairOwner.tunnelIdHash!==i.expectedTunnelIdHash)
         fail('V012_NATIVE_WORKER_OWNER_CONTEXT_REQUIRED');
       stage='ROUTE_CONTEXT';
       if(nativeRoute.hostId!==o.hostId||nativeRoute.profileId!==o.profileId

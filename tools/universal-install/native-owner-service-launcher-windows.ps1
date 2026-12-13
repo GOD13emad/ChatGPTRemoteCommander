@@ -35,11 +35,12 @@ if(-not [IO.Path]::GetFullPath($PSCommandPath).Equals(
 $manifestPath=Join-Path $core 'source-manifest.json'
 $exe=Join-Path $install 'Remote Commander.exe'
 $entry=Join-Path $core 'src\server-v0.3.mjs'
+$jobRunner=Join-Path $core 'tools\run-owned-process-tree-windows.ps1'
 $bootstrap=Join-Path $core 'src\rc012-owner-native-scoped-canary-bootstrap-windows.mjs'
 $profileDir=if($TunnelProfile -ceq 'chatgpt-remote-commander'){'default'}else{$TunnelProfile}
 $configPath=Join-Path (Join-Path $roaming 'ChatGPTRemoteCommander\unified-profiles') ($profileDir+'\config.json')
 # No aliases/reparse files or ambiguous aliases may execute through the Task.
-foreach($target in @($expectedScript,$manifestPath,$exe,$entry,$bootstrap,$configPath)){
+foreach($target in @($expectedScript,$manifestPath,$exe,$entry,$bootstrap,$jobRunner,$configPath)){
   $item=Get-Item -LiteralPath $target -Force -ErrorAction Stop
   if($item.PSIsContainer -or $item.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)){
     Fail 'RC012_WIN_OWNER_LAUNCHER_FILE_UNTRUSTED'
@@ -58,6 +59,7 @@ if($manifest.schema -ne 2 -or [string]$manifest.head -cnotmatch '^[0-9a-f]{40}$'
 }
 $hashed=@(
   @('tools/universal-install/native-owner-service-launcher-windows.ps1',$expectedScript),
+  @('tools/run-owned-process-tree-windows.ps1',$jobRunner),
   @('src/server-v0.3.mjs',$entry),
   @('src/rc012-owner-native-scoped-canary-bootstrap-windows.mjs',$bootstrap)
 )
@@ -103,10 +105,27 @@ $env:COMMANDER_ONE_REQUIRE_TRUSTED_INGRESS='1'
 # Windows PowerShell 5.1 can return immediately from a GUI-subsystem .exe
 # even when ELECTRON_RUN_AS_NODE makes that GUI binary run Node Core. The
 # Task would report Ready/LastTaskResult=1 while leaving an unowned Core PID.
-# Start-Process -Wait binds the native Task lifetime to the full child tree.
-# The pinned installed paths and owner-scoped environment remain unchanged.
-$child=Start-Process -FilePath $exe -ArgumentList ('"'+$entry+'"') -WorkingDirectory $core -WindowStyle Hidden -PassThru -Wait -ErrorAction Stop
-if($null -eq $child -or $null -eq $child.ExitCode){
-  Fail 'RC012_WIN_OWNER_LAUNCHER_CHILD_EXIT_UNKNOWN'
+# Run the existing Windows kill-on-close Job Object in THIS Task process.
+# A separate background supervisor would leave an orphan if Task Scheduler
+# terminates only its immediate PowerShell process.
+# Redirect BOTH streams to owner-local fixed diagnostics (overwritten per launch): inheriting the
+# Task console can wake Windows Terminal even when -WindowStyle Hidden is set.
+# This changes Commander's child process I/O only, not Windows Terminal settings.
+$logDir=Split-Path -Path $configPath -Parent
+$logOut=Join-Path $logDir 'native-canary-core.stdout.log'
+$logErr=Join-Path $logDir 'native-canary-core.stderr.log'
+foreach($log in @($logOut,$logErr)){
+  $existing=Get-Item -LiteralPath $log -Force -ErrorAction SilentlyContinue
+  if($null -ne $existing -and ($existing.PSIsContainer -or
+      $existing.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint))){
+    Fail 'RC012_WIN_OWNER_LAUNCHER_LOG_PATH_UNTRUSTED'
+  }
 }
-exit ([int]$child.ExitCode)
+# The named native Job handle stays owned by Task Scheduler's first process;
+# no 24-hour process timeout is imposed on the daemon, and startup stdout/
+# stderr remain in the same fixed owner-private files as before.
+$argsJson=ConvertTo-Json -InputObject @($entry) -Compress
+& $jobRunner -Program $exe -WorkingDirectory $core -ArgumentsJson $argsJson -RunId 'rc012_owner_native_canary_v012' -PersistentOwnerTask -ChildStdoutFile $logOut -ChildStderrFile $logErr
+$exitCode=$LASTEXITCODE
+if($null -eq $exitCode){Fail 'RC012_WIN_OWNER_LAUNCHER_CHILD_EXIT_UNKNOWN'}
+exit ([int]$exitCode)

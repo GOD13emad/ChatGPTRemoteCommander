@@ -20,6 +20,36 @@ FULL_POWER configuration.
   It launches a disposable Core and verifies the real tool catalog,
   system_status, a benign run_shell, and TCP denial.
 
+## Owner-directed standalone architecture (2026-12-14)
+
+No phone, Bluetooth, external FIDO device or second computer is a required
+dependency for the local product. Prefer existing OS-native, owner-scoped
+mechanisms and a single revocable standing authorization where valid. Keep
+local preview, explicitly enrolled local development access, remote access
+and privileged trust changes distinct. A remote outage must not be reported
+as denial of the unprivileged local preview. Existing native authorization,
+artifact checks, OS-token restrictions and rollback remain enforced.
+Windows remote policy is separate from local access; Linux remote owner
+confirmation remains unqualified. No new authority is conferred by this
+document or the read-only UI.
+
+### Native GUI sandbox packaging
+
+Linux dev.147 sandbox acceptance used the exact Electron profile with
+a root-owned executable and the kernel user-namespace sandbox enabled.
+The next candidate stages that same profile as a Debian conffile at
+`/etc/apparmor.d/remote-commander-unified`. The package deliberately
+does not import Electron maintainer hooks or load policies during build.
+The source-pinned native configure hook loads only the qualified stock
+profile on an active AppArmor host, preserving administrator overrides,
+disabled/complain markers and alternate dpkg roots. Missing prerequisites
+or modified conffiles report a deferred state; actual parser failures are
+not masked. The hook never starts a service, changes sysctls or reloads
+global policy. Actual install, downgrade and removal remain separate QA
+gates. No generated local override is created or removed; existing admin
+policy is retained on remove and kernel state reconciled by native OS policy
+management. The package does not forcibly unload policy from running apps.
+
 This is a LOCAL developer transport, not proof that the production Core is
 cut over. Production requires authenticated signed/revocable Worker policy,
 release checks and real first-host acceptance before fleet migration.

@@ -187,3 +187,62 @@ test('revoke confirms denied Canary even when existing signed Worker is active',
   assert.equal(result.canaryAllowed,false);
  }finally{f.cleanup();}
 });
+
+// Exact new diagnostic schema remains read-only; older installed CLI is supported.
+test('unbound diagnostic is not evaluated and never invokes owner effect',async()=>{
+ const unknown=JSON.stringify({result:'RC012_WINDOWS_ADMIN_STATUS_PASS',nativeOwnerBound:false,
+  workerActive:false,canaryAllowed:false,authorizationAssessment:'NOT_EVALUATED'});
+ const f=fixture([{value:unknown},{value:unknown}]);try{
+  const status=await f.access.status();
+  assert.equal(status.authorizationAssessment,'NOT_EVALUATED');
+  assert.equal(status.nativeOwnerBound,false);
+  await assert.rejects(f.access.enable(),{code:'RC012_OWNER_ACCESS_NATIVE_OWNER_NOT_BOUND'});
+  assert.deepEqual(f.observed.map(x=>x.args[1]),['--status','--status']);
+ }finally{f.cleanup();}
+});
+test('diagnostic schema refuses contradictory or unknown status and extra fields',async()=>{
+ for(const patch of [{authorizationAssessment:'NOT_EVALUATED'},
+   {authorizationAssessment:'UNRECOGNIZED'},
+   {authorizationAssessment:'CURRENT_BINDING_EVALUATED',unexpected:true},
+   {authorizationAssessment:'CURRENT_BINDING_EVALUATED',nativeOwnerBound:false}]){
+  const f=fixture([{value:JSON.stringify({...JSON.parse(good),...patch})}]);try{
+   await assert.rejects(f.access.status(),{code:'RC012_OWNER_ACCESS_STATUS_UNTRUSTED'});
+   assert.deepEqual(f.observed.map(x=>x.args[1]),['--status']);
+  }finally{f.cleanup();}
+ }
+});
+test('valid new bound diagnostic preserves explicit assessment without claiming chat cutover',async()=>{
+ const f=fixture([{value:JSON.stringify({...JSON.parse(good),authorizationAssessment:'CURRENT_BINDING_EVALUATED'})}]);try{
+  const status=await f.access.status();
+  assert.equal(status.authorizationAssessment,'CURRENT_BINDING_EVALUATED');
+  assert.equal(status.nativeOwnerBound,true);
+  assert.equal(status.currentChatBound,false);
+  assert.equal(status.administratorGranted,false);
+ }finally{f.cleanup();}
+});
+
+test('Linux local preview remains independent while remote owner policy is unqualified',async()=>{
+ let invoked=0;
+ const bridge=createOwnerAccessBridge({platform:'linux',packaged:true,
+  run:()=>{invoked++;throw Error('must not run');}});
+ const state=await bridge.status();
+ assert.equal(state.localPreviewIndependent,true);
+ assert.equal(state.code,'RC012_LINUX_OWNER_ACCESS_CHANNEL_NOT_QUALIFIED');
+ for(const key of ['channelReady','nativeOwnerBound','workerActive','canaryAllowed',
+  'currentChatBound','administratorGranted'])assert.equal(state[key],false);
+ assert.equal(state.authorizationAssessment,'NOT_EVALUATED');
+ assert.ok(Object.isFrozen(state));
+ await assert.rejects(bridge.enable(),{code:'RC012_OWNER_ACCESS_NATIVE_OWNER_NOT_BOUND'});
+ await assert.rejects(bridge.revoke(),{code:'RC012_OWNER_ACCESS_NATIVE_OWNER_NOT_BOUND'});
+ assert.equal(invoked,0);
+});
+test('unified package pins Linux maintainer and checkout line endings without trust changes',()=>{
+ const base=path.join(__dirname,'..');
+ const attrs=fs.readFileSync(path.join(base,'.gitattributes'),'utf8');
+ for(const ext of ['cjs','js','html','css'])
+  assert.ok(attrs.split(/\r?\n/).includes('packaging/unified/*.'+ext+' text eol=lf'));
+ const config=fs.readFileSync(path.join(base,'packaging/unified/electron-builder.yml'),'utf8');
+ assert.match(config,/linux:\r?\n[\s\S]*?maintainer: "Aliakbar Emadoddin <94546844\+GOD13emad@users\.noreply\.github\.com>"/);
+ assert.match(config,/allowElevation: false/);
+ assert.match(config,/publish: null/);
+});

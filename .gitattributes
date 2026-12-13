@@ -13,3 +13,12 @@
 assets/trust/openai/*.pem text eol=lf
 # Preserve the original CRLF bytes of the signed native dashboard entry point.
 desktop/RemoteCommanderDashboard/Program.cs -text
+
+# Keep the pinned Native Task Host C++ source bytes identical across checkouts.
+tools/native-owner-task-host-windows.cpp text eol=lf
+
+# Canonical GUI source bytes across native build hosts.
+packaging/unified/*.cjs text eol=lf
+packaging/unified/*.js text eol=lf
+packaging/unified/*.html text eol=lf
+packaging/unified/*.css text eol=lf

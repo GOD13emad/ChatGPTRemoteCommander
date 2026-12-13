@@ -16,6 +16,7 @@ const scope=s=>()=>({scope:s});
 const check=(opts={})=>assertWindowsCanaryUpgradeSafe({
   platform:'windows',installationKind:'upgrade',
   resolveRoaming:async()=>roaming,stat:makeStat(),taskStatus:scope('NOT_INSTALLED'),
+  inspectUnmanagedPilot:async()=>false,
   ...opts
 });
 test('native Windows upgrade probe is read-only and allows only absent private Canary and task',async()=>{
@@ -109,4 +110,15 @@ test('native CLI performs read-only Canary admission before package journal and 
   const provenance=source.lastIndexOf("fail('UNIVERSAL_NATIVE_PROVENANCE_MISMATCH')");
   assert.ok(provenance>0&&gate>provenance&&journal>gate&&effect>journal);
   assert.match(source.slice(gate,journal),/installationKind:input\.installationKind/);
+});
+
+// Restore the isolated unmanaged-Pilot negative regression from dev141.
+test('a present unmanaged Pilot fails closed before Canary test stubs',async()=>{
+  let canaryTouched=false;
+  await assert.rejects(check({
+    inspectUnmanagedPilot:async()=>true,
+    inspectOwnerPilot:async()=>({scope:'ABSENT'}),
+    taskStatus:()=>{canaryTouched=true;return {scope:'NOT_INSTALLED'};}
+  }),{code:'RC012_WINDOWS_OWNER_PILOT_MIGRATION_REQUIRED'});
+  assert.equal(canaryTouched,false);
 });

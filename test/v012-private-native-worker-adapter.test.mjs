@@ -76,6 +76,12 @@ function fixture({dynamic=false}={}){
       resolveNativeOwnerContext:readBound,
       resolveNativeRoute:async()=>{await readBound();return nativeRoute();}
     },
+    // The production adapter consumes one coherent native J01+route snapshot.
+    // Supply that same trusted synthetic epoch to this isolated QA fixture.
+    resolveOwnerContextAndRoute:async()=>Object.freeze({
+      ownerContext:Object.freeze({...await readBound(),tunnelIdHash:TUNNEL}),
+      nativeRoute:Object.freeze(nativeRoute())
+    }),
     resolveOwnerContext:async()=>({...await readBound(),tunnelIdHash:TUNNEL}),
     readCurrentOwnerSidHash:async()=>state.ownerSidHash,
     grantRegistry:grants
@@ -229,8 +235,15 @@ test('owner-context refusals identify fixed read stage but never expose native o
    {code:'V012_NATIVE_WORKER_OWNER_CONTEXT_REQUIRED'});
   assert.deepEqual(observed,['RC012_NATIVE_WORKER_OWNER_DENIAL BINDING_READ\n']);
   f.state.bound=true;
-  const orig=f.stack.resolveOwnerContext;
-  f.stack.resolveOwnerContext=async()=>({...await orig(),tunnelIdHash:'0'.repeat(64)});
+  // Inject the mismatch through the coherent native binding snapshot, not
+  // the obsolete independent owner resolver.
+  const orig=f.stack.resolveOwnerContextAndRoute;
+  f.stack.resolveOwnerContextAndRoute=async()=>{
+    const snapshot=await orig();
+    return {...snapshot,ownerContext:{
+      ...snapshot.ownerContext,tunnelIdHash:'0'.repeat(64)
+    }};
+  };
   await assert.rejects(f.adapter.resolveOwnerContext(),
    {code:'V012_NATIVE_WORKER_OWNER_CONTEXT_REQUIRED'});
   assert.deepEqual(observed,[
@@ -511,5 +524,50 @@ test('dynamic production route propagates across Ed25519 authority and private a
    route,tool:'read_text',arguments:args,
    ownerContext:await f.stack.resolveOwnerContext(f.pair)
   }),false);
+ }finally{f.close();}
+});
+
+test('Worker uses one coherent native evidence snapshot without extra owner/route reads',async()=>{
+ const f=fixture();
+ try{
+  let coherent=0,legacy=0;
+  const original=f.stack.resolveOwnerContextAndRoute;
+  f.stack.resolveOwnerContextAndRoute=async(...args)=>{coherent++;return original(...args);};
+  f.stack.resolveOwnerContext=async()=>{legacy++;throw Error('LEGACY_OWNER_READ');};
+  f.stack.nativeSessionBindings.resolveNativeOwnerContext=async()=>{legacy++;throw Error('LEGACY_BINDING_READ');};
+  f.stack.nativeSessionBindings.resolveNativeRoute=async()=>{legacy++;throw Error('LEGACY_ROUTE_READ');};
+  const current=await f.adapter.resolveOwnerContext();
+  assert.equal(current.bindingId,f.state.bindingId);
+  assert.equal(coherent,1);
+  assert.equal(legacy,0);
+ }finally{f.close();}
+});
+test('Worker denies mismatched coherent route or SID rotation without registration effects',async()=>{
+ for(const mode of ['route','owner-switch']){
+  const f=fixture();
+  try{
+   const original=f.stack.resolveOwnerContextAndRoute;
+   f.stack.resolveOwnerContextAndRoute=async()=>{
+    const evidence=await original();
+    if(mode==='owner-switch')f.state.ownerSidHash='f'.repeat(64);
+    return mode==='route'
+       ?{...evidence,nativeRoute:{...evidence.nativeRoute,profileId:'foreign-profile'}}
+       :evidence;
+   };
+   await assert.rejects(f.adapter.resolveOwnerContext(),
+     {code:'V012_NATIVE_WORKER_OWNER_CONTEXT_REQUIRED'});
+   assert.equal(f.workflow.workerIdentityJournalStatus().eventCount,0);
+  }finally{f.close();}
+ }
+});
+test('Worker bootstrap rejects separate owner and route APIs without coherent snapshot',()=>{
+ const f=fixture();
+ try{
+  delete f.stack.resolveOwnerContextAndRoute;
+  assert.throws(()=>createV012PrivateNativeWorkerGrantAdapter({
+    ownerStack:f.stack,identity:f.identity,
+    resolveTrustedToolRoute:async()=>f.route(),
+    authorizeExactArguments:async()=>true
+  }),{code:'V012_NATIVE_WORKER_TRUSTED_BOOTSTRAP_REQUIRED'});
  }finally{f.close();}
 });

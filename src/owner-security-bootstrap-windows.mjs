@@ -29,6 +29,7 @@ export function createWindowsV101OwnerSecurityStack({
     attestPlatformSession,resolveOwnerRoute,
     observedNativeSession:ownerSession.observedNativeSession,
     resolveOwnerSidHash:ownerSession.resolveOwnerSidHash,
+    resolveOwnerSnapshot:ownerSession.getOwnerSessionSnapshot,
     authorizeBinding:ownerSession.authorizeBinding,
     authorizeRevocation:ownerSession.authorizeRevocation,
     resolvePersistentPairGrant:resolvePersistentPairBinding,

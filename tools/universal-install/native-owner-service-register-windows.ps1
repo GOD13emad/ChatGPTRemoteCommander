@@ -42,16 +42,17 @@ $configPath=Join-Path (Join-Path $roaming 'ChatGPTRemoteCommander\unified-profil
 $name='ChatGPTRemoteCommander-Unified-NativeOwner-v012'
 if($TunnelProfile -cne 'chatgpt-remote-commander'){$name+='-'+$TunnelProfile}
 $taskPath='\'
-$ps='C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe'
-$actionArgs='-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -File "'+$launcher+'" -Mode Canary'
-if($TunnelProfile -cne 'chatgpt-remote-commander'){$actionArgs+=' -TunnelProfile '+$TunnelProfile}
+$taskHost=Join-Path $core 'tools\native-owner-task-host-windows.exe'
+$taskHostSource=Join-Path $core 'tools\native-owner-task-host-windows.cpp'
+$actionArgs='--canary'
+if($TunnelProfile -cne 'chatgpt-remote-commander'){$actionArgs+=' '+$TunnelProfile}
 foreach($directory in @($install,$core,(Split-Path $configPath -Parent))){
   $item=Get-Item -LiteralPath $directory -Force -ErrorAction Stop
   if(-not $item.PSIsContainer -or $item.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)){
     Deny 'RC012_WIN_TASK_EFFECT_ROOT_UNTRUSTED'
   }
 }
-foreach($file in @($manifestPath,$launcher,$entry,$bootstrap,$exe,$configPath,$ps)){
+foreach($file in @($manifestPath,$launcher,$entry,$bootstrap,$exe,$configPath,$taskHost,$taskHostSource)){
   $item=Get-Item -LiteralPath $file -Force -ErrorAction Stop
   if($item.PSIsContainer -or $item.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)){
     Deny 'RC012_WIN_TASK_EFFECT_FILE_UNTRUSTED'
@@ -70,6 +71,8 @@ if($manifest.schema -ne 2 -or [string]$manifest.head -cnotmatch '^[a-f0-9]{40}$'
 }
 foreach($pair in @(
   @('tools/universal-install/native-owner-service-launcher-windows.ps1',$launcher),
+  @('tools/native-owner-task-host-windows.exe',$taskHost),
+  @('tools/native-owner-task-host-windows.cpp',$taskHostSource),
   @('src/server-v0.3.mjs',$entry),
   @('src/rc012-owner-native-scoped-canary-bootstrap-windows.mjs',$bootstrap)
 )){
@@ -78,6 +81,11 @@ foreach($pair in @(
     (Sha256 $pair[1]) -cne [string]$hash.Value){
     Deny 'RC012_WIN_TASK_EFFECT_SOURCE_HASH_INVALID'
   }
+}
+# Exact qualified GUI image, not just a filename or caller-supplied manifest.
+if((Sha256 $taskHost) -cne 'b7dcfdf1cf787232035480469354371cc064aa8c224eee92aea0d6444b602526' -or
+   (Sha256 $taskHostSource) -cne '60d3ec106bec7e358ca362be38439b12f74c800d928ff57cae79f9d92a9dc0b0'){
+  Deny 'RC012_WIN_TASK_EFFECT_HOST_UNTRUSTED'
 }
 $config=Get-Content -LiteralPath $configPath -Raw -Encoding UTF8|ConvertFrom-Json
 $corePort=[int]$config.port
@@ -154,7 +162,7 @@ $label.Text=(@(
  'Register ONE DISABLED Native Owner Canary candidate (NO automatic start)?','',
  "Task: $name", "Tunnel profile: $TunnelProfile",
  "Installed source: $($manifest.head)",
- 'Action: Windows PowerShell 5.1 -> installed Core (Electron Node mode)',
+ 'Action: RC native windowless Task host -> pinned owner launcher -> installed Core',
  'Owner: current Windows account, Interactive and Limited',
  'Trigger: owner logon, DISABLED; demand start also disallowed',
  "Local-only ports: $corePort and $httpsPort",'',
@@ -192,7 +200,7 @@ $created=$false
 $attemptId=[guid]::NewGuid().ToString('N')
 $taskDescription='One owner-local read-only Canary; no J01/Worker authority; attempt='+$attemptId
 try{
-  $action=New-ScheduledTaskAction -Execute $ps -Argument $actionArgs -WorkingDirectory $core
+  $action=New-ScheduledTaskAction -Execute $taskHost -Argument $actionArgs -WorkingDirectory $core
   $principal=New-ScheduledTaskPrincipal -UserId $owner.Name -LogonType Interactive -RunLevel Limited
   $trigger=New-ScheduledTaskTrigger -AtLogOn -User $owner.Name
   $settings=New-ScheduledTaskSettingsSet -Disable -DisallowDemandStart -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit ([TimeSpan]::Zero)
@@ -201,7 +209,7 @@ try{
   $t=Get-ScheduledTask -TaskName $name -TaskPath $taskPath -ErrorAction Stop
   if([string]$t.Description -cne $taskDescription -or
      @($t.Actions).Count -ne 1 -or
-     [string]$t.Actions[0].Execute -ine $ps -or
+     [string]$t.Actions[0].Execute -ine $taskHost -or
      [string]$t.Actions[0].Arguments -cne $actionArgs -or
      [string]$t.Actions[0].WorkingDirectory -ine $core -or
      (-not (SameOwner ([string]$t.Principal.UserId))) -or

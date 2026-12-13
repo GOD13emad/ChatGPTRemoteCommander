@@ -6,6 +6,7 @@ import path from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {windowsNativePowerShell} from './signed-native-provenance.mjs';
 import {proposedOwnerProfile} from './native-owner-canary-profile-windows.mjs';
+import {windowsOwnerTaskHostAction,inspectInstalledOwnerTaskHost} from './native-owner-task-host-windows.mjs';
 
 export const WINDOWS_OWNER_TASK_NAME='ChatGPTRemoteCommander-Unified-NativeOwner-v012';
 export const WINDOWS_OWNER_CANARY_ARG='-Mode Canary';
@@ -35,7 +36,7 @@ const trustedHome=(home,platform)=>{
  * with a synthetic flag opens the GUI and is NOT a native owner service. */
 export function windowsOwnerCanaryTaskDefinition({
   platform=process.platform,home=os.userInfo().homedir,
-  powershell=windowsNativePowerShell(),tunnelProfile='chatgpt-remote-commander'
+  powershell=windowsNativePowerShell(),tunnelProfile='chatgpt-remote-commander',launchMode='legacy'
 }={}){
   const profile=proposedOwnerProfile(tunnelProfile);
   const dir=trustedHome(home,platform);
@@ -43,6 +44,7 @@ export function windowsOwnerCanaryTaskDefinition({
     ||powershell.includes('"')||powershell.includes('\0')||
     dir.includes('"'))
     FAIL('RC012_WINDOWS_OWNER_TASK_POWERSHELL_UNTRUSTED');
+  if(!['legacy','windowless'].includes(launchMode))FAIL('RC012_OWNER_TASK_HOST_UNTRUSTED');
   const launcher=ownerLauncher(dir);
   const arg='-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -File '
     +'"'+launcher+'" '+WINDOWS_OWNER_CANARY_ARG
@@ -50,7 +52,9 @@ export function windowsOwnerCanaryTaskDefinition({
   return Object.freeze({
     schema:'rc012-native-windows-owner-task-plan-v1',
     taskName:windowsOwnerCanaryTaskName(profile),taskPath:'\\',
-    execute:powershell,arguments:arg,workingDirectory:ownerCore(dir),
+    ...(launchMode==='windowless'
+      ?windowsOwnerTaskHostAction({core:ownerCore(dir),mode:'canary',profile})
+      :{execute:powershell,arguments:arg,workingDirectory:ownerCore(dir)}),
     principal:'CURRENT_NATIVE_OWNER',logonType:'Interactive',
     runLevel:'Limited',trigger:'CURRENT_OWNER_LOGON',
     multipleInstances:'IgnoreNew',
@@ -149,13 +153,14 @@ function defaultTaskQuery(taskName=WINDOWS_OWNER_TASK_NAME){
 export function createNativeWindowsOwnerService({
   platform=process.platform,home=os.userInfo().homedir,
   queryTask=defaultTaskQuery,powershell=windowsNativePowerShell(),
-  tunnelProfile='chatgpt-remote-commander'
+  tunnelProfile='chatgpt-remote-commander',fixtureLaunchMode='legacy'
 }={}){
-  const definition=windowsOwnerCanaryTaskDefinition({platform,home,powershell,tunnelProfile});
+  const options={platform,home,powershell,tunnelProfile};
+  const registration=windowsOwnerCanaryTaskDefinition({...options,launchMode:'windowless'});
   if(typeof queryTask!=='function')
     FAIL('RC012_WINDOWS_OWNER_TASK_QUERY_REQUIRED');
   function read(){
-    const s=queryTask(definition.taskName);
+    const s=queryTask(registration.taskName);
     if(!s||typeof s!=='object'||Array.isArray(s)||
       Object.getPrototypeOf(s)!==Object.prototype||
       s.schema!==WINDOWS_TASK_SNAPSHOT_SCHEMA||
@@ -168,6 +173,12 @@ export function createNativeWindowsOwnerService({
         ownerBound:false,runtimeVerified:false,effectAuthorized:false,
         changesApplied:false});
     }
+    // Native reads bind the action shape to the actual installed generation.
+    // The injected query is only a pure fixture seam, never a native grant.
+    const launchMode=queryTask===defaultTaskQuery
+      ?inspectInstalledOwnerTaskHost(registration.workingDirectory,{allowLegacy:true}).mode
+      :fixtureLaunchMode;
+    const definition=windowsOwnerCanaryTaskDefinition({...options,launchMode});
     const fields=['schema','exists','taskName','taskPath','state',
       'principalSidMatches','logonType','runLevel','actionCount',
       'execute','arguments','workingDirectory','triggerCount',
@@ -207,6 +218,6 @@ export function createNativeWindowsOwnerService({
     });
   }
   return Object.freeze({
-    read,planCanaryRegistration:()=>definition
+    read,planCanaryRegistration:()=>registration
   });
 }

@@ -477,7 +477,17 @@ export function createV012OwnerGrantAdministration({
       await autoRenewFlight;
     },
     async inspect(){
-      const e=await evidence();
+      let e;
+      try{e=await evidence();}
+      catch(error){
+        // A missing or expired current binding does not establish the state of durable consent.
+        // This is diagnostic only: no grant, restoration, prompt or policy change.
+        if(['V2_SESSION_NOT_BOUND','V2_SESSION_BINDING_EXPIRED'].includes(error?.code))
+          return Object.freeze({nativeOwnerBound:false,workerActive:false,
+            exactBaseEnabled:false,exactWorkerToolEnabled:false,readOnlyCanaryAllowed:false,
+            authorizationAssessment:'NOT_EVALUATED'});
+        throw error;
+      }
       const worker=registry.readWorkerGrant(e.workerContext);
       const base=registry.read(e.route,'system_status');
       const tool=registry.readWorkerToolGrant(e.route,e.workerContext,'system_status');

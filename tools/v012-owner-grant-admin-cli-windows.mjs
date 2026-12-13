@@ -106,7 +106,10 @@ async function main(){
       result:'RC012_WINDOWS_ADMIN_STATUS_PASS',
       nativeOwnerBound:response.nativeOwnerBound===true,
       workerActive:response.workerActive===true,
-      canaryAllowed:response.readOnlyCanaryAllowed===true
+      canaryAllowed:response.readOnlyCanaryAllowed===true,
+      authorizationAssessment:response.nativeOwnerBound===true&&
+        response.authorizationAssessment==='CURRENT_BINDING_EVALUATED'
+        ?'CURRENT_BINDING_EVALUATED':'NOT_EVALUATED'
     }));
   }else if(action==='approve_persistent_owner_pair'){
     if(response.approved!==true)

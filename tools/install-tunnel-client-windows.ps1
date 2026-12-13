@@ -3,10 +3,20 @@ param(
   [Parameter(Mandatory=$true)][string]$InstallDir,
   [string]$ExpectedVersion = '',
   [switch]$VerifyOnly,
-  [switch]$SelfTest
+  [switch]$SelfTest,
+  [switch]$RepairCompanion,
+  [string]$ExpectedPreviousCompanionSha256 = '',
+  [string]$LocalReleaseArchive = '',
+  [string]$LocalReleaseChecksums = ''
 )
 Set-StrictMode -Version 2.0
 $ErrorActionPreference = 'Stop'
+if ($RepairCompanion) {
+  if ($VerifyOnly -or $SelfTest -or $ExpectedPreviousCompanionSha256 -cnotmatch '^[a-f0-9]{64}$') {
+    throw 'TUNNEL_CLIENT_REPAIR_ARGUMENTS_INVALID'
+  }
+} elseif ($ExpectedPreviousCompanionSha256) { throw 'TUNNEL_CLIENT_REPAIR_ARGUMENTS_INVALID' }
+if ($LocalReleaseChecksums -and -not $LocalReleaseArchive) { throw 'TUNNEL_CLIENT_LOCAL_INPUT_PAIR_REQUIRED' }
 $pinPath = Join-Path $PSScriptRoot 'tunnel-client-pin.json'
 if (-not (Test-Path -LiteralPath $pinPath -PathType Leaf)) { throw 'TUNNEL_CLIENT_PIN_METADATA_MISSING' }
 $pin = Get-Content -LiteralPath $pinPath -Raw | ConvertFrom-Json
@@ -46,7 +56,7 @@ function Test-RegularPath([string]$Path, [string]$Kind = 'Leaf') {
   if (-not (Test-Path -LiteralPath $Path -PathType $Kind)) { return $false }
   return (-not ((Get-Item -LiteralPath $Path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint))
 }
-function Test-ExistingTunnelClient([switch]$AllowLegacy) {
+function Test-ExistingTunnelClient([switch]$AllowLegacy, [string]$PreviousCompanionSha256 = '') {
   if (-not (Test-RegularPath (Split-Path -Parent $toolDir) 'Container') -or
       -not (Test-RegularPath $toolDir 'Container') -or
       -not (Test-RegularPath $exe) -or -not (Test-RegularPath $cloudflared) -or
@@ -54,7 +64,8 @@ function Test-ExistingTunnelClient([switch]$AllowLegacy) {
   $actual = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
   $actualCloudflared = (Get-FileHash -LiteralPath $cloudflared -Algorithm SHA256).Hash.ToLowerInvariant()
   $receipt = (Get-Content -LiteralPath $receiptPath -Raw).Trim().ToLowerInvariant()
-  if ($actual -cne $binarySha -or $actualCloudflared -cne $cloudflaredSha -or $receipt -cne $assetSha) { return $false }
+  $expectedCompanion = if ($PreviousCompanionSha256) { $PreviousCompanionSha256 } else { $cloudflaredSha }
+  if ($actual -cne $binarySha -or $actualCloudflared -cne $expectedCompanion -or $receipt -cne $assetSha) { return $false }
   if (Test-Path -LiteralPath $metaPath) {
     if (-not (Test-RegularPath (Split-Path -Parent $metaPath) 'Container') -or -not (Test-RegularPath $metaPath)) { return $false }
     $meta = Get-Content -LiteralPath $metaPath -Raw | ConvertFrom-Json
@@ -74,6 +85,8 @@ function Test-ExistingTunnelClient([switch]$AllowLegacy) {
     if ([string]$state.path -ine $exe -or [string]$state.sha256 -cne $binarySha -or
         [string]$state.cloudflaredSha256 -cne $cloudflaredSha) { return $false }
   }
+  # The repair preflight never executes an existing binary set with a bad companion.
+  if ($PreviousCompanionSha256) { return $true }
   $versionText = (& $exe --version 2>&1 | Out-String).Trim()
   return ($LASTEXITCODE -eq 0 -and $versionText -like ($version + '+' + $commit + '*'))
 }
@@ -105,6 +118,24 @@ function Write-VerifiedTunnelState {
     }
   }
 }
+function Assert-RepairBase {
+  if ($ExpectedPreviousCompanionSha256 -ceq $cloudflaredSha -or
+      -not (Test-ExistingTunnelClient -PreviousCompanionSha256 $ExpectedPreviousCompanionSha256)) {
+    throw 'TUNNEL_CLIENT_REPAIR_BASE_UNVERIFIED'
+  }
+  # All ancestors must be ordinary directories. Never repair through a junction.
+  for ($d = [IO.DirectoryInfo]::new($toolDir); $null -ne $d; $d = $d.Parent) {
+    if (-not (Test-RegularPath $d.FullName 'Container')) { throw 'TUNNEL_CLIENT_REPAIR_DIRECTORY_UNSAFE' }
+  }
+  # Do not terminate a process or change its configuration here.
+  $running = @(Get-CimInstance Win32_Process -Filter "Name='tunnel-client.exe' OR Name='cloudflared.exe'" -ErrorAction Stop)
+  foreach ($proc in $running) {
+    if (-not $proc.ExecutablePath -or
+        $proc.ExecutablePath -ieq $exe -or $proc.ExecutablePath -ieq $cloudflared) {
+      throw 'TUNNEL_CLIENT_REPAIR_REQUIRES_QUIESCENCE'
+    }
+  }
+}
 if ($SelfTest) {
   [ordered]@{ok=$true;version=$version;releaseTag=$tag;asset=$asset;assetSha256=$assetSha;binarySha256=$binarySha;cloudflaredSha256=$cloudflaredSha;target=$toolDir} | ConvertTo-Json -Compress
   exit 0
@@ -114,7 +145,9 @@ if ($VerifyOnly) {
   Write-Output "TUNNEL_CLIENT_VERIFY_PASS version=$version path=$exe"
   exit 0
 }
-if (Test-Path -LiteralPath $toolDir) {
+if ($RepairCompanion) {
+  Assert-RepairBase
+} elseif (Test-Path -LiteralPath $toolDir) {
   if (Test-ExistingTunnelClient -AllowLegacy) {
     Write-VerifiedTunnelState
     Write-Output "TUNNEL_CLIENT_REUSE_PASS version=$version path=$exe"
@@ -135,13 +168,23 @@ try {
   New-Item -ItemType Directory -Path $download,$extract | Out-Null
   $base = "https://github.com/openai/tunnel-client/releases/download/$tag"
   $sums = Join-Path $download 'SHA256SUMS.txt'
-  Invoke-WebRequest -Uri "$base/SHA256SUMS.txt" -OutFile $sums -TimeoutSec 180
+  if ($LocalReleaseChecksums) {
+    if (-not (Test-RegularPath $LocalReleaseChecksums)) { throw 'TUNNEL_CLIENT_LOCAL_CHECKSUMS_UNSAFE' }
+    [IO.File]::Copy([IO.Path]::GetFullPath($LocalReleaseChecksums),$sums,$false)
+  } else {
+    Invoke-WebRequest -Uri "$base/SHA256SUMS.txt" -OutFile $sums -TimeoutSec 180
+  }
   $sumsHash = (Get-FileHash -LiteralPath $sums -Algorithm SHA256).Hash.ToLowerInvariant()
   if ($sumsHash -cne ([string]$pin.sha256sumsSha256).ToLowerInvariant()) { throw 'TUNNEL_CLIENT_SHA256SUMS_PIN_MISMATCH' }
   $line = Get-Content -LiteralPath $sums | Where-Object { $_ -match ('^[a-fA-F0-9]{64}\s+\*?' + [regex]::Escape($asset) + '$') } | Select-Object -First 1
   if (-not $line -or (($line -split '\s+')[0]).ToLowerInvariant() -cne $assetSha) { throw 'TUNNEL_CLIENT_RELEASE_ASSET_PIN_MISMATCH' }
   $zip = Join-Path $download $asset
-  Invoke-WebRequest -Uri "$base/$asset" -OutFile $zip -TimeoutSec 180
+  if ($LocalReleaseArchive) {
+    if (-not (Test-RegularPath $LocalReleaseArchive)) { throw 'TUNNEL_CLIENT_LOCAL_ARCHIVE_UNSAFE' }
+    [IO.File]::Copy([IO.Path]::GetFullPath($LocalReleaseArchive),$zip,$false)
+  } else {
+    Invoke-WebRequest -Uri "$base/$asset" -OutFile $zip -TimeoutSec 180
+  }
   $zipHash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
   if ($zipHash -cne $assetSha) { throw 'TUNNEL_CLIENT_ASSET_SHA_MISMATCH' }
   Expand-Archive -LiteralPath $zip -DestinationPath $extract
@@ -154,6 +197,41 @@ try {
   $versionText = (& $stagedExe --version 2>&1 | Out-String).Trim()
   if ($LASTEXITCODE -ne 0 -or $versionText -notlike ($version + '+' + $commit + '*')) { throw 'TUNNEL_CLIENT_VERSION_MISMATCH' }
   Set-Content -LiteralPath (Join-Path $extract '.verified-archive-sha256') -Value $assetSha -NoNewline -Encoding ascii
+  if ($RepairCompanion) {
+    # Preserve the exact old file, leave both existing metadata records intact.
+    # The archive and both staged binaries were independently hash-checked above.
+    Assert-RepairBase
+    $backup = Join-Path $toolDir ('.cloudflared-before-repair-' + [guid]::NewGuid().ToString('N') + '.backup')
+    $failed = $backup + '.failed'
+    try {
+      [IO.File]::Replace($stagedCloudflared,$cloudflared,$backup,$false)
+      if (-not (Test-RegularPath $backup) -or
+          (Get-FileHash -LiteralPath $backup -Algorithm SHA256).Hash.ToLowerInvariant() -cne $ExpectedPreviousCompanionSha256 -or
+          -not (Test-ExistingTunnelClient)) { throw 'TUNNEL_CLIENT_REPAIR_READBACK_FAILED' }
+    } catch {
+      $failure = $_
+      # File.Replace can report failure after an uncertain effect. Reconcile
+      # the actual bytes, never assume that an exception means no mutation.
+      if (-not (Test-RegularPath $cloudflared)) { throw 'TUNNEL_CLIENT_REPAIR_RECOVERY_CONFLICT' }
+      $current = (Get-FileHash -LiteralPath $cloudflared -Algorithm SHA256).Hash.ToLowerInvariant()
+      $hasBackup = Test-Path -LiteralPath $backup
+      if ($hasBackup -and (-not (Test-RegularPath $backup) -or
+          (Get-FileHash -LiteralPath $backup -Algorithm SHA256).Hash.ToLowerInvariant() -cne $ExpectedPreviousCompanionSha256)) {
+        throw 'TUNNEL_CLIENT_REPAIR_RECOVERY_CONFLICT'
+      }
+      if ($current -ceq $cloudflaredSha -and $hasBackup) {
+        [IO.File]::Replace($backup,$cloudflared,$failed,$false)
+        if ((Get-FileHash -LiteralPath $cloudflared -Algorithm SHA256).Hash.ToLowerInvariant() -cne $ExpectedPreviousCompanionSha256) {
+          throw 'TUNNEL_CLIENT_REPAIR_ROLLBACK_FAILED'
+        }
+      } elseif ($current -cne $ExpectedPreviousCompanionSha256) {
+        throw 'TUNNEL_CLIENT_REPAIR_RECOVERY_CONFLICT'
+      }
+      throw $failure
+    }
+    Write-Output "TUNNEL_CLIENT_COMPANION_REPAIR_PASS version=$version backup=$backup"
+    exit 0
+  }
   Move-Item -LiteralPath $extract -Destination $toolDir
   Write-VerifiedTunnelState
   Write-Output "TUNNEL_CLIENT_INSTALL_PASS version=$version assetSha256=$assetSha binarySha256=$binarySha cloudflaredSha256=$cloudflaredSha path=$exe"

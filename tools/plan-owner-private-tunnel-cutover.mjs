@@ -18,7 +18,7 @@ const ownerCertFile=p=>{
  * Build a candidate YAML entirely in memory from an owner-controlled old
  * main-channel profile. The default adds only the mTLS keys and URL.
  * Explicit static-mTLS mode is limited to the qualified v0.0.23 client and
- * the canonical, single-channel input, where all requests still require mTLS.
+ * the canonical single channel or its exact owner-pinned pre-staged TLS refs.
  * This only stages OAuth discovery behavior; it never authorizes a live route.
  * Never print returned candidateYaml (may include key references).
  */
@@ -35,18 +35,29 @@ export function planOwnerPrivateTunnelCutover({
   const cert=ownerCertFile(clientCertPath),key=ownerCertFile(clientKeyPath);
   const ca=ownerCertFile(clientCaPath);
   const lines=currentYaml.split(/\r?\n/);
-  if(lines.some(line=>/^ca_bundle\s*:/.test(line)))
+  // A pre-staged identity is admissible only when every file reference is
+  // already the exact owner-selected path. Never overwrite another CA.
+  const caLines=lines.filter(line=>/^ca_bundle\s*:/.test(line));
+  const hasCa=caLines.length>0;
+  if(hasCa&&(caLines.length!==1||caLines[0]!=='ca_bundle: '+ca))
     fail('RC012_OWNER_TUNNEL_EXISTING_CA_CONFLICT');
   const starts=lines.map((v,i)=>/^mcp:\s*(?:#.*)?$/.test(v)?i:-1).filter(i=>i>=0);
   if(starts.length!==1)fail('RC012_OWNER_TUNNEL_MCP_BLOCK_INVALID');
   const start=starts[0];
   const next=lines.findIndex((v,i)=>i>start&&/^[a-zA-Z][\w.-]*:/.test(v));
   const end=next===-1?lines.length:next;
+  const hasIdentity=lines.slice(start+1,end).some(v=>/^ {2}(?:client_cert|client_key)\s*:/.test(v));
+  const preStaged=hasCa&&hasIdentity;
+  // Existing full TLS/discovery configuration still requires explicit static mode.
+  if(preStaged&&!staticMtls)fail('RC012_OWNER_TUNNEL_EXISTING_CA_CONFLICT');
   if(staticMtls){
     const pin=JSON.parse(readFileSync(new URL('./tunnel-client-pin.json',import.meta.url),'utf8'));
     if(pin.version!=='0.0.23'||pin.releaseTag!=='v0.0.23'
       ||pin.upstreamCommit!=='72a71696e39463b60e1b9a9eb87fe98d75c3aec1')
       fail('RC012_OWNER_TUNNEL_STATIC_MTLS_VERSION_UNQUALIFIED');
+  }
+  // Reusing a matching CA-only input must satisfy the same strict single-main shape.
+  if(staticMtls||hasCa){
     // OAuth discovery is global to the MCP block in this upstream client.
     // Accept ONLY the canonical single main binding, not extra channels,
     // an existing discovery policy, alternate auth, merge keys or aliases.
@@ -58,12 +69,18 @@ export function planOwnerPrivateTunnelCutover({
       roots.add(name);
     }
     const block=lines.slice(start+1,end).filter(v=>!/^\s*(?:#.*)?$/.test(v));
-    if(block.length!==3||!/^ {2}server_urls:\s*(?:#.*)?$/.test(block[0])
-      ||!/^ {4}- channel:\s*main\s*$/.test(block[1])
-      ||!/^ {6}url: (?:'[^']+'|"[^"]+"|[^\s#]+)\s*$/.test(block[2]))
+    const offset=preStaged?3:0;
+    if((preStaged&&(block.length!==6
+      ||block[0]!=='  oauth_discovery: disabled'
+      ||block[1]!=='  client_cert: '+cert
+      ||block[2]!=='  client_key: '+key))
+      ||(!preStaged&&block.length!==3)
+      ||!/^ {2}server_urls:\s*(?:#.*)?$/.test(block[offset])
+      ||!/^ {4}- channel:\s*main\s*$/.test(block[offset+1])
+      ||!/^ {6}url: (?:'[^']+'|"[^"]+"|[^\s#]+)\s*$/.test(block[offset+2]))
       fail('RC012_OWNER_TUNNEL_STATIC_MTLS_SCOPE');
   }
-  if(lines.slice(start+1,end).some(v=>/^ {2}(?:client_cert|client_key)\s*:/.test(v)))
+  if(!preStaged&&lines.slice(start+1,end).some(v=>/^ {2}(?:client_cert|client_key)\s*:/.test(v)))
     fail('RC012_OWNER_TUNNEL_ALREADY_HAS_TLS_IDENTITY');
   const candidates=[];
   let foundMain=false,foundUrls=false;
@@ -89,13 +106,17 @@ export function planOwnerPrivateTunnelCutover({
   }
   if(candidates.length!==1)fail('RC012_OWNER_TUNNEL_MAIN_URL_AMBIGUOUS');
   lines[candidates[0]]='      url: https://127.0.0.1:'+protectedPort+'/mcp';
-  lines.splice(start+1,0,
-    ...(staticMtls?['  oauth_discovery: disabled']:[]),
-    '  client_cert: '+cert,
-    '  client_key: '+key
-  );
-  const last=lines.at(-1)===''?lines.length-1:lines.length;
-  lines.splice(last,0,'ca_bundle: '+ca);
+  if(!preStaged){
+    lines.splice(start+1,0,
+      ...(staticMtls?['  oauth_discovery: disabled']:[]),
+      '  client_cert: '+cert,
+      '  client_key: '+key
+    );
+    if(!hasCa){
+      const last=lines.at(-1)===''?lines.length-1:lines.length;
+      lines.splice(last,0,'ca_bundle: '+ca);
+    }
+  }
   const candidateYaml=lines.join('\n');
   const target=parseMainTunnelBinding(candidateYaml);
   if(!target||target.tls!==true||target.port!==protectedPort

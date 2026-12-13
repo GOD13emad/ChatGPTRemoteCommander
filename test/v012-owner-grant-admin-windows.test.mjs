@@ -34,7 +34,7 @@ function generationFile(root){
   assert.equal(names.length,1);
   return path.join(root,names[0]);
 }
-async function fixture(t,{registration,withoutSigner=false,approval}={}){
+async function fixture(t,{registration,withoutSigner=false,approval,inspection}={}){
   const root=await privateFixtureRoot(t,'rc012-owner-admin-fixture-');
   await ensureWindowsMonitorDirectories([root],{create:true});
   const observations={inspect:0,approve:0,revoke:0,register:0};
@@ -44,7 +44,7 @@ async function fixture(t,{registration,withoutSigner=false,approval}={}){
     administration:{
       inspect:async()=>{
         observations.inspect++;
-        return {nativeOwnerBound:true,workerActive:false,
+        return inspection?await inspection():{nativeOwnerBound:true,workerActive:false,
           readOnlyCanaryAllowed:false};
       },
       approvePersistentOwnerPair:async()=>{
@@ -611,4 +611,16 @@ winTest('clock rollback before signed receipt issuance fails closed',async t=>{
   assert.deepEqual(await request(fx.channel,'approve_persistent_owner_pair',nonce),{ok:false,code:'STALE_RECEIPT'});
   assert.equal(fx.observations.approve,1);
   assert.equal(fx.observations.register,1);
+});
+
+// Read-only IPC must propagate uncertainty without a grant or registration.
+winTest('read-only owner IPC distinguishes an unevaluated binding',async t=>{
+ const fx=await fixture(t,{inspection:async()=>({nativeOwnerBound:false,
+  workerActive:false,readOnlyCanaryAllowed:false,authorizationAssessment:'NOT_EVALUATED'})});
+ const result=await request(fx.channel,'inspect',randomBytes(16).toString('hex'));
+ assert.equal(result.ok,true);
+ assert.equal(result.nativeOwnerBound,false);
+ assert.equal(result.authorizationAssessment,'NOT_EVALUATED');
+ assert.equal(fx.observations.approve,0);
+ assert.equal(fx.observations.register,0);
 });

@@ -109,7 +109,7 @@ export async function runProjectCommand(ctx, input) {
   // with current Power Shell and project commands before process creation.
   const timeoutMs = boundedCommandTimeout(input.timeoutMs, ctx.config.maxCommandMs ?? 86_400_000);
   const command = `& ${psQuote(program)} ${args.map(psQuote).join(' ')}; exit $LASTEXITCODE`;
-  const child = spawn('pwsh.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', command], {
+  const child = spawn('pwsh.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', command], {
     cwd,
     windowsHide: true,
     stdio: ['ignore', 'pipe', 'pipe']

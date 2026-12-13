@@ -119,3 +119,21 @@ test('read-only ingress transport failures are typed, bounded and fail closed',(
       'CONNECTION_AUTHENTICATION_FAILED');
   }
 });
+
+// Both exact response schemas describe transport only, never an approval.
+test('current diagnostic matches legacy no-grant result and rejects contradictory fields',()=>{
+ const current={...BODY,ownerAuthorization:'NOT_EVALUATED',workerGrantStatus:'NOT_EVALUATED',
+  fullAccessStatus:'NOT_EVALUATED',ownerApprovalRequestedByDiagnostic:false};
+ const verified=verifyReadOnlyPrivateStatusResponse(reply(current));
+ assert.deepEqual(verified,verifyReadOnlyPrivateStatusResponse(reply()));
+ assert.equal(verified.workerGrantIssued,false);assert.equal(verified.ownerActionAuthorized,false);
+ for(const key of ['ownerAuthorization','workerGrantStatus','fullAccessStatus','ownerApprovalRequestedByDiagnostic']){
+  assert.throws(()=>verifyReadOnlyPrivateStatusResponse(reply({...current,[key]:key==='ownerApprovalRequestedByDiagnostic'?true:'AUTHORIZED'})),
+   {code:'CONNECTION_INGRESS_RESPONSE_NOT_VERIFIED'});
+  const incomplete={...current};delete incomplete[key];
+  assert.throws(()=>verifyReadOnlyPrivateStatusResponse(reply(incomplete)),{code:'CONNECTION_INGRESS_RESPONSE_NOT_VERIFIED'});
+ }
+ for(const patch of [{workerGrantIssued:true},{ownerActionAuthorized:true},{fullAccessConfirmed:true},
+  {hostToolExecuted:true},{extra:'untrusted'}])
+  assert.throws(()=>verifyReadOnlyPrivateStatusResponse(reply({...current,...patch})),{code:'CONNECTION_INGRESS_RESPONSE_NOT_VERIFIED'});
+});

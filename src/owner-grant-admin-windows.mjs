@@ -446,7 +446,10 @@ export function createV012OwnerGrantAdminWindows({
           ?JSON.stringify({ok:true,
               nativeOwnerBound:result?.nativeOwnerBound===true,
               workerActive:result?.workerActive===true,
-              readOnlyCanaryAllowed:result?.readOnlyCanaryAllowed===true})
+              readOnlyCanaryAllowed:result?.readOnlyCanaryAllowed===true,
+              authorizationAssessment:result?.nativeOwnerBound===true&&
+                result?.authorizationAssessment!=='NOT_EVALUATED'
+                ?'CURRENT_BINDING_EVALUATED':'NOT_EVALUATED'})
           :request.action==='approve_persistent_owner_pair'
             &&result?.approved===true
             &&registration?.registered===true

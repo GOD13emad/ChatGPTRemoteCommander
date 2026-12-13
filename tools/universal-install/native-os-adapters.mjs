@@ -408,61 +408,127 @@ export function createNativeOsAdapter({
         ownerGrantIssued:false,existingTunnelModified:false
       }};
   }
-  // A single owner-Canary transition belongs to the same approved package
-  // transaction. Hold its recovery witness across a failed install and the
-  // transaction engine's exact previous-package restore; never replay effects.
+  // Both pre-enrolled owner Tasks must be kept in ONE native package journal.
+  // Canary is the packaged read-only Task; the independent operations Pilot
+  // also pins the installed EXE/head and requires an explicit reversible
+  // private-launcher CAS. Neither is a ChatGPT connector cutover.
   let activeOwnerCanaryTransition=null;
-  async function effect(artifact,plan){
+  let activeOwnerPilotTransition=null;
+  const activeOwnerActionTransitions=new Map();
+  async function ownerTaskHostTarget(version,expectedHead=null,requireWindowless=false){
+    const {readNativeWindowsInstalledProductionPilotTarget}=
+      await import('./native-production-pilot-native-effects-windows.mjs');
+    const {inspectInstalledOwnerTaskHost}=
+      await import('./native-owner-task-host-windows.mjs');
+    const target=readNativeWindowsInstalledProductionPilotTarget();
+    const core=path.join(windowsOwnerInstallDir(),'resources','core');
+    const host=inspectInstalledOwnerTaskHost(core,{allowLegacy:!requireWindowless});
+    check(target?.version===version&&host.sourceHead===target.head
+      &&(expectedHead===null||target.head===expectedHead)
+      &&(!requireWindowless||host.mode==='windowless'),
+      'RC012_OWNER_TASK_HOST_UNTRUSTED');
+    return {...target,generation:host.mode};
+  }
+  async function captureOwnerAction(mode,transition,target,effectContext){
+    if(!transition)return;
+    const existing=activeOwnerActionTransitions.get(mode);
+    if(existing){await existing.align(target);return;}
+    check(typeof effectContext?.recordOwnerTaskAction==='function'
+      &&transition.originalVersion===target.version
+      &&transition.originalHead===target.head,'RC012_OWNER_TASKS_RECOVERY_UNVERIFIED');
+    const {createWindowsOwnerTaskActionMigration,createOwnerTaskActionTransaction}=
+      await import('./native-owner-task-host-windows.mjs');
+    const migration=createWindowsOwnerTaskActionMigration({
+      home:os.userInfo().homedir,mode,
+      ...(mode==='canary'?{profile:transition.taskProfile}:{}),
+      runPowerShell:(script,timeoutMs)=>ps(script,run,{timeoutMs})
+    });
+    const coordinator=createOwnerTaskActionTransaction({
+      migration,record:effectContext.recordOwnerTaskAction
+    });
+    await coordinator.capture(target);
+    activeOwnerActionTransitions.set(mode,coordinator);
+  }
+  async function alignOwnerActions(target,{deferRunning=false}={}){
+    for(const coordinator of activeOwnerActionTransitions.values())
+      await coordinator.align({...target,deferRunning});
+  }
+  async function effect(artifact,plan,effectContext){
     check(artifact?.version===plan?.candidate?.version
       ||artifact?.version===plan?.previous?.version,
       'UNIVERSAL_NATIVE_UNEXPECTED_EFFECT_TARGET');
     const p=regularArtifact(artifact,platform,architecture);
     if(!win){
-      // Linux pkexec is OS-native consent. The fixed, isolated root code
-      // validates the STAGED bytes after consent and invokes dpkg only with a
-      // root-owned, mode-0600 path. No second read of the owner-writable .deb.
       run('pkexec',['/usr/bin/python3','-I','-c',
         LINUX_PRIVILEGED_DPKG_STAGE,p,artifact.sha256],{timeoutMs:180000});
       return;
     }
-    // Real owner Windows only. Injected OS runners remain pure test fixtures.
-    // Fresh install cannot silently enroll or start another owner service.
     const eligible=process.platform==='win32'&&run===defaultRun
       &&plan?.installationKind==='upgrade';
-    let canary=null;
-    if(eligible){
-      if(activeOwnerCanaryTransition){
-        canary=activeOwnerCanaryTransition;
-        try{await canary.prepareRollbackRecovery();}
-        catch{fail('RC012_CANARY_TRANSITION_RECOVERY_UNVERIFIED');}
-      }else{
-        const {prepareWindowsCanaryPackageTransition}=
-          await import('./native-canary-package-transition-windows.mjs');
-        const installed=await snapshot();
-        canary=await prepareWindowsCanaryPackageTransition({
-          installedVersion:installed.version,
-          runPowerShell:(script,timeoutMs)=>ps(script,run,{timeoutMs})
-        });
-        if(canary){
+    let canary=null,pilot=null;
+    try{
+      if(eligible){
+        // The caller reached this point only after independent native
+        // provenance, an exact previous artifact and visible owner consent.
+        // Repeat Task/owner/source proofs AFTER consent, before NSIS.
+        const old=await snapshot();
+        check(typeof effectContext?.recordOwnerTaskAction==='function',
+          'RC012_OWNER_TASKS_RECOVERY_UNVERIFIED');
+        // If a prior package effect partially succeeded, its stopped Tasks
+        // may still have the previous Action. Reconcile/align only from the
+        // journal-bound preimages before the existing owner stop proof.
+        if(activeOwnerActionTransitions.size)
+          await alignOwnerActions(await ownerTaskHostTarget(old.version,old.version===plan.candidate.version?plan.expectedCommit:null),{deferRunning:true});
+        // Qualify BOTH owner Tasks and source pins before stopping EITHER.
+        // Previously a Canary preflight denial caused an unnecessary Pilot
+        // stop/restart and could mask the original failure on recovery.
+        // Existing uncertain transition objects retain their recovery paths.
+        const hadPilot=activeOwnerPilotTransition!==null;
+        const hadCanary=activeOwnerCanaryTransition!==null;
+        if(hadPilot){
+          pilot=activeOwnerPilotTransition;
+          await pilot.prepareRollbackRecovery();
+        }else{
+          const {prepareNativeWindowsProductionPilotTransition}=
+            await import('./native-production-pilot-native-effects-windows.mjs');
+          pilot=await prepareNativeWindowsProductionPilotTransition({
+            installedVersion:old.version,
+            runPowerShell:(script,timeoutMs)=>ps(script,run,{timeoutMs})
+          });
+        }
+        if(hadCanary){
+          canary=activeOwnerCanaryTransition;
+          await canary.prepareRollbackRecovery();
+        }else{
+          const {prepareWindowsCanaryPackageTransition}=
+            await import('./native-canary-package-transition-windows.mjs');
+          canary=await prepareWindowsCanaryPackageTransition({
+            installedVersion:old.version,
+            deferFinalization:true,
+            runPowerShell:(script,timeoutMs)=>ps(script,run,{timeoutMs})
+          });
+        }
+        if(pilot&&!hadPilot){
+          activeOwnerPilotTransition=pilot;
+          await pilot.suspend();
+        }
+        if(canary&&!hadCanary){
           activeOwnerCanaryTransition=canary;
-          try{await canary.suspend();}
-          catch(error){
-            // No NSIS launch yet. A failed owner Task recovery must retain
-            // the transaction lock, even if the package version is unchanged.
-            await recoverWindowsCanaryOrDeny(canary);
-            activeOwnerCanaryTransition=null;
-            throw error;
-          }
+          await canary.suspend();
+        }
+        // Persist both exact stopped Task preimages in the SAME native
+        // package journal BEFORE NSIS can alter the installed generation.
+        if(pilot||canary){
+          const originalTarget=await ownerTaskHostTarget(old.version);
+          await captureOwnerAction('pilot',pilot,originalTarget,effectContext);
+          await captureOwnerAction('canary',canary,originalTarget,effectContext);
         }
       }
-    }
-    try{
       const script=[
         "$ErrorActionPreference='Stop'",
         "$identity=[Security.Principal.WindowsIdentity]::GetCurrent()",
-        // GitHub Windows runners can have an already-elevated owner token.
-        // Per-user NSIS has NO elevation request and postcheck mandates HKCU.
-        // Reject SYSTEM/anonymous service contexts, not valid admin owners.
+        // User-local NSIS has no elevation request. Never perform service or
+        // cross-account install effects under a synthetic SYSTEM token.
         "if($identity.IsSystem -or $identity.IsAnonymous)"+
           "{throw 'WINDOWS_NSIS_OWNER_CONTEXT_REQUIRED'}",
         "$p=Start-Process -FilePath "+shellQuote(p)+
@@ -472,9 +538,17 @@ export function createNativeOsAdapter({
       ].join('\n');
       check(ps(script,run,{timeoutMs:180000})==='NATIVE_NSIS_EXIT_ZERO',
         'UNIVERSAL_NATIVE_NSIS_EFFECT_FAILED');
+      if(eligible&&(pilot||canary)){
+        const candidate=artifact.version===plan.candidate.version;
+        // The new signed package must contain the qualified host. Explicit
+        // previous-package rollback may use its exact historical legacy
+        // Action. No Task starts until ALL observed Actions match the new
+        // installed generation and their unchanged ACL/definition proof.
+        const target=await ownerTaskHostTarget(artifact.version,
+          candidate?plan.expectedCommit:null,candidate);
+        await alignOwnerActions(target);
+      }
       if(canary){
-        // Source pinning is NOT G01 client ingress, J01 or a chat route switch.
-        // A real owner-pinned witness is required before reporting package PASS.
         const receipt=await canary.complete({
           version:artifact.version,
           expectedHead:artifact.version===plan.candidate.version
@@ -484,24 +558,93 @@ export function createNativeOsAdapter({
           &&receipt.mainChatCutover===false
           &&receipt.workerGrantIssued===false,
         'RC012_CANARY_TRANSITION_POST_INSTALL_UNVERIFIED');
-        activeOwnerCanaryTransition=null;
+        // Preserve the Canary rollback witness until the shared journal commits.
+      }
+      if(pilot){
+        const {readNativeWindowsInstalledProductionPilotTarget}=
+          await import('./native-production-pilot-native-effects-windows.mjs');
+        const target=readNativeWindowsInstalledProductionPilotTarget();
+        check(target?.version===artifact.version
+          &&(artifact.version!==plan.candidate.version
+            ||target.head===plan.expectedCommit),
+        'RC012_PILOT_TRANSITION_INSTALLED_SOURCE_DRIFT');
+        const receipt=await pilot.complete(target);
+        check(receipt?.productionPilotRebound===true
+          &&receipt.mainChatCutover===false
+          &&receipt.workerGrantIssued===false
+          &&receipt.taskReregistered===false,
+        'RC012_PILOT_TRANSITION_POST_INSTALL_UNVERIFIED');
+        // Retain this exact source/launcher witness until the outer native
+        // transaction has independently verified and journaled the package.
+        // A late post-effect failure must be able to restore the old launcher
+        // with the SAME owner/Task identity; re-enrolling a fresh transition
+        // against the candidate would lose the previous source pin.
       }
     }catch(error){
-      if(canary){
-        // An unreadable package state is unresolved; never translate it to
-        // NO_CHANGE_VERIFIED without the independent Canary recovery witness.
+      // An uncertain OS effect cannot be replayed. If the ORIGINAL installed
+      // version is independently still present, reconcile each Task from its
+      // own pinned witness; otherwise leave both receipts in the shared
+      // transaction for the exact single previous-package rollback.
+      if(eligible&&(canary||pilot)){
         let now;
         try{now=await snapshot();}
-        catch{fail('RC012_CANARY_TRANSITION_RECOVERY_UNVERIFIED');}
-        if(now.version===canary.originalVersion){
-          await recoverWindowsCanaryOrDeny(canary);
+        catch{fail('RC012_OWNER_TASKS_RECOVERY_UNVERIFIED');}
+        if(canary&&now.version===canary.originalVersion
+          &&activeOwnerCanaryTransition===canary){
+          try{
+            const coordinator=activeOwnerActionTransitions.get('canary');
+            if(coordinator)await coordinator.align({
+              ...await ownerTaskHostTarget(now.version,canary.originalHead),deferRunning:true
+            });
+          }catch{fail('RC012_OWNER_TASKS_RECOVERY_UNVERIFIED');}
+          try{await recoverWindowsCanaryOrDeny(canary);}
+          catch{fail('RC012_OWNER_TASKS_RECOVERY_UNVERIFIED');}
           activeOwnerCanaryTransition=null;
+          activeOwnerActionTransitions.delete('canary');
         }
-        // New/unknown package state retains the exact original transition
-        // for the shared transaction's one verified rollback attempt.
+        if(pilot&&now.version===pilot.originalVersion
+          &&activeOwnerPilotTransition===pilot){
+          try{
+            const coordinator=activeOwnerActionTransitions.get('pilot');
+            if(coordinator)await coordinator.align({
+              ...await ownerTaskHostTarget(now.version,pilot.originalHead),deferRunning:true
+            });
+            await pilot.recoverUnchanged();
+          }
+          catch{fail('RC012_OWNER_TASKS_RECOVERY_UNVERIFIED');}
+          activeOwnerPilotTransition=null;
+          activeOwnerActionTransitions.delete('pilot');
+        }
       }
       throw error;
     }
+  }
+  async function commitVerified(){
+    // Invoked only AFTER the shared native transaction wrote VERIFIED or
+    // ROLLBACK_VERIFIED. A failed post-commit cleanup cannot trigger a blind
+    // reinstall; the remaining exact private receipt blocks the next upgrade.
+    if(!win||process.platform!=='win32'||run!==defaultRun)
+      return {nativeOwnerTaskFinalizationVerified:true};
+    if(activeOwnerCanaryTransition){
+      const receipt=await activeOwnerCanaryTransition.finalizeVerified();
+      check(receipt?.nativeCanaryFinalized===true
+        &&receipt.workerGrantIssued===false
+        &&receipt.mainChatCutover===false,
+      'RC012_CANARY_TRANSITION_FINALIZATION_UNVERIFIED');
+      activeOwnerCanaryTransition=null;
+      activeOwnerActionTransitions.delete('canary');
+    }
+    if(activeOwnerPilotTransition){
+      const receipt=await activeOwnerPilotTransition.finalizeVerified();
+      check(receipt?.productionPilotFinalized===true
+        &&receipt.workerGrantIssued===false
+        &&receipt.mainChatCutover===false,
+      'RC012_PILOT_TRANSITION_FINALIZATION_UNVERIFIED');
+      activeOwnerPilotTransition=null;
+      activeOwnerActionTransitions.delete('pilot');
+    }
+    check(activeOwnerActionTransitions.size===0,'RC012_OWNER_TASKS_RECOVERY_UNVERIFIED');
+    return {nativeOwnerTaskFinalizationVerified:true};
   }
   async function uninstall(_artifact,plan){
     check(plan?.installationKind==='fresh',
@@ -526,6 +669,7 @@ export function createNativeOsAdapter({
   }
   return Object.freeze({
     platform,architecture,inspect,snapshot,
-    install:effect,restore:effect,uninstall,verify:async()=>snapshot()
+    install:effect,restore:effect,uninstall,verify:async()=>snapshot(),
+    commitVerified
   });
 }

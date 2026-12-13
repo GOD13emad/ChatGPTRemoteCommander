@@ -11,6 +11,7 @@ files:
   - pilot-runtime.cjs
   - browser-companion-bridge.cjs
   - owner-access-bridge.cjs
+  - owner-recovery-inspector.cjs
   - profile-display-names.cjs
   - companion-integrity.cjs
   - browser-companion-targets.cjs
@@ -43,6 +44,8 @@ nsis:
   allowElevation: false
   artifactName: Remote-Commander-Unified-${version}-Windows-${arch}.${ext}
 linux:
+  # Established package maintainer metadata; not a signing identity.
+  maintainer: "Aliakbar Emadoddin <94546844+GOD13emad@users.noreply.github.com>"
   category: Utility
   target: deb
   executableName: remote-commander-unified

@@ -8,6 +8,7 @@ if (-not (Test-Path -LiteralPath $compiler -PathType Leaf)) { throw 'WINDOWS_FIX
 $root=Join-Path ([IO.Path]::GetTempPath()) ('rc-tunnel-parity-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $root | Out-Null
 $prior=[Environment]::GetEnvironmentVariable('RC_QA_TUNNEL_MARKER')
+$priorFailure=[Environment]::GetEnvironmentVariable('RC_QA_TUNNEL_FAIL_INSTALLED_VERSION')
 $passed=0
 $failed=0
 function Assert-True([bool]$Condition,[string]$Message) { if (-not $Condition) { throw $Message } }
@@ -22,7 +23,9 @@ using System.IO;
 public static class Fixture {
   public static int Main(string[] args) {
     if(args.Length != 1 || args[0] != "--version") return 2;
-    File.WriteAllText(Environment.GetEnvironmentVariable("RC_QA_TUNNEL_MARKER"), "invoked");
+    string executable = System.Reflection.Assembly.GetExecutingAssembly().Location;
+    if(String.Equals(executable, Environment.GetEnvironmentVariable("RC_QA_TUNNEL_FAIL_INSTALLED_VERSION"), StringComparison.OrdinalIgnoreCase)) return 3;
+    File.WriteAllText(Environment.GetEnvironmentVariable("RC_QA_TUNNEL_MARKER"), executable);
     Console.WriteLine("0.0.23+72a71696e39463b60e1b9a9eb87fe98d75c3aec1");
     return 0;
   }
@@ -31,7 +34,7 @@ public static class Fixture {
   & $compiler /nologo /target:exe "/out:$binary" $code
   Assert-True ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $binary)) 'FIXTURE_COMPILE_FAILED'
   $arch=if($env:PROCESSOR_ARCHITEW6432 -eq 'ARM64' -or $env:PROCESSOR_ARCHITECTURE -eq 'ARM64'){'arm64'}else{'amd64'}
-  foreach($case in @('valid','changed-companion','missing-companion','changed-main','changed-receipt','changed-metadata','legacy-verify','legacy-adopt','legacy-state-repair','missing-companion-pin')) {
+  foreach($case in @('valid','changed-companion','missing-companion','changed-main','changed-receipt','changed-metadata','legacy-verify','legacy-adopt','legacy-state-repair','missing-companion-pin','repair-wrong-prior','repair-corrupt-main','repair-current-official','repair-metadata-conflict','repair-success','repair-postcheck-rollback','repair-bad-checksums')) {
     try {
       $fixture=Join-Path $root $case
       $tools=Join-Path $fixture 'tools'
@@ -48,6 +51,15 @@ public static class Fixture {
       $asset=$pin.assets.PSObject.Properties["windows-$arch"].Value
       $asset.binarySha256=Hash $exe
       $asset.cloudflaredSha256=Hash $companion
+      $localInputs=$case -in @('repair-success','repair-postcheck-rollback','repair-bad-checksums')
+      if($localInputs){
+        $archive=Join-Path $fixture $asset.file
+        $sums=Join-Path $fixture 'SHA256SUMS.txt'
+        Compress-Archive -LiteralPath $exe,$companion -DestinationPath $archive
+        $asset.sha256=Hash $archive
+        [IO.File]::WriteAllText($sums,($asset.sha256+'  '+$asset.file+"`n"))
+        $pin.sha256sumsSha256=Hash $sums
+      }
       $meta=[ordered]@{schema=1;version=$pin.version;releaseTag=$pin.releaseTag;upstreamCommit=$pin.upstreamCommit;asset=$asset.file;assetSha256=$asset.sha256;binarySha256=$asset.binarySha256;cloudflaredSha256=$asset.cloudflaredSha256;verification='archive-and-binary-set-sha256'}
       $state=[ordered]@{path=$exe;sha256=$asset.binarySha256;cloudflaredSha256=$asset.cloudflaredSha256}
       $metaPath=Join-Path $var 'tunnel-client-installed.json'
@@ -56,8 +68,11 @@ public static class Fixture {
       Set-Content -LiteralPath $receipt -Value $asset.sha256 -Encoding ascii -NoNewline
       $marker=Join-Path $fixture 'invoked'
       $env:RC_QA_TUNNEL_MARKER=$marker
-      $expectSuccess=$case -in @('valid','legacy-adopt','legacy-state-repair')
-      $verifyOnly=$case -notin @('legacy-adopt','legacy-state-repair')
+      [Environment]::SetEnvironmentVariable('RC_QA_TUNNEL_FAIL_INSTALLED_VERSION',$null,'Process')
+      $expectSuccess=$case -in @('valid','legacy-adopt','legacy-state-repair','repair-success')
+      $repair=$case.StartsWith('repair-')
+      $verifyOnly=$case -notin @('legacy-adopt','legacy-state-repair') -and -not $repair
+      $repairPrevious=''
       switch($case) {
         'changed-companion' { [IO.File]::AppendAllText($companion,' changed') }
         'missing-companion' { Remove-Item -LiteralPath $companion }
@@ -68,6 +83,13 @@ public static class Fixture {
         'legacy-adopt' { $meta.Remove('cloudflaredSha256');$meta.Remove('verification');$state.Remove('path');$state.Remove('sha256') }
         'legacy-state-repair' { $state.Remove('path');$state.Remove('sha256') }
         'missing-companion-pin' { $asset.PSObject.Properties.Remove('cloudflaredSha256') }
+        'repair-wrong-prior' { [IO.File]::AppendAllText($companion,' changed'); $repairPrevious='0'*64 }
+        'repair-corrupt-main' { [IO.File]::AppendAllText($companion,' changed'); $repairPrevious=Hash $companion; [IO.File]::AppendAllText($exe,' changed') }
+        'repair-current-official' { $repairPrevious=Hash $companion }
+        'repair-metadata-conflict' { [IO.File]::AppendAllText($companion,' changed'); $repairPrevious=Hash $companion; $meta.cloudflaredSha256='0'*64 }
+        'repair-success' { [IO.File]::AppendAllText($companion,' changed'); $repairPrevious=Hash $companion }
+        'repair-postcheck-rollback' { [IO.File]::AppendAllText($companion,' changed'); $repairPrevious=Hash $companion; $env:RC_QA_TUNNEL_FAIL_INSTALLED_VERSION=$exe }
+        'repair-bad-checksums' { [IO.File]::AppendAllText($companion,' changed'); $repairPrevious=Hash $companion; [IO.File]::AppendAllText($sums,' changed') }
       }
       JsonWrite $pin (Join-Path $tools 'tunnel-client-pin.json')
       JsonWrite $meta $metaPath
@@ -75,12 +97,22 @@ public static class Fixture {
       $beforeMeta=Hash $metaPath; $beforeState=Hash $statePath
       $argsForHelper=@('-NoLogo','-NoProfile','-NonInteractive','-File',$helper,'-InstallDir',$fixture)
       if($verifyOnly){$argsForHelper+='-VerifyOnly'}
+      if($repair){
+        $beforeCompanion=Hash $companion; $beforeMain=Hash $exe
+        $argsForHelper+=@('-RepairCompanion','-ExpectedPreviousCompanionSha256',$repairPrevious)
+        if($localInputs){$argsForHelper+=@('-LocalReleaseArchive',$archive,'-LocalReleaseChecksums',$sums)}
+      }
       $output=(& pwsh.exe @argsForHelper 2>&1 | Out-String)
       $exit=$LASTEXITCODE
       if($expectSuccess){
         Assert-True ($exit -eq 0) ('EXPECTED_SUCCESS: '+$output)
         Assert-True (Test-Path -LiteralPath $marker) 'VERSION_PROBE_NOT_OBSERVED'
-        if(-not $verifyOnly){
+        if($repair){
+          $backups=@(Get-ChildItem -LiteralPath $dir -Force -File -Filter '.cloudflared-before-repair-*.backup')
+          Assert-True ($backups.Count -eq 1 -and (Hash $backups[0].FullName) -eq $beforeCompanion -and (Hash $companion) -eq $asset.cloudflaredSha256 -and (Hash $exe) -eq $beforeMain) 'REPAIR_BACKUP_OR_CONTENT_INVALID'
+          $verifyOutput=(& pwsh.exe -NoLogo -NoProfile -NonInteractive -File $helper -InstallDir $fixture -VerifyOnly 2>&1 | Out-String)
+          Assert-True ($LASTEXITCODE -eq 0) ('REPAIRED_STATE_NOT_VERIFIABLE: '+$verifyOutput)
+        } elseif(-not $verifyOnly){
           $newMeta=Get-Content -LiteralPath $metaPath -Raw | ConvertFrom-Json
           $newState=Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json
           Assert-True ($newMeta.cloudflaredSha256 -eq $asset.cloudflaredSha256 -and $newState.path -eq $exe -and $newState.sha256 -eq $asset.binarySha256 -and $newState.cloudflaredSha256 -eq $asset.cloudflaredSha256) 'COMPATIBILITY_STATE_INVALID'
@@ -89,9 +121,17 @@ public static class Fixture {
         }
       } else {
         Assert-True ($exit -ne 0) ('UNEXPECTED_SUCCESS: '+$output)
-        Assert-True (-not (Test-Path -LiteralPath $marker)) 'UNVERIFIED_EXECUTABLE_INVOKED'
+        if($case -eq 'repair-postcheck-rollback'){
+          Assert-True ($output -match 'TUNNEL_CLIENT_REPAIR_READBACK_FAILED') ('EXPECTED_POSTCHECK_FAILURE: '+$output)
+          Assert-True ((Test-Path -LiteralPath $marker) -and (Get-Content -LiteralPath $marker -Raw) -ine $exe) 'EXPECTED_ONLY_STAGED_VERSION_PROBE'
+          $failedCandidates=@(Get-ChildItem -LiteralPath $dir -Force -File -Filter '.cloudflared-before-repair-*.backup.failed')
+          Assert-True ($failedCandidates.Count -eq 1 -and (Hash $failedCandidates[0].FullName) -eq $asset.cloudflaredSha256) 'ROLLBACK_FAILED_CANDIDATE_NOT_PRESERVED'
+        } else {
+          Assert-True (-not (Test-Path -LiteralPath $marker)) 'UNVERIFIED_EXECUTABLE_INVOKED'
+        }
       }
-      if($verifyOnly){Assert-True ((Hash $metaPath) -eq $beforeMeta -and (Hash $statePath) -eq $beforeState) 'VERIFY_ONLY_MUTATED_METADATA'}
+      if($verifyOnly -or $repair){Assert-True ((Hash $metaPath) -eq $beforeMeta -and (Hash $statePath) -eq $beforeState) 'REJECTED_OR_VERIFY_ONLY_MUTATED_METADATA'}
+      if($repair -and -not $expectSuccess){Assert-True ((Hash $companion) -eq $beforeCompanion -and (Hash $exe) -eq $beforeMain -and @(Get-ChildItem -LiteralPath $dir -Force -Filter '.cloudflared-before-repair-*.backup').Count -eq 0) 'REJECTED_REPAIR_MUTATED_FILES'}
       Write-Output "PASS $case";$passed++
     } catch { Write-Output "FAIL $case $($_.Exception.Message)";$failed++ }
   }
@@ -99,5 +139,6 @@ public static class Fixture {
   if($failed -ne 0){exit 1}
 } finally {
   [Environment]::SetEnvironmentVariable('RC_QA_TUNNEL_MARKER',$prior)
+  [Environment]::SetEnvironmentVariable('RC_QA_TUNNEL_FAIL_INSTALLED_VERSION',$priorFailure)
   Remove-Item -LiteralPath $root -Recurse -Force
 }
