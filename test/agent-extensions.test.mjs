@@ -71,6 +71,52 @@ test('valid manifest is discovered and matched by all requested capabilities',()
   } finally { fs.rmSync(base,{recursive:true,force:true}); }
 });
 
+test('extension manifest rejects duplicate keys, including escaped nested members',()=>{
+ const base=tempRoot();
+ try{
+  const dir=writeExtension(base,'duplicate-json',manifest());
+  const baseline=JSON.stringify({...manifest(),metadata:{leaf:1}});
+  const escapedKey='\\u006c\\u0065\\u0061\\u0066';
+  for(const raw of [
+   baseline.replace('"id":"fixture-extension"','"id":"fixture-extension","id":"other-extension"'),
+   baseline.replace('"leaf":1','"leaf":1,"leaf":2'),
+   baseline.replace('"leaf":1','"leaf":1,"'+escapedKey+'":2')
+  ]){
+   fs.writeFileSync(path.join(dir,'agent.json'),raw);
+   const result=createAgentExtensionRegistry({directories:[base]}).execute('agent_extension_list',{});
+   assert.equal(result.items.length,0);
+   assert.ok(result.diagnostics.some(x=>x.code==='AGENT_EXTENSION_MANIFEST_DUPLICATE_KEY'));
+  }
+  fs.writeFileSync(path.join(dir,'agent.json'),JSON.stringify({...manifest(),metadata:{left:{value:1},right:{value:2}}}));
+  const valid=createAgentExtensionRegistry({directories:[base]}).execute('agent_extension_list',{});
+  assert.equal(valid.items.length,1);
+ }finally{fs.rmSync(base,{recursive:true,force:true});}
+});
+test('extension manifest denies overflowed nested metadata number',()=>{
+ const base=tempRoot();
+ try{
+  const dir=writeExtension(base,'overflow-ext',manifest('overflow-ext'));
+  const raw=JSON.stringify({...manifest('overflow-ext'),metadata:{nested:{threshold:1}}}).replace('"threshold":1','"threshold":1e400');
+  fs.writeFileSync(path.join(dir,'agent.json'),raw);
+  const result=createAgentExtensionRegistry({directories:[base]}).execute('agent_extension_list',{});
+  assert.equal(result.items.length,0);
+  assert.ok(result.diagnostics.some(x=>x.code==='AGENT_EXTENSION_MANIFEST_INVALID'&&x.validation?.some(v=>v.code==='AGENT_EXTENSION_METADATA_INVALID')));
+ }finally{fs.rmSync(base,{recursive:true,force:true});}
+});
+test('extension routing requires full words and not partial substrings',()=>{
+ const base=tempRoot();
+ try{
+  const ext=manifest('ansys-modeling');
+  ext.triggers=['ansys','fluent'];
+  ext.displayName='ANSYS Modeling';
+  ext.description='Finite element engineering tools';
+  writeExtension(base,'ansys-modeling',ext);
+  const registry=createAgentExtensionRegistry({directories:[base]});
+  assert.deepEqual(registry.execute('agent_extension_route',{task:'Transys routing notes'}).items.map(x=>x.id),[]);
+  assert.deepEqual(registry.execute('agent_extension_route',{task:'Audit (ANSYS) solver model'}).items.map(x=>x.id),['ansys-modeling']);
+  assert.deepEqual(registry.execute('agent_extension_route',{task:'model fluen'}).items.map(x=>x.id),[]);
+ }finally{fs.rmSync(base,{recursive:true,force:true});}
+});
 test('unknown fields and escaping skill paths fail validation',()=>{
   const base=tempRoot();
   try {
