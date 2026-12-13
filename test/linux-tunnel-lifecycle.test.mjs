@@ -76,12 +76,12 @@ test('pinned tunnel release downloads use bounded transient retries without weak
   assert.match(s,/Tunnel-client asset SHA-256 mismatch/);
 });
 
-test('tunnel pin has exact qualified v0.0.21 provenance',()=>{
+test('tunnel pin has exact qualified v0.0.23 provenance',()=>{
   const pin=JSON.parse(read('tools/tunnel-client-pin.json'));
-  assert.equal(pin.version,'0.0.21');
-  assert.equal(pin.releaseTag,'v0.0.21');
-  assert.equal(pin.upstreamCommit,'714f2d67844b660af25754f1d19b0360b346b13b');
-  assert.equal(pin.sha256sumsSha256,'7c1ea37ab3f0247cb31e6f68b3e06be1fd766a067ace4467143b87e92a592dae');
+  assert.equal(pin.version,'0.0.23');
+  assert.equal(pin.releaseTag,'v0.0.23');
+  assert.equal(pin.upstreamCommit,'72a71696e39463b60e1b9a9eb87fe98d75c3aec1');
+  assert.equal(pin.sha256sumsSha256,'067f738e45f773e454f91640feb905409df5c53752037ca0d1b22637e4b1a97e');
 });
 
 test('linux lifecycle shell files parse and tunnel installer self-test resolves the pin',()=>{
@@ -98,8 +98,8 @@ test('linux lifecycle shell files parse and tunnel installer self-test resolves 
   assert.equal(self.status,0,self.stderr);
   const body=JSON.parse(self.stdout.trim());
   assert.equal(body.ok,true);
-  assert.equal(body.version,'0.0.21');
-  assert.equal(body.tag,'v0.0.21');
+  assert.equal(body.version,'0.0.23');
+  assert.equal(body.tag,'v0.0.23');
 });
 
 test('linux supervisor retains only explicit private backends and its original default route',
