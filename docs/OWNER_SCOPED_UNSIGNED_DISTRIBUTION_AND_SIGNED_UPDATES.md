@@ -19,6 +19,18 @@ pwsh -NoProfile -File .\tools\universal-install\owner-local-signing-readiness-wi
 
 Readiness is not authorization to sign, install, or add trust. The current local QA output is `PENDING_NATIVE_OWNER_APPROVAL`: a single eligible user-local signer and SignTool are present; `CurrentUser\Root` and `CurrentUser\TrustedPublisher` do not yet contain this signer.
 
+After owner enrollment and **separate signing** of an immutable, originally source-verified copy, use the **read-only native Authenticode witness** on the resulting changed bytes:
+
+```powershell
+pwsh -NoProfile -File .\tools\universal-install\owner-local-signed-artifact-verify-windows.ps1 \
+  -CandidatePath 'C:\owner-private-stage\verified-signed-copy.exe' \
+  -ExpectedSignedSha256 '<64-character SHA-256 of signed copy>' \
+  -ExpectedSignerThumbprint '<40-character owner-pinned certificate thumbprint>'
+```
+
+The witness rejects wrong bytes, symlinks/reparse ancestors, unsigned/untrusted/mismatched/expired certificates, missing per-user Root and TrustedPublisher enrollment, and changed bytes during signature observation. It explicitly returns `AutoInstallAuthorized:false`, `UpstreamSigstoreVerifiedByThisHelper:false` and `RollbackQualifiedByThisHelper:false`; its inputs alone do not establish those separate prerequisites. Never run this verification as permission to sign, to enroll trust, to install or to bypass SmartScreen.
+
+
 ## Requirements for low-friction owner-scoped updates
 
 - Only after the initial owner and deployment admission gates are genuinely closed, retain an **explicit host-and-account-scoped standing approval** for user-level Stable updates of the exact installed product. This is **not** a blanket device-control or trust grant.

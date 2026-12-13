@@ -96,7 +96,9 @@ test('critical security suites gate both Native and release packaging before eff
   const required=[
     'test/v2-private-pair-mcp-http-ingress.test.mjs',
     'test/v2-private-pair-operation-gate.test.mjs',
-    'test/agent-extensions.test.mjs'
+    'test/agent-extensions.test.mjs',
+    'test/owner-unsigned-publisher-and-local-signing.test.mjs',
+    'test/owner-local-signed-artifact-verify.test.mjs'
   ];
   for(const file of required){
     assert.ok(cmd.includes(file),'missing release-critical test '+file);
