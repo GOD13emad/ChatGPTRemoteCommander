@@ -12,6 +12,40 @@ const MAX_DEPS = 128;
 const MAX_ARTIFACTS = 64;
 
 function issue(code, detail = {}) { return { code, ...detail }; }
+function hasDuplicateJsonMembers(raw){
+ const scopes=[];
+ for(let i=0;i<raw.length;i++){
+  const c=raw[i];
+  if(c==='{'){scopes.push(new Set());continue;}
+  if(c==='['){scopes.push(null);continue;}
+  if(c==='}'||c===']'){scopes.pop();continue;}
+  if(c!=='"')continue;
+  const start=i++;
+  for(;i<raw.length;i++){
+   if(raw[i]==='\\'){i++;continue;}
+   if(raw[i]==='"')break;
+  }
+  let next=i+1;
+  while(next<raw.length&&[' ','\t','\n','\r'].includes(raw[next]))next++;
+  const scope=scopes[scopes.length-1];
+  if(scope instanceof Set&&raw[next]===':'){
+   const key=JSON.parse(raw.slice(start,i+1));
+   if(scope.has(key))return true;
+   scope.add(key);
+  }
+ }
+ return false;
+}
+function finiteJsonTree(value,depth=0){
+ if(depth>32)return false;
+ if(typeof value==='number')return Number.isFinite(value);
+ if(Array.isArray(value))return value.length<=4096&&value.every(x=>finiteJsonTree(x,depth+1));
+ if(value!==null&&typeof value==='object'){
+  const keys=Object.keys(value);
+  return keys.length<=4096&&keys.every(k=>finiteJsonTree(value[k],depth+1));
+ }
+ return true;
+}
 function plain(v) { return v !== null && typeof v === 'object' && !Array.isArray(v); }
 function safeString(v, max = 4096) { return typeof v === 'string' && v.length > 0 && v.length <= max && !v.includes('\0'); }
 function uniqueStrings(v, max, re = null) {
@@ -103,7 +137,7 @@ export function validateAgentExtensionManifest(value, root) {
   )) errors.push(issue('AGENT_EXTENSION_HARDWARE_INVALID'));
   if (value.safetyGates !== undefined && !uniqueStrings(value.safetyGates,64,CAP_RE)) errors.push(issue('AGENT_EXTENSION_SAFETY_GATES_INVALID'));
   if (value.artifacts !== undefined && !uniqueStrings(value.artifacts,MAX_ARTIFACTS)) errors.push(issue('AGENT_EXTENSION_ARTIFACTS_INVALID'));
-  if (value.metadata !== undefined && !plain(value.metadata)) errors.push(issue('AGENT_EXTENSION_METADATA_INVALID'));
+  if (value.metadata !== undefined && (!plain(value.metadata)||!finiteJsonTree(value.metadata))) errors.push(issue('AGENT_EXTENSION_METADATA_INVALID'));
   return { valid:errors.length===0, errors };
 }
 
@@ -115,6 +149,7 @@ function loadManifest(extensionDir) {
   try { raw=fs.readFileSync(manifestPath,'utf8'); } catch { throw new Error('AGENT_EXTENSION_MANIFEST_READ_FAILED'); }
   let manifest;
   try { manifest=JSON.parse(raw); } catch { throw new Error('AGENT_EXTENSION_MANIFEST_JSON_INVALID'); }
+  if(hasDuplicateJsonMembers(raw))throw new Error('AGENT_EXTENSION_MANIFEST_DUPLICATE_KEY');
   const validation=validateAgentExtensionManifest(manifest,root);
   if(!validation.valid) {
     const e=new Error('AGENT_EXTENSION_MANIFEST_INVALID');
@@ -154,6 +189,19 @@ function routeRelevantText(ext, task) {
     return diagnostic.test(clause)&&!negated.test(clause)?operand:' ';
   });
 }
+function includesWholeTrigger(text,trigger){
+ const word=/[\p{L}\p{N}]/u;
+ let start=0;
+ while(start<text.length){
+  const pos=text.indexOf(trigger,start);
+  if(pos<0)return false;
+  const before=pos>0?text[pos-1]:'';
+  const after=pos+trigger.length<text.length?text[pos+trigger.length]:'';
+  if((!before||!word.test(before))&&(!after||!word.test(after)))return true;
+  start=pos+1;
+ }
+ return false;
+}
 function routeScore(ext, task) {
   const text=routeRelevantText(ext,task).trim().toLowerCase();
   if(!text)return {score:0,matchedTriggers:[],matchedTokens:[]};
@@ -162,12 +210,13 @@ function routeScore(ext, task) {
   const matchedTriggers=(ext.triggers??[]).filter(value=>{
     const trigger=String(value).trim().toLowerCase();
     if(!trigger)return false;
-    if(text.includes(trigger))return true;
+    if(includesWholeTrigger(text,trigger))return true;
     const triggerTokens=taskTokens(trigger).filter(x=>x.length>=3);
     return triggerTokens.length>=2 && triggerTokens.every(x=>tokenSet.has(x));
   });
   const hay=[ext.id,ext.displayName,ext.description,...(ext.capabilities??[]),...(ext.triggers??[])].join(' ').toLowerCase();
-  const matchedTokens=tokens.filter(x=>x.length>=4 && !ROUTE_STOPWORDS.has(x) && hay.includes(x));
+  const declaredTokens=new Set(taskTokens(hay));
+  const matchedTokens=tokens.filter(x=>x.length>=4 && !ROUTE_STOPWORDS.has(x) && declaredTokens.has(x));
   const score=matchedTriggers.length*20 + matchedTokens.length;
   return {score,matchedTriggers,matchedTokens};
 }
