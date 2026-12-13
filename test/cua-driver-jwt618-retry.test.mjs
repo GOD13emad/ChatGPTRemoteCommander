@@ -40,7 +40,7 @@ $expected=if($env:RC_CUA_TEST_MODE -eq 'permanent403'){1} elseif($env:RC_CUA_TES
 if($script:tries -ne $expected){throw 'RETRY_COUNT_MISMATCH'}
 if($script:uris[0] -cne $uri){throw 'PINNED_URL_CHANGED'}
 for($i=1;$i -lt $script:uris.Count;$i++){
- if($script:uris[$i] -notmatch '^https://github[.]com/trycua/cua/releases/download/cua-driver-rs-v0[.]38[.]0/SHA256SUMS[?]rc012-refresh=[0-9a-f]{32}$') {throw 'RETRY_HOST_OR_PATH_CHANGED'}
+ if($script:uris[$i] -notmatch '^https://github[.]com/trycua/cua/releases/download/cua-driver-rs-v0[.]73[.]7/SHA256SUMS[?]rc012-refresh=[0-9a-f]{32}$') {throw 'RETRY_HOST_OR_PATH_CHANGED'}
  if($script:uris[$i] -ceq $script:uris[$i-1]) {throw 'REUSED_SIGNED_URL'}
 }
 if($env:RC_CUA_TEST_MODE -eq 'one618'){
