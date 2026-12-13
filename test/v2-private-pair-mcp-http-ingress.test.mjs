@@ -74,6 +74,24 @@ test('PRIVATE MCP exposes discovery only over independently trusted mTLS',async(
   assert.equal(list.headers['cache-control'],'no-store');
 });
 
+test('PRIVATE MCP Origin is denied before method/path routing and attestation',async()=>{
+ const f=fixture();
+ for(const options of [
+   {method:'GET',url:'/mcp',headers:['Origin','https://evil.example']},
+   {method:'DELETE',url:'/mcp',headers:['origin','null']},
+   {method:'POST',url:'/not-mcp',headers:['Origin','https://evil.example']},
+   {headers:['Origin','','origin','https://evil.example']}
+ ]){
+   const r=await f.send(envelope('tools/list'),options);
+   assert.equal(r.status,403,JSON.stringify(options));
+   assert.equal(r.data.error,'origin_not_allowed');
+   assert.equal(f.state.attested,0);
+   assert.equal(f.state.bound,0);
+   assert.equal(f.state.operations,0);
+ }
+ assert.equal((await f.send(envelope('tools/list'),{method:'GET'})).status,405);
+ assert.equal((await f.send(envelope('tools/list'),{url:'/not-mcp'})).status,404);
+});
 test('PRIVATE MCP only explicitly prompts J01 on owner_bind and does not leak the native token',async()=>{
   const f=fixture();
   const denied=await f.send(tool('v2_private_owner_bind',{extra:1}));
