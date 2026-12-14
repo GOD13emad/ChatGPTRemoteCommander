@@ -81,7 +81,17 @@ test('native Windows tunnel companion, receipt and compatibility state qualifica
  {encoding:'utf8',timeout:110000,windowsHide:true});
  assert.equal(result.error,undefined,result.error?.message);
  assert.equal(result.status,0,result.stdout+'\n'+result.stderr);
- assert.match(result.stdout,/WINDOWS_TUNNEL_PROVENANCE passed=10 failed=0/);
+ const expected=[
+  'valid','changed-companion','missing-companion','changed-main',
+  'changed-receipt','changed-metadata','legacy-verify','legacy-adopt',
+  'legacy-state-repair','missing-companion-pin','repair-wrong-prior',
+  'repair-corrupt-main','repair-current-official','repair-metadata-conflict',
+  'repair-success','repair-postcheck-rollback','repair-bad-checksums'
+ ];
+ assert.deepEqual(result.stdout.split(/\r?\n/).filter(x=>x.startsWith('PASS ')),
+   expected.map(x=>'PASS '+x),
+   'the complete tunnel-provenance negative/rollback matrix must execute');
+ assert.match(result.stdout,/WINDOWS_TUNNEL_PROVENANCE passed=17 failed=0/);
 });
 
 test('pinned CUA version failure reports a bounded native runtime diagnostic and stays denied',linux,t=>{
