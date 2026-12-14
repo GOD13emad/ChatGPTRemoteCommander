@@ -4,7 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
-import {verifyInstalledCoreAgainstPinnedManifest,verifyCompiledCore}
+import {verifyInstalledCoreAgainstPinnedManifest,verifyCompiledCore,
+  verifyWindowsRollbackPayloadAgainstPinnedInventory}
   from '../tools/universal-install/native-core-integrity.mjs';
 
 const COMMIT='a'.repeat(40),TREE='b'.repeat(40);
@@ -189,3 +190,78 @@ test('oversized runtime state is rejected without reading its contents',()=>{
       /NATIVE_CORE_MUTABLE_RUNTIME_INVALID/);
   });
 });
+
+
+function withRollbackFixture(run){
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-rollback-payload-'));
+  const installRoot=path.join(root,'installed');
+  const core=path.join(installRoot,'resources','core');
+  const pinRoot=path.join(root,'independent');
+  const version='0.12.0-dev.88';
+  fs.mkdirSync(path.join(core,'src'),{recursive:true});
+  fs.mkdirSync(pinRoot);
+  const files={'package.json':JSON.stringify({version}),'config.json':'{}',
+    'src/server-v0.3.mjs':'export const ok=true;'};
+  for(const [name,body] of Object.entries(files))fs.writeFileSync(path.join(core,name),body);
+  const manifest={schema:2,head:COMMIT,tree:TREE,count:3,
+    files:Object.fromEntries(Object.entries(files).map(([n,b])=>[n,digest(b)]))};
+  const manifestBytes=Buffer.from(JSON.stringify(manifest));
+  const sourceManifest=path.join(pinRoot,'source-manifest.json');
+  fs.writeFileSync(sourceManifest,manifestBytes);
+  fs.writeFileSync(path.join(core,'source-manifest.json'),manifestBytes);
+  const exe=path.join(installRoot,'Remote Commander.exe'),asar=path.join(installRoot,'resources','app.asar');
+  const rollbackArtifactPath=path.join(pinRoot,'Remote-Commander-Unified-'+version+'-Windows-x64.exe');
+  const exeBytes=Buffer.alloc(2048,12),asarBytes=Buffer.alloc(2048,23),rollbackBytes=Buffer.alloc(2048,34);
+  fs.writeFileSync(exe,exeBytes);fs.writeFileSync(asar,asarBytes);
+  fs.writeFileSync(rollbackArtifactPath,rollbackBytes);
+  const inv={schema:'rc012-windows-rollback-payload-inventory-v1',version,sourceCommit:COMMIT,
+    rollbackSha256:digest(rollbackBytes),coreManifestSha256:digest(manifestBytes),
+    guiExeSha256:digest(exeBytes),guiAsarSha256:digest(asarBytes)};
+  const inventoryPath=path.join(pinRoot,'inventory.json');
+  const invBytes=Buffer.from(JSON.stringify(inv));
+  fs.writeFileSync(inventoryPath,invBytes);
+  const args={installRoot,inventoryPath,sourceManifest,rollbackArtifactPath,
+    expectedInventorySha256:digest(invBytes),expectedRollbackSha256:inv.rollbackSha256,
+    expectedRollbackCommit:COMMIT,expectedRollbackVersion:version};
+  try{return run({args,core,exe,asar,inv,manifest,manifestBytes});}
+  finally{fs.rmSync(root,{recursive:true,force:true});}
+}
+test('rollback witness verifies exact Core, GUI and artifact bytes without granting an upgrade',()=>withRollbackFixture(({args})=>{
+  const r=verifyWindowsRollbackPayloadAgainstPinnedInventory(args);
+  assert.equal(r.coreFilesVerified,3);assert.equal(r.guiFilesVerified,2);
+  assert.equal(r.rollbackArtifactBytesVerified,true);
+  assert.equal(r.selectedInstalledPayloadBytesVerified,true);
+  for(const k of ['fullInstalledPackageIdentityVerified','atomicSnapshotVerified',
+    'publisherSignatureVerified','ownerConsentGranted','upgradeAuthorized','nativeEffectsPerformed'])
+    assert.equal(r[k],false,k);
+}));
+test('rollback witness rejects missing pins, wrong artifact identity and reference inside installed tree',()=>withRollbackFixture(({args})=>{
+  for(const patch of [{expectedInventorySha256:undefined},{expectedRollbackCommit:'b'.repeat(40)},
+    {expectedRollbackSha256:'f'.repeat(64)},{expectedRollbackVersion:'0.12.0-dev.89'}])
+    assert.throws(()=>verifyWindowsRollbackPayloadAgainstPinnedInventory({...args,...patch}));
+  const internal=path.join(args.installRoot,'inventory.json');
+  fs.copyFileSync(args.inventoryPath,internal);
+  assert.throws(()=>verifyWindowsRollbackPayloadAgainstPinnedInventory({
+    ...args,inventoryPath:internal
+  }),/RC012_ROLLBACK_PAYLOAD_INDEPENDENT_FILES_REQUIRED/);
+}));
+test('rollback witness rejects tampered GUI, Core, inventory and rollback artifact',()=>{
+ for(const key of ['exe','asar','core','inventory','artifact'])withRollbackFixture(({args,exe,asar,core})=>{
+  const file={exe,asar,core:path.join(core,'src','server-v0.3.mjs'),
+    inventory:args.inventoryPath,artifact:args.rollbackArtifactPath}[key];
+  fs.appendFileSync(file,'tampered');
+  assert.throws(()=>verifyWindowsRollbackPayloadAgainstPinnedInventory(args),/MISMATCH/);
+ });
+});
+test('rollback witness rejects wrong version despite internally consistent Core and matching independent file pins',()=>withRollbackFixture(({args,core,inv,manifest})=>{
+  const packageBody=JSON.stringify({version:'0.12.0-dev.87'});
+  fs.writeFileSync(path.join(core,'package.json'),packageBody);
+  const m=JSON.stringify({...manifest,files:{...manifest.files,'package.json':digest(packageBody)}});
+  fs.writeFileSync(path.join(core,'source-manifest.json'),m);
+  fs.writeFileSync(args.sourceManifest,m);
+  const next=JSON.stringify({...inv,coreManifestSha256:digest(m)});
+  fs.writeFileSync(args.inventoryPath,next);
+  assert.throws(()=>verifyWindowsRollbackPayloadAgainstPinnedInventory({
+    ...args,expectedInventorySha256:digest(next)
+  }),/RC012_ROLLBACK_PAYLOAD_VERSION_MISMATCH/);
+}));

@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import {readPinnedFileSync} from '../../src/pinned-file-read-sync.mjs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import {hashBoundNativeCandidate} from './signed-native-provenance.mjs';
 
 const SHA40 = /^[0-9a-f]{40}$/;
 const SHA64 = /^[0-9a-f]{64}$/;
@@ -174,5 +175,87 @@ export function verifyInstalledCoreAgainstPinnedManifest({
     publisherSignatureVerified:false,
     currentChatConnectorVerified:false,
     ownerConsentGranted:false,routeChanged:false
+  });
+}
+
+
+// Narrow, read-only witness for a prospective same-family Windows upgrade.
+// The inventory digest must be obtained from independent release authority,
+// not from the downloaded installer or installed tree itself. This is NOT
+// OS registration, Authenticode, an atomic snapshot, or installation consent.
+export function verifyWindowsRollbackPayloadAgainstPinnedInventory({
+  installRoot,inventoryPath,sourceManifest,rollbackArtifactPath,
+  expectedInventorySha256,expectedRollbackSha256,expectedRollbackCommit,
+  expectedRollbackVersion
+}={}){
+  const versionPattern=/^(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-dev\.[1-9][0-9]*)?$/;
+  check(typeof expectedInventorySha256==='string'&&SHA64.test(expectedInventorySha256)
+    &&typeof expectedRollbackSha256==='string'&&SHA64.test(expectedRollbackSha256)
+    &&typeof expectedRollbackCommit==='string'&&SHA40.test(expectedRollbackCommit)
+    &&typeof expectedRollbackVersion==='string'&&versionPattern.test(expectedRollbackVersion),
+    'RC012_ROLLBACK_PAYLOAD_INDEPENDENT_PINS_REQUIRED');
+  const root=canonicalLocalPath(installRoot);
+  const inventory=canonicalLocalPath(inventoryPath);
+  const manifest=canonicalLocalPath(sourceManifest);
+  const rollback=canonicalLocalPath(rollbackArtifactPath);
+  const external=file=>{
+    const rel=path.relative(root,file);
+    return rel==='..'||rel.startsWith('..'+path.sep)||path.isAbsolute(rel);
+  };
+  const key=file=>process.platform==='win32'?file.toLowerCase():file;
+  check([inventory,manifest,rollback].every(external)
+    &&new Set([inventory,manifest,rollback].map(key)).size===3,
+    'RC012_ROLLBACK_PAYLOAD_INDEPENDENT_FILES_REQUIRED');
+  const inventoryBytes=trustedRegularFile(inventory,4096);
+  check(createHash('sha256').update(inventoryBytes).digest('hex')===expectedInventorySha256,
+    'RC012_ROLLBACK_PAYLOAD_INVENTORY_PIN_MISMATCH');
+  const value=JSON.parse(inventoryBytes.toString('utf8'));
+  const keys=['schema','version','sourceCommit','rollbackSha256','coreManifestSha256','guiExeSha256','guiAsarSha256'];
+  check(value&&Object.getPrototypeOf(value)===Object.prototype
+    &&Object.keys(value).length===keys.length&&keys.every(k=>Object.hasOwn(value,k))
+    &&value.schema==='rc012-windows-rollback-payload-inventory-v1'
+    &&value.version===expectedRollbackVersion&&value.sourceCommit===expectedRollbackCommit
+    &&value.rollbackSha256===expectedRollbackSha256
+    &&[value.coreManifestSha256,value.guiExeSha256,value.guiAsarSha256].every(v=>typeof v==='string'&&SHA64.test(v)),
+    'RC012_ROLLBACK_PAYLOAD_INVENTORY_INVALID');
+  check(path.basename(rollback)===`Remote-Commander-Unified-${expectedRollbackVersion}-Windows-x64.exe`,
+    'RC012_ROLLBACK_PAYLOAD_ARTIFACT_NAME_INVALID');
+  const artifact=hashBoundNativeCandidate(rollback);
+  check(artifact.sha256===expectedRollbackSha256,'RC012_ROLLBACK_PAYLOAD_ARTIFACT_MISMATCH');
+  const core=canonicalLocalPath(path.join(root,'resources','core'));
+  const manifestBytes=trustedRegularFile(manifest,1024*1024);
+  check(createHash('sha256').update(manifestBytes).digest('hex')===value.coreManifestSha256,
+    'RC012_ROLLBACK_PAYLOAD_CORE_MANIFEST_MISMATCH');
+  const matched=verifyCompiledCoreFromBytes({
+    coreRoot:core,expectedManifestBytes:manifestBytes,expectedCommit:expectedRollbackCommit,
+    allowMutableRuntimeState:true
+  });
+  const declared=JSON.parse(manifestBytes.toString('utf8'));
+  const packageBytes=trustedRegularFile(canonicalLocalPath(path.join(core,'package.json')),1024*1024);
+  check(createHash('sha256').update(packageBytes).digest('hex')===declared.files['package.json']
+    &&JSON.parse(packageBytes.toString('utf8')).version===expectedRollbackVersion,
+    'RC012_ROLLBACK_PAYLOAD_VERSION_MISMATCH');
+  for(const [file,sha] of [
+    [path.join(root,'Remote Commander.exe'),value.guiExeSha256],
+    [path.join(root,'resources','app.asar'),value.guiAsarSha256]
+  ]){
+    const resolved=canonicalLocalPath(file);
+    check(hashBoundNativeCandidate(resolved).sha256===sha,
+      'RC012_ROLLBACK_PAYLOAD_GUI_MISMATCH');
+  }
+  // Recheck canonical paths; individual file reads were descriptor-bound.
+  // This is intentionally not a claim of a whole-tree atomic snapshot.
+  for(const file of [root,inventory,manifest,rollback,core])
+    check(samePath(canonicalLocalPath(file),file),'RC012_ROLLBACK_PAYLOAD_PATH_CHANGED');
+  return Object.freeze({
+    schema:'rc012-windows-rollback-payload-witness-v1',
+    version:expectedRollbackVersion,sourceCommit:matched.commit,sourceTree:matched.tree,
+    rollbackArtifactSha256:artifact.sha256,inventorySha256:expectedInventorySha256,
+    coreFilesVerified:matched.files,guiFilesVerified:2,
+    mutableRuntimeExcludedFiles:matched.mutableRuntimeExcludedFiles,
+    rollbackArtifactBytesVerified:true,selectedInstalledPayloadBytesVerified:true,
+    fullInstalledPackageIdentityVerified:false,atomicSnapshotVerified:false,
+    publisherSignatureVerified:false,ownerConsentGranted:false,
+    upgradeAuthorized:false,nativeEffectsPerformed:false
   });
 }
