@@ -18,7 +18,7 @@ function fixtures(platform='linux'){
     originalApiKeyReferencePreserved:true,
     ownerNativeConsentRequired:true,rollbackRequired:true,
     activeTunnelChanged:false,oauthDiscoveryMode:'disabled',
-    requiredTunnelVersion:'0.0.21',staticMtlsOnly:true,
+    requiredTunnelVersion:'0.0.23',staticMtlsOnly:true,
     profileName:PROFILE,candidateBytes:950,
     originalTlsTarget:false,candidateTlsTarget:true,
     candidateYamlIncluded:false,ownerCredentialsInOutput:false
@@ -36,6 +36,7 @@ function fixtures(platform='linux'){
     const v=planned();
     if(variant==='plan-secret')v.candidateYaml='private-key-material';
     if(variant==='plan-not-static')v.staticMtlsOnly=false;
+    if(variant==='plan-version-downgrade')v.requiredTunnelVersion='0.0.21';
     if(variant==='plan-same-target')v.candidateSha256=v.sourceSha256;
     if(variant==='plan-wrong-profile')v.profileName='other-account';
     if(variant==='plan-already-cutover')v.activeTunnelChanged=true;
@@ -70,7 +71,7 @@ for(const platform of ['linux','windows']){
     assert.equal(r.ownerWitnessHealthzStatus,200);
     assert.equal(r.ownerWitnessReadyzStatus,200);
     assert.equal(r.staticMtlsOnly,true);
-    assert.equal(r.requiredTunnelClientVersion,'0.0.21');
+    assert.equal(r.requiredTunnelClientVersion,'0.0.23');
     assert.equal(r.originalProfileConfigUntouched,true);
     assert.equal(r.activeMainRouteBindingVerified,false);
     assert.equal(r.noChangesApplied,true);
@@ -91,7 +92,7 @@ for(const platform of ['linux','windows']){
   });
 
   test(`${platform}: planner cannot substitute an unsafe/static-disabled or secret-bearing route`,async()=>{
-    for(const variant of ['plan-secret','plan-not-static','plan-same-target',
+    for(const variant of ['plan-secret','plan-not-static','plan-version-downgrade','plan-same-target',
       'plan-wrong-profile','plan-already-cutover']){
       const f=fixtures(platform);f.setVariant(variant);
       await assert.rejects(inspectConnectionPreflight({profile:PROFILE,

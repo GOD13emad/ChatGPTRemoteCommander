@@ -6,6 +6,7 @@ import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {parseMainTunnelBinding} from '../packaging/unified/migration-preflight.mjs';
 
+export const REQUIRED_STATIC_MTLS_TUNNEL_VERSION='0.0.23';
 const fail=code=>{throw Object.assign(new Error(code),{code});};
 const sha=value=>createHash('sha256').update(value).digest('hex');
 const ownerCertFile=p=>{
@@ -52,7 +53,7 @@ export function planOwnerPrivateTunnelCutover({
   if(preStaged&&!staticMtls)fail('RC012_OWNER_TUNNEL_EXISTING_CA_CONFLICT');
   if(staticMtls){
     const pin=JSON.parse(readFileSync(new URL('./tunnel-client-pin.json',import.meta.url),'utf8'));
-    if(pin.version!=='0.0.23'||pin.releaseTag!=='v0.0.23'
+    if(pin.version!==REQUIRED_STATIC_MTLS_TUNNEL_VERSION||pin.releaseTag!==('v'+REQUIRED_STATIC_MTLS_TUNNEL_VERSION)
       ||pin.upstreamCommit!=='72a71696e39463b60e1b9a9eb87fe98d75c3aec1')
       fail('RC012_OWNER_TUNNEL_STATIC_MTLS_VERSION_UNQUALIFIED');
   }
@@ -133,7 +134,7 @@ export function planOwnerPrivateTunnelCutover({
     originalApiKeyReferencePreserved:true,
     ownerNativeConsentRequired:true,rollbackRequired:true,
     activeTunnelChanged:false,
-    ...(staticMtls?{oauthDiscoveryMode:'disabled',requiredTunnelVersion:'0.0.23',
+    ...(staticMtls?{oauthDiscoveryMode:'disabled',requiredTunnelVersion:REQUIRED_STATIC_MTLS_TUNNEL_VERSION,
       staticMtlsOnly:true}:{}),
     candidateYaml
   });
