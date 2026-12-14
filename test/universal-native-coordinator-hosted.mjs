@@ -19,6 +19,7 @@ import {executeNativeTransaction}
   from '../tools/universal-install/native-transaction.mjs';
 import {createNativeFileJournal}
   from '../tools/universal-install/native-journal.mjs';
+import {readMigrationBaseline} from '../tools/rc012-historical-asset-recovery.mjs';
 
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const PKG='chatgpt-remote-commander';
@@ -28,6 +29,8 @@ const fail=c=>{throw Object.assign(new Error(c),{code:c});};
 const check=(condition,code)=>{if(!condition)fail(code);};
 let permittedArtifactPath=null;
 let permittedArtifactSha256=null;
+let permittedRollbackPath=null;
+let permittedRollbackSha256=null;
 // CI-only narrow bridge from polkit consent to a root-runner. The Python
 // source is the exact hash-checked staging implementation from the adapter,
 // never arbitrary caller-supplied code or a general root shell.
@@ -55,7 +58,9 @@ function nativeCommand(binary,args,opts={}){
   if(binary==='pkexec'){
     check(process.platform==='linux',
       'RC012_HOSTED_NATIVE_EFFECT_ARGUMENT_DENIED');
-    assertHostedNativePkexecArgs(args,permittedArtifactPath,permittedArtifactSha256);
+    if(permittedRollbackPath!==null&&args[4]===permittedRollbackPath)
+      assertHostedNativePkexecArgs(args,permittedRollbackPath,permittedRollbackSha256);
+    else assertHostedNativePkexecArgs(args,permittedArtifactPath,permittedArtifactSha256);
     binary='sudo';args=['-n','--',...args];
   }
   const r=spawnSync(binary,args,{
@@ -211,8 +216,78 @@ export async function hostedNativeCoordinatorProof(args=process.argv.slice(2)){
     stablePromotionAllowed:false
   });
 }
+
+// Use the SAME effect coordinator and native OS adapter for migration from
+// the pinned baseline. This is disposable Linux QA, not a live owner approval.
+// The workflow independently verifies the baseline attestation before entry.
+export async function hostedNativeMigrationProof(args=process.argv.slice(2)){
+  const modes=['--install-baseline','--upgrade-baseline','--rollback-baseline'];
+  check(args.length===3&&modes.includes(args[0])
+    &&args[1]==='--expected-commit'&&/^[a-f0-9]{40}$/.test(args[2]),
+    'RC012_HOSTED_NATIVE_COORDINATOR_ARGUMENTS_INVALID');
+  const [mode,,head]=args;
+  check(gitHead()===head,'RC012_HOSTED_NATIVE_COORDINATOR_HEAD_DRIFT');
+  const source=inspectUnifiedNativeSource();
+  check(admittedDisposableHost({spec:source.spec,home:root}),
+    'RC012_HOSTED_NATIVE_COORDINATOR_CI_ONLY');
+  check(process.platform==='linux'&&os.arch()==='x64',
+    'RC012_HOSTED_NATIVE_COORDINATOR_PLATFORM_UNSUPPORTED');
+  const ownerHome=assertHostedNativeOwnerHome();
+  const baseline=readMigrationBaseline();
+  const old=baseline.assets.linux;
+  const previousPath=path.join(root,'dist','qa-historical',old.file);
+  check(fs.lstatSync(previousPath,{bigint:true}).size===BigInt(old.bytes)
+    &&hashFile(previousPath)===old.sha256,'RC012_MIGRATION_BASELINE_DIGEST_MISMATCH');
+  const previous={path:previousPath,sha256:old.sha256,version:baseline.version};
+  const fresh=mode==='--install-baseline';
+  const action=mode==='--rollback-baseline'?'rollback':'apply';
+  if(fresh){
+    check(cleanFreshLinuxOwnerState(ownerHome)
+      &&!fs.lstatSync(STOCK_PROFILE,{throwIfNoEntry:false}),
+      'RC012_HOSTED_FRESH_OWNER_STATE_PRESENT');
+  }
+  const candidatePath=path.resolve(root,source.spec.artifact);
+  check(candidatePath.startsWith(root+path.sep),
+    'RC012_HOSTED_NATIVE_COORDINATOR_ARTIFACT_OUTSIDE_SOURCE');
+  const candidate=fresh?previous:{path:candidatePath,
+    sha256:hashFile(candidatePath),version:source.version};
+  const input={
+    product:'ChatGPTRemoteCommander',platform:'linux',architecture:'x64',
+    installationKind:fresh?'fresh':'upgrade',
+    expectedCommit:fresh?baseline.sourceHead:head,
+    previous:fresh?null:previous,candidate
+  };
+  permittedArtifactPath=candidate.path;
+  permittedArtifactSha256=candidate.sha256;
+  permittedRollbackPath=fresh?null:previous.path;
+  permittedRollbackSha256=fresh?null:previous.sha256;
+  const adapter=createNativeOsAdapter({platform:'linux',architecture:'x64',run:nativeCommand});
+  const ownerOfEphemeralRunner=async plan=>({
+    kind:'native-owner-install-approval',transactionId:plan.transactionId,approved:true
+  });
+  const before=await executeNativeTransaction({action:'plan',input,adapter});
+  const wantedPlan=fresh?'READY_TO_FIRST_INSTALL':
+    action==='apply'?'READY_TO_APPLY':'VERSION_MATCH_SOURCE_UNVERIFIED';
+  check(before.status===wantedPlan&&before.beforeVersion===(fresh?null:
+    action==='apply'?baseline.version:source.version),'RC012_HOSTED_MIGRATION_BASELINE_NOT_ADMITTED');
+  const result=await executeNativeTransaction({action,input,adapter,
+    journal:createNativeFileJournal(),approve:ownerOfEphemeralRunner});
+  const wantedResult=fresh?'NATIVE_PACKAGE_FIRST_INSTALLED':
+    action==='apply'?'NATIVE_PACKAGE_UPGRADED':'NATIVE_PACKAGE_ROLLED_BACK';
+  const version=fresh||action==='rollback'?baseline.version:source.version;
+  check(result.status===wantedResult&&result.observedVersion===version
+    &&result.nativePackageEffectPerformed===true&&result.productionCutover===false
+    &&result.workerGrantIssued===false,'RC012_HOSTED_MIGRATION_NATIVE_EFFECT_UNVERIFIED');
+  return Object.freeze({schema:'rc012-hosted-native-migration-v1',
+    status:result.status,mode,head,baselineVersion:baseline.version,
+    baselineSource:baseline.sourceHead,observedVersion:version,
+    transactionId:result.transactionId,qaOnly:true,
+    ownerHostConsentVerified:false,productionPromotion:false});
+}
+
 if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url))
-  hostedNativeCoordinatorProof().then(x=>console.log(JSON.stringify(x)))
+  (process.argv[2]==='--run'||!['--install-baseline','--upgrade-baseline','--rollback-baseline'].includes(process.argv[2])
+    ?hostedNativeCoordinatorProof():hostedNativeMigrationProof()).then(x=>console.log(JSON.stringify(x)))
     .catch(e=>{
       console.error(JSON.stringify({status:'RC012_HOSTED_NATIVE_COORDINATOR_DENIED',
         reason:e?.code??'RC012_HOSTED_NATIVE_UNEXPECTED_ERROR',

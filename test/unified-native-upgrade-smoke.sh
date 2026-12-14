@@ -18,9 +18,19 @@ ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
   echo RC012_NATIVE_UPGRADE_TEST_OWNER_INSTALL_REFUSED >&2;exit 3;
 }
 cd "$ROOT"
-OLD="$ROOT/dist/qa-historical/Remote-Commander-Unified-0.12.0-dev.88-Linux-amd64.deb"
-OLD_SHA256=9bcc854bec62eca946ae73a7f663c8608fcd1ed824d95fbebdfa6543cc1fa93d
 command -v node >/dev/null || { echo RC012_SOURCE_VERSION_NODE_MISSING >&2; exit 3; }
+CONTRACT="$ROOT/installer/universal-install-contract.json"
+BASELINE_VERSION="$(node -p 'require(process.argv[1]).nativeTransactionalEngine.migrationBaseline.version' "$CONTRACT")"
+BASELINE_FILE="$(node -p 'require(process.argv[1]).nativeTransactionalEngine.migrationBaseline.assets.linux.file' "$CONTRACT")"
+OLD_SHA256="$(node -p 'require(process.argv[1]).nativeTransactionalEngine.migrationBaseline.assets.linux.sha256' "$CONTRACT")"
+OLD_BYTES="$(node -p 'require(process.argv[1]).nativeTransactionalEngine.migrationBaseline.assets.linux.bytes' "$CONTRACT")"
+[[ "$BASELINE_VERSION" =~ ^0\.12\.0-dev\.[1-9][0-9]*$ &&
+   "$BASELINE_FILE" == "Remote-Commander-Unified-$BASELINE_VERSION-Linux-amd64.deb" &&
+   "$OLD_SHA256" =~ ^[a-f0-9]{64}$ && "$OLD_BYTES" =~ ^[1-9][0-9]*$ ]] || {
+  echo RC012_MIGRATION_BASELINE_CONTRACT_INVALID >&2; exit 3;
+}
+OLD="$ROOT/dist/qa-historical/$BASELINE_FILE"
+EXPECTED_HEAD="$(git -C "$ROOT" rev-parse HEAD)"
 VERSION="$(node -p 'require(process.argv[1]).version' "$ROOT/package.json")"
 GUI_VERSION="$(node -p 'require(process.argv[1]).version' "$ROOT/packaging/unified/package.json")"
 [[ "$VERSION" =~ ^0\.12\.0-dev\.[1-9][0-9]*$ && "$VERSION" == "$GUI_VERSION" ]] || {
@@ -40,7 +50,8 @@ for artifact in "$OLD" "$NEW"; do
   test "$(dpkg-deb --field "$artifact" Package)" = chatgpt-remote-commander
   test "$(dpkg-deb --field "$artifact" Architecture)" = amd64
 done
-test "$(dpkg-deb --field "$OLD" Version)" = '0.12.0~dev.88'
+test "$(stat -c %s "$OLD")" = "$OLD_BYTES"
+test "$(dpkg-deb --field "$OLD" Version)" = "${BASELINE_VERSION/-dev./~dev.}"
 test "$(dpkg-deb --field "$NEW" Version)" = "${VERSION/-dev./~dev.}"
 dpkg --compare-versions "$(dpkg-deb --field "$NEW" Version)" gt "$(dpkg-deb --field "$OLD" Version)" || {
   echo RC012_NATIVE_UPGRADE_VERSION_ORDER_INVALID >&2; exit 3;
@@ -55,8 +66,8 @@ prefix="./usr/lib/chatgpt-remote-commander/app/"
 allowed_dirs={"src","tools","vendor","assets"}
 allowed_files={"config.json","package.json","source-manifest.json","packaging/unified/owner-pinned-provenance.mjs","packaging/unified/migration-preflight.mjs","packaging/unified/package.json","packaging/unified/owner-dpapi-profile-recovery.ps1","packaging/unified/owner-systemd-creds-profile-recovery.sh"}
 allowed_scaffolding={"packaging","packaging/unified"}
-# The independently source-attested dev.88 historical package and dev.98
-# candidate both carry exactly TWO public installer documents. Never admit
+# The independently source-attested migration baseline and candidate both
+# carry exactly TWO public installer documents. Never admit
 # arbitrary installer files; this old input has an independent SHA/signature pin.
 installer_files={"installer/products.json","installer/universal-install-contract.json"}
 for pkg in sys.argv[1:]:
@@ -127,12 +138,12 @@ verify_installed_package(){
   test "$(stat -c %a '/opt/Remote Commander/chrome-sandbox')" = "$(stat -c %a "$extracted/opt/Remote Commander/chrome-sandbox")"
 }
 verify_old_digest
-sudo dpkg --install "$OLD" || {
+node test/universal-native-coordinator-hosted.mjs --install-baseline --expected-commit "$EXPECTED_HEAD" || {
   echo RC012_NATIVE_OLD_INSTALL_FAILED >&2; exit 4;
 }
 verify_installed_package "$OLD" "$TMP/old"
 echo RC012_HISTORICAL_UNIFIED_BASELINE_INSTALLED
-sudo dpkg --install "$NEW"
+node test/universal-native-coordinator-hosted.mjs --upgrade-baseline --expected-commit "$EXPECTED_HEAD"
 verify_installed_package "$NEW" "$TMP/new"
 # The stock profile must actually have been admitted and loaded on the
 # Ubuntu hosted runner. Do not compensate with --no-sandbox, a global
@@ -152,6 +163,6 @@ if [[ "${GITHUB_EVENT_NAME:-}" == workflow_dispatch &&
 fi
 xvfb-run -a env DEBUG=pw:browser RC_TEST_INSTALLED_GUI=1 node --test test/unified-electron-gui.test.mjs
 verify_old_digest
-sudo dpkg --install "$OLD"
+node test/universal-native-coordinator-hosted.mjs --rollback-baseline --expected-commit "$EXPECTED_HEAD"
 verify_installed_package "$OLD" "$TMP/old"
 echo RC012_NATIVE_UPGRADE_SANDBOX_GUI_AND_ROLLBACK_PASS

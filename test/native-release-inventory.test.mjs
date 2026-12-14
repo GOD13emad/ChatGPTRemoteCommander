@@ -233,37 +233,35 @@ test('native QA uses one exact same-run two-package inventory before provenance 
  assert.ok(job.includes('path: ${{ runner.temp }}/rc012-native-inventory.json'));
  assert.ok(!job.includes('contents: write'));
  assert.ok(!job.includes('gh release'));
- assert.ok(y.includes('rc012-historical-dev88-linux-verified-nopromote'));
- assert.ok(y.includes('rc012-historical-dev88-windows-verified-nopromote'));
+ assert.ok(y.includes('rc012-historical-dev124-linux-verified-nopromote'));
+ assert.ok(y.includes('rc012-historical-dev124-windows-verified-nopromote'));
  assert.equal((y.match(/retention-days: 90/g)||[]).length,2);
 });
-test('historical Windows rollback fetch and attestation share the actual public repository, run, branch and commit',()=>{
+test('Windows baseline fetch uses the same exact source and immutable artifact contract as Linux',()=>{
  const y=fs.readFileSync(new URL('../.github/workflows/unified-installer-pilot.yml',import.meta.url),'utf8');
  const job=y.split('\n  native-windows-same-family-cycle:\n')[1];
+ const b=JSON.parse(fs.readFileSync(new URL('../installer/universal-install-contract.json',import.meta.url),'utf8')).nativeTransactionalEngine.migrationBaseline;
  assert.ok(job);
+ assert.equal(b.repository,'GOD13emad/ChatGPTRemoteCommander');
+ assert.equal(b.sourceRef,'refs/heads/deps/tunnel-client-v0.0.23-verified');
+ assert.equal(b.sourceHead,'cb384206ab9de1c3204bf139f23ba6f84473a54e');
+ assert.equal(b.runId,49090333787);
+ assert.equal(b.runAttempt,1);
+ assert.equal(b.jobs.length,6);
  for(const literal of [
-  "$run=46696156234",
-  "$oldRepo='GOD13emad/ChatGPTRemoteCommander'",
-  "$oldRef='refs/heads/fix/rc012-personal-node26-canary-20261201'",
-  "$oldCommit='17b586c0930b0051de14444696fd4de29e87ef7c'",
-  'gh api "repos/$oldRepo/actions/runs/$run/attempts/$attempt"',
-  "('refs/heads/'+$record.head_branch) -cne $oldRef",
-  "$record.event -cne 'workflow_dispatch'",
-  "$record.conclusion -cne 'success'",
-  '$selectionText=node tools/rc012-historical-asset-recovery.mjs windows',
-  'gh run download $selection.run --repo $oldRepo --name $selection.name --dir $dest',
-  'a3440414849c474b981d45cc4aa1fb33cf984ebc0a3cfb5ce4ec53e2f550ffaa',
-  'gh attestation verify $old --repo $oldRepo --source-ref $oldRef --source-digest $oldCommit --signer-workflow "$oldRepo/.github/workflows/unified-installer-pilot.yml" --deny-self-hosted-runners'
+  '$selectionText=node tools/rc012-historical-asset-recovery.mjs --migration-baseline windows',
+  'gh run download $selection.run --repo $selection.repo --name $selection.name --dir $dest',
+  '$item.Length -ne $selection.bytes',
+  '$actual -cne $selection.sha256',
+  'gh attestation verify $old --repo $selection.repo --source-ref $selection.sourceRef --source-digest $selection.sourceHead --signer-workflow $selection.signerWorkflow --deny-self-hosted-runners'
  ])assert.ok(job.includes(literal),literal);
- const metadata=job.indexOf('gh api "repos/$oldRepo/actions/runs/$run/attempts/$attempt"');
- assert.ok(metadata>0,'must retain exact old source and job metadata');
+ const select=job.indexOf('$selectionText=node tools/rc012-historical-asset-recovery.mjs');
  for(const guard of ['[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)','$OutputEncoding=[Text.UTF8Encoding]::new($false)']){
    const at=job.indexOf(guard);
-   assert.ok(at>0&&at<metadata,'native UTF-8 must precede strict Unicode job matching: '+guard);
+   assert.ok(at>0&&at<select,'UTF-8 precedes exact job metadata selector: '+guard);
  }
  assert.ok(!job.includes('--repo $env:GITHUB_REPOSITORY'));
 });
-
 
 test('hosted Windows QA differentiates protected standalone denial from unqualified positive upgrade',()=>{
  const wf=fs.readFileSync(new URL('../.github/workflows/unified-installer-pilot.yml',import.meta.url),'utf8');
@@ -279,15 +277,18 @@ test('hosted Windows QA differentiates protected standalone denial from unqualif
   'positive future cycle remains separate and is not silently declared passed');
 });
 
-test('Windows historical rollback asset guard pins exact dev.88 byte length and SHA-256',()=>{
+test('Windows historical rollback asset guard reads the exact dev.124 length and digest from the shared contract',()=>{
  const script=fs.readFileSync(new URL('./unified-windows-same-family-upgrade-smoke.ps1',import.meta.url),'utf8');
- assert.ok(script.includes("$oldVersion='0.12.0-dev.88'"));
- assert.ok(script.includes('$old.Length -ne 122405337'));
- assert.ok(script.includes("'a3440414849c474b981d45cc4aa1fb33cf984ebc0a3cfb5ce4ec53e2f550ffaa'"));
+ const b=JSON.parse(fs.readFileSync(new URL('../installer/universal-install-contract.json',import.meta.url),'utf8')).nativeTransactionalEngine.migrationBaseline;
+ assert.equal(b.version,'0.12.0-dev.124');
+ assert.equal(b.assets.windows.bytes,122662177);
+ assert.equal(b.assets.windows.sha256,'c534cbf12a93eebfe16057c1f6efba79f7d09fc6214cd961c2369a3e9695086c');
+ assert.ok(script.includes('$baseline=$contract.nativeTransactionalEngine.migrationBaseline'));
+ assert.ok(script.includes('$old.Length -ne $oldAsset.bytes'));
+ assert.ok(script.includes('$oldHash -cne $oldAsset.sha256'));
  assert.ok(script.includes("throw 'RC012_NSIS_NATIVE_ASSET_SET_INVALID'"));
  assert.ok(script.includes("throw 'RC012_NSIS_SOURCE_BYTES_UNVERIFIED'"));
- assert.ok(!script.includes('122281401'));
- assert.ok(!script.includes('d7f1bd0fe25b64912927f55df0b283bce2eff21bcd3d9f02a515275ac25bf319'));
+ assert.ok(!script.includes('122405337'));
 });
 
 test('tagged pair evidence requires two exact proofs and remains non-authorizing',async t=>{

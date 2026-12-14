@@ -229,8 +229,9 @@ test('hosted Ubuntu prefetches signed dependencies before expensive packaging; n
  assert.match(y,/Acquire::Retries=3/);
  assert.match(y,/libnotify4 libsecret-1-0/);
  assert.match(script,/dpkg-query -W -f='[^']+\\n' libnotify4 libsecret-1-0/);
- assert.match(script,/sudo dpkg --install "\$OLD"/);
- assert.match(script,/sudo dpkg --install "\$NEW"/);
+ for(const mode of ['install','upgrade','rollback'])
+   assert.ok(script.includes('node test/universal-native-coordinator-hosted.mjs --'+mode+'-baseline --expected-commit'));
+ assert.doesNotMatch(script,/sudo dpkg --install "\$(OLD|NEW)"/);
  assert.doesNotMatch(script,/apt-get --no-download install/);
 
 
@@ -270,7 +271,7 @@ test('all staged Core, Companion, packaging and qualification inputs trigger bot
  // three signed-source artifacts. It is dispatch-only and must not be a
  // candidate package, public release, or extra native Core inventory.
  const historical=uploads.filter(step=>
-   step.includes('name: rc012-historical-dev88-linux-verified-nopromote'));
+   step.includes('name: rc012-historical-dev124-linux-verified-nopromote'));
  const candidateUploads=uploads.filter(step=>!historical.includes(step));
  assert.equal(candidateUploads.length,3,
    'exact Core inventory and two candidate native package uploads');
@@ -278,7 +279,7 @@ test('all staged Core, Companion, packaging and qualification inputs trigger bot
  assert.ok(historical[0].includes("if: runner.os == 'Linux' && github.event_name == 'workflow_dispatch'"));
  assert.ok(historical[0].includes('retention-days: 90'));
  assert.ok(historical[0].includes(
-   'path: dist/qa-historical/Remote-Commander-Unified-0.12.0-dev.88-Linux-amd64.deb'));
+   'path: dist/qa-historical/Remote-Commander-Unified-0.12.0-dev.124-Linux-amd64.deb'));
  for(const step of uploads){
    assert.match(step,/^(?: {8})?uses: actions\/upload-artifact@[0-9a-f]{40}(?: #[^\r\n]*)?\s*$/m);
    assert.ok(step.includes('if-no-files-found: error'),'missing artifact must fail closed');

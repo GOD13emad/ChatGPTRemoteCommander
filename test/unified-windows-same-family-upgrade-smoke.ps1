@@ -21,21 +21,30 @@ if($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_OS -ne 'Windows' -or
 if((git -C $env:GITHUB_WORKSPACE rev-parse HEAD).Trim() -cne $env:GITHUB_SHA){
  throw 'RC012_NSIS_EXACT_SOURCE_CHANGED'
 }
-$oldVersion='0.12.0-dev.88'
+$contract=Get-Content -LiteralPath (Join-Path $env:GITHUB_WORKSPACE 'installer/universal-install-contract.json') -Raw | ConvertFrom-Json
+$baseline=$contract.nativeTransactionalEngine.migrationBaseline
+$oldVersion=[string]$baseline.version
+$oldAsset=$baseline.assets.windows
+if($baseline.qaOnly -ne $true -or $oldVersion -notmatch '^0\.12\.0-dev\.[1-9][0-9]*$' -or
+   $oldAsset.file -cne "Remote-Commander-Unified-$oldVersion-Windows-x64.exe" -or
+   $oldAsset.sha256 -cnotmatch '^[a-f0-9]{64}$' -or $oldAsset.bytes -le 0){
+ throw 'RC012_MIGRATION_BASELINE_CONTRACT_INVALID'
+}
 $newVersion=(node -p 'require(process.argv[1]).version' (Join-Path $env:GITHUB_WORKSPACE 'package.json')).Trim()
 $expectedVersion=(node -p 'require(process.argv[1]).sourceVersion' (Join-Path $env:GITHUB_WORKSPACE 'docs/release-train-0.12.json')).Trim()
 if($newVersion -cne $expectedVersion -or $newVersion -notmatch '^0\.12\.0-dev\.[1-9][0-9]*$'){throw 'RC012_NSIS_EXPECTED_CANDIDATE_CHANGED'}
+if([bigint]($newVersion.Split('.')[-1]) -le [bigint]($oldVersion.Split('.')[-1])){throw 'RC012_NSIS_EXPECTED_CANDIDATE_CHANGED'}
 $old=Get-Item -LiteralPath $OldInstaller -ErrorAction Stop
 $new=Get-Item -LiteralPath $CandidateInstaller -ErrorAction Stop
 if($old.FullName -ceq $new.FullName -or
  $old.Name -cne "Remote-Commander-Unified-$oldVersion-Windows-x64.exe" -or
  $new.Name -cne "Remote-Commander-Unified-$newVersion-Windows-x64.exe" -or
- $old.Length -ne 122405337 -or $new.Length -lt 80000000){
+ $old.Length -ne $oldAsset.bytes -or $new.Length -lt 80000000){
  throw 'RC012_NSIS_NATIVE_ASSET_SET_INVALID'
 }
 $oldHash=(Get-FileHash $old.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
 $newHash=(Get-FileHash $new.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-if($oldHash -cne 'a3440414849c474b981d45cc4aa1fb33cf984ebc0a3cfb5ce4ec53e2f550ffaa' -or
+if($oldHash -cne $oldAsset.sha256 -or
  $newHash -eq $oldHash){throw 'RC012_NSIS_SOURCE_BYTES_UNVERIFIED'}
 $install=Join-Path $env:LOCALAPPDATA 'Programs\remote-commander-unified'
 $exe=Join-Path $install 'Remote Commander.exe'

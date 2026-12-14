@@ -52,35 +52,34 @@ test('commit/profile/platform mismatches fail closed; synthetic CI variables can
   assert.equal(admittedDisposableHost({spec,env:{}}),false);
 });
 
-test('Linux same-family rollback uses fully successful attested dev.88 rather than the current native component',()=>{
+test('Linux same-family lifecycle uses attested dev.124 and the exact shared native coordinator',()=>{
   const workflow=fs.readFileSync(path.join(root,'.github/workflows/unified-installer-pilot.yml'),'utf8');
   const shell=fs.readFileSync(path.join(root,'test/unified-native-upgrade-smoke.sh'),'utf8');
-  const oldHash='9bcc854bec62eca946ae73a7f663c8608fcd1ed824d95fbebdfa6543cc1fa93d';
-  const oldCommit='17b586c0930b0051de14444696fd4de29e87ef7c';
-  assert.ok(workflow.includes('46696156234'));
-  assert.match(workflow,/\.conclusion=="success"/);
-  assert.ok(workflow.includes(oldCommit));
-  assert.ok(workflow.includes(oldHash));
+  const baseline=JSON.parse(fs.readFileSync(path.join(root,'installer/universal-install-contract.json'),'utf8')).nativeTransactionalEngine.migrationBaseline;
+  assert.equal(baseline.version,'0.12.0-dev.124');
+  assert.equal(baseline.sourceHead,'cb384206ab9de1c3204bf139f23ba6f84473a54e');
+  assert.equal(baseline.assets.linux.sha256,'052b4131b7465ebbd29c12e5cabcebaa9b7e12e7dbf5495a66d937c32142053e');
+  assert.ok(workflow.includes('node tools/rc012-historical-asset-recovery.mjs --migration-baseline linux'));
   assert.match(workflow,/gh attestation verify /);
   assert.match(workflow,/--source-digest/);
   assert.match(workflow,/--signer-workflow/);
   assert.match(workflow,/--deny-self-hosted-runners/);
-  assert.ok(shell.includes(oldHash));
-  // Exact dev88 source and package checksum are trusted separately before
-  // the public Core allowlist. Both old and candidate carry only these two
-  // fixed installer documents, not arbitrary scripts or extension payloads.
+  assert.ok(shell.includes('migrationBaseline.assets.linux.sha256'));
   assert.ok(shell.includes('installer_files={"installer/products.json","installer/universal-install-contract.json"}'));
   assert.ok(shell.includes('or relative in installer_files:'));
   assert.ok(shell.includes('or relative=="installer":'));
   assert.ok(shell.includes('required.update(installer_files|{"installer"})'));
   assert.doesNotMatch(shell,/candidate and relative in candidate_installer_files/);
-  assert.match(shell,/OLD="\$ROOT\/dist\/qa-historical\/Remote-Commander-Unified-0\.12\.0-dev\.88-Linux-amd64\.deb"/);
+  assert.match(shell,/OLD="\$ROOT\/dist\/qa-historical\/\$BASELINE_FILE"/);
   assert.doesNotMatch(shell,/OLD="\$ROOT\/dist\/installer\//);
   assert.match(shell,/RC012_HISTORICAL_DEB_DIGEST_MISMATCH/);
   assert.match(shell,/RC012_NATIVE_UPGRADE_VERSION_ORDER_INVALID/);
   assert.match(shell,/verify_installed_package "\$OLD"/);
   assert.match(shell,/verify_installed_package "\$NEW"/);
   assert.doesNotMatch(shell,/test ! -e '\/opt\/Remote Commander\/remote-commander-unified'/);
+  for(const mode of ['install','upgrade','rollback'])
+    assert.ok(shell.includes('node test/universal-native-coordinator-hosted.mjs --'+mode+'-baseline --expected-commit'));
+  assert.doesNotMatch(shell,/sudo dpkg --install "\$(OLD|NEW)"/);
   const fetch=workflow.indexOf('Fetch exact attested historical Linux DEB');
   const lifecycle=workflow.indexOf('One common native install/upgrade/rollback lifecycle');
   assert.ok(fetch>=0&&fetch<lifecycle);
@@ -111,9 +110,9 @@ test('historical DEB digest guard rejects changed bytes before any install and D
     assert.equal(run().status,3);
     const order=(a,b)=>spawnSync('dpkg',['--compare-versions',a,'gt',b],{
       encoding:'utf8',timeout:5000}).status;
-    assert.equal(order('0.12.0~dev.89','0.12.0~dev.88'),0);
-    assert.equal(order('0.12.0~dev.89','0.12.0~dev.89'),1);
-    assert.equal(order('0.12.0~dev.88','0.12.0~dev.89'),1);
+    assert.equal(order('0.12.0~dev.125','0.12.0~dev.124'),0);
+    assert.equal(order('0.12.0~dev.125','0.12.0~dev.125'),1);
+    assert.equal(order('0.12.0~dev.124','0.12.0~dev.125'),1);
   }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
 

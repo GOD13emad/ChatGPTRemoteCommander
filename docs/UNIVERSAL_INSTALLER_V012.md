@@ -15,6 +15,34 @@ exclusive Tunnel identities cannot change through installation.
 **Scope:** adoption of code and architecture, not owner-host promotion,
 accepted Full Access/J01 Worker authority or five-host replacement.
 
+## Fixed migration baseline (owner decision 2026-12-14)
+
+The common migration starting point is the source-attested **0.12.0-dev.124**
+package pair, commit `cb384206ab9de1c3204bf139f23ba6f84473a54e`,
+Unified Installer Pilot run `49090333787`. Its run, source, six-job evidence,
+archive IDs and package digests live together in the existing
+`nativeTransactionalEngine.migrationBaseline` contract. Both hosted OS jobs
+select that same baseline and verify exact artifact bytes and official GitHub
+attestation before package effects. The old dev.88 evidence remains historical.
+
+Do not patch individual 0.11 installations into a 0.12 acceptance baseline.
+Legacy 0.11 is migration input only: preserve recoverable owner/account
+identity and data, use the same native installer contract for every supported
+host, and keep the old operational route until the authenticated new route is
+verified. Do not treat an inconsistent legacy install as a fresh empty host.
+No parallel installer framework or per-device recipe is introduced.
+
+The disposable Linux lifecycle installs the pinned dev.124 package, upgrades
+and rolls back using the same `executeNativeTransaction` coordinator, native
+OS adapter and journal as first-install QA; the shell independently checks
+installed package bytes and GUI. Windows standalone replacement denial is
+still a **negative** safety test; positive Windows same-family migration is
+not qualified by this change. A source patch or a hosted fixture is not
+approval to replace live owner installations, grant privileges, cut over an
+account or publish Stable. Baseline artifact retention is finite; missing
+verified baseline bytes must be reconciled rather than silently using a
+different version.
+
 ## Evidence standard / DoD
 
 - Common package: one immutable Git commit and exact sorted, hashed, complete

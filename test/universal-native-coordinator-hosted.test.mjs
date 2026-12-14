@@ -35,6 +35,12 @@ test('the hosted real native executor refuses any owner host and incomplete sour
   assert.equal(refused.status,2);
   assert.equal(JSON.parse(refused.stderr).reason,
     'RC012_HOSTED_NATIVE_COORDINATOR_CI_ONLY');
+  for(const mode of ['--install-baseline','--upgrade-baseline','--rollback-baseline']){
+    const denied=invoke([mode,'--expected-commit',head],env);
+    assert.equal(denied.status,2);
+    assert.equal(JSON.parse(denied.stderr).reason,'RC012_HOSTED_NATIVE_COORDINATOR_CI_ONLY');
+    assert.equal(JSON.parse(denied.stderr).productionPromotion,false);
+  }
 });
 
 

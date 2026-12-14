@@ -3,6 +3,7 @@
 // GitHub artifact expires, without relaxing source, job, archive, byte or
 // Sigstore admission. No local-owner install, permission or Tunnel mutation.
 import path from 'node:path';
+import {readFileSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 
@@ -108,7 +109,74 @@ export function recover(argv,{api=ghApi,platform:hostPlatform=process.platform,
   const artifacts=api('repos/'+REPO+'/actions/runs/'+COPY_RUN+'/artifacts?per_page=100');
   return verifyCustodian(run,jobs,artifacts,platform);
 }
+
+// Active migration baseline is a single source-controlled contract. The older
+// dev.88 functions above remain immutable historical evidence, not the default
+// product migration target. Read only this exact repository-local contract.
+export function readMigrationBaseline(){
+  const b=JSON.parse(readFileSync(new URL('../installer/universal-install-contract.json',import.meta.url),'utf8'))
+    .nativeTransactionalEngine?.migrationBaseline;
+  const positive=n=>Number.isSafeInteger(n)&&n>0;
+  const digest=s=>typeof s==='string'&&/^[a-f0-9]{64}$/.test(s);
+  if(!b||b.repository!==REPO||b.workflow!=='.github/workflows/unified-installer-pilot.yml'
+    ||b.qaOnly!==true||!/^0\.12\.0-dev\.[1-9][0-9]*$/.test(b.version??'')
+    ||!/^[a-f0-9]{40}$/.test(b.sourceHead??'')
+    ||!/^refs\/heads\/[A-Za-z0-9._/-]+$/.test(b.sourceRef??'')
+    ||!positive(b.runId)||!positive(b.runAttempt)||!Array.isArray(b.jobs)
+    ||b.jobs.length!==6||new Set(b.jobs.map(j=>j.id)).size!==6
+    ||b.jobs.some(j=>!positive(j.id)||typeof j.name!=='string'||!j.name)
+    ||!b.assets||Object.keys(b.assets).sort().join(',')!=='linux,windows')
+    fail('RC012_MIGRATION_BASELINE_CONTRACT_INVALID');
+  for(const [os,suffix,name] of [
+    ['linux','Linux-amd64.deb','rc-unified-linux-deb-qa'],
+    ['windows','Windows-x64.exe','rc-unified-windows-nsis-qa']]){
+    const a=b.assets[os];
+    if(!a||!positive(a.id)||a.name!==name||!/^sha256:[a-f0-9]{64}$/.test(a.archiveDigest??'')
+      ||a.file!=='Remote-Commander-Unified-'+b.version+'-'+suffix
+      ||!positive(a.bytes)||a.bytes>1536*1024*1024||!digest(a.sha256))
+      fail('RC012_MIGRATION_BASELINE_CONTRACT_INVALID');
+  }
+  return b;
+}
+
+export function recoverMigrationBaseline(argv,{api=ghApi,platform:hostPlatform=process.platform,
+  token=process.env.GH_TOKEN}={}){
+  if(argv.length!==1||!['linux','windows'].includes(argv[0]))fail('RC012_HISTORY_ARGUMENTS_INVALID');
+  const [platform]=argv;
+  if((hostPlatform==='win32'?'windows':hostPlatform)!==platform)fail('RC012_HISTORY_HOST_MISMATCH');
+  if(!token)fail('RC012_HISTORY_GITHUB_TOKEN_REQUIRED');
+  const b=readMigrationBaseline(), a=b.assets[platform];
+  const endpoint='repos/'+b.repository+'/actions/runs/'+b.runId;
+  const run=api(endpoint+'/attempts/'+b.runAttempt);
+  if(!run||run.id!==b.runId||run.head_sha!==b.sourceHead
+    ||'refs/heads/'+run.head_branch!==b.sourceRef||run.run_attempt!==b.runAttempt
+    ||run.event!=='workflow_dispatch'||run.status!=='completed'||run.conclusion!=='success')
+    fail('RC012_MIGRATION_BASELINE_RUN_UNVERIFIED');
+  const jobs=array(api(endpoint+'/attempts/'+b.runAttempt+'/jobs?per_page=100'),'jobs',
+    'RC012_MIGRATION_BASELINE_JOBS_UNVERIFIED');
+  if(b.jobs.some(j=>jobs.filter(x=>x.id===j.id&&x.name===j.name&&x.status==='completed'
+    &&x.conclusion==='success').length!==1))
+    fail('RC012_MIGRATION_BASELINE_JOBS_UNVERIFIED');
+  const archives=array(api(endpoint+'/artifacts?per_page=100'),'artifacts',
+    'RC012_MIGRATION_BASELINE_ARCHIVE_UNVERIFIED');
+  const matching=archives.filter(x=>x.id===a.id||x.name===a.name);
+  if(matching.length!==1||!exactArtifact(matching[0],a.id,a.name,a.archiveDigest)
+    ||matching[0].expired!==false)
+    fail('RC012_MIGRATION_BASELINE_ARCHIVE_UNVERIFIED');
+  // Selector only. Both workflows must independently download exact bytes,
+  // verify size/digest and gh attestation, before any hosted package effect.
+  return Object.freeze({run:b.runId,name:a.name,file:a.file,bytes:a.bytes,
+    sha256:a.sha256,version:b.version,repo:b.repository,sourceHead:b.sourceHead,
+    sourceRef:b.sourceRef,signerWorkflow:b.repository+'/'+b.workflow,
+    provenanceVerified:false,qaOnly:true});
+}
+
 if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url)){
-  try{process.stdout.write(JSON.stringify(recover(process.argv.slice(2)))+'\n');}
+  try{
+    const args=process.argv.slice(2);
+    const selection=args[0]==='--migration-baseline'
+      ?recoverMigrationBaseline(args.slice(1)):recover(args);
+    process.stdout.write(JSON.stringify(selection)+'\n');
+  }
   catch(error){console.error(error?.code||'RC012_HISTORY_RECOVERY_DENIED');process.exitCode=2;}
 }

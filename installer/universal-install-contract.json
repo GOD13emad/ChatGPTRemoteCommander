@@ -242,6 +242,61 @@
     "initialInstallNeedsHistoricalPackage": false,
     "initialInstallManifestSchema": 2,
     "initialInstallRollbackTarget": "NATIVE_ABSENCE_AFTER_OS_UNINSTALL_AND_VERIFY",
+    "migrationBaseline": {
+      "version": "0.12.0-dev.124",
+      "repository": "GOD13emad/ChatGPTRemoteCommander",
+      "sourceHead": "cb384206ab9de1c3204bf139f23ba6f84473a54e",
+      "sourceRef": "refs/heads/deps/tunnel-client-v0.0.23-verified",
+      "workflow": ".github/workflows/unified-installer-pilot.yml",
+      "runId": 49090333787,
+      "runAttempt": 1,
+      "qaOnly": true,
+      "legacyPolicy": "0.11 is migration input, never a qualified common installation baseline",
+      "jobs": [
+        {
+          "id": 151005137413,
+          "name": "windows-latest — source-pinned installer"
+        },
+        {
+          "id": 151005137633,
+          "name": "ubuntu-24.04 — source-pinned installer"
+        },
+        {
+          "id": 151005137610,
+          "name": "Linux owner-scoped encrypted credentials v256+ (NoPromote)"
+        },
+        {
+          "id": 151006814703,
+          "name": "Windows + Linux - same Core source, zero live deployment"
+        },
+        {
+          "id": 151006869983,
+          "name": "Source-pinned native QA provenance (NoPromote)"
+        },
+        {
+          "id": 151006985625,
+          "name": "Windows NSIS old-to-candidate-to-old rollback (NoPromote)"
+        }
+      ],
+      "assets": {
+        "linux": {
+          "id": 16666132776,
+          "name": "rc-unified-linux-deb-qa",
+          "archiveDigest": "sha256:a1d9bc66595b3dc93f3bd23bda7b9c132970575a4688c8a4eaaa136c31851922",
+          "file": "Remote-Commander-Unified-0.12.0-dev.124-Linux-amd64.deb",
+          "bytes": 162260756,
+          "sha256": "052b4131b7465ebbd29c12e5cabcebaa9b7e12e7dbf5495a66d937c32142053e"
+        },
+        "windows": {
+          "id": 16666430927,
+          "name": "rc-unified-windows-nsis-qa",
+          "archiveDigest": "sha256:12de70c733839abbba8e1948b0f690825e3bad0481a47628226da68a46014ec4",
+          "file": "Remote-Commander-Unified-0.12.0-dev.124-Windows-x64.exe",
+          "bytes": 122662177,
+          "sha256": "c534cbf12a93eebfe16057c1f6efba79f7d09fc6214cd961c2369a3e9695086c"
+        }
+      }
+    },
     "hostedNativeEffectProof": "test/universal-native-coordinator-hosted.mjs",
     "hostedNativeEffectScope": "disposable GitHub runners only; no owner J01/Worker or production Core cutover"
   },
