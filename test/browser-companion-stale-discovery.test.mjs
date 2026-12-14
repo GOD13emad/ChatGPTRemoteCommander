@@ -26,7 +26,7 @@ test('hundreds of expired instance records never hide one fresh verified Core',a
   const selected={profile:'qa-fresh',port:51913};
   const configSha256='a'.repeat(64);
   const snapshot={identity:{deviceName:'qa',profile:selected.profile,
-    port:selected.port,version:'0.12.0-dev.148',platform:process.platform,
+    port:selected.port,version:'0.12.0-dev.149',platform:process.platform,
     configSha256},workflows:{enabled:false,engineEnabled:false,runCount:0}};
   await writeBrowserCompanionInstanceMonitor(base,selected,snapshot);
   const freshId=path.basename(browserCompanionInstanceRoot(base,selected));

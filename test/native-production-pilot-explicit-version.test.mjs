@@ -41,7 +41,7 @@ test('Production Pilot process inspection rejects missing version before any OS 
 });
 
 // Invalid versions cannot reach the native process runner on any OS.
-for(const expectedInstalledVersion of [null,'','0.12.0-dev.0','0.12.0-dev.01','0.12.0-dev.148\nX','0.12.0+unverified']){
+for(const expectedInstalledVersion of [null,'','0.12.0-dev.0','0.12.0-dev.01','0.12.0-dev.149\nX','0.12.0+unverified']){
  test('Process inspection rejects invalid version: '+String(expectedInstalledVersion),()=>{
   let calls=0;
   assert.throws(()=>inspectNativeWindowsProductionPilotProcess({expectedInstalledVersion,
