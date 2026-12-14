@@ -41,6 +41,9 @@ export function assertHostedNativePkexecArgs(args,expectedPath,expectedSha256){
 }
 function nativeCommand(binary,args,opts={}){
   const {timeoutMs=15000,checkExit=true}=opts;
+  const packageProbe=process.platform==='linux'&&(
+    binary==='dpkg-query'||binary==='dpkg'||binary==='pkexec');
+
   // The only substitute for polkit on an ephemeral, ownerless CI runner is
   // its preauthorized root package manager (sudo -n). Never expose this
   // runner to normal live owner accounts or users' installed packages.
@@ -53,6 +56,14 @@ function nativeCommand(binary,args,opts={}){
   const r=spawnSync(binary,args,{
     encoding:'utf8',windowsHide:true,timeout:timeoutMs,maxBuffer:256*1024
   });
+  // Bounded diagnostics only on the admitted disposable QA run.
+  // No changes to the adapter result or transaction recovery rules.
+  if(packageProbe&&permittedArtifactPath!==null){
+    const clean=v=>String(v??'').replace(/[^\x20-\x7e\n]/g,'?').slice(-1600);
+    console.error(JSON.stringify({stage:'RC012_HOSTED_PACKAGE_OBSERVATION',
+      tool:binary,exit:r.status,signal:r.signal??null,error:r.error?.code??null,
+      stdout:clean(r.stdout),stderr:clean(r.stderr)}));
+  }
   check(!r.error&&!r.signal&&Number.isInteger(r.status),
     'RC012_HOSTED_OS_NATIVE_TOOL_UNAVAILABLE');
   if(checkExit)check(r.status===0,'RC012_HOSTED_OS_NATIVE_EFFECT_FAILED');
@@ -114,7 +125,13 @@ export async function hostedNativeCoordinatorProof(args=process.argv.slice(2)){
       'RC012_HOSTED_FRESH_OWNER_STATE_PRESENT');
   const adapter=createNativeOsAdapter({platform,
     architecture:'x64',run:nativeCommand});
-  const journal=createNativeFileJournal();
+  const actualJournal=createNativeFileJournal();
+  const journal=Object.freeze({...actualJournal,async write(stage,data){
+    await actualJournal.write(stage,data);
+    if(['NATIVE_EFFECT_FAILURE_CLASSIFIED','NEEDS_MANUAL_RECONCILIATION',
+        'NO_CHANGE_VERIFIED','ROLLBACK_VERIFIED'].includes(stage))
+      console.error(JSON.stringify({stage,reason:data.reason}));
+  }});
   const ownerOfEphemeralRunner=async plan=>({
     kind:'native-owner-install-approval',
     transactionId:plan.transactionId,approved:true

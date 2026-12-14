@@ -51,6 +51,8 @@ test('owner-signing readiness helper is read-only and does not auto-enroll a cer
     'OwnerApprovalNeeded','SmartScreenNotGuaranteed','ReadyForOwnerSigning']){
     assert.ok(script.includes(required),'required read-only observation '+required);
   }
+  assert.ok(script.indexOf('RC012_OWNER_SIGNING_ARTIFACT_SHA_MISMATCH') <
+    script.indexOf('Get-ChildItem Cert:'), 'reject mismatching artifact before certificate discovery');
   for(const danger of ['Import-Certificate','New-SelfSignedCertificate','Set-AuthenticodeSignature',
     'signtool sign','Set-ExecutionPolicy','Disable-SmartScreen','Start-ScheduledTask']){
     assert.ok(!script.includes(danger),'readiness tool must not perform effects '+danger);
@@ -61,8 +63,10 @@ test('Windows native owner-signing readiness explicitly reports unenrolled cert 
   if(process.platform!=='win32')return;
   const run=spawnSync('pwsh.exe',['-NoLogo','-NoProfile','-NonInteractive',
     '-File','tools/universal-install/owner-local-signing-readiness-windows.ps1'],{
-    cwd:root,encoding:'utf8',windowsHide:true,timeout:10000,maxBuffer:100000
+    cwd:root,encoding:'utf8',windowsHide:true,timeout:60000,maxBuffer:100000
   });
+  assert.ifError(run.error);
+  assert.equal(run.signal,null);
   assert.equal(run.status,0,run.stderr);
   const result=JSON.parse(run.stdout.trim());
   assert.equal(result.Brand,'TandemVector Labs');
@@ -84,8 +88,10 @@ test('owner signing inventory rejects caller-selected executable when release di
   const run=spawnSync('pwsh.exe',['-NoLogo','-NoProfile','-NonInteractive',
     '-File','tools/universal-install/owner-local-signing-readiness-windows.ps1',
     '-InstallerPath',artifact,'-ExpectedUnsignedSha256','0'.repeat(64)],{
-    cwd:root,encoding:'utf8',windowsHide:true,timeout:10000,maxBuffer:100000
+    cwd:root,encoding:'utf8',windowsHide:true,timeout:60000,maxBuffer:100000
   });
+  assert.ifError(run.error);
+  assert.equal(run.signal,null);
   assert.notEqual(run.status,0);
   assert.match(run.stderr+' '+run.stdout,/RC012_OWNER_SIGNING_ARTIFACT_SHA_MISMATCH/);
 });
@@ -97,8 +103,10 @@ test('owner signing inventory rejects unqualified relative paths and bare digest
   ]){
     const run=spawnSync('pwsh.exe',['-NoLogo','-NoProfile','-NonInteractive',
       '-File','tools/universal-install/owner-local-signing-readiness-windows.ps1',...args],{
-      cwd:root,encoding:'utf8',windowsHide:true,timeout:10000,maxBuffer:100000
+      cwd:root,encoding:'utf8',windowsHide:true,timeout:60000,maxBuffer:100000
     });
+    assert.ifError(run.error);
+    assert.equal(run.signal,null);
     assert.notEqual(run.status,0);
     assert.match(run.stderr+' '+run.stdout,/RC012_OWNER_SIGNING_(?:ARTIFACT_INPUT_UNTRUSTED|SHA_WITHOUT_ARTIFACT)/);
   }

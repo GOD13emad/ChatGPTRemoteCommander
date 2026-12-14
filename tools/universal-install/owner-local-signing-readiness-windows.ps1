@@ -7,21 +7,6 @@ $ErrorActionPreference='Stop'
 if(-not $IsWindows){throw 'RC012_OWNER_LOCAL_SIGNING_WINDOWS_ONLY'}
 $brand='TandemVector Labs'
 $subject='TandemVector Labs'
-$signer=@(Get-ChildItem Cert:\CurrentUser\My -ErrorAction Stop | Where-Object {
-  $_.Subject -match '(^|,\s*)CN=TandemVector Labs(,|$)' -and
-  $_.Subject -match '(^|,\s*)O=TandemVector Labs(,|$)' -and $_.HasPrivateKey -and
-  $_.NotBefore -le (Get-Date) -and $_.NotAfter -gt (Get-Date) -and
-  @($_.EnhancedKeyUsageList | ForEach-Object {$_.ObjectId}) -contains '1.3.6.1.5.5.7.3.3'
-})
-$exact=($signer.Count -eq 1)
-$thumb=if($exact){$signer[0].Thumbprint.ToUpperInvariant()}else{''}
-$inUserRoot=if($exact){Test-Path -LiteralPath ('Cert:\CurrentUser\Root\'+$thumb)}else{$false}
-$inUserPublisher=if($exact){Test-Path -LiteralPath ('Cert:\CurrentUser\TrustedPublisher\'+$thumb)}else{$false}
-$signtool=Get-Command signtool.exe -ErrorAction SilentlyContinue
-if(-not $signtool){
-  $sdk='C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64\signtool.exe'
-  if(Test-Path -LiteralPath $sdk -PathType Leaf){$signtool=$sdk}
-}
 $artifactStatus='NOT_SELECTED'
 $artifactSha=''
 if($InstallerPath){
@@ -43,6 +28,21 @@ if($InstallerPath){
   $artifactStatus=[string](Get-AuthenticodeSignature -LiteralPath $file.FullName -ErrorAction Stop).Status
 }elseif($ExpectedUnsignedSha256){
   throw 'RC012_OWNER_SIGNING_SHA_WITHOUT_ARTIFACT'
+}
+$signer=@(Get-ChildItem Cert:\CurrentUser\My -ErrorAction Stop | Where-Object {
+  $_.Subject -match '(^|,\s*)CN=TandemVector Labs(,|$)' -and
+  $_.Subject -match '(^|,\s*)O=TandemVector Labs(,|$)' -and $_.HasPrivateKey -and
+  $_.NotBefore -le (Get-Date) -and $_.NotAfter -gt (Get-Date) -and
+  @($_.EnhancedKeyUsageList | ForEach-Object {$_.ObjectId}) -contains '1.3.6.1.5.5.7.3.3'
+})
+$exact=($signer.Count -eq 1)
+$thumb=if($exact){$signer[0].Thumbprint.ToUpperInvariant()}else{''}
+$inUserRoot=if($exact){Test-Path -LiteralPath ('Cert:\CurrentUser\Root\'+$thumb)}else{$false}
+$inUserPublisher=if($exact){Test-Path -LiteralPath ('Cert:\CurrentUser\TrustedPublisher\'+$thumb)}else{$false}
+$signtool=Get-Command signtool.exe -ErrorAction SilentlyContinue
+if(-not $signtool){
+  $sdk='C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64\signtool.exe'
+  if(Test-Path -LiteralPath $sdk -PathType Leaf){$signtool=$sdk}
 }
 $status=if(-not $exact){'CERTIFICATE_UNAVAILABLE_OR_AMBIGUOUS'}elseif(-not $inUserRoot -or
   -not $inUserPublisher){'PENDING_NATIVE_OWNER_APPROVAL'}elseif(-not $signtool){
