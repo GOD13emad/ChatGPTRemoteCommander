@@ -120,3 +120,17 @@ test('critical security suites gate both Native and release packaging before eff
     &&linux.indexOf('run: npm run test:release-critical')<linux.indexOf('name: Build verified Linux single-file bootstrap'),
     'Linux installer release must reject private security regression before build');
 });
+
+test('independent package evidence and negative owner-readiness tests run before packaging on both OSes',()=>{
+  const scripts=json('package.json').scripts;
+  const required=[
+    'test/native-installed-core-pinned-manifest.test.mjs',
+    'test/rc012-windows-owner-runtime-negative-qa.test.mjs',
+    'test/universal-native-readiness-lanes.test.mjs'
+  ];
+  for(const suite of ['test:release-critical','test:universal-install']){
+    const tokens=scripts[suite].split(/\s+/);
+    for(const file of required)
+      assert.equal(tokens.filter(x=>x===file).length,1,suite+' must include '+file+' exactly once');
+  }
+});
