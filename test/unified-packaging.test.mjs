@@ -208,18 +208,14 @@ test('one installer definition uses Windows NSIS per user and Linux DEB, not old
  // needs a separate qualified rollback-capable owner transaction.
  assert.ok(nsis.includes(String.raw`IfFileExists "$LOCALAPPDATA\Programs\remote-commander-unified\Remote Commander.exe"`));
  assert.ok(nsis.includes(String.raw`IfFileExists "$APPDATA\ChatGPTRemoteCommander\unified-profiles\*.*"`));
- assert.equal((nsis.match(/Abort "RC012_OWNER_NATIVE_UPGRADE_TRANSACTION_REQUIRED/g)||[]).length,1);
+ assert.equal((nsis.match(/Abort "RC012_OWNER_NATIVE_UPGRADE_TRANSACTION_REQUIRED/g)||[]).length,2);
  assert.ok(nsis.indexOf('RC012_OWNER_NATIVE_UPGRADE_TRANSACTION_REQUIRED')>
    nsis.indexOf('RC012_LEGACY_INNO_PRESENT'));
- assert.match(nsis,/ReadEnvStr \$R8 "RC012_NATIVE_NSIS_PIPE"/);
- assert.match(nsis,/ReadEnvStr \$R9 "RC012_NATIVE_NSIS_NONCE"/);
- assert.match(nsis,/InitPluginsDir/);
- assert.match(nsis,/\$\{PROJECT_DIR\}\\windows-nsis-handoff-client[.]ps1/);
- assert.match(nsis,/nsExec::ExecToStack/);
- assert.match(nsis,/\$SYSDIR\\WindowsPowerShell\\v1[.]0\\powershell[.]exe/);
- assert.match(nsis,/rc012OwnerHandoffDenied:/);
  assert.doesNotMatch(nsis,/\b(?:ExecWait|Exec|Delete|RMDir|WriteRegStr|WriteINIStr)\b/,
-   'NSIS guard must never directly mutate the installed owner state');
+   'NSIS initialization guard must only observe and abort, never mutate');
+ // A local IPC round-trip alone cannot authenticate an owner-authorized updater.
+ assert.doesNotMatch(nsis,/RC012_NATIVE_NSIS_(?:PIPE|NONCE)|RC012_NSIS_HANDOFF_PASS|nsExec::/,
+   'the ordinary distributable must not admit an existing install via an unauthenticated IPC peer');
  assert.match(y,/migration-preflight[.]mjs/);
  assert.match(y,/from: .stage\/core/);
 });

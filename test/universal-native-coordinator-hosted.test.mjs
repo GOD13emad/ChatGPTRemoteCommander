@@ -92,10 +92,27 @@ test('hosted AppArmor qualification hardens only the disposable root-owned /opt 
   const end=yaml.indexOf('      - name: Actual native first install',start);
   assert.ok(start>0&&end>start);
   const step=yaml.slice(start,end);
-  for(const guard of ["runner.environment == 'github-hosted'","github.event_name == 'workflow_dispatch'",
-    "github.repository == 'GOD13emad/ChatGPTRemoteCommander'",'test "$RUNNER_ENVIRONMENT" = github-hosted',
-    'test "$(git rev-parse HEAD)" = "$GITHUB_SHA"','test "$(stat -c %u:%g /opt)" = 0:0',
-    'test ! -L /opt','test "$mode" = 777','sudo -n chmod go-w -- /opt'])
+  for(const guard of [
+    "runner.os == 'Linux'",
+    "runner.environment == 'github-hosted'",
+    "github.repository == 'GOD13emad/ChatGPTRemoteCommander'",
+    "(github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))",
+    "RC_PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}",
+    "RC_EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}",
+    "test \"$RUNNER_ENVIRONMENT\" = github-hosted",
+    "test \"$RUNNER_OS\" = Linux",
+    "test \"$GITHUB_REPOSITORY\" = GOD13emad/ChatGPTRemoteCommander",
+    "case \"$GITHUB_EVENT_NAME\" in",
+    "workflow_dispatch) ;;",
+    "pull_request) test \"$RC_PR_HEAD_REPO\" = \"$GITHUB_REPOSITORY\" || exit 1 ;;",
+    "*) exit 1 ;;",
+    "test \"$(git rev-parse HEAD)\" = \"$RC_EXPECTED_HEAD\"",
+    "test \"$(stat -c %u:%g /opt)\" = 0:0",
+    "test ! -L /opt",
+    "test \"$mode\" = 777",
+    "sudo -n chmod go-w -- /opt",
+    "(( (8#$after & 022) == 0 ))"
+  ])
     assert.ok(step.includes(guard),guard);
   assert.doesNotMatch(step,/chmod\s+-R|sysctl|apparmor_parser|--no-sandbox/);
   const lifecycle=fs.readFileSync(path.join(root,'test/unified-native-upgrade-smoke.sh'),'utf8');

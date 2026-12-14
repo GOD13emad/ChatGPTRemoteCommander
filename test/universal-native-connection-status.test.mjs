@@ -18,7 +18,7 @@ function fixture(){
     activeMainRouteBindingVerified:false,ownerWitnessAuthenticated:true,
     ownerWitnessHealthzStatus:200,ownerWitnessReadyzStatus:200,
     exactSourceAndTargetReadOnlyPlan:true,staticMtlsOnly:true,
-    requiredTunnelClientVersion:'0.0.21',currentChatConnectorVerified:false,
+    requiredTunnelClientVersion:'0.0.23',currentChatConnectorVerified:false,
     protectedIngressG01Admitted:false,signedReleaseRollbackAdmitted:false,
     ownerConsentGranted:false,workerGrantIssued:false,nativePackageApplied:false,
     mainRouteCutoverApplied:false,noChangesApplied:true,connectionReady:false,

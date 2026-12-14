@@ -142,6 +142,35 @@ export async function assertWindowsCanaryUpgradeSafe({
     ||typeof inspectOwnerPilot!=='function'
     ||typeof prepareCanaryTransition!=='function')
     deny('RC012_WINDOWS_CANARY_OBSERVER_INVALID');
+  const roaming=await resolveRoaming();
+  if(typeof roaming!=='string'||!/^[A-Za-z]:[\\/]/.test(roaming)
+    ||roaming.includes('\0')||roaming.includes('"')
+    ||path.win32.normalize(roaming)!==roaming)
+    deny('RC012_WINDOWS_CANARY_OWNER_ROOT_UNTRUSTED');
+  const root=path.win32.join(roaming,'ChatGPTRemoteCommander');
+  const profiles=path.win32.join(root,'unified-profiles');
+  const profile=path.win32.join(profiles,'default');
+  // Do not follow a substituted profile parent even for read-only admission.
+  for(const directory of [roaming,root,profiles,profile]){
+    const s=stat(directory);
+    if(s&&(!s.isDirectory()||s.isSymbolicLink()))
+      deny('RC012_WINDOWS_CANARY_PROFILE_UNTRUSTED');
+  }
+  const config=stat(path.win32.join(profile,'config.json'));
+  if(config&&(!config.isFile()||config.isSymbolicLink()))
+    deny('RC012_WINDOWS_CANARY_PROFILE_UNTRUSTED');
+  // Any pending, rollback or superseded private owner-source artifact means
+  // an earlier package transaction may have left an unresolved preimage.
+  // Fail BEFORE Task transitions, owner consent, or NSIS effects. A newer
+  // package or correct-looking source pin never proves that it is disposable.
+  for(const name of ['.native-owner-source-pin.pending',
+    '.native-owner-source-pin.rollback',
+    '.native-owner-source-pin.superseded']){
+    if(stat(path.win32.join(profile,name)))
+      deny('RC012_WINDOWS_CANARY_UNRESOLVED_RECOVERY_PRESENT');
+  }
+  // No stale owner recovery evidence remains; now inspect the separately
+  // registered Pilot and Canary Task identities before owner consent.
   // This check runs before owner consent, NSIS, Canary suspension, or journals.
   // A separate signed/owner-admitted migration must own the Pilot lifecycle.
   const occupied=await inspectUnmanagedPilot();
@@ -169,23 +198,6 @@ export async function assertWindowsCanaryUpgradeSafe({
       ||ownerPilot?.changesApplied!==false)
       deny('RC012_WINDOWS_OWNER_PILOT_MIGRATION_REQUIRED');
   }
-  const roaming=await resolveRoaming();
-  if(typeof roaming!=='string'||!/^[A-Za-z]:[\\/]/.test(roaming)
-    ||roaming.includes('\0')||roaming.includes('"')
-    ||path.win32.normalize(roaming)!==roaming)
-    deny('RC012_WINDOWS_CANARY_OWNER_ROOT_UNTRUSTED');
-  const root=path.win32.join(roaming,'ChatGPTRemoteCommander');
-  const profiles=path.win32.join(root,'unified-profiles');
-  const profile=path.win32.join(profiles,'default');
-  // Do not follow a substituted profile parent even for read-only admission.
-  for(const directory of [roaming,root,profiles,profile]){
-    const s=stat(directory);
-    if(s&&(!s.isDirectory()||s.isSymbolicLink()))
-      deny('RC012_WINDOWS_CANARY_PROFILE_UNTRUSTED');
-  }
-  const config=stat(path.win32.join(profile,'config.json'));
-  if(config&&(!config.isFile()||config.isSymbolicLink()))
-    deny('RC012_WINDOWS_CANARY_PROFILE_UNTRUSTED');
   const task=await taskStatus();
   if(!task||typeof task!=='object'||Array.isArray(task)
     ||Object.getPrototypeOf(task)!==Object.prototype

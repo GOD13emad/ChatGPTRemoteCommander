@@ -11,6 +11,9 @@ import {observeWindowsActivationWitness}
 import {inspectConnectionIngress}
   from './native-connection-ingress.mjs';
 
+import {REQUIRED_STATIC_MTLS_TUNNEL_VERSION}
+  from '../plan-owner-private-tunnel-cutover.mjs';
+
 export const NATIVE_CONNECTION_PREFLIGHT_SCHEMA='rc-native-connection-preflight-v1';
 const SHA=/^[a-f0-9]{64}$/;
 const PROFILE=/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
@@ -54,7 +57,7 @@ export async function inspectConnectionPreflight({
     ||plan.ownerNativeConsentRequired!==true||plan.rollbackRequired!==true
     ||plan.activeTunnelChanged!==false
     ||plan.oauthDiscoveryMode!=='disabled'
-    ||plan.requiredTunnelVersion!=='0.0.21'
+    ||plan.requiredTunnelVersion!==REQUIRED_STATIC_MTLS_TUNNEL_VERSION
     ||plan.staticMtlsOnly!==true
     ||plan.originalTlsTarget!==false||plan.candidateTlsTarget!==true
     ||plan.candidateYamlIncluded!==false||plan.ownerCredentialsInOutput!==false)
@@ -140,7 +143,7 @@ export async function inspectConnectionStatus({
     ||planned.ownerWitnessReadyzStatus!==200
     ||planned.exactSourceAndTargetReadOnlyPlan!==true
     ||planned.staticMtlsOnly!==true
-    ||planned.requiredTunnelClientVersion!=='0.0.21'
+    ||planned.requiredTunnelClientVersion!==REQUIRED_STATIC_MTLS_TUNNEL_VERSION
     ||planned.currentChatConnectorVerified!==false
     ||planned.signedReleaseRollbackAdmitted!==false
     ||planned.protectedIngressG01Admitted!==false
