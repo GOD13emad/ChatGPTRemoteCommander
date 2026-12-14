@@ -85,3 +85,27 @@ test('Native access package includes offline inspector but cannot execute owner 
    'Import-Certificate','runAction','--enable-once'])
   assert.equal(text.includes(word),false,word);
 });
+
+
+test('an existing exact one-field Canary rollback remains a distinct recovery hold',()=>{
+ const rollback=cfg(old).replace(old,'b'.repeat(40));
+ const got=classifyOwnerNativeRecovery({manifestHead:source,configText:cfg(old),
+   pilotLauncherText:launcher(old),canaryRollbackText:rollback});
+ assert.deepEqual(got.blockers,[
+  'CANARY_SOURCE_PIN_MISMATCH','CANARY_ROLLBACK_PREIMAGE_UNRESOLVED',
+  'PRODUCTION_PILOT_SOURCE_PIN_MISMATCH','NATIVE_OWNER_CHANNEL_UNAVAILABLE'
+ ]);
+ assert.equal(got.configurationModified,false);
+ assert.equal(got.ownerApprovalGranted,false);
+ assert.equal(got.autoInstallAuthorized,false);
+ assert.equal(JSON.stringify(got).includes('DO_NOT_DISCLOSE'),false);
+});
+test('a substituted or malformed Canary rollback cannot be accepted as historical',()=>{
+ for(const bad of [cfg(old),'{bad',cfg('c'.repeat(40))+' ']){
+   const got=classifyOwnerNativeRecovery({manifestHead:source,
+     configText:cfg(old),pilotLauncherText:launcher(old),canaryRollbackText:bad});
+   assert.ok(got.blockers.includes('CANARY_ROLLBACK_PREIMAGE_UNVERIFIED'));
+   assert.equal(got.nativeOwnerBound,false);
+   assert.equal(got.ownerApprovalGranted,false);
+ }
+});

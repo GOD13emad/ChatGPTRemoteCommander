@@ -15,7 +15,7 @@ function response(codes){
   rollbackQualified:false,autoInstallAuthorized:false,configurationModified:false,
   nativeTaskStarted:false,mainChatCutover:false});
 }
-function classifyOwnerNativeRecovery({manifestHead,configText,pilotLauncherText}={}){
+function classifyOwnerNativeRecovery({manifestHead,configText,pilotLauncherText,canaryRollbackText}={}){
  if(!HEAD.test(manifestHead??''))return response(['INSTALLED_SOURCE_UNVERIFIED']);
  let native;
  try{
@@ -26,6 +26,17 @@ function classifyOwnerNativeRecovery({manifestHead,configText,pilotLauncherText}
  if(native?.schema!=='rc012-windows-owner-canary-v1'||
     !HEAD.test(native.sourceHead??''))issues.push('OWNER_CONFIG_UNVERIFIED');
  else if(native.sourceHead!==manifestHead)issues.push('CANARY_SOURCE_PIN_MISMATCH');
+ // A retained File.Replace backup is unresolved effect evidence, not a baseline.
+ if(canaryRollbackText!==undefined){
+  let older;
+  try{older=JSON.parse(canaryRollbackText)?.nativeOwnerService?.sourceHead;}
+  catch{}
+  if(!HEAD.test(older??'')||!HEAD.test(native?.sourceHead??'')
+    ||older===native.sourceHead
+    ||configText.replace(native.sourceHead,older)!==canaryRollbackText)
+    issues.push('CANARY_ROLLBACK_PREIMAGE_UNVERIFIED');
+  else issues.push('CANARY_ROLLBACK_PREIMAGE_UNRESOLVED');
+ }
  if(typeof pilotLauncherText!=='string'||pilotLauncherText.length>MAX_FILE_BYTES)
   issues.push('PRODUCTION_PILOT_LAUNCHER_UNVERIFIED');
  else{
@@ -72,6 +83,15 @@ function inspectOwnerNativeRecoveryReadOnly({platform=process.platform,packaged=
  try{pilotLauncherText=trustedOwnerText(pilotFile)}
  catch{return response(['PRODUCTION_PILOT_LAUNCHER_UNVERIFIED',
   'NATIVE_OWNER_CHANNEL_UNAVAILABLE'])}
- return classifyOwnerNativeRecovery({manifestHead:manifest.head,configText,pilotLauncherText});
+ const backup=path.win32.join(path.win32.dirname(configFile),
+  '.native-owner-source-pin.rollback');
+ let canaryRollbackText;
+ try{
+  const present=fs.lstatSync(backup,{throwIfNoEntry:false});
+  if(present)canaryRollbackText=trustedOwnerText(backup);
+ }catch{return response(['CANARY_ROLLBACK_PREIMAGE_UNVERIFIED',
+   'NATIVE_OWNER_CHANNEL_UNAVAILABLE'])}
+ return classifyOwnerNativeRecovery({manifestHead:manifest.head,
+   configText,pilotLauncherText,canaryRollbackText});
 }
 module.exports={classifyOwnerNativeRecovery,inspectOwnerNativeRecoveryReadOnly};
