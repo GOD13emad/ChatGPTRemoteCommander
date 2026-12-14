@@ -57,7 +57,11 @@ test('one product version and original project authority survive source consolid
  assert.ok(train.includes('`'+ownerVersion+'`'));
  assert.ok(train.includes('`'+pkg.version+'`'));
  assert.ok(policy.includes('v0.12.1'));
- assert.ok(policy.includes('README-only before acceptance of the personal Stable'));
+ assert.ok(policy.includes('fast-forward exact-source mirror'));
+ assert.ok(policy.includes('README-only before acceptance of the personal Stable'),
+  'historical README-only release authority must remain traceable');
+ assert.ok(train.includes('fast-forward exact-source mirror'),
+  'organization mirror must never be mistaken for a second release identity');
  assert.ok(policy.includes(releaseRepo));
  const brain=file('docs/PROJECT_BRAIN.md');
  assert.ok(brain.includes('RC012-20261201-UNIFIED-PRODUCT-CONTINUITY'));

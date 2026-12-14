@@ -6,11 +6,11 @@
 
 The sole development, contributor integration, CodeQL remediation, source-build, review, validation and release repository is [`GOD13emad/ChatGPTRemoteCommander`](https://github.com/GOD13emad/ChatGPTRemoteCommander). Submit new developer work here. Integrate exact-SHA reviewed deltas in one coordinated source line; do not overwrite concurrent work or force-update protected `main`.
 
-The organizational [`TandemVector-Labs/ChatGPTRemoteCommander`](https://github.com/TandemVector-Labs/ChatGPTRemoteCommander) must be **README-only before acceptance of the personal Stable**. It is not a second development or prerelease publisher. Historical organization PRs and refs are review inputs only. After publication and independent verification of the personal Stable, transfer only that accepted release snapshot to the organization through non-force protected review.
+The organizational [`TandemVector-Labs/ChatGPTRemoteCommander`](https://github.com/TandemVector-Labs/ChatGPTRemoteCommander) `main` is a **fast-forward exact-source mirror** of personal `main` under the 2026-12-14 owner consolidation instruction. It is not a second prerelease or Stable publisher, independent release identity, or separate update feed. Merge reviewed source once in the canonical personal line, then reconcile and mirror without force or loss of historical refs. The earlier **README-only before acceptance of the personal Stable** policy remains historical and is superseded **only for source mirroring**, not publication, signing, owner cutover, or fleet acceptance.
 
 ## Version and release contract
 
-- **Current sole development candidate:** owner-facing `0.12.0.124`, with valid npm/Electron/Core/Plugin SemVer `0.12.0-dev.124`. Increment future development numbers monotonically and consistently across the two labels. Both labels identify **one product build**.
+- **Current sole development candidate:** owner-facing `0.12.0.152`, with valid npm/Electron/Core/Plugin SemVer `0.12.0-dev.152`. Increment future development numbers monotonically and consistently across the two labels. Both labels identify **one product build**.
 - **First planned Stable:** `v0.12.1`, first published and independently accepted in personal GitHub. Historical v0.12.0 Stable approval is not v0.12.1 release acceptance; the owner-wide standing unsigned distribution policy below applies to this version.
 - **Future product roadmap:** qualified `0.12.x` maintenance → `0.13.x` → successive validated updates → final `1.0.0`.
 - **Current state:** `INTEGRATION_CANDIDATE_NOT_FINAL` / NoPromote. No automatic update, installed promotion, release tag or public stable authorization.
