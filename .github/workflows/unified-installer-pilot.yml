@@ -157,19 +157,26 @@ jobs:
       # GitHub's disposable Ubuntu image may provide /opt as root:root 0777.
       # The installed AppArmor profile must never attach through a writable
       # ancestor. Harden the runner's directory only; leave product policy
-      # unchanged. No recursive chmod, owner-host or PR-side effects.
+      # unchanged. No recursive chmod, owner-host or fork-PR effects.
       - name: Harden hosted Ubuntu native installation ancestor (NoPromote)
-        if: runner.os == 'Linux' && runner.environment == 'github-hosted' && github.event_name == 'workflow_dispatch' && github.repository == 'GOD13emad/ChatGPTRemoteCommander'
+        if: runner.os == 'Linux' && runner.environment == 'github-hosted' && github.repository == 'GOD13emad/ChatGPTRemoteCommander' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))
         shell: bash
+        env:
+          RC_PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          RC_EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
           test "$CI" = true && test "$GITHUB_ACTIONS" = true
           test "$RUNNER_ENVIRONMENT" = github-hosted && test "$RUNNER_OS" = Linux
-          test "$GITHUB_EVENT_NAME" = workflow_dispatch
           test "$GITHUB_REPOSITORY" = GOD13emad/ChatGPTRemoteCommander
+          case "$GITHUB_EVENT_NAME" in
+            workflow_dispatch) ;;
+            pull_request) test "$RC_PR_HEAD_REPO" = "$GITHUB_REPOSITORY" || exit 1 ;;
+            *) exit 1 ;;
+          esac
           test "$(id -u)" != 0
           test "$(pwd -P)" = "$(realpath "$GITHUB_WORKSPACE")"
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$RC_EXPECTED_HEAD"
           test -d /opt && test ! -L /opt
           test "$(stat -c %u:%g /opt)" = 0:0
           test ! -e '/opt/Remote Commander' && test ! -L '/opt/Remote Commander'
