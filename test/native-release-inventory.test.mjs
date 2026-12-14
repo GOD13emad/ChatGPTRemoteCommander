@@ -265,6 +265,20 @@ test('historical Windows rollback fetch and attestation share the actual public 
 });
 
 
+test('hosted Windows QA differentiates protected standalone denial from unqualified positive upgrade',()=>{
+ const wf=fs.readFileSync(new URL('../.github/workflows/unified-installer-pilot.yml',import.meta.url),'utf8');
+ const smoke=fs.readFileSync(new URL('./unified-windows-same-family-upgrade-smoke.ps1',import.meta.url),'utf8');
+ assert.ok(wf.includes('Windows standalone NSIS upgrade denial preserves old install (NoPromote)'));
+ assert.ok(wf.includes('-CandidateInstaller $new -ExpectGuardedDenial'));
+ assert.ok(!wf.includes('Prove actual same-family NSIS upgrade and rollback without live owner effects'));
+ assert.ok(smoke.includes('RC012_NSIS_STANDALONE_UPGRADE_BLOCKED_OWNER_AND_BYTES_PRESERVED_PASS'));
+ assert.ok(smoke.includes('RC012_NSIS_POSITIVE_UPGRADE_ROLLBACK_NOT_QUALIFIED'));
+ assert.ok(smoke.includes('RC012_NSIS_STANDALONE_UPGRADE_WRONGLY_ADMITTED'));
+ assert.ok(smoke.includes('ExactInstallInventory'));
+ assert.ok(smoke.includes('RC012_NSIS_NATIVE_CYCLE_QA_PASS_NO_PROMOTE'),
+  'positive future cycle remains separate and is not silently declared passed');
+});
+
 test('Windows historical rollback asset guard pins exact dev.88 byte length and SHA-256',()=>{
  const script=fs.readFileSync(new URL('./unified-windows-same-family-upgrade-smoke.ps1',import.meta.url),'utf8');
  assert.ok(script.includes("$oldVersion='0.12.0-dev.88'"));

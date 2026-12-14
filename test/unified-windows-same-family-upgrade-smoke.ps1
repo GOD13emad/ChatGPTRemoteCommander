@@ -1,8 +1,10 @@
 #requires -Version 7.0
-# Disposable GitHub-hosted Windows ONLY: real same-family dev.88 -> candidate -> dev.88.
+# Disposable GitHub-hosted Windows ONLY. Default: prove standalone upgrade denial.
+# The distinct positive same-family cycle is opt-in and remains unqualified.
 param(
  [Parameter(Mandatory)][string]$OldInstaller,
- [Parameter(Mandatory)][string]$CandidateInstaller
+ [Parameter(Mandatory)][string]$CandidateInstaller,
+ [switch]$ExpectGuardedDenial
 )
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
@@ -90,6 +92,42 @@ function Invoke-Installer([string]$file,[string]$version) {
 Invoke-Installer $old.FullName $oldVersion
 $oldExeSha=(Get-FileHash $exe -Algorithm SHA256).Hash
 Write-Output 'RC012_NSIS_INSTALLED_OLD_NATIVE_VERSION_PASS'
+if($ExpectGuardedDenial){
+ # Standalone NSIS must be denied before mutating ANY native package bytes,
+ # protected owner markers, registration or uninstaller. This is explicitly
+ # NOT a successful, owner-approved package upgrade or a rollback test.
+ function ExactInstallInventory {
+  $entries=@(Get-ChildItem -LiteralPath $install -Force -Recurse -File -ErrorAction Stop | Sort-Object FullName)
+  if($entries.Count -eq 0){throw 'RC012_NSIS_EMPTY_OLD_INSTALL_INVENTORY'}
+  $tokens=[Collections.Generic.List[string]]::new()
+  foreach($item in $entries){
+   if(([int]$item.Attributes -band [int][IO.FileAttributes]::ReparsePoint) -ne 0){
+    throw 'RC012_NSIS_INSTALL_INVENTORY_ALIAS'
+   }
+   $rel=$item.FullName.Substring($install.Length).ToLowerInvariant()
+   $tokens.Add($rel+'|'+$item.Length+'|'+(Get-FileHash -LiteralPath $item.FullName -Algorithm SHA256).Hash)
+  }
+  return [string]::Join("`n",$tokens)
+ }
+ $before=ExactInstallInventory
+ $proc=Start-Process -FilePath $new.FullName -ArgumentList '/S' -PassThru -NoNewWindow -ErrorAction Stop
+ try{
+  if(-not $proc.WaitForExit(180000)){
+   Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+   throw 'RC012_NSIS_STANDALONE_DENIAL_TIMEOUT'
+  }
+  $denied=($proc.ExitCode -ne 0)
+ }finally{$proc.Dispose()}
+ if(-not $denied){throw 'RC012_NSIS_STANDALONE_UPGRADE_WRONGLY_ADMITTED'}
+ Assert-Version $oldVersion
+ if((ExactInstallInventory) -cne $before -or
+    (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -cne $oldExeSha){
+  throw 'RC012_NSIS_STANDALONE_DENIAL_OLD_PACKAGE_CHANGED'
+ }
+ Write-Output 'RC012_NSIS_STANDALONE_UPGRADE_BLOCKED_OWNER_AND_BYTES_PRESERVED_PASS'
+ Write-Output 'RC012_NSIS_POSITIVE_UPGRADE_ROLLBACK_NOT_QUALIFIED'
+ return
+}
 Invoke-Installer $new.FullName $newVersion
 Write-Output 'RC012_NSIS_REAL_SAME_FAMILY_UPGRADE_OWNER_PRESERVE_PASS'
 Invoke-Installer $old.FullName $oldVersion
