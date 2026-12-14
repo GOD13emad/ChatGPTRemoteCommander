@@ -113,6 +113,7 @@ test('0.12 readiness report exposes all blockers read-only without claiming inst
  assert.equal(report.verifiedAcceptance,0);
  assert.equal(report.requiredAcceptance,9);
  assert.equal(report.expectedHostCount,8);
+ assert.deepEqual(report.accountExpectedHostCounts,{Emad:8,MMZ:6});
  assert.equal(report.acceptedHostCount,0);
  assert.equal(report.missingHosts.length,8);
  assert.equal(report.mappingVerified,false);

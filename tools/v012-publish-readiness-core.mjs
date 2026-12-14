@@ -25,6 +25,9 @@ export function summarizeV012Readiness(manifest) {
   missingComponents,
   requiredAcceptance:REQUIRED_ACCEPTANCE.length,verifiedAcceptance:REQUIRED_ACCEPTANCE.length-missingAcceptance.length,
   missingAcceptance,
+  accountExpectedHostCounts:Object.fromEntries(Object.entries(scope.accountScopes||{})
+   .filter(([,v])=>Array.isArray(v?.expectedHostIds))
+   .map(([id,v])=>[id,new Set(v.expectedHostIds.filter(h=>expected.includes(h))).size])),
   expectedHostCount:expected.length,acceptedHostCount:accepted.filter(id=>expected.includes(id)).length,
   missingHosts,
   mappingVerified:scope.mappingVerified===true,

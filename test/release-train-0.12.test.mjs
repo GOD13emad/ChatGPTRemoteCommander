@@ -12,6 +12,11 @@ test('0.12 development train has one valid NoPromote identity and a pinned sourc
  assert.equal(manifest.majorTarget,'1.0.0','major product maturity remains a later milestone');
  assert.equal(manifest.fleetCoverage.scope,'all-known-commander1-connectors');
  assert.equal(manifest.fleetCoverage.expectedHostIds.length,8);
+ const scopes=manifest.fleetCoverage.accountScopes;
+ assert.deepEqual(scopes.Emad.expectedHostIds,manifest.fleetCoverage.expectedHostIds);
+ assert.deepEqual(scopes.MMZ.expectedHostIds,scopes.Emad.expectedHostIds.filter(id=>!['Server_103','Saeid_PC'].includes(id)));
+ assert.equal(scopes.MMZ.expectedHostIds.length,6);
+ assert.ok(scopes.MMZ.expectedHostIds.includes('Emad_Server'));
  assert.deepEqual(manifest.fleetCoverage.acceptedHostIds,[]);
  assert.equal(manifest.fleetCoverage.mappingVerified,false);
  assert.equal(manifest.fleetCoverage.bootLoginAndRollbackVerified,false);
