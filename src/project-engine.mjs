@@ -55,9 +55,20 @@ const bytesHash = value => createHash('sha256').update(value).digest('hex');
 
 function utf8Prefix(value, maximumBytes) {
   const text=typeof value==='string'?value:'';
-  let preview=text.slice(0,maximumBytes);
-  while(preview.length&&Buffer.byteLength(preview,'utf8')>maximumBytes)preview=preview.slice(0,-1);
-  return preview;
+  const limit=Math.min(text.length,maximumBytes);
+  const preview=text.slice(0,limit);
+  if(Buffer.byteLength(preview,'utf8')<=maximumBytes)return preview;
+  // UTF-8 byte length is monotone over UTF-16 prefixes. Locate the
+  // last fitting prefix without repeatedly rescanning one unit at a time.
+  let lo=0,hi=limit;
+  while(lo+1<hi) {
+    const mid=lo+Math.floor((hi-lo)/2);
+    if(Buffer.byteLength(text.slice(0,mid),'utf8')<=maximumBytes)lo=mid;
+    else hi=mid;
+  }
+  // Never split a valid supplementary code point at the preview boundary.
+  if(lo>0&&text.codePointAt(lo-1)>0xffff)lo--;
+  return text.slice(0,lo);
 }
 function compactPlannerObservation(ref,result) {
   if(ref.tool==='read_text') {

@@ -110,6 +110,45 @@ test('large read observations expose a bounded preview and full-file digest meta
   assert.equal(result.lastCode,'PROJECT_PLANNER_BLOCKED');
 });
 
+for(const [label,content] of [
+  ['Persian','متن فارسی '.repeat(400)],
+  ['CJK','漢字'.repeat(700)],
+  ['emoji boundary','x'.repeat(1020)+'😀'.repeat(400)],
+  ['mixed boundary','x'.repeat(1021)+'😀'.repeat(400)]
+]) {
+  test('large '+label+' read observations preserve the bounded UTF-8 prefix',async t=>{
+    let expected='',used=0;
+    for(const cp of content) {
+      const size=Buffer.byteLength(cp,'utf8');
+      if(used+size>1024)break;
+      expected+=cp;used+=size;
+    }
+    let observed,assertion;
+    const f=fixture(t,async context=>{
+      if(context.currentStep.id==='read')return proposal('read_text',{path:'large.txt'});
+      observed=context.observations.find(o=>o.tool==='read_text')?.result;
+      try {
+        assert.equal(observed.preview,expected);
+        assert.equal(observed.preview.isWellFormed(),true);
+        assert.equal(observed.bytes,Buffer.byteLength(content,'utf8'));
+        assert.equal(observed.previewTruncated,true);
+        assert.ok(Buffer.byteLength(observed.preview,'utf8')<=1024);
+        assert.ok(Buffer.byteLength(JSON.stringify(context.observations),'utf8')<=4096);
+      } catch(e) {assertion=e;throw e;}
+      return {action:'block',tool:'',argumentsJson:'{}',summary:'Bounded Unicode observation assertions passed'};
+    });
+    fs.writeFileSync(path.join(f.root,'large.txt'),content);
+    await f.create('project',{steps:[{id:'read',title:'Read large source'},{id:'inspect',title:'Inspect bounded observation'}]});
+    await f.start();
+    assert.equal((await f.tick()).status,'QUEUED');
+    const result=await f.tick();
+    if(assertion)throw assertion;
+    assert.equal(result.status,'BLOCKED');
+    assert.equal(result.lastCode,'PROJECT_PLANNER_BLOCKED');
+    assert.ok(observed);
+  });
+}
+
 test('large directory observations retain a bounded filename sample',async t=>{
   let observed;
   const f=fixture(t,async context=>{
