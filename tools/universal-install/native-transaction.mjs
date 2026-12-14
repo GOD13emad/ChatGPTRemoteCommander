@@ -209,6 +209,8 @@ function exactSnapshot(value){
     &&safeString(value.version)&&VERSION.test(value.version);
   const empty=value.registeredInstallCount===0&&value.version===null;
   assert((hasPackage||empty)
+    &&(value.residualConfigurationRetained===undefined
+      ||(empty&&value.residualConfigurationRetained===true))
     &&value.product===PRODUCT&&value.format==='native'
     &&value.integrityVerified===true,
     'UNIVERSAL_NATIVE_BASELINE_NOT_ADMITTED');
@@ -245,6 +247,7 @@ function sameRuntime(before,after){
 function compatibleObserved(observed,spec){
   return observed.product===PRODUCT&&observed.format==='native'
     &&observed.integrityVerified===true
+    &&(observed.residualConfigurationRetained!==true||spec.platform==='linux')
     &&(observed.registeredInstallCount===1
       &&typeof observed.version==='string'
       ||observed.registeredInstallCount===0&&observed.version===null);
@@ -301,6 +304,10 @@ export async function executeNativeTransaction({
   }
   exactSnapshot(before);
   assert(compatibleObserved(before,spec),'UNIVERSAL_NATIVE_STATE_UNTRUSTED');
+  // A retained system configuration is not the original empty baseline.
+  // Do not reinstall over it or implicitly purge an administrator's edits.
+  assert(before.residualConfigurationRetained!==true,
+    'UNIVERSAL_NATIVE_RESIDUAL_CONFIGURATION_RETAINED');
   const atBaseline=spec.installationKind==='fresh'
     ?before.version===null&&before.registeredInstallCount===0
     :before.version===spec.previous?.version&&before.registeredInstallCount===1;
@@ -364,7 +371,8 @@ export async function executeNativeTransaction({
     // Persist that distinct terminal state; do not claim the external runtime is unchanged.
     try{
       const fresh=exactSnapshot(await adapter.snapshot());
-      assert(fresh.version===before.version&&sameRuntime(before,fresh),
+      assert(fresh.version===before.version&&fresh.residualConfigurationRetained!==true
+        &&sameRuntime(before,fresh),
         'UNIVERSAL_NATIVE_PRE_EFFECT_DRIFT');
       if(routeBaseline){
         const latest=connectionBaseline(await connectionMigration.inspect(),spec.platform);
@@ -443,7 +451,11 @@ export async function executeNativeTransaction({
           plan,routeBaseline);
         await journal.write('ROUTE_VERIFIED',{action:'apply',version:desiredVersion});
       }
-      await journal.write('VERIFIED',{action,version:desiredVersion});
+      const retained=after.residualConfigurationRetained===true;
+      assert(!retained||(action==='rollback'&&spec.installationKind==='fresh'
+        &&spec.platform==='linux'),'UNIVERSAL_NATIVE_POST_EFFECT_VERIFICATION_FAILED');
+      await journal.write('VERIFIED',{action,version:desiredVersion,
+        ...(retained?{reason:'PACKAGE_REMOVED_CONFIG_RETAINED'}:{})});
       commitRecorded=true;
       if(typeof adapter.commitVerified==='function'){
         const finalized=await adapter.commitVerified({action,plan});
@@ -456,7 +468,9 @@ export async function executeNativeTransaction({
             ?nativeEffectNeeded?'NATIVE_PACKAGE_CONNECTION_MIGRATION_VERIFIED':
               'NATIVE_INSTALLED_CONNECTION_MIGRATION_VERIFIED'
             :'NATIVE_PACKAGE_UPGRADED'
-        :'NATIVE_PACKAGE_ROLLED_BACK',plan,{
+        :retained?'NATIVE_PACKAGE_REMOVED_CONFIG_RETAINED':
+          'NATIVE_PACKAGE_ROLLED_BACK',plan,{
+        ...(retained?{residualConfigurationRetained:true,rollbackExecutionVerified:false}:{}),
         packageOnly:routeBaseline===null,approvalIssued:true,
         connectionMigrationVerified:routeBaseline!==null,
         nativePackageEffectPerformed:nativeEffectNeeded,
@@ -524,6 +538,11 @@ export async function executeNativeTransaction({
     catch{await journal.write('NEEDS_MANUAL_RECONCILIATION',{
       action,reason:'OBSERVATION_UNAVAILABLE'
     });fail('UNIVERSAL_NATIVE_EFFECT_OUTCOME_UNKNOWN');}
+    if(observed.residualConfigurationRetained===true){
+      await journal.write('NEEDS_MANUAL_RECONCILIATION',{
+        action,reason:'PACKAGE_REMOVED_CONFIG_RETAINED'
+      });fail('UNIVERSAL_NATIVE_RESIDUAL_CONFIGURATION_RETAINED');
+    }
     if(observed.version===before.version&&compatibleObserved(observed,spec)
       &&sameRuntime(before,observed)){
       await journal.write('NO_CHANGE_VERIFIED',{
@@ -543,6 +562,7 @@ export async function executeNativeTransaction({
         else await adapter.restore(spec.previous,plan,effectContext);
         const restored=exactSnapshot(await adapter.verify(spec.previous,plan));
         assert(restored.version===before.version
+          &&restored.residualConfigurationRetained!==true
           &&restored.registeredInstallCount===before.registeredInstallCount
           &&sameRuntime(before,restored),
           'UNIVERSAL_NATIVE_ROLLBACK_VERIFICATION_FAILED');

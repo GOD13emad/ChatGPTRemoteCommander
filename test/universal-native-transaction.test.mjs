@@ -797,3 +797,55 @@ test('an installer adapter cannot spoof route-drift to skip exact native rollbac
   assert.equal(f.getVersion(),f.input.previous.version);
   assert.ok(written.some(x=>x.stage==='ROLLBACK_VERIFIED'));
 });
+
+
+test('Linux residual conffiles are verified removal, not exact rollback or a new fresh admission',async()=>{
+  const f=fixture('linux');
+  f.input.installationKind='fresh';f.input.previous=null;f.setVersion(null);
+  let retained=false;
+  const snapshot=f.adapter.snapshot,verify=f.adapter.verify,remove=f.adapter.uninstall;
+  const withRetention=x=>({...x,...(retained?{residualConfigurationRetained:true}:{})});
+  f.adapter.snapshot=async()=>withRetention(await snapshot());
+  f.adapter.verify=async()=>withRetention(await verify());
+  f.adapter.uninstall=async()=>{await remove();retained=true;};
+  const installed=await executeNativeTransaction({action:'apply',...f});
+  assert.equal(installed.status,'NATIVE_PACKAGE_FIRST_INSTALLED');
+  const removed=await executeNativeTransaction({action:'rollback',...f});
+  assert.equal(removed.status,'NATIVE_PACKAGE_REMOVED_CONFIG_RETAINED');
+  assert.equal(removed.observedVersion,null);
+  assert.equal(removed.residualConfigurationRetained,true);
+  assert.equal(removed.rollbackExecutionVerified,false);
+  assert.deepEqual(f.invocations,['install','uninstall']);
+  for(const action of ['plan','apply','rollback'])
+    await assert.rejects(executeNativeTransaction({action,...f}),
+      {code:'UNIVERSAL_NATIVE_RESIDUAL_CONFIGURATION_RETAINED'});
+  assert.deepEqual(f.invocations,['install','uninstall']);
+});
+
+test('a residual conffile after automatic fresh recovery is not a verified baseline',async()=>{
+  const f=fixture('linux');
+  f.input.installationKind='fresh';f.input.previous=null;f.setVersion(null);
+  f.setMode('throw-after-effect');
+  const remove=f.adapter.uninstall,verify=f.adapter.verify;
+  let retained=false;
+  f.adapter.uninstall=async()=>{await remove();retained=true;};
+  f.adapter.verify=async()=>({...await verify(),...(retained?{residualConfigurationRetained:true}:{})});
+  await assert.rejects(executeNativeTransaction({action:'apply',...f}),
+    {code:'UNIVERSAL_NATIVE_ROLLBACK_UNVERIFIED'});
+  assert.ok(f.events.includes('NEEDS_MANUAL_RECONCILIATION'));
+  assert.ok(!f.events.includes('ROLLBACK_VERIFIED'));
+  assert.deepEqual(f.invocations,['install','uninstall']);
+});
+
+test('residual conffiles appearing after fresh approval reject before package effect',async()=>{
+  const f=fixture('linux');
+  f.input.installationKind='fresh';f.input.previous=null;f.setVersion(null);
+  let retained=false;const snap=f.adapter.snapshot;
+  f.adapter.snapshot=async()=>({...await snap(),...(retained?{residualConfigurationRetained:true}:{})});
+  const approve=f.approve;
+  await assert.rejects(executeNativeTransaction({action:'apply',...f,
+    approve:async plan=>{retained=true;return approve(plan);}}),
+    {code:'UNIVERSAL_NATIVE_PRE_EFFECT_DRIFT'});
+  assert.equal(f.invocations.length,0);
+  assert.ok(f.events.includes('PRE_EFFECT_ABORTED'));
+});

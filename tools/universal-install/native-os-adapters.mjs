@@ -335,7 +335,7 @@ export function createNativeOsAdapter({
       sha256:input.sha256,version:input.version};
   }
   async function snapshot(){
-    let version,integrity=true;
+    let version,integrity=true,residualConfigurationRetained=false;
     if(!win){
       const format='-f='+String.fromCharCode(36)+'{Version}|'+
         String.fromCharCode(36)+'{Status}';
@@ -345,6 +345,15 @@ export function createNativeOsAdapter({
         version=dpkgVersion(pair[0]);
         const v=run('dpkg',['--verify',PKG],{timeoutMs:45000,checkExit:false});
         integrity=v.code===0&&!v.stdout&&!v.stderr;
+      }else if(q.code===0&&!q.stderr&&pair.length===2
+        &&pair[1]==='deinstall ok config-files'){
+        // dpkg --remove preserves administrator conffiles. This is a
+        // known removal state, not an installed package or a fresh baseline.
+        dpkgVersion(pair[0]);
+        check(cleanFreshLinuxOwnerState(),
+          'UNIVERSAL_NATIVE_FRESH_OWNER_STATE_PRESENT');
+        version=null;
+        residualConfigurationRetained=true;
       }else if(q.code===1&&!q.stdout
         &&/no packages found matching/i.test(q.stderr)){
         // Fresh means no installed identity AND no existing user config.
@@ -402,6 +411,7 @@ export function createNativeOsAdapter({
       else version=null;
     }
     return {...metadata,version,registeredInstallCount:version===null?0:1,
+      ...(residualConfigurationRetained?{residualConfigurationRetained:true}:{}),
       integrityVerified:integrity,runtime:{
         fingerprint:getRuntime({requireInactiveForFresh:version===null}),
         liveCoreCutover:false,

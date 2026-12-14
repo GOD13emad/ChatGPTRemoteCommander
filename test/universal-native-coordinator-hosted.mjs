@@ -8,6 +8,8 @@ import os from 'node:os';
 import path from 'node:path';
 import {hashBoundNativeCandidate} from '../tools/universal-install/signed-native-provenance.mjs';
 import {spawnSync} from 'node:child_process';
+import {createHash} from 'node:crypto';
+import {readPinnedFileSync} from '../src/pinned-file-read-sync.mjs';
 import {fileURLToPath} from 'node:url';
 import {admittedDisposableHost,inspectUnifiedNativeSource}
   from '../tools/universal-install/native-smoke.mjs';
@@ -20,6 +22,8 @@ import {createNativeFileJournal}
 
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const PKG='chatgpt-remote-commander';
+const STOCK_PROFILE='/etc/apparmor.d/remote-commander-unified';
+const STOCK_PROFILE_SHA='855c0a71685d3cb4cee174f0c103491672af9eb712cfc7e99cbdee3ba594ff72';
 const fail=c=>{throw Object.assign(new Error(c),{code:c});};
 const check=(condition,code)=>{if(!condition)fail(code);};
 let permittedArtifactPath=null;
@@ -42,7 +46,8 @@ export function assertHostedNativePkexecArgs(args,expectedPath,expectedSha256){
 function nativeCommand(binary,args,opts={}){
   const {timeoutMs=15000,checkExit=true}=opts;
   const packageProbe=process.platform==='linux'&&(
-    binary==='dpkg-query'||binary==='dpkg'||binary==='pkexec');
+    binary==='dpkg-query'||binary==='dpkg'||binary==='pkexec'||
+    (binary==='sudo'&&args[2]==='/usr/bin/dpkg'));
 
   // The only substitute for polkit on an ephemeral, ownerless CI runner is
   // its preauthorized root package manager (sudo -n). Never expose this
@@ -120,9 +125,12 @@ export async function hostedNativeCoordinatorProof(args=process.argv.slice(2)){
   // Run before fixture tests that may create owner state; refuse a dirty
   // account instead of changing HOME or deleting pre-existing records.
   const ownerHome=assertHostedNativeOwnerHome();
-  if(platform==='linux')
+  if(platform==='linux'){
     check(cleanFreshLinuxOwnerState(ownerHome),
       'RC012_HOSTED_FRESH_OWNER_STATE_PRESENT');
+    check(!fs.lstatSync(STOCK_PROFILE,{throwIfNoEntry:false}),
+      'RC012_HOSTED_PREEXISTING_APPARMOR_CONFIG');
+  }
   const adapter=createNativeOsAdapter({platform,
     architecture:'x64',run:nativeCommand});
   const actualJournal=createNativeFileJournal();
@@ -153,7 +161,34 @@ export async function hostedNativeCoordinatorProof(args=process.argv.slice(2)){
     journal:createNativeFileJournal(),
     approve:ownerOfEphemeralRunner
   });
-  check(removed.status==='NATIVE_PACKAGE_ROLLED_BACK'
+  let residualConffilePurgedInDisposableQa=false;
+  if(platform==='linux'&&removed.status==='NATIVE_PACKAGE_REMOVED_CONFIG_RETAINED'){
+    check(removed.observedVersion===null&&removed.residualConfigurationRetained===true
+      &&removed.rollbackExecutionVerified===false,'RC012_HOSTED_RESIDUAL_STATE_INVALID');
+    // Only the admitted ephemeral runner, initially without the conffile,
+    // may purge the one unmodified stock conffile installed by this run.
+    // The production adapter continues to use dpkg --remove, never purge.
+    for(const directory of ['/etc','/etc/apparmor.d']){
+      const st=fs.lstatSync(directory);
+      check(st.isDirectory()&&!st.isSymbolicLink()&&st.uid===0&&st.gid===0
+        &&(st.mode&0o022)===0,'RC012_HOSTED_RESIDUAL_PARENT_UNTRUSTED');
+    }
+    const profile=fs.lstatSync(STOCK_PROFILE,{bigint:true});
+    check(profile.isFile()&&!profile.isSymbolicLink()&&profile.uid===0n
+      &&profile.gid===0n&&profile.nlink===1n&&(profile.mode&0o777n)===0o644n
+      &&profile.size===285n,'RC012_HOSTED_RESIDUAL_CONFIG_NOT_STOCK');
+    const profileBytes=readPinnedFileSync(STOCK_PROFILE,285,profile,
+      'RC012_HOSTED_RESIDUAL_CONFIG_CHANGED');
+    check(createHash('sha256').update(profileBytes).digest('hex')===STOCK_PROFILE_SHA,
+      'RC012_HOSTED_RESIDUAL_CONFIG_NOT_STOCK');
+    const config=nativeCommand('dpkg-query',['-W','-f='+String.fromCharCode(36)+'{Conffiles}',PKG]).stdout;
+    check(/^\/etc\/apparmor\.d\/remote-commander-unified [a-f0-9]{32}$/.test(config),
+      'RC012_HOSTED_RESIDUAL_CONFIG_SET_UNQUALIFIED');
+    nativeCommand('sudo',['-n','--','/usr/bin/dpkg','--purge',PKG],{timeoutMs:180000});
+    check(!fs.lstatSync(STOCK_PROFILE,{throwIfNoEntry:false}),
+      'RC012_HOSTED_STOCK_CONFIG_PURGE_UNVERIFIED');
+    residualConffilePurgedInDisposableQa=true;
+  }else check(removed.status==='NATIVE_PACKAGE_ROLLED_BACK'
     &&removed.observedVersion===null,
     'RC012_HOSTED_NATIVE_CLEAN_ROLLBACK_NOT_VERIFIED');
   const final=await executeNativeTransaction({
@@ -170,7 +205,8 @@ export async function hostedNativeCoordinatorProof(args=process.argv.slice(2)){
     head,platform,candidateVersion:source.version,
     exactSourceAndArtifactVerified:true,
     nativeEffectsVerified:true,
-    finalPackageAbsent:true,ownerHostConsentVerified:false,
+    finalPackageAbsent:true,residualConffilePurgedInDisposableQa,
+    ownerHostConsentVerified:false,
     ownerTunnelChanged:false,workerGrantIssued:false,
     stablePromotionAllowed:false
   });

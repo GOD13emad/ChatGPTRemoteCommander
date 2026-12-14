@@ -22,7 +22,10 @@ for entry in /etc /etc/apparmor.d /opt '/opt/Remote Commander' "$profile" "$exe"
     [ -e "$entry" ] && [ ! -L "$entry" ] || defer PATH_UNAVAILABLE
     [ "$(/usr/bin/stat -c %u:%g "$entry")" = 0:0 ] || defer PATH_OWNER
     mode=$(/usr/bin/stat -c %a "$entry")
-    [ "$((0$mode & 022))" -eq 0 ] || defer PATH_WRITABLE
+    if [ "$((0$mode & 022))" -ne 0 ]; then
+        printf '%s\n' "RC012_APPARMOR_UNSAFE_FIXED_PATH $entry mode=$mode"
+        defer PATH_WRITABLE
+    fi
 done
 [ -f "$profile" ] && [ -f "$exe" ] && [ -x "$exe" ] || defer PATH_TYPE
 # Do not interpret an administrator's nonempty local policy or follow its

@@ -515,3 +515,32 @@ test('owner Windows Canary recovery witness is mandatory before shared NO_CHANGE
   await assert.rejects(recoverWindowsCanaryOrDeny(null),
     {code:'RC012_CANARY_TRANSITION_RECOVERY_UNVERIFIED'});
 });
+
+
+test('dpkg config-files is a distinct residual state and other partial states remain denied',async t=>{
+  const home=fs.mkdtempSync(path.join(os.tmpdir(),'rc-native-residual-qa-'));
+  t.mock.method(os,'homedir',()=>home);
+  let status='deinstall ok config-files',commands=[];
+  try{
+    const adapter=createNativeOsAdapter({platform:'linux',architecture:'x64',
+      run:(bin,args)=>{
+        commands.push(bin);
+        if(bin==='dpkg-query')return {code:0,stdout:'0.12.0~dev.150|'+status,stderr:''};
+        if(bin==='systemctl')return {code:0,stdout:args[1]==='list-units'?'':'ActiveState=inactive\nMainPID=0',stderr:''};
+        throw Error('UNEXPECTED_NATIVE_EFFECT_'+bin);
+      }});
+    const snapshot=await adapter.snapshot();
+    assert.equal(snapshot.version,null);
+    assert.equal(snapshot.registeredInstallCount,0);
+    assert.equal(snapshot.residualConfigurationRetained,true);
+    assert.equal(snapshot.runtime.ownerGrantIssued,false);
+    for(const other of ['install ok unpacked','install ok half-configured','deinstall reinstreq config-files']){
+      status=other;
+      await assert.rejects(adapter.snapshot(),{code:'UNIVERSAL_NATIVE_INSTALLED_PACKAGE_MISSING'});
+    }
+    status='deinstall ok config-files';
+    fs.mkdirSync(path.join(home,'.config','chatgpt-remote-commander'),{recursive:true});
+    await assert.rejects(adapter.snapshot(),{code:'UNIVERSAL_NATIVE_FRESH_OWNER_STATE_PRESENT'});
+    assert.ok(commands.every(x=>['dpkg-query','systemctl'].includes(x)));
+  }finally{t.mock.restoreAll();fs.rmSync(home,{recursive:true,force:true});}
+});

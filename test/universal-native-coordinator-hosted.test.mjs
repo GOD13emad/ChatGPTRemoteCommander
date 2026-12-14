@@ -74,6 +74,7 @@ test('hosted native effect admits only signed pinned Python and exact dpkg remov
  for(const args of [
    ['/usr/bin/dpkg','--install',path],
    ['/usr/bin/dpkg','--remove','other-package'],
+   ['/usr/bin/dpkg','--purge','chatgpt-remote-commander'],
    ['/usr/bin/python3','-I','-c',LINUX_PRIVILEGED_DPKG_STAGE+'\\nprint("unsanctioned")',path,digest],
    ['/usr/bin/python3','-I','-c',LINUX_PRIVILEGED_DPKG_STAGE,'/tmp/other.deb',digest],
    ['/usr/bin/python3','-I','-c',LINUX_PRIVILEGED_DPKG_STAGE,path,'b'.repeat(64)],
