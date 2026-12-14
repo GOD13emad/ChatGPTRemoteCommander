@@ -496,7 +496,7 @@ jobs:
     # Negative guard QA: this does NOT certify Windows native upgrade.
     # The historical successful old-cycle job name is retained only in
     # immutable old-run provenance checks above.
-    name: Windows standalone NSIS upgrade denial preserves old install (NoPromote)
+    name: Windows NSIS standalone denial and hosted owner-broker rollback (NoPromote)
     if: github.event_name == 'workflow_dispatch'
     needs: [qa-provenance]
     runs-on: windows-latest
@@ -586,12 +586,12 @@ jobs:
           path: ${{ runner.temp }}/rc012-old-nsis/Remote-Commander-Unified-0.12.0-dev.88-Windows-x64.exe
           retention-days: 90
           if-no-files-found: error
-      - name: Prove standalone NSIS refuses unapproved same-family replacement without owner effects
+      - name: Prove standalone denial, hosted synthetic owner-broker upgrade, rollback and unchanged private markers
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
           $version=(node -p 'require("./package.json").version').Trim()
           $old=Join-Path $env:RUNNER_TEMP 'rc012-old-nsis/Remote-Commander-Unified-0.12.0-dev.88-Windows-x64.exe'
           $new=Join-Path $env:RUNNER_TEMP ('rc012-new-nsis/Remote-Commander-Unified-'+$version+'-Windows-x64.exe')
-          & ./test/unified-windows-same-family-upgrade-smoke.ps1 -OldInstaller $old -CandidateInstaller $new -ExpectGuardedDenial
+          & ./test/unified-windows-same-family-upgrade-smoke.ps1 -OldInstaller $old -CandidateInstaller $new -ExpectGuardedDenial -QualifyHostedOneShotHandoff
           if($LASTEXITCODE -ne 0){throw 'RC012_NSIS_STANDALONE_DENIAL_QA_FAILED'}

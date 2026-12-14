@@ -400,6 +400,13 @@ export async function executeNativeTransaction({
     // authority. The adapter may record bounded native Task observations,
     // never grant consent or manufacture an OS effect receipt.
     const effectContext=Object.freeze({
+      // Exact native approval is available only within this journal-bound
+      // effect. Never persist this temporary receipt in a manifest or registry.
+      nativeOwnerApproval:Object.freeze({
+        kind:granted.kind,transactionId:granted.transactionId,
+        approved:granted.approved
+      }),
+      nativeOwnerAction:action,
       async recordOwnerTaskAction({stage,receipt,version,target}={}){
         assert(spec.platform==='windows'&&spec.installationKind==='upgrade'
           &&['OWNER_TASK_ACTION_PREIMAGE','OWNER_TASK_ACTION_CHANGE_INTENT',

@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
-import {spawnSync} from 'node:child_process';
+import {spawn,spawnSync} from 'node:child_process';
 import {hashBoundNativeCandidate,windowsNativePowerShell} from './signed-native-provenance.mjs';
 export {windowsNativePowerShell};
 
@@ -172,6 +172,44 @@ function ps(script,run,{timeoutMs=30000}={}){
   const enc=Buffer.from(script,'utf16le').toString('base64');
   return run(windowsNativePowerShell(),['-NoLogo','-NoProfile','-NonInteractive',
     '-EncodedCommand',enc],{timeoutMs}).stdout;
+}
+// An authorized NSIS upgrade needs a responsive Node named-pipe broker
+// while Windows PowerShell 5.1 waits for the child installer. Never invoke
+// the synchronous runner during that broker window. No shell interpretation,
+// external elevation or Owner Task modification is performed here.
+function runWindowsNsisPowerShellAsync(script,env){
+  check(typeof script==='string'&&script.length>0&&script.length<16384
+    &&env&&/^rc012-native-nsis-[a-f0-9]{48}$/.test(env.RC012_NATIVE_NSIS_PIPE??'')
+    &&HASH.test(env.RC012_NATIVE_NSIS_NONCE??''),
+    'RC012_NSIS_OWNER_HANDOFF_LAUNCH_INVALID');
+  const encoded=Buffer.from(script,'utf16le').toString('base64');
+  return new Promise((resolve,reject)=>{
+    const child=spawn(windowsNativePowerShell(),[
+      '-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',encoded
+    ],{windowsHide:true,timeout:180000,killSignal:'SIGKILL',
+      env:{...process.env,
+        RC012_NATIVE_NSIS_PIPE:env.RC012_NATIVE_NSIS_PIPE,
+        RC012_NATIVE_NSIS_NONCE:env.RC012_NATIVE_NSIS_NONCE}});
+    let stdout='',stderr='',overflow=false;
+    child.stdout?.on('data',data=>{
+      stdout+=data.toString('utf8');
+      if(stdout.length>2048){overflow=true;child.kill();}
+    });
+    child.stderr?.on('data',data=>{
+      stderr+=data.toString('utf8');
+      if(stderr.length>2048){overflow=true;child.kill();}
+    });
+    child.once('error',()=>reject(Object.assign(
+      Error('RC012_NSIS_OWNER_HANDOFF_PROCESS_FAILED'),
+      {code:'RC012_NSIS_OWNER_HANDOFF_PROCESS_FAILED'})));
+    child.once('close',(code,signal)=>{
+      if(overflow||signal||code!==0||stderr.trim()
+        ||stdout.trim()!=='NATIVE_NSIS_EXIT_ZERO')
+        reject(Object.assign(Error('RC012_NSIS_OWNER_HANDOFF_EFFECT_UNVERIFIED'),
+          {code:'RC012_NSIS_OWNER_HANDOFF_EFFECT_UNVERIFIED'}));
+      else resolve('NATIVE_NSIS_EXIT_ZERO');
+    });
+  });
 }
 function shaOfRuntime(raw){
   check(typeof raw==='string'&&raw.length<100000&&raw.length>0,
@@ -566,8 +604,26 @@ export function createNativeOsAdapter({
         "if($p.ExitCode -ne 0){throw 'WINDOWS_NSIS_EXIT_NONZERO'}",
         "[Console]::Out.Write('NATIVE_NSIS_EXIT_ZERO')"
       ].join('\n');
-      check(ps(script,run,{timeoutMs:180000})==='NATIVE_NSIS_EXIT_ZERO',
-        'UNIVERSAL_NATIVE_NSIS_EFFECT_FAILED');
+      if(eligible&&artifact.version===plan.candidate.version){
+        // Only the transaction's verified owner approval, exclusive journal
+        // and BOTH protected Task preimages can reach this branch. The NSIS
+        // script still denies every standalone invocation without a live
+        // one-shot named-pipe witness. This branch stays disabled by the
+        // nativePackageUpgradeImplementationAvailable gate until independent
+        // hosted positive cycle/rollback qualification is complete.
+        const {withWindowsOwnerNsisHandoff}=
+          await import('./native-windows-nsis-handoff.mjs');
+        const witnessed=await withWindowsOwnerNsisHandoff({
+          artifact,plan:{...plan,ownerApprovedAction:effectContext?.nativeOwnerAction},
+          ownerApproval:effectContext?.nativeOwnerApproval,
+          launch:env=>runWindowsNsisPowerShellAsync(script,env)
+        });
+        check(witnessed.packageHandoffVerified===true,
+          'UNIVERSAL_NATIVE_NSIS_EFFECT_FAILED');
+      }else{
+        check(ps(script,run,{timeoutMs:180000})==='NATIVE_NSIS_EXIT_ZERO',
+          'UNIVERSAL_NATIVE_NSIS_EFFECT_FAILED');
+      }
       if(eligible&&(pilot||canary)){
         const candidate=artifact.version===plan.candidate.version;
         // The new signed package must contain the qualified host. Explicit

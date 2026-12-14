@@ -265,18 +265,25 @@ test('historical Windows rollback fetch and attestation share the actual public 
 });
 
 
-test('hosted Windows QA differentiates protected standalone denial from unqualified positive upgrade',()=>{
+test('hosted Windows QA differentiates standalone denial from synthetic positive cycle and true owner acceptance',()=>{
  const wf=fs.readFileSync(new URL('../.github/workflows/unified-installer-pilot.yml',import.meta.url),'utf8');
  const smoke=fs.readFileSync(new URL('./unified-windows-same-family-upgrade-smoke.ps1',import.meta.url),'utf8');
- assert.ok(wf.includes('Windows standalone NSIS upgrade denial preserves old install (NoPromote)'));
- assert.ok(wf.includes('-CandidateInstaller $new -ExpectGuardedDenial'));
+ assert.ok(wf.includes('Windows NSIS standalone denial and hosted owner-broker rollback (NoPromote)'));
+ assert.ok(wf.includes('-CandidateInstaller $new -ExpectGuardedDenial -QualifyHostedOneShotHandoff'));
  assert.ok(!wf.includes('Prove actual same-family NSIS upgrade and rollback without live owner effects'));
  assert.ok(smoke.includes('RC012_NSIS_STANDALONE_UPGRADE_BLOCKED_OWNER_AND_BYTES_PRESERVED_PASS'));
  assert.ok(smoke.includes('RC012_NSIS_POSITIVE_UPGRADE_ROLLBACK_NOT_QUALIFIED'));
  assert.ok(smoke.includes('RC012_NSIS_STANDALONE_UPGRADE_WRONGLY_ADMITTED'));
  assert.ok(smoke.includes('ExactInstallInventory'));
  assert.ok(smoke.includes('RC012_NSIS_NATIVE_CYCLE_QA_PASS_NO_PROMOTE'),
-  'positive future cycle remains separate and is not silently declared passed');
+  'hosted positive cycle must independently prove actual old->new->old bytes');
+ assert.ok(smoke.includes('RC012_NSIS_HOSTED_SYNTHETIC_APPROVAL_ONLY_NOT_OWNER_ACCEPTANCE'));
+ assert.ok(smoke.includes('RC012_NSIS_POSITIVE_UPGRADE_ROLLBACK_NOT_QUALIFIED'));
+ assert.ok(smoke.includes('RC012_NSIS_STANDALONE_DENIAL_OLD_PACKAGE_CHANGED'));
+ const runner=fs.readFileSync(new URL('./rc012-hosted-nsis-handoff-runner.mjs',import.meta.url),'utf8');
+ assert.ok(runner.includes("process.env.GITHUB_EVENT_NAME!=='workflow_dispatch'"));
+ assert.ok(runner.includes('withWindowsOwnerNsisHandoff'));
+ assert.ok(runner.includes('HOSTED_ONLY_SYNTHETIC_NSIS_QA_V1'));
 });
 
 test('Windows historical rollback asset guard pins exact dev.88 byte length and SHA-256',()=>{

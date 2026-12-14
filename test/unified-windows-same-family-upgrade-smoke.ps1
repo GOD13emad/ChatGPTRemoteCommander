@@ -4,10 +4,14 @@
 param(
  [Parameter(Mandatory)][string]$OldInstaller,
  [Parameter(Mandatory)][string]$CandidateInstaller,
- [switch]$ExpectGuardedDenial
+ [switch]$ExpectGuardedDenial,
+ [switch]$QualifyHostedOneShotHandoff
 )
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
+if($QualifyHostedOneShotHandoff -and -not $ExpectGuardedDenial){
+ throw 'RC012_NSIS_HOSTED_POSITIVE_REQUIRES_NEGATIVE_BASELINE'
+}
 if($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_OS -ne 'Windows' -or
  $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:CI -ne 'true' -or
  [string]::IsNullOrWhiteSpace($env:GITHUB_WORKSPACE) -or
@@ -125,10 +129,23 @@ if($ExpectGuardedDenial){
   throw 'RC012_NSIS_STANDALONE_DENIAL_OLD_PACKAGE_CHANGED'
  }
  Write-Output 'RC012_NSIS_STANDALONE_UPGRADE_BLOCKED_OWNER_AND_BYTES_PRESERVED_PASS'
- Write-Output 'RC012_NSIS_POSITIVE_UPGRADE_ROLLBACK_NOT_QUALIFIED'
- return
+ if(-not $QualifyHostedOneShotHandoff){
+  Write-Output 'RC012_NSIS_POSITIVE_UPGRADE_ROLLBACK_NOT_QUALIFIED'
+  return
+ }
 }
-Invoke-Installer $new.FullName $newVersion
+if($QualifyHostedOneShotHandoff){
+ $receipt=@(& node test/rc012-hosted-nsis-handoff-runner.mjs $new.FullName $newHash 2>&1)
+ $nodeStatus=$LASTEXITCODE
+ if($nodeStatus -ne 0 -or
+    @($receipt|Where-Object {$_ -ceq 'RC012_HOSTED_SYNTHETIC_OWNER_NSIS_HANDOFF_PASS_NO_PROMOTE'}).Count -ne 1){
+  throw 'RC012_NSIS_HOSTED_ONE_SHOT_HANDOFF_NOT_VERIFIED'
+ }
+ Assert-Version $newVersion
+ Write-Output 'RC012_HOSTED_ONE_SHOT_BROKER_INSTALLED_CANDIDATE_PASS'
+}else{
+ Invoke-Installer $new.FullName $newVersion
+}
 Write-Output 'RC012_NSIS_REAL_SAME_FAMILY_UPGRADE_OWNER_PRESERVE_PASS'
 Invoke-Installer $old.FullName $oldVersion
 if((Get-FileHash $exe -Algorithm SHA256).Hash -ne $oldExeSha){
@@ -137,3 +154,4 @@ if((Get-FileHash $exe -Algorithm SHA256).Hash -ne $oldExeSha){
 Write-Output 'RC012_NSIS_REAL_SAME_FAMILY_DOWNGRADE_AND_OWNER_PRESERVE_PASS'
 Write-Output ('RC012_NSIS_QA_DIGESTS old='+$oldHash+' new='+$newHash)
 Write-Output 'RC012_NSIS_NATIVE_CYCLE_QA_PASS_NO_PROMOTE'
+if($QualifyHostedOneShotHandoff){Write-Output 'RC012_NSIS_HOSTED_SYNTHETIC_APPROVAL_ONLY_NOT_OWNER_ACCEPTANCE'}
