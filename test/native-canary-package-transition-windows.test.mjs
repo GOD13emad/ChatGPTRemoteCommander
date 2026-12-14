@@ -58,15 +58,41 @@ test('ambiguous owner config, untrusted mode or missing consent boundary fails c
     assert.throws(()=>planWindowsNativeCanarySourcePin(bytes,from,to),
       {code:'RC012_CANARY_TRANSITION_INPUT_UNTRUSTED'});
 });
+// A live observation is qualified only against an explicitly supplied,
+// independently established source/version expectation. Never infer the
+// expectation from the same installed state that the test is observing.
+function liveCanaryExpectation(env){
+  const version=env.RC012_EXPECTED_LIVE_CANARY_VERSION;
+  const sourceHead=env.RC012_EXPECTED_LIVE_CANARY_HEAD;
+  assert.ok(typeof version==='string'&&/^0\.12\.0-dev\.[1-9][0-9]*$/.test(version),
+    'RC012_LIVE_CANARY_EXPECTED_VERSION_REQUIRED');
+  assert.ok(typeof sourceHead==='string'&&/^[a-f0-9]{40}$/.test(sourceHead)&&!/^0{40}$/.test(sourceHead),
+    'RC012_LIVE_CANARY_EXPECTED_HEAD_REQUIRED');
+  return Object.freeze({version,sourceHead});
+}
+test('live Canary preflight requires explicit exact expected version and source pin before observation',()=>{
+  const good={
+    RC012_EXPECTED_LIVE_CANARY_VERSION:'0.12.0-dev.143',
+    RC012_EXPECTED_LIVE_CANARY_HEAD:OLD
+  };
+  assert.deepEqual(liveCanaryExpectation(good),{version:'0.12.0-dev.143',sourceHead:OLD});
+  for(const version of [undefined,'latest','0.12.1','0.12.0-dev.0','0.12.0-dev.0143'])
+    assert.throws(()=>liveCanaryExpectation({...good,RC012_EXPECTED_LIVE_CANARY_VERSION:version}),
+      /RC012_LIVE_CANARY_EXPECTED_VERSION_REQUIRED/);
+  for(const sourceHead of [undefined,'0'.repeat(40),'a'.repeat(39),'A'.repeat(40)])
+    assert.throws(()=>liveCanaryExpectation({...good,RC012_EXPECTED_LIVE_CANARY_HEAD:sourceHead}),
+      /RC012_LIVE_CANARY_EXPECTED_HEAD_REQUIRED/);
+});
 test('live owner Canary preflight never starts Task or changes config (opt-in)',{
   skip:process.platform!=='win32'||process.env.RC012_VALIDATE_LIVE_CANARY!=='1'
 },async()=>{
+  const expected=liveCanaryExpectation(process.env);
   const session=await prepareWindowsCanaryPackageTransition({
-    installedVersion:'0.12.0-dev.113',
+    installedVersion:expected.version,
     runPowerShell:()=>{throw Error('READ_ONLY_LIVE_PREFLIGHT_MUST_NOT_EFFECT')}
   });
-  assert.equal(session?.originalVersion,'0.12.0-dev.113');
-  assert.match(session?.originalHead,/^[a-f0-9]{40}$/);
+  assert.equal(session?.originalVersion,expected.version);
+  assert.equal(session?.originalHead,expected.sourceHead);
   assert.equal(session?.wasRunning,true);
 });
 
