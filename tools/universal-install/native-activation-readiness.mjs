@@ -5,7 +5,7 @@ import {createNativeOsAdapter,nativePackageUpgradeImplementationAvailable} from 
 import {createNativeLinuxProductionService} from './native-production-systemd.mjs';
 import {observeLinuxActivationWitness} from './native-activation-witness.mjs';
 import {createNativeWindowsOwnerService} from './native-production-windows.mjs';
-import {inspectWindowsNativeOwnerCanary,WINDOWS_CANARY_ATTESTATION_SCHEMA}
+import {readInstalledWindowsCanary,inspectWindowsNativeOwnerCanary,WINDOWS_CANARY_ATTESTATION_SCHEMA}
   from './native-owner-runtime-windows.mjs';
 
 export const NATIVE_READINESS_SCHEMA='rc012-native-activation-readiness-v1';
@@ -71,6 +71,7 @@ export async function inspectNativeActivationReadiness({
   linuxServiceFactory=createNativeLinuxProductionService,
   windowsServiceFactory=createNativeWindowsOwnerService,
   windowsCanaryProbe=inspectWindowsNativeOwnerCanary,
+  windowsBindingProbe=readInstalledWindowsCanary,
   witnessProbe=observeLinuxActivationWitness
 }={}){
   if(!['windows','linux'].includes(platform))
@@ -117,6 +118,15 @@ export async function inspectNativeActivationReadiness({
     }catch(error){
       serviceState='UNKNOWN';
       serviceReason=reason(error,'RC012_WINDOWS_OWNER_TASK_OBSERVATION_UNAVAILABLE');
+    }
+    // A stopped, registered Canary can still be diagnosed without starting it.
+    // This pinned binding read has no effects and cannot prove live transport.
+    if(windowsOwnerTaskRegistered&&serviceState==='REGISTERED_READ_ONLY_CANARY'
+      &&!candidateTaskRunning&&packageIntegrityVerified){
+      try{await windowsBindingProbe();}
+      catch(error){
+        serviceReason=reason(error,'RC012_WINDOWS_CANARY_BINDING_OBSERVATION_UNAVAILABLE');
+      }
     }
     // Task registration is NOT sufficient. A single pinned real-process
     // observer composes package source, owner SID, parent launcher, HTTP,

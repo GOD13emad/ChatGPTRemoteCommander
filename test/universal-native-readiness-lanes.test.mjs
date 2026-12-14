@@ -198,3 +198,31 @@ test('Windows source, identity, privilege and client claims cannot forge readine
   assert.equal(r.readiness.privilegedTools.ready,false);
  }
 });
+
+
+// Stopped task diagnostic must not invoke runtime or turn a source match into readiness.
+test('stopped Windows Canary reports stale pin without starting runtime or granting effects',async()=>{
+  for(const code of ['RC_NATIVE_CANARY_SOURCE_PIN_MISMATCH','RC_NATIVE_CANARY_CONFIG_NOT_QUALIFIED',null]){
+    let bindingReads=0,runtimeReads=0;
+    const r=await inspectNativeActivationReadiness({
+      platform:'windows',
+      packageFactory:()=>({snapshot:async()=>({
+        registeredInstallCount:1,integrityVerified:true,
+        version:'0.12.0-dev.143',runtime:{fingerprint:'a'.repeat(64)}
+      })}),
+      windowsServiceFactory:()=>({read:()=>({
+        scope:'REGISTERED_READ_ONLY_CANARY',taskRegistered:true,ownerBound:true,
+        schedulerRunning:false,runtimeVerified:false,changesApplied:false
+      })}),
+      windowsBindingProbe:async()=>{bindingReads++;if(code)throw Object.assign(Error(code),{code});},
+      windowsCanaryProbe:async()=>{runtimeReads++;throw Error('UNEXPECTED_RUNTIME_PROBE');}
+    });
+    assert.equal(bindingReads,1);
+    assert.equal(runtimeReads,0);
+    assert.equal(r.serviceReason,code??'RC012_WINDOWS_OWNER_TASK_RUNTIME_NOT_VERIFIED');
+    assert.equal(r.nativeCandidateServiceObserved,false);
+    assert.equal(r.readiness.nativeCanary.ready,false);
+    assert.equal(r.ownerConsentGranted,false);
+    assert.equal(r.changesApplied,false);
+  }
+});

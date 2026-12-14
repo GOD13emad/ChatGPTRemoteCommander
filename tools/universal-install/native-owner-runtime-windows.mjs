@@ -49,6 +49,33 @@ function sourceFile(base,manifest,name,max=524288){
     fail('RC_NATIVE_CANARY_SOURCE_FILE_NOT_PINNED');
   return bytes;
 }
+// Pure diagnostic shared by the pinned reader. Never returns a repaired pin.
+export function assertWindowsCanaryConfigBinding(config,manifest){
+  const opts=config?.nativeOwnerService;
+  let coreProfile;
+  try {
+    const id=proposedOwnerProfile(opts?.tunnelProfile);
+    coreProfile=id==='chatgpt-remote-commander'?'default':id;
+  }catch{fail('RC_NATIVE_CANARY_CONFIG_NOT_QUALIFIED');}
+  if(manifest?.schema!==2||!COMMIT.test(manifest.head??'')
+    ||!Number.isSafeInteger(manifest.count)||manifest.count<100
+    ||!config||config.host!=='127.0.0.1'
+    ||config.instance?.profile!==coreProfile||config.instance?.isolated!==true
+    ||config.requireTrustedIngress!==true
+    ||config.powerMode?.enabled!==false
+    ||config.autoUpdate?.enabled!==false
+    ||opts?.schema!=='rc012-windows-owner-canary-v1'
+    ||!COMMIT.test(opts.sourceHead??'')
+    ||typeof opts.tunnelProfile!=='string'||!PROFILE.test(opts.tunnelProfile)
+    ||['.','..'].includes(opts.tunnelProfile)
+    ||!Number.isSafeInteger(config.port)||config.port<49152||config.port>65535
+    ||!Number.isSafeInteger(opts.httpsPort)||opts.httpsPort<49152
+    ||opts.httpsPort>65535||opts.httpsPort===config.port)
+    fail('RC_NATIVE_CANARY_CONFIG_NOT_QUALIFIED');
+  if(opts.sourceHead!==manifest.head)
+    fail('RC_NATIVE_CANARY_SOURCE_PIN_MISMATCH');
+}
+
 export async function readInstalledWindowsCanary({
   resolveRoaming=resolveWindowsNativeOwnerRoamingDirectory
 }={}){
@@ -75,27 +102,8 @@ export async function readInstalledWindowsCanary({
   try{config=JSON.parse(raw.toString('utf8'));}catch{
     fail('RC_NATIVE_CANARY_CONFIG_INVALID');
   }
-  const opts=config?.nativeOwnerService;
-  let coreProfile;
-  try {
-    const id=proposedOwnerProfile(opts?.tunnelProfile);
-    coreProfile=id==='chatgpt-remote-commander'?'default':id;
-  }catch{fail('RC_NATIVE_CANARY_CONFIG_NOT_QUALIFIED');}
-  if(manifest?.schema!==2||!COMMIT.test(manifest.head??'')
-    ||!Number.isSafeInteger(manifest.count)||manifest.count<100
-    ||!config||config.host!=='127.0.0.1'
-    ||config.instance?.profile!==coreProfile||config.instance?.isolated!==true
-    ||config.requireTrustedIngress!==true
-    ||config.powerMode?.enabled!==false
-    ||config.autoUpdate?.enabled!==false
-    ||opts?.schema!=='rc012-windows-owner-canary-v1'
-    ||opts.sourceHead!==manifest.head
-    ||typeof opts.tunnelProfile!=='string'||!PROFILE.test(opts.tunnelProfile)
-    ||['.','..'].includes(opts.tunnelProfile)
-    ||!Number.isSafeInteger(config.port)||config.port<49152||config.port>65535
-    ||!Number.isSafeInteger(opts.httpsPort)||opts.httpsPort<49152
-    ||opts.httpsPort>65535||opts.httpsPort===config.port)
-    fail('RC_NATIVE_CANARY_CONFIG_NOT_QUALIFIED');
+  assertWindowsCanaryConfigBinding(config,manifest);
+  const opts=config.nativeOwnerService;
   // Do not infer the installed executable/source from package metadata alone.
   sourceFile(core,manifest,'src/server-v0.3.mjs');
   sourceFile(core,manifest,

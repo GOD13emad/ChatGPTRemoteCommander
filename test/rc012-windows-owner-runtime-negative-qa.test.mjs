@@ -195,3 +195,23 @@ test('task registration failures never perform name-addressed destructive cleanu
   assert.doesNotMatch(cleanup,/\b(?:Stop|Unregister|Disable)-ScheduledTask\b/);
   assert.match(cleanup,/throw \$original/);
 });
+
+test('strict binding distinguishes stale valid pin from malformed config without repair',async()=>{
+  const {assertWindowsCanaryConfigBinding}=await import('../tools/universal-install/native-owner-runtime-windows.mjs');
+  const head='a'.repeat(40),old='b'.repeat(40);
+  const manifest={schema:2,head,count:486};
+  const config={host:'127.0.0.1',port:53201,
+    instance:{profile:'default',isolated:true},requireTrustedIngress:true,
+    powerMode:{enabled:false},autoUpdate:{enabled:false},
+    nativeOwnerService:{schema:'rc012-windows-owner-canary-v1',
+      sourceHead:old,tunnelProfile:'chatgpt-remote-commander',httpsPort:53202}};
+  const before=JSON.stringify(config);
+  assert.throws(()=>assertWindowsCanaryConfigBinding(config,manifest),
+    {code:'RC_NATIVE_CANARY_SOURCE_PIN_MISMATCH'});
+  assert.equal(JSON.stringify(config),before);
+  assert.throws(()=>assertWindowsCanaryConfigBinding({...config,host:'0.0.0.0'},manifest),
+    {code:'RC_NATIVE_CANARY_CONFIG_NOT_QUALIFIED'});
+  assert.throws(()=>assertWindowsCanaryConfigBinding({...config,nativeOwnerService:{...config.nativeOwnerService,sourceHead:'bad'}},manifest),
+    {code:'RC_NATIVE_CANARY_CONFIG_NOT_QUALIFIED'});
+  assert.doesNotThrow(()=>assertWindowsCanaryConfigBinding({...config,nativeOwnerService:{...config.nativeOwnerService,sourceHead:head}},manifest));
+});
