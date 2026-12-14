@@ -226,3 +226,46 @@ test('stopped Windows Canary reports stale pin without starting runtime or grant
     assert.equal(r.changesApplied,false);
   }
 });
+
+test('readiness identifies Windows version-only evidence separately from complete package provenance',async()=>{
+  const r=await windowsObservedFixture(verifiedWindowsCanary());
+  assert.equal(r.packageEvidenceScope,'WINDOWS_REGISTRATION_VERSION_MATCH');
+  assert.equal(r.fullInstalledPackageIdentityVerified,false);
+  assert.equal(r.publisherSignatureVerified,false);
+  assert.equal(r.productionActivationAuthorized,false);
+  assert.equal(r.nativeCandidateServiceObserved,true);
+});
+
+test('Linux retained configuration is not clean package absence',async()=>{
+  const snapshot={registeredInstallCount:0,version:null,integrityVerified:true,
+    residualConfigurationRetained:true,runtime:{fingerprint:'b'.repeat(64)}};
+  const inspect=async p=>inspectNativeActivationReadiness({
+    platform:'linux',packageFactory:()=>({snapshot:async()=>p}),
+    linuxServiceFactory:()=>({read:()=>{throw Error('NO_SERVICE');}})
+  });
+  const r=await inspect(snapshot);
+  assert.equal(r.packageState,'REMOVED_CONFIG_RETAINED');
+  assert.equal(r.packageEvidenceScope,'LINUX_RETAINED_CONFIGURATION');
+  assert.equal(r.packageIntegrityVerified,false);
+  assert.equal(r.fullInstalledPackageIdentityVerified,false);
+  assert.equal(r.changesApplied,false);
+  const {residualConfigurationRetained,...clean}=snapshot;
+  const a=await inspect(clean);
+  assert.equal(a.packageState,'NOT_INSTALLED');
+  assert.equal(a.packageEvidenceScope,'NATIVE_ABSENCE_OBSERVED');
+  const malformed=await inspect({...snapshot,registeredInstallCount:1,version:'0.12.0-dev.152'});
+  assert.equal(malformed.packageState,'UNKNOWN');
+  assert.equal(malformed.packageEvidenceScope,'UNVERIFIED');
+});
+
+test('Linux package database integrity is not publisher provenance',async()=>{
+  const r=await inspectNativeActivationReadiness({
+    platform:'linux',packageFactory:()=>({snapshot:async()=>({
+      registeredInstallCount:1,version:'0.12.0-dev.152',integrityVerified:true,
+      runtime:{fingerprint:'b'.repeat(64)}})}),
+    linuxServiceFactory:()=>({read:()=>{throw Error('NO_SERVICE');}})
+  });
+  assert.equal(r.packageEvidenceScope,'LINUX_DPKG_VERIFY');
+  assert.equal(r.fullInstalledPackageIdentityVerified,false);
+  assert.equal(r.publisherSignatureVerified,false);
+});

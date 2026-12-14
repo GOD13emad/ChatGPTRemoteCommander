@@ -18,10 +18,13 @@ function reason(error,fallback){
     /^(?:RC012|UNIVERSAL|RC_NATIVE|NATIVE_CONNECTION|CONNECTION)_([A-Z0-9]+_){1,14}[A-Z0-9]{1,60}$/.test(c)
     ?c:fallback;
 }
-function validPackage(p){
+function validPackage(p,platform){
   return p && typeof p==='object' &&
     [0,1].includes(p.registeredInstallCount) &&
     typeof p.integrityVerified==='boolean' &&
+    (p.residualConfigurationRetained===undefined ||
+      (platform==='linux' && p.registeredInstallCount===0 &&
+        p.residualConfigurationRetained===true)) &&
     SHA.test(p.runtime?.fingerprint??'') &&
     (p.registeredInstallCount===0?p.version===null:
       typeof p.version==='string'&&p.version.length<=64&&VERSION.test(p.version));
@@ -79,12 +82,24 @@ export async function inspectNativeActivationReadiness({
       {code:'RC012_READINESS_UNSUPPORTED_PLATFORM'});
   let installedVersion=null,packageState='UNKNOWN',packageReason=null;
   let packageIntegrityVerified=false,ownerRuntimeObserved=false;
+  let packageEvidenceScope='UNVERIFIED';
   try{
     const p=await packageFactory({platform}).snapshot();
-    if(!validPackage(p))throw Error('RC012_READINESS_PACKAGE_SNAPSHOT_UNTRUSTED');
+    if(!validPackage(p,platform))throw Error('RC012_READINESS_PACKAGE_SNAPSHOT_UNTRUSTED');
     installedVersion=p.version;
-    packageState=p.registeredInstallCount===1?'INSTALLED':'NOT_INSTALLED';
+    packageState=p.registeredInstallCount===1?'INSTALLED':
+      p.residualConfigurationRetained===true?'REMOVED_CONFIG_RETAINED':'NOT_INSTALLED';
+    // Retain the legacy local-adapter boolean for existing read-only lanes.
+    // On Windows this is registry/executable version correspondence, not
+    // a file-byte scan. On Linux dpkg verifies against its local database,
+    // not an independently authenticated publisher/release inventory.
     packageIntegrityVerified=p.registeredInstallCount===1 && p.integrityVerified===true;
+    if(p.integrityVerified===true){
+      packageEvidenceScope=p.residualConfigurationRetained===true
+        ?'LINUX_RETAINED_CONFIGURATION':p.registeredInstallCount===0
+          ?'NATIVE_ABSENCE_OBSERVED':platform==='windows'
+            ?'WINDOWS_REGISTRATION_VERSION_MATCH':'LINUX_DPKG_VERIFY';
+    }
     ownerRuntimeObserved=SHA.test(p.runtime.fingerprint);
   }catch(e){packageReason=reason(e,'RC012_READINESS_PACKAGE_OBSERVATION_UNAVAILABLE');}
   let serviceState=platform==='windows'?'NOT_YET_QUALIFIED':'UNKNOWN';
@@ -199,7 +214,8 @@ export async function inspectNativeActivationReadiness({
     'mainChatConnectorCutoverRequired'];
   return Object.freeze({
     schema:NATIVE_READINESS_SCHEMA,platform,
-    installedVersion,packageState,packageIntegrityVerified,
+    installedVersion,packageState,packageIntegrityVerified,packageEvidenceScope,
+    fullInstalledPackageIdentityVerified:false,publisherSignatureVerified:false,
     ownerRuntimeObserved,packageReason,
     serviceState,serviceReason,nativeCandidateServiceObserved,windowsOwnerTaskRegistered,
     legacyCoreProtected,tunnelProfile,witnessState,witnessReason,
