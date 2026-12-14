@@ -131,8 +131,15 @@ function Remove-ObservedNative($snapshot,[string]$version){
  if((Invoke-Native $uninstaller) -ne 0){throw 'RC012_RECOVERY_UNINSTALL_FAILED'}
  # NSIS can finish its self-delete asynchronously; observe, never delete.
  $deadline=[DateTime]::UtcNow.AddSeconds(30)
- while((Test-Path -LiteralPath $install) -and [DateTime]::UtcNow -lt $deadline){Start-Sleep -Milliseconds 250}
- if((Test-Path -LiteralPath $install) -or (Test-Path -LiteralPath $key)){throw 'RC012_RECOVERY_NATIVE_ABSENCE_UNVERIFIED'}
+ do {
+  $directoryPresent=Test-Path -LiteralPath $install
+  $registrationPresent=Test-Path -LiteralPath $key
+  if(!$directoryPresent -and !$registrationPresent){break}
+  if([DateTime]::UtcNow -ge $deadline){break}
+  Start-Sleep -Milliseconds 250
+ } while($true)
+ Write-Output (@{status='RC012_RECOVERY_NATIVE_ABSENCE_OBSERVATION';version=$version;directoryPresent=$directoryPresent;registrationPresent=$registrationPresent}|ConvertTo-Json -Compress)
+ if($directoryPresent -or $registrationPresent){throw 'RC012_RECOVERY_NATIVE_ABSENCE_UNVERIFIED'}
  Assert-NoNativeOwner
 }
 Assert-NoNativeOwner
