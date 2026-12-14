@@ -576,3 +576,63 @@ test('Windows standalone package support is fresh only; Linux support is unchang
   for(const installationKind of ['fresh','upgrade'])
     assert.doesNotThrow(()=>l.assertPackageTransitionAdmitted({installationKind}));
 });
+
+
+test('Windows clean-absence probe rejects residual install directories and Native owner profiles',async t=>{
+  const root=fs.mkdtempSync(path.join(os.homedir(),'rc-native-absence-qa-'));
+  const home=path.join(root,'native-owner');
+  const local=path.join(home,'AppData','Local');
+  const roaming=path.join(home,'AppData','Roaming');
+  const app=path.join(local,'Programs','remote-commander-unified');
+  const profiles=path.join(roaming,'ChatGPTRemoteCommander','unified-profiles');
+  const pairs=path.join(roaming,'ChatGPTRemoteCommander','private-pair');
+  const old=process.env.LOCALAPPDATA,oldRoaming=process.env.APPDATA;
+  const native=os.userInfo();
+  t.mock.method(os,'userInfo',()=>({...native,homedir:home}));
+  t.after(()=>{
+    t.mock.restoreAll();
+    if(old===undefined)delete process.env.LOCALAPPDATA;
+    else process.env.LOCALAPPDATA=old;
+    if(oldRoaming===undefined)delete process.env.APPDATA;
+    else process.env.APPDATA=oldRoaming;
+    fs.rmSync(root,{recursive:true,force:true});
+  });
+  process.env.LOCALAPPDATA=local;
+  process.env.APPDATA=roaming;
+  let absenceProbe;
+  const adapter=createNativeOsAdapter({platform:'windows',architecture:'x64',
+    run:(binary,args)=>{
+      const script=Buffer.from(args.at(-1),'base64').toString('utf16le');
+      if(script.includes('Get-ChildItem')){
+        const start=script.indexOf('$bin=Join-Path ');
+        const end=script.indexOf('$v=Get-ItemProperty -LiteralPath $hits[0].PSPath');
+        assert.ok(start>=0&&end>start);
+        absenceProbe="$ErrorActionPreference='Stop'\n$hits=@()\n"+script.slice(start,end);
+        return {code:0,stdout:'ABSENT',stderr:''};
+      }
+      return {code:0,stdout:'f'.repeat(64),stderr:''};
+    }
+  });
+  await adapter.snapshot();
+  assert.match(absenceProbe,/\$installRoot/);
+  assert.match(absenceProbe,/unified-profiles/);
+  assert.match(absenceProbe,/\$ownerProfiles/);
+  assert.doesNotMatch(absenceProbe,/Start-Process|Remove-Item|Set-Item/);
+  if(process.platform!=='win32')return;
+  // Execute only the filesystem-observation fragment against a temporary home.
+  // No registry read/write, native installer, real owner state or service access.
+  const observe=()=>spawnSync(windowsNativePowerShell(),[
+    '-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',
+    Buffer.from(absenceProbe,'utf16le').toString('base64')
+  ],{encoding:'utf8',windowsHide:true,timeout:8000});
+  const clean=observe();
+  assert.equal(clean.status,0,clean.stderr);
+  assert.equal(clean.stdout.trim(),'ABSENT');
+  for(const residual of [app,profiles,pairs]){
+    fs.mkdirSync(residual,{recursive:true});
+    const refused=observe();
+    assert.notEqual(refused.status,0,residual);
+    assert.match(refused.stderr,/COMMANDER_FRESH_OWNER_STATE_PRESENT/);
+    fs.rmdirSync(residual);
+  }
+});

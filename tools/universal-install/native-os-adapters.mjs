@@ -401,9 +401,15 @@ export function createNativeOsAdapter({
         "if($legacy -or $machine -or $legacyMachine -or $legacyWow)"+
           "{[Console]::Out.Write('LEGACY_MIGRATION_REQUIRED');exit 0}",
         "$bin=Join-Path "+shellQuote(windowsOwnerInstallDir())+" 'Remote Commander.exe'",
+        "$installRoot=Split-Path -Parent $bin",
         "$ownerPairs=Join-Path "+shellQuote(path.join(os.userInfo().homedir,'AppData','Roaming'))+" 'ChatGPTRemoteCommander\\private-pair'",
+        "$ownerProfiles=Join-Path "+shellQuote(path.join(os.userInfo().homedir,'AppData','Roaming'))+" 'ChatGPTRemoteCommander\\unified-profiles'",
         "if($hits.Count -eq 0){",
-        " if((Test-Path -LiteralPath $bin) -or (Test-Path -LiteralPath $ownerPairs))"+
+        // NSIS can remove the executable before its directory or owner state.
+        // Do not classify a partial removal as a clean fresh baseline.
+        " if((Test-Path -LiteralPath $installRoot -ErrorAction Stop) -or "+
+          "(Test-Path -LiteralPath $ownerPairs -ErrorAction Stop) -or "+
+          "(Test-Path -LiteralPath $ownerProfiles -ErrorAction Stop))"+
           "{throw 'COMMANDER_FRESH_OWNER_STATE_PRESENT'}",
         " [Console]::Out.Write('ABSENT');exit 0",
         "}",
