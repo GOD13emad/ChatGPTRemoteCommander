@@ -101,3 +101,77 @@ foreach($name in $before.files.Keys){
 if((Read-Registration) -cne $registration){throw 'RC012_BASELINE_DENIAL_REGISTRATION_CHANGED'}
 Assert-Markers
 Write-Output (@{status='RC012_STANDALONE_DENIAL_PRESERVES_HISTORICAL_BASELINE_PASS';nativeExitCode=$denial;payloadFilesVerified=526;installedFilesVerified=$before.files.Count;uninstallerSha256=$before.files['Uninstall Remote Commander.exe'].sha256;registryUnchanged=$true;syntheticMarkersUnchanged=$true;upgradeVerified=$false;ownerTaskPreservationVerified=$false;stablePromotionAllowed=$false}|ConvertTo-Json -Compress)
+
+# Native uninstall/reinstall recovery is distinct from in-place upgrade.
+# Only this disposable host without native owner profiles/tasks is eligible.
+function Assert-NoNativeOwner {
+ $paths=@((Join-Path $roaming 'unified-profiles'),(Join-Path $roaming 'private-pair'))
+ foreach($p in $paths){if(Test-Path -LiteralPath $p){throw 'RC012_RECOVERY_NATIVE_OWNER_PRESENT'}}
+ $tasks=@(Get-ScheduledTask -ErrorAction Stop|Where-Object {$_.TaskName -like 'ChatGPTRemoteCommander*' -or $_.TaskName -like 'RemoteCommander*'})
+ if($tasks.Count){throw 'RC012_RECOVERY_OWNER_TASK_PRESENT'}
+ Assert-Markers
+}
+function Assert-TreeEquals($expected,$actual){
+ if($expected.files.Count -ne $actual.files.Count -or
+  ($expected.directories -join '|') -cne ($actual.directories -join '|')){throw 'RC012_RECOVERY_TREE_CHANGED'}
+ foreach($name in $expected.files.Keys){
+  if(!$actual.files.Contains($name) -or $actual.files[$name].bytes -ne $expected.files[$name].bytes -or
+    $actual.files[$name].sha256 -cne $expected.files[$name].sha256){throw 'RC012_RECOVERY_FILE_CHANGED'}
+ }
+}
+function Remove-ObservedNative($snapshot,[string]$version){
+ Assert-NoNativeOwner
+ $r=Get-ItemProperty -LiteralPath $key
+ if($r.DisplayVersion -cne $version){throw 'RC012_RECOVERY_VERSION_DRIFT'}
+ Assert-TreeEquals $snapshot (Read-Tree $install)
+ $uninstaller=Join-Path $install 'Uninstall Remote Commander.exe'
+ $u=Get-Item -LiteralPath $uninstaller -Force
+ if($u.PSIsContainer -or $u.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint) -or
+  (Sha $uninstaller) -cne $snapshot.files['Uninstall Remote Commander.exe'].sha256){throw 'RC012_RECOVERY_UNINSTALLER_DRIFT'}
+ if((Invoke-Native $uninstaller) -ne 0){throw 'RC012_RECOVERY_UNINSTALL_FAILED'}
+ # NSIS can finish its self-delete asynchronously; observe, never delete.
+ $deadline=[DateTime]::UtcNow.AddSeconds(30)
+ while((Test-Path -LiteralPath $install) -and [DateTime]::UtcNow -lt $deadline){Start-Sleep -Milliseconds 250}
+ if((Test-Path -LiteralPath $install) -or (Test-Path -LiteralPath $key)){throw 'RC012_RECOVERY_NATIVE_ABSENCE_UNVERIFIED'}
+ Assert-NoNativeOwner
+}
+Assert-NoNativeOwner
+if($before.files['Uninstall Remote Commander.exe'].sha256 -cne '6e80659b4e077c3e5929c7301116b41a0379cf6f59c90cf96186beb87cd48ab2'){throw 'RC012_RECOVERY_HISTORICAL_UNINSTALLER_PIN_MISMATCH'}
+# Independently attested candidate archive: validate the entire selected payload
+# against the installed tree, not only the registration's version.
+$zip=Join-Path $env:ProgramFiles '7-Zip\7z.exe'
+if(!(Test-Path -LiteralPath $zip -PathType Leaf)){throw 'RC012_RECOVERY_EXTRACTOR_MISSING'}
+$refNew=Join-Path $dest 'candidate-reference'
+if(Test-Path -LiteralPath $refNew){throw 'RC012_RECOVERY_REFERENCE_EXISTS'}
+New-Item -ItemType Directory -Path $refNew|Out-Null
+& $zip x -t7z -y "-o$refNew" $new | Out-Null
+if($LASTEXITCODE){throw 'RC012_RECOVERY_EXTRACT_FAILED'}
+$candidateReference=Read-Tree $refNew
+if($candidateReference.files.Count -lt 526){throw 'RC012_RECOVERY_CANDIDATE_REFERENCE_INCOMPLETE'}
+$manifest=Get-Content -LiteralPath (Join-Path $refNew 'resources\core\source-manifest.json') -Raw|ConvertFrom-Json
+if($manifest.head -cne 'e2c55d77ee7248b78b17363a5d2765760e5c433e' -or $manifest.count -ne 486){throw 'RC012_RECOVERY_CANDIDATE_SOURCE_DRIFT'}
+# The ordinary native uninstaller and installer are used as documented.
+# No directory/registry removal by the test, no profile relocation or guard exception.
+Remove-ObservedNative $before '0.12.0-dev.88'
+Write-Output 'RC012_RECOVERY_HISTORICAL_NATIVE_ABSENCE_PASS'
+if((Sha $new) -cne 'bcf5fb1dfa8d93b7448706c6a77d385bcefdfc051c13efb1aa16378a884419c3'){throw 'RC012_RECOVERY_CANDIDATE_DRIFT'}
+if((Invoke-Native $new) -ne 0){throw 'RC012_RECOVERY_CANDIDATE_FRESH_INSTALL_FAILED'}
+$installedNew=Read-Tree $install
+$r=Get-ItemProperty -LiteralPath $key
+if($r.DisplayVersion -cne '0.12.0-dev.152'){throw 'RC012_RECOVERY_CANDIDATE_REGISTRATION_DRIFT'}
+foreach($name in $candidateReference.files.Keys){
+ if(!$installedNew.files.Contains($name) -or $installedNew.files[$name].sha256 -cne $candidateReference.files[$name].sha256 -or
+  $installedNew.files[$name].bytes -ne $candidateReference.files[$name].bytes){throw "RC012_RECOVERY_CANDIDATE_FILE_MISMATCH $name"}
+}
+$extra=@($installedNew.files.Keys|Where-Object {!$candidateReference.files.Contains($_)})
+if($extra.Count -ne 1 -or $extra[0] -cne 'Uninstall Remote Commander.exe'){throw 'RC012_RECOVERY_CANDIDATE_EXTRA_FILES'}
+Assert-NoNativeOwner
+Write-Output ('RC012_RECOVERY_CANDIDATE_FRESH_PAYLOAD_PASS count='+$candidateReference.files.Count)
+Remove-ObservedNative $installedNew '0.12.0-dev.152'
+if((Sha $old) -cne 'a3440414849c474b981d45cc4aa1fb33cf984ebc0a3cfb5ce4ec53e2f550ffaa'){throw 'RC012_RECOVERY_HISTORICAL_DRIFT'}
+if((Invoke-Native $old) -ne 0){throw 'RC012_RECOVERY_HISTORICAL_REINSTALL_FAILED'}
+$restored=Read-Tree $install
+Assert-TreeEquals $before $restored
+if((Read-Registration) -cne $registration){throw 'RC012_RECOVERY_RESTORED_REGISTRY_CHANGED'}
+Assert-NoNativeOwner
+Write-Output (@{status='RC012_DISPOSABLE_NATIVE_UNINSTALL_REINSTALL_RECOVERY_PASS';historicalFilesRestored=$restored.files.Count;candidatePayloadFilesVerified=$candidateReference.files.Count;registryRestored=$true;syntheticMarkersPreserved=$true;inPlaceUpgradeVerified=$false;liveOwnerProfilePreservationVerified=$false;ownerTaskPreservationVerified=$false;stablePromotionAllowed=$false}|ConvertTo-Json -Compress)
