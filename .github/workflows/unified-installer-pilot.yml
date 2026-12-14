@@ -28,6 +28,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   package:
+    if: github.ref != 'refs/heads/qa/rc012-dev152-windows-baseline-20261214'
     name: ${{ matrix.os }} — source-pinned installer
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
@@ -372,6 +373,7 @@ jobs:
 
 
   linux-owner-credential-qa:
+    if: github.ref != 'refs/heads/qa/rc012-dev152-windows-baseline-20261214'
     # systemd-creds --user is available since systemd v256, not Noble's v255.
     # This is a REQUIRED separate native-owner custody acceptance, not a
     # package-compatibility skip and never an authorization for release.
@@ -580,3 +582,44 @@ jobs:
           $new=Join-Path $env:RUNNER_TEMP ('rc012-new-nsis/Remote-Commander-Unified-'+$version+'-Windows-x64.exe')
           & ./test/unified-windows-same-family-upgrade-smoke.ps1 -OldInstaller $old -CandidateInstaller $new
           if($LASTEXITCODE -ne 0){throw 'RC012_NSIS_SAME_FAMILY_NATIVE_QA_FAILED'}
+
+  # Isolated historical baseline only; no installer builds or release acceptance.
+  windows-baseline-only:
+    name: Windows historical baseline and standalone denial ONLY (NoPromote)
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'GOD13emad/ChatGPTRemoteCommander' && github.ref == 'refs/heads/qa/rc012-dev152-windows-baseline-20261214'
+    runs-on: windows-latest
+    timeout-minutes: 12
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Download and independently verify existing exact QA packages
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $repo='GOD13emad/ChatGPTRemoteCommander'
+          $dest=Join-Path $env:RUNNER_TEMP 'rc012-baseline-assets'
+          if(Test-Path -LiteralPath $dest){throw 'BASELINE_DEST_EXISTS'}
+          New-Item -ItemType Directory -Path $dest|Out-Null
+          gh run download 47609371127 --repo $repo --name rc012-historical-dev88-windows-verified-nopromote --dir $dest
+          if($LASTEXITCODE){throw 'OLD_DOWNLOAD_FAILED'}
+          gh run download 49219647414 --repo $repo --name rc-unified-windows-nsis-qa --dir $dest
+          if($LASTEXITCODE){throw 'CANDIDATE_DOWNLOAD_FAILED'}
+          $old=Join-Path $dest 'Remote-Commander-Unified-0.12.0-dev.88-Windows-x64.exe'
+          $new=Join-Path $dest 'Remote-Commander-Unified-0.12.0-dev.152-Windows-x64.exe'
+          if((Get-FileHash -LiteralPath $old -Algorithm SHA256).Hash.ToLowerInvariant() -cne 'a3440414849c474b981d45cc4aa1fb33cf984ebc0a3cfb5ce4ec53e2f550ffaa' -or
+             (Get-FileHash -LiteralPath $new -Algorithm SHA256).Hash.ToLowerInvariant() -cne 'bcf5fb1dfa8d93b7448706c6a77d385bcefdfc051c13efb1aa16378a884419c3'){throw 'ASSET_HASH_MISMATCH'}
+          gh attestation verify $old --repo $repo --source-ref refs/heads/fix/rc012-personal-node26-canary-20261201 --source-digest 17b586c0930b0051de14444696fd4de29e87ef7c --signer-workflow "$repo/.github/workflows/unified-installer-pilot.yml" --deny-self-hosted-runners
+          if($LASTEXITCODE){throw 'OLD_ATTESTATION_FAILED'}
+          gh attestation verify $new --repo $repo --source-ref refs/heads/qa/rc012-dev152-nopromote-20261214 --source-digest e2c55d77ee7248b78b17363a5d2765760e5c433e --signer-workflow "$repo/.github/workflows/unified-installer-pilot.yml" --deny-self-hosted-runners
+          if($LASTEXITCODE){throw 'CANDIDATE_ATTESTATION_FAILED'}
+      - name: Observe actual installed baseline and denial without upgrade
+        shell: pwsh
+        run: ./test/rc012-windows-historical-baseline-only.ps1
