@@ -188,6 +188,7 @@ export function markIsolatedQualificationPhases(command) {
   // These exact package-script delegations are part of the checked-in
   // qualification chains; mark them as one phase without allowing arbitrary shell.
   const approvedNestedScripts=new Set([
+    'npm run test:local-ai',
     'npm run test:v1-01-worker-grants',
     'npm run check:v1-01-hybrid-oauth',
     'npm run test:v1-01-hybrid-oauth'
@@ -321,6 +322,7 @@ export function splitWindowsQualificationCommands(command) {
   // The source-controlled check/test chains contain only Node commands plus
   // these exact nested npm scripts. Reject every other shell form.
   const approvedNestedScripts=new Set([
+    'npm run test:local-ai',
     'npm run test:v1-01-worker-grants',
     'npm run check:v1-01-hybrid-oauth',
     'npm run test:v1-01-hybrid-oauth'
@@ -338,6 +340,7 @@ export function splitWindowsQualificationCommands(command) {
  * Nested npm script names are inlined and validated, not passed through cmd/sh.
  */
 const APPROVED_NESTED_QUALIFICATION_SCRIPTS=new Set([
+  'test:local-ai',
   'test:v1-01-worker-grants',
   'check:v1-01-hybrid-oauth',
   'test:v1-01-hybrid-oauth'

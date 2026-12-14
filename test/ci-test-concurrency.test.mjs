@@ -479,6 +479,7 @@ test('Windows check and test command chains accept only the exact nested package
   assert.equal(checkPhases.length,check.split(' && ').length);
   assert.ok(checkPhases.length>90,'Windows check chain exceeds the old single-test 90-phase ceiling');
   assert.ok(checkPhases.length<=160,'Windows check chain stays within the explicit phase bound');
+  assert.ok(checkPhases.includes('npm run test:local-ai'));
   assert.ok(checkPhases.includes('npm run test:v1-01-worker-grants'));
   assert.ok(checkPhases.includes('npm run check:v1-01-hybrid-oauth'));
   let test=prioritizeSensitiveQualificationCommands(boundNodeTestConcurrency(pkg.scripts.test,1).command);
@@ -495,6 +496,7 @@ test('Windows check and test command chains accept only the exact nested package
   test=isolateWindowsAutotickRegression(test);
   const testPhases=splitWindowsQualificationCommands(test);
   assert.equal(testPhases.length,test.split(' && ').length);
+  assert.ok(testPhases.includes('npm run test:local-ai'));
   assert.ok(testPhases.includes('npm run test:v1-01-hybrid-oauth'));
 });
 
@@ -812,7 +814,7 @@ test('V012 source regression retains every pinned test exactly once with bounded
   const ranges=[...runner.matchAll(/files\.slice\((\d+),\s*(\d+)\)/g)]
     .map(match=>[Number(match[1]),Number(match[2])]);
   const scheduled=ranges.flatMap(([from,to])=>files.slice(from,to));
-  assert.equal(files.length,63,'retain 62 previous suites plus independent Windows Canary same-byte replacement regression');
+  assert.equal(files.length,64,'retain 63 preceding suites plus independent Linux official Tunnel pin regression');
   for(const required of [
     'test/v012-host-global-operation-lease.test.mjs',
     'test/v012-windows-host-global-operation-lease.test.mjs',
@@ -841,9 +843,10 @@ test('V012 source regression retains every pinned test exactly once with bounded
       'test/rc012-runtime-version-contract.test.mjs',
       'test/linux-native-owner-witness-paths.test.mjs',
       'test/native-tunnel-supervisor-linux.test.mjs',
-      'test/linux-private-tunnel-owner-pin.test.mjs'
+      'test/linux-private-tunnel-owner-pin.test.mjs',
+      'test/linux-official-tunnel-pin-upgrade.test.mjs'
   ])assert.ok(files.includes(required),'required source QA missing: '+required);
-  assert.deepEqual(ranges.slice(16),[[30,31],[31,32],[32,33],[33,34],[34,35],[35,36],[36,37],[37,38],[38,39],[39,40],[40,41],[41,42],[42,43],[43,44],[44,45],[45,46],[46,47],[47,48],[48,49],[49,50],[50,51],[51,52],[52,53],[53,54],[54,55],[55,56],[56,57],[57,58],[58,59],[59,60],[60,61],[61,62],[62,63]],
+  assert.deepEqual(ranges.slice(16),[[30,31],[31,32],[32,33],[33,34],[34,35],[35,36],[36,37],[37,38],[38,39],[39,40],[40,41],[41,42],[42,43],[43,44],[44,45],[45,46],[46,47],[47,48],[48,49],[49,50],[50,51],[51,52],[52,53],[53,54],[54,55],[55,56],[56,57],[57,58],[58,59],[59,60],[60,61],[61,62],[62,63],[63,64]],
     'new native suites execute separately without changing the prior batch indices');
   // A complete slice list can still silently misroute index-sensitive partitions.
   // Pin their identities, not merely the number and order of scheduled files.

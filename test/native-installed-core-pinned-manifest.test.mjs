@@ -11,7 +11,9 @@ import {verifyInstalledCoreAgainstPinnedManifest,verifyCompiledCore,
 const COMMIT='a'.repeat(40),TREE='b'.repeat(40);
 const digest=x=>createHash('sha256').update(x).digest('hex');
 function withFixture(run){
-  const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-pinned-core-'));
+  // Hosted Windows RUNNER_TEMP can have a drive alias. Use the physical
+  // owner-home fixture root without weakening production alias rejection.
+  const root=fs.realpathSync.native(fs.mkdtempSync(path.join(os.homedir(),'rc012-pinned-core-')));
   const coreRoot=path.join(root,'installed','core');
   const sourceManifest=path.join(root,'independently-pinned','source-manifest.json');
   fs.mkdirSync(path.join(coreRoot,'src'),{recursive:true});
