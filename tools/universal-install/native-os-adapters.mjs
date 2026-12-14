@@ -267,6 +267,12 @@ export async function recoverWindowsCanaryOrDeny(canary){
   catch{fail('RC012_CANARY_TRANSITION_RECOVERY_UNVERIFIED');}
 }
 
+// Shared read-only capability policy. This does not authorize a package effect.
+export function nativePackageUpgradeImplementationAvailable(platform){
+  check(['windows','linux'].includes(platform),'UNIVERSAL_NATIVE_PLATFORM_UNSUPPORTED');
+  return platform==='linux';
+}
+
 /** Effects are internal methods; executeNativeTransaction supplies owner
  * approval, exclusive journal and pre/post-effect reconciliation. */
 export function createNativeOsAdapter({
@@ -281,7 +287,7 @@ export function createNativeOsAdapter({
   // Do not solicit consent, quiesce owner Tasks or start an installer for
   // a transition which has no qualified reversible native implementation.
   function assertPackageTransitionAdmitted(spec){
-    check(!win||spec?.installationKind==='fresh',
+    check(nativePackageUpgradeImplementationAvailable(platform)||spec?.installationKind==='fresh',
       'UNIVERSAL_NATIVE_WINDOWS_UPGRADE_NOT_QUALIFIED');
   }
   function getRuntime({requireInactiveForFresh=false}={}){

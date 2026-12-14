@@ -1,7 +1,7 @@
 // Shared, source-owned, READ-ONLY installed product activation diagnostic.
 // It calls the existing native installer, one owner service, and the pinned
 // Tunnel Witness. No new service, Worker grant, publication or privileged effect.
-import {createNativeOsAdapter} from './native-os-adapters.mjs';
+import {createNativeOsAdapter,nativePackageUpgradeImplementationAvailable} from './native-os-adapters.mjs';
 import {createNativeLinuxProductionService} from './native-production-systemd.mjs';
 import {observeLinuxActivationWitness} from './native-activation-witness.mjs';
 import {createNativeWindowsOwnerService} from './native-production-windows.mjs';
@@ -34,9 +34,9 @@ function validPackage(p){
 const lane=blockers=>Object.freeze({ready:blockers.length===0,
   blockers:Object.freeze(blockers)});
 export function partitionNativeDeploymentReadiness({
-  packageIntegrityVerified,nativeCandidateServiceObserved,witnessState
+  platform,packageIntegrityVerified,nativeCandidateServiceObserved,witnessState
 }={}){
-  if(typeof packageIntegrityVerified!=='boolean'
+  if(!['windows','linux'].includes(platform)||typeof packageIntegrityVerified!=='boolean'
     ||typeof nativeCandidateServiceObserved!=='boolean'
     ||!['VERIFIED','NOT_YET_QUALIFIED','UNVERIFIED'].includes(witnessState))
     throw Object.assign(Error('RC012_READINESS_LANES_INPUT_INVALID'),
@@ -46,7 +46,9 @@ export function partitionNativeDeploymentReadiness({
   if(!nativeCandidateServiceObserved)canary.push('ownerCandidateServiceRequired');
   if(witnessState!=='VERIFIED')canary.push('trustedNativeWitnessRequired');
   // No accepted new signed release or exact owner approval is inferred here.
-  const packageUpgrade=lane([
+  const implementationBlockers=nativePackageUpgradeImplementationAvailable(platform)
+    ?[]:['nativeWindowsUpgradeImplementationRequired'];
+  const packageUpgrade=lane([...implementationBlockers,
     'independentPublisherAndRollbackAdmissionRequired','nativeOwnerConsentRequired']);
   const nativeCanary=lane(canary);
   const clientConnection=lane([...canary,
@@ -178,13 +180,12 @@ export async function inspectNativeActivationReadiness({
     }else witnessReason='RC012_READINESS_TUNNEL_SELECTOR_UNAVAILABLE';
   }
   const readiness=partitionNativeDeploymentReadiness({
-    packageIntegrityVerified,nativeCandidateServiceObserved,witnessState
+    platform,packageIntegrityVerified,nativeCandidateServiceObserved,witnessState
   });
   // Backward compatible aggregate, retained only for old readers.
   // Callers deciding package/route admission MUST use the matching lane.
   const blockers=[...readiness.nativeCanary.blockers,
-    'independentPublisherAndRollbackAdmissionRequired',
-    'nativeOwnerConsentRequired','signedWorkerGrantRequired',
+    ...readiness.packageUpgrade.blockers,'signedWorkerGrantRequired',
     'mainChatConnectorCutoverRequired'];
   return Object.freeze({
     schema:NATIVE_READINESS_SCHEMA,platform,

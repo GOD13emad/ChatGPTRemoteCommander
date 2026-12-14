@@ -6,7 +6,7 @@ import {
 } from '../tools/universal-install/native-activation-readiness.mjs';
 
 const fullyObserved={
-  packageIntegrityVerified:true,
+  platform:'linux',packageIntegrityVerified:true,
   nativeCandidateServiceObserved:true,
   witnessState:'VERIFIED'
 };
@@ -28,9 +28,9 @@ test('a healthy installed Core is independently observable without J01/Worker',(
 test('one shared package-upgrade lane does not require J01 on either OS',()=>{
   for(const observed of [
     {...fullyObserved},
-    {packageIntegrityVerified:false,nativeCandidateServiceObserved:false,
+    {platform:'linux',packageIntegrityVerified:false,nativeCandidateServiceObserved:false,
       witnessState:'NOT_YET_QUALIFIED'},
-    {packageIntegrityVerified:true,nativeCandidateServiceObserved:false,
+    {platform:'linux',packageIntegrityVerified:true,nativeCandidateServiceObserved:false,
       witnessState:'UNVERIFIED'}
   ]){
     const r=partitionNativeDeploymentReadiness(observed);
@@ -41,9 +41,20 @@ test('one shared package-upgrade lane does not require J01 on either OS',()=>{
   }
 });
 
+test('Windows upgrade implementation gap is explicit and cannot block independent canary observation',()=>{
+  const r=partitionNativeDeploymentReadiness({...fullyObserved,platform:'windows'});
+  assert.deepEqual(r.packageUpgrade.blockers,[
+    'nativeWindowsUpgradeImplementationRequired',
+    'independentPublisherAndRollbackAdmissionRequired','nativeOwnerConsentRequired'
+  ]);
+  assert.equal(r.nativeCanary.ready,true);
+  assert.ok(!r.clientConnection.blockers.includes('nativeWindowsUpgradeImplementationRequired'));
+  assert.ok(!r.privilegedTools.blockers.includes('nativeWindowsUpgradeImplementationRequired'));
+});
+
 test('missing package, service and witness cannot be disguised as ready',()=>{
   const r=partitionNativeDeploymentReadiness({
-    packageIntegrityVerified:false,nativeCandidateServiceObserved:false,
+    platform:'linux',packageIntegrityVerified:false,nativeCandidateServiceObserved:false,
     witnessState:'UNVERIFIED'
   });
   assert.equal(r.nativeCanary.ready,false);
@@ -55,7 +66,7 @@ test('missing package, service and witness cannot be disguised as ready',()=>{
 });
 
 test('reject malformed or unqualified lane inputs',()=>{
-  for(const bad of [{},{...fullyObserved,witnessState:'FAKE_PASS'},
+  for(const bad of [{},{...fullyObserved,platform:'other'},{...fullyObserved,witnessState:'FAKE_PASS'},
     {...fullyObserved,packageIntegrityVerified:'true'},
     {...fullyObserved,nativeCandidateServiceObserved:1}]){
     assert.throws(()=>partitionNativeDeploymentReadiness(bad),
@@ -119,6 +130,8 @@ test('Windows native task registration is not a canary, J01 or route grant',asyn
     })})
   });
   assert.equal(r.readiness.nativeCanary.ready,false);
+  assert.ok(r.readiness.packageUpgrade.blockers.includes('nativeWindowsUpgradeImplementationRequired'));
+  assert.ok(r.blockers.includes('nativeWindowsUpgradeImplementationRequired'));
   assert.deepEqual(r.readiness.nativeCanary.blockers,[
     'ownerCandidateServiceRequired','trustedNativeWitnessRequired'
   ]);
