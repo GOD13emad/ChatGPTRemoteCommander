@@ -128,7 +128,20 @@ jobs:
       - name: Build package (Linux)
         if: runner.os == 'Linux'
         working-directory: packaging/unified
-        run: npm run build:linux
+        shell: bash
+        env:
+          RC_DEB_MAINTAINER: ${{ vars.RC_DEB_MAINTAINER }}
+        run: |
+          set -euo pipefail
+          # PR-only disposable QA uses a deliberately nondeliverable address.
+          # Attested dispatch artifacts require an approved public contact.
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            maintainer='Remote Commander QA <qa@example.invalid>'
+          else
+            : "${RC_DEB_MAINTAINER:?Set RC_DEB_MAINTAINER to the approved public package contact}"
+            maintainer="$RC_DEB_MAINTAINER"
+          fi
+          npm run build:linux -- "--config.deb.maintainer=$maintainer"
       - name: Merge native Core, Tunnel and GUI into a single DEB
         if: runner.os == 'Linux'
         shell: bash
