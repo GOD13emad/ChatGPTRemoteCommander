@@ -195,7 +195,9 @@ test('oversized runtime state is rejected without reading its contents',()=>{
 
 
 function withRollbackFixture(run){
-  const root=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-rollback-payload-'));
+  // Match the physical, owner-controlled fixture root used by the Core tests.
+  // Hosted RUNNER_TEMP aliases are intentionally denied by production integrity.
+  const root=fs.realpathSync.native(fs.mkdtempSync(path.join(os.homedir(),'rc012-rollback-payload-')));
   const installRoot=path.join(root,'installed');
   const core=path.join(installRoot,'resources','core');
   const pinRoot=path.join(root,'independent');
