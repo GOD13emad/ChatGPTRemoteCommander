@@ -314,6 +314,11 @@ export async function executeNativeTransaction({
   const atCandidate=before.version===spec.candidate.version
     &&before.registeredInstallCount===1;
   assert(atBaseline||atCandidate,'UNIVERSAL_NATIVE_INSTALLED_VERSION_DRIFT');
+  // OS-specific package support is distinct from owner authorization.
+  // A known unavailable transition must fail before any route probe,
+  // approval request, journal claim or native side effect.
+  if(typeof adapter.assertPackageTransitionAdmitted==='function')
+    await adapter.assertPackageTransitionAdmitted(spec);
   // Local package-manager integrity + matching version do not authenticate
   // installed bytes against the signed candidate and source commit. Until a
   // trusted OS-native installed-payload attestation is implemented, even an

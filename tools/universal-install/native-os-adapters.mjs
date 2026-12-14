@@ -277,6 +277,13 @@ export function createNativeOsAdapter({
     &&['x64','arm64'].includes(architecture)
     &&typeof run==='function','UNIVERSAL_NATIVE_PLATFORM_UNSUPPORTED');
   const win=platform==='windows';
+  // Standalone NSIS currently refuses any existing native installation.
+  // Do not solicit consent, quiesce owner Tasks or start an installer for
+  // a transition which has no qualified reversible native implementation.
+  function assertPackageTransitionAdmitted(spec){
+    check(!win||spec?.installationKind==='fresh',
+      'UNIVERSAL_NATIVE_WINDOWS_UPGRADE_NOT_QUALIFIED');
+  }
   function getRuntime({requireInactiveForFresh=false}={}){
     if(!win)return linuxNativeRuntimeFingerprint(run,{requireInactiveForFresh});
     // Protect the owner-bound Commander Core/Router/Tunnel identity, not
@@ -464,6 +471,7 @@ export function createNativeOsAdapter({
       await coordinator.align({...target,deferRunning});
   }
   async function effect(artifact,plan,effectContext){
+    assertPackageTransitionAdmitted(plan);
     check(artifact?.version===plan?.candidate?.version
       ||artifact?.version===plan?.previous?.version,
       'UNIVERSAL_NATIVE_UNEXPECTED_EFFECT_TARGET');
@@ -678,7 +686,7 @@ export function createNativeOsAdapter({
     }
   }
   return Object.freeze({
-    platform,architecture,inspect,snapshot,
+    platform,architecture,inspect,snapshot,assertPackageTransitionAdmitted,
     install:effect,restore:effect,uninstall,verify:async()=>snapshot(),
     commitVerified
   });
