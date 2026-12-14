@@ -19,6 +19,13 @@ const VERSION=/^\d+\.\d+\.\d+(?:-dev\.[1-9]\d*)?$/;
 const HEAD=/^[a-f0-9]{40}$/;
 const SHA=/^[a-f0-9]{64}$/;
 const safeStat=file=>fs.lstatSync(file,{throwIfNoEntry:false});
+// Scope marker only: callers must obtain native package admission, independent
+// publisher/rollback evidence and owner consent from their own authorities.
+const preflightObservation=fields=>Object.freeze({...fields,
+  preflightOnly:true,packageUpgradeAuthorized:false,
+  publisherVerifiedByProbe:false,rollbackVerifiedByProbe:false,
+  ownerConsentGranted:false,effectsApplied:false
+});
 // An owner-created operations Pilot is not part of the canonical Canary
 // transaction. The installed Pilot pins the old Core EXE/head and can remain
 // alive across NSIS, defeating a one-install upgrade. Do not silently adopt,
@@ -128,7 +135,7 @@ export async function assertWindowsCanaryUpgradeSafe({
   prepareCanaryTransition=prepareReadOnlyCanaryUpgrade
 }={}){
   if(platform!=='windows'||installationKind!=='upgrade')
-    return Object.freeze({scope:'NOT_APPLICABLE',effectsApplied:false});
+    return preflightObservation({scope:'NOT_APPLICABLE'});
   if(typeof resolveRoaming!=='function'||typeof stat!=='function'
     ||typeof taskStatus!=='function'
     ||typeof inspectUnmanagedPilot!=='function'
@@ -189,9 +196,9 @@ export async function assertWindowsCanaryUpgradeSafe({
   if(Boolean(config)!==taskExists)
     deny('RC012_WINDOWS_CANARY_UPGRADE_MIGRATION_REQUIRED');
   if(!taskExists)
-    return Object.freeze({scope:'NO_EXISTING_CANARY',
+    return preflightObservation({scope:'NO_EXISTING_CANARY',
       ownerPilotMigrationPrepared:ownerPilot!==null,
-      canaryUpgradeSupported:true,effectsApplied:false});
+      canaryUpgradeSupported:true});
   if(!VERSION.test(installedVersion??'')
     ||typeof task.schedulerRunning!=='boolean')
     deny('RC012_WINDOWS_CANARY_UPGRADE_MIGRATION_REQUIRED');
@@ -204,10 +211,10 @@ export async function assertWindowsCanaryUpgradeSafe({
     ||!SHA.test(ticket.sourceConfigSha256??'')
     ||ticket.wasRunning!==task.schedulerRunning)
     deny('RC012_WINDOWS_CANARY_UPGRADE_MIGRATION_REQUIRED');
-  return Object.freeze({
+  return preflightObservation({
     scope:'EXISTING_CANARY_OWNER_PINNED_JOURNALED_TRANSITION',
     existingHead:ticket.originalHead,
     ownerPilotMigrationPrepared:ownerPilot!==null,
-    canaryUpgradeSupported:true,effectsApplied:false
+    canaryUpgradeSupported:true
   });
 }

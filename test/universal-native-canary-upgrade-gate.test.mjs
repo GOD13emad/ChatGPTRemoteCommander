@@ -122,3 +122,27 @@ test('a present unmanaged Pilot fails closed before Canary test stubs',async()=>
   }),{code:'RC012_WINDOWS_OWNER_PILOT_MIGRATION_REQUIRED'});
   assert.equal(canaryTouched,false);
 });
+
+// The owner/task-only preflight is not native package or release admission.
+test('read-only Canary observations never claim package upgrade qualification or consent',async()=>{
+  const observations=[
+    await check(),
+    await check({platform:'linux'}),
+    await check({installationKind:'fresh'}),
+    await check({
+      stat:makeStat('file'),installedVersion:'0.12.0-dev.122',
+      taskStatus:()=>({scope:'REGISTERED_READ_ONLY_CANARY',schedulerRunning:true}),
+      prepareCanaryTransition:async()=>({originalVersion:'0.12.0-dev.122',
+        originalHead:'a'.repeat(40),sourceConfigSha256:'b'.repeat(64),wasRunning:true})
+    })
+  ];
+  for(const result of observations){
+    assert.equal(result.preflightOnly,true);
+    assert.equal(result.packageUpgradeAuthorized,false);
+    assert.equal(result.publisherVerifiedByProbe,false);
+    assert.equal(result.rollbackVerifiedByProbe,false);
+    assert.equal(result.ownerConsentGranted,false);
+    assert.equal(result.effectsApplied,false);
+    assert.ok(Object.isFrozen(result));
+  }
+});
