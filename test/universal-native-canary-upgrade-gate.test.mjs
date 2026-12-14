@@ -6,7 +6,9 @@ import {assertWindowsCanaryUpgradeSafe} from '../tools/universal-install/native-
 
 const roaming=String.raw`C:\Users\Owner\AppData\Roaming`;
 const makeStat=(config='absent',parent='directory')=>p=>{
-  const isConfig=path.win32.basename(p).toLowerCase()==='config.json';
+  const base=path.win32.basename(p).toLowerCase();
+  if(base.startsWith('.native-owner-source-pin.'))return undefined;
+  const isConfig=base==='config.json';
   if(isConfig&&config==='absent')return undefined;
   const kind=isConfig?config:parent;
   return {isDirectory:()=>kind==='directory',isFile:()=>kind==='file',
@@ -24,6 +26,21 @@ test('native Windows upgrade probe is read-only and allows only absent private C
   assert.equal(r.scope,'NO_EXISTING_CANARY');
   assert.equal(r.effectsApplied,false);
   assert.equal(r.canaryUpgradeSupported,true);
+});
+test('retained Canary recovery files deny upgrade before Task or owner consent',async()=>{
+  for(const suffix of ['pending','rollback','superseded']){
+    let tasks=0,prepared=0;
+    const baseStat=makeStat('file');
+    await assert.rejects(check({
+      stat:p=>path.win32.basename(p)==='.native-owner-source-pin.'+suffix
+        ?{isFile:()=>true,isSymbolicLink:()=>false}
+        :baseStat(p),
+      taskStatus:()=>{tasks++;return {scope:'REGISTERED_READ_ONLY_CANARY'};},
+      prepareCanaryTransition:async()=>{prepared++;return {};}
+    }),{code:'RC012_WINDOWS_CANARY_UNRESOLVED_RECOVERY_PRESENT'});
+    assert.equal(tasks,0);
+    assert.equal(prepared,0);
+  }
 });
 test('existing Canary requires a read-only exact-source journaled transaction before admission',async()=>{
   const head='a'.repeat(40),digest='b'.repeat(64);
