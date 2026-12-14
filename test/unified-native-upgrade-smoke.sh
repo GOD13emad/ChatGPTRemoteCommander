@@ -134,7 +134,23 @@ verify_installed_package "$OLD" "$TMP/old"
 echo RC012_HISTORICAL_UNIFIED_BASELINE_INSTALLED
 sudo dpkg --install "$NEW"
 verify_installed_package "$NEW" "$TMP/new"
-xvfb-run -a env RC_TEST_INSTALLED_GUI=1 node --test test/unified-electron-gui.test.mjs
+# The stock profile must actually have been admitted and loaded on the
+# Ubuntu hosted runner. Do not compensate with --no-sandbox, a global
+# userns relaxation, or a manual load of an unqualified local profile.
+if [[ "${GITHUB_EVENT_NAME:-}" == workflow_dispatch &&
+      "${GITHUB_REPOSITORY:-}" == GOD13emad/ChatGPTRemoteCommander ]]; then
+  sudo -n /usr/bin/aa-enabled --quiet
+  for entry in /etc /etc/apparmor.d /opt '/opt/Remote Commander' /etc/apparmor.d/remote-commander-unified '/opt/Remote Commander/remote-commander-unified'; do
+    test -e "$entry" && test ! -L "$entry"
+    test "$(stat -c %u:%g "$entry")" = 0:0
+    mode="$(stat -c %a "$entry")"
+    (( (8#$mode & 022) == 0 ))
+  done
+  printf '%s  %s\n' 855c0a71685d3cb4cee174f0c103491672af9eb712cfc7e99cbdee3ba594ff72 /etc/apparmor.d/remote-commander-unified | sha256sum -c -
+  sudo -n cat /sys/kernel/security/apparmor/profiles | grep -Fx 'remote-commander-unified (unconfined)' >/dev/null
+  echo RC012_HOSTED_STOCK_APPARMOR_KERNEL_PROFILE_VERIFIED
+fi
+xvfb-run -a env DEBUG=pw:browser RC_TEST_INSTALLED_GUI=1 node --test test/unified-electron-gui.test.mjs
 verify_old_digest
 sudo dpkg --install "$OLD"
 verify_installed_package "$OLD" "$TMP/old"

@@ -84,3 +84,22 @@ test('hosted native effect admits only signed pinned Python and exact dpkg remov
    assert.throws(()=>assertHostedNativePkexecArgs(args,path,digest),{code:'RC012_HOSTED_NATIVE_EFFECT_ARGUMENT_DENIED'});
  }
 });
+
+
+test('hosted AppArmor qualification hardens only the disposable root-owned /opt ancestor before package effects',()=>{
+  const yaml=fs.readFileSync(path.join(root,'.github/workflows/unified-installer-pilot.yml'),'utf8');
+  const start=yaml.indexOf('      - name: Harden hosted Ubuntu native installation ancestor');
+  const end=yaml.indexOf('      - name: Actual native first install',start);
+  assert.ok(start>0&&end>start);
+  const step=yaml.slice(start,end);
+  for(const guard of ["runner.environment == 'github-hosted'","github.event_name == 'workflow_dispatch'",
+    "github.repository == 'GOD13emad/ChatGPTRemoteCommander'",'test "$RUNNER_ENVIRONMENT" = github-hosted',
+    'test "$(git rev-parse HEAD)" = "$GITHUB_SHA"','test "$(stat -c %u:%g /opt)" = 0:0',
+    'test ! -L /opt','test "$mode" = 777','sudo -n chmod go-w -- /opt'])
+    assert.ok(step.includes(guard),guard);
+  assert.doesNotMatch(step,/chmod\s+-R|sysctl|apparmor_parser|--no-sandbox/);
+  const lifecycle=fs.readFileSync(path.join(root,'test/unified-native-upgrade-smoke.sh'),'utf8');
+  const proof=lifecycle.indexOf('RC012_HOSTED_STOCK_APPARMOR_KERNEL_PROFILE_VERIFIED');
+  assert.ok(proof>0&&proof<lifecycle.indexOf('xvfb-run -a env DEBUG=pw:browser'));
+  assert.ok(lifecycle.includes("grep -Fx 'remote-commander-unified (unconfined)'"));
+});

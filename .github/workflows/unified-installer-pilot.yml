@@ -141,6 +141,36 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: ./test/unified-nsis-migration-guard.ps1
+      # GitHub's disposable Ubuntu image may provide /opt as root:root 0777.
+      # The installed AppArmor profile must never attach through a writable
+      # ancestor. Harden the runner's directory only; leave product policy
+      # unchanged. No recursive chmod, owner-host or PR-side effects.
+      - name: Harden hosted Ubuntu native installation ancestor (NoPromote)
+        if: runner.os == 'Linux' && runner.environment == 'github-hosted' && github.event_name == 'workflow_dispatch' && github.repository == 'GOD13emad/ChatGPTRemoteCommander'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$CI" = true && test "$GITHUB_ACTIONS" = true
+          test "$RUNNER_ENVIRONMENT" = github-hosted && test "$RUNNER_OS" = Linux
+          test "$GITHUB_EVENT_NAME" = workflow_dispatch
+          test "$GITHUB_REPOSITORY" = GOD13emad/ChatGPTRemoteCommander
+          test "$(id -u)" != 0
+          test "$(pwd -P)" = "$(realpath "$GITHUB_WORKSPACE")"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -d /opt && test ! -L /opt
+          test "$(stat -c %u:%g /opt)" = 0:0
+          test ! -e '/opt/Remote Commander' && test ! -L '/opt/Remote Commander'
+          test ! -e /etc/apparmor.d/remote-commander-unified && test ! -L /etc/apparmor.d/remote-commander-unified
+          mode="$(stat -c %a /opt)"
+          if (( (8#$mode & 022) != 0 )); then
+            test "$mode" = 777
+            sudo -n chmod go-w -- /opt
+          fi
+          after="$(stat -c %a /opt)"
+          test "$(stat -c %u:%g /opt)" = 0:0 && test ! -L /opt
+          (( (8#$after & 022) == 0 ))
+          test -x /opt
+          printf 'RC012_HOSTED_OPT_ANCESTOR_HARDENED before=%s after=%s\n' "$mode" "$after"
       - name: Actual native first install and exact uninstall via ONE coordinator on disposable OS (NoPromote)
         shell: bash
         run: node test/universal-native-coordinator-hosted.mjs --run --expected-commit "${{ github.event.pull_request.head.sha || github.sha }}"
