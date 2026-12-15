@@ -298,6 +298,27 @@ jobs:
             --companion-root "$dest/opt/Remote Commander/resources/companion" \
             --source-manifest "$(pwd)/packaging/unified/.stage/companion/source-manifest.json" \
             --expected-commit "${{ github.event.pull_request.head.sha || github.sha }}"
+      - name: Verify OS Polkit action is dpkg-owned in the one unified Linux package (NoPromote)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          deb=(dist/unified/*.deb)
+          test "${#deb[@]}" -eq 1
+          dest="$RUNNER_TEMP/rc012-compiled-deb-verify"
+          policy="$dest/usr/share/polkit-1/actions/org.chatgpt.remotecommander.owner.policy"
+          helper="$dest/usr/lib/chatgpt-remote-commander/bin/owner-polkit-consent"
+          test -f "$policy" && test ! -L "$policy"
+          test -f "$helper" && test ! -L "$helper"
+          cmp -s native/linux-owner-polkit/org.chatgpt.remotecommander.owner.policy "$policy"
+          cmp -s native/linux-owner-polkit/owner-polkit-consent "$helper"
+          test "$(stat -c %a "$policy")" = 644
+          test "$(stat -c %a "$helper")" = 755
+          dpkg-deb --fsys-tarfile "${deb[0]}" | tar -tf - |
+            grep -Fx './usr/share/polkit-1/actions/org.chatgpt.remotecommander.owner.policy'
+          dpkg-deb --fsys-tarfile "${deb[0]}" | tar -tf - |
+            grep -Fx './usr/lib/chatgpt-remote-commander/bin/owner-polkit-consent'
+          echo RC012_NATIVE_OS_POLKIT_SINGLE_DPKG_PAYLOAD_VERIFIED_NO_PROMOTE
       - name: Verify actual Windows NSIS embeds SHA-pinned public Core
         if: runner.os == 'Windows'
         shell: pwsh

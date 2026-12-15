@@ -6,6 +6,7 @@ import {assertTrustedLinuxMappedRootExecutable} from './native-linux-host-owner-
 import {normalizeV2Route} from './v2-routing-contract.mjs';
 import {compactNativeOwnerBindingMessage} from './native-owner-consent-summary.mjs';
 import {readLinuxHostOwnerSidHash} from './native-linux-host-owner-identity.mjs';
+import {createProtectedOwnerPresence} from './native-owner-protected-presence.mjs';
 
 const LOGINCTL='/usr/bin/loginctl';
 const ZENITY='/usr/bin/zenity';
@@ -150,7 +151,7 @@ export function createLinuxNativeOwnerSessionProvider({
   getuid=process.getuid,readFileImpl=fs.readFileSync,
   readlinkImpl=fs.readlinkSync,verifyExecutable=assertTrustedExecutable,
   commandTimeoutMs=4000,dialogTimeoutMs=120000,
-  ownerIdentityMode='namespace-v1'
+  ownerIdentityMode='namespace-v1',protectedRunner=null
 }={}){
   if(platform!=='linux'||typeof execFileImpl!=='function'
     ||typeof getuid!=='function'||typeof readFileImpl!=='function'
@@ -159,7 +160,8 @@ export function createLinuxNativeOwnerSessionProvider({
     ||!Number.isSafeInteger(commandTimeoutMs)||commandTimeoutMs<250
     ||commandTimeoutMs>10000||!Number.isSafeInteger(dialogTimeoutMs)
     ||dialogTimeoutMs<5000||dialogTimeoutMs>120000
-    ||!['namespace-v1','host-uid-v2'].includes(ownerIdentityMode))
+    ||!['namespace-v1','host-uid-v2'].includes(ownerIdentityMode)
+    ||(protectedRunner!==null&&typeof protectedRunner!=='function'))
     fail('NATIVE_OWNER_LINUX_BOOTSTRAP_REQUIRED');
 
   const verifyNativeExecutable=ownerIdentityMode==='host-uid-v2'
@@ -244,13 +246,13 @@ export function createLinuxNativeOwnerSessionProvider({
     // executable path or Wayland SO_PEERCRED. Until a protected independent
     // owner-confirmation channel is installed, never issue a Wayland owner
     // snapshot for binding/enrollment or launch a GUI consent prompt.
-    if(p.Type==='wayland'&&!readOnlyWitness)
+    if(p.Type==='wayland'&&!readOnlyWitness&&protectedRunner===null)
       fail('NATIVE_OWNER_WAYLAND_APPROVAL_CHANNEL_UNTRUSTED');
     // Do not guess Wayland GUI credentials. The read-only Witness requires
     // only logind-verified local UID, seat, leader and session identity.
     // The string below is NEVER a usable DISPLAY or proof of approval.
     if(serviceSessionFallback&&env.XDG_SESSION_TYPE===undefined
-      &&p.Type!=='x11'&&!readOnlyWitness)
+      &&p.Type!=='x11'&&!readOnlyWitness&&protectedRunner===null)
       fail('NATIVE_OWNER_SESSION_TYPE_REQUIRED');
 
     let displayId;
@@ -265,9 +267,12 @@ export function createLinuxNativeOwnerSessionProvider({
         fail('NATIVE_OWNER_DISPLAY_MISMATCH');
       displayId=p.Display;
     }else{
-      if(!readOnlyWitness)
+      if(!readOnlyWitness&&protectedRunner===null)
         fail('NATIVE_OWNER_WAYLAND_APPROVAL_CHANNEL_UNTRUSTED');
-      displayId='WAYLAND_NATIVE_READ_ONLY_NO_GUI';
+      // Retain the original read-only Witness identity. Only the protected
+      // OS Polkit path may hold a privileged snapshot, never GUI input.
+      displayId=readOnlyWitness?'WAYLAND_NATIVE_READ_ONLY_NO_GUI':
+        'polkit-logind-'+p.Id;
     }
     const ownerHash=ownerSidHash();
     return Object.freeze({
@@ -284,6 +289,10 @@ export function createLinuxNativeOwnerSessionProvider({
     return resolveOwnerSessionSnapshot(true);
   }
 
+  const protectedConsent=protectedRunner
+    ?createProtectedOwnerPresence({getOwnerSessionSnapshot,
+      runProtectedNativeConfirmation:protectedRunner}):null;
+
   async function requestConsent(value){
     let request;
     try{
@@ -297,6 +306,9 @@ export function createLinuxNativeOwnerSessionProvider({
       const before=await getOwnerSessionSnapshot();
       if(before.ownerSidHash!==request.expectedOwnerSidHash
         ||before.osSessionId!==request.expectedOsSessionId)return false;
+      if(protectedConsent)return protectedConsent.requestConsent({
+        ...request,expectedOwnerUid:getuid()
+      });
       // X11 trusted clients can synthesize real-looking mouse and keyboard
       // input through XTEST. The same UID may click Zenity or even type a
       // displayed KDialog challenge. This GUI cannot attest owner presence.

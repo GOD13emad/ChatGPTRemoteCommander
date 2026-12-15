@@ -430,6 +430,25 @@ async function tryStartProtectedPrivateRuntime(){
     // copies of the Core never need this optional protected module.
     const {createV012PrivateCoreRuntime,allowlistedNativeOwnerSessionOptions}=
       await import('./private-core-runtime.mjs');
+    const ownerSessionOptions=allowlistedNativeOwnerSessionOptions({
+      platform:process.platform,security:options.security,
+      ownerBootstrapScope:process.env.RC012_OWNER_BOOTSTRAP_SCOPE
+    });
+    // Only the production owner bootstrap may opt into the installed
+    // OS-owned Polkit action. No MCP/bootstrap callbacks or synthetic GUI
+    // approval become authority. Canary remains read-only.
+    let nativeOwnerSessionOptions=ownerSessionOptions;
+    if(process.platform==='linux'
+      &&process.env.RC012_OWNER_BOOTSTRAP_SCOPE==='OWNER_PINNED_OPERATIONS_V1'
+      &&options.security.productionOperationIdentity===true
+      &&ownerSessionOptions.ownerIdentityMode==='host-uid-v2'){
+      const {createLinuxPolkitProtectedRunner}=await import(
+        './native-owner-polkit-authority-linux.mjs');
+      nativeOwnerSessionOptions=Object.freeze({
+        ...ownerSessionOptions,
+        protectedRunner:createLinuxPolkitProtectedRunner()
+      });
+    }
     candidate=createV012PrivateCoreRuntime({
       ...options,
       // Never accept a caller-provided nativeHostLease implementation;
@@ -443,10 +462,7 @@ async function tryStartProtectedPrivateRuntime(){
         // may explicitly select the independently OS-backed Hello verifier.
         // All other bootstrap modes still fail closed.
         receiptStore:mutationIdempotency,
-        ownerSessionOptions:allowlistedNativeOwnerSessionOptions({
-          platform:process.platform,security:options.security,
-          ownerBootstrapScope:process.env.RC012_OWNER_BOOTSTRAP_SCOPE
-        })
+        ownerSessionOptions:nativeOwnerSessionOptions
       },
       core:{
         catalog:TOOLS,

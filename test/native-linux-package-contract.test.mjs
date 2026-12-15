@@ -540,3 +540,28 @@ linuxOnlyTest('merged DEB Installed-Size is recomputed from final payload',()=>{
   const run=spawnSync('/usr/bin/python3',['-c',fixture],{encoding:'utf8',timeout:12000});
   assert.equal(run.status,0,run.stderr||run.stdout);
 });
+
+
+test('one merged native DEB owns the existing protected Polkit action and exact source helper',()=>{
+  const src=fs.readFileSync(builderPath,'utf8');
+  const merge=fs.readFileSync(path.join(root,'packaging/unified/merge-native-deb.sh'),'utf8');
+  const policy=fs.readFileSync(path.join(root,'native/linux-owner-polkit/org.chatgpt.remotecommander.owner.policy'),'utf8');
+  const helper=fs.readFileSync(path.join(root,'native/linux-owner-polkit/owner-polkit-consent'),'utf8');
+  const server=fs.readFileSync(path.join(root,'src/server-v0.3.mjs'),'utf8');
+  assert.match(policy,/<allow_any>no<\/allow_any>/);
+  assert.match(policy,/<allow_inactive>no<\/allow_inactive>/);
+  assert.match(policy,/<allow_active>auth_admin<\/allow_active>/);
+  assert.match(policy,/org\.chatgpt\.remotecommander\.owner\.enableOnce/);
+  assert.match(helper,/TRUSTED_PATH = pathlib\.Path\(/);
+  assert.match(helper,/\/usr\/lib\/chatgpt-remote-commander\/bin\/owner-polkit-consent/);
+  assert.match(src,/git -C "\$ROOT" cat-file blob "HEAD:native\/linux-owner-polkit\/\$rel" \|/);
+  assert.match(src,/install -m 0755 "\$polkit_src\/owner-polkit-consent"/);
+  assert.match(src,/install -m 0644 "\$polkit_src\/org\.chatgpt\.remotecommander\.owner\.policy"/);
+  assert.match(src,/\$DEB\/usr\/share\/polkit-1\/actions\/org\.chatgpt\.remotecommander\.owner\.policy/);
+  assert.match(merge,/native\/'DEBIAN'/);
+  assert.match(merge,/RC012_MERGE_NATIVE_CONTROL_UNEXPECTED/);
+  assert.match(server,/createLinuxPolkitProtectedRunner/);
+  assert.match(server,/process\.env\.RC012_OWNER_BOOTSTRAP_SCOPE==='OWNER_PINNED_OPERATIONS_V1'/);
+  assert.match(server,/options\.security\.productionOperationIdentity===true/);
+  assert.ok(!src.includes('sudoers'));
+});

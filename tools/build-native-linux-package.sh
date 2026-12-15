@@ -93,6 +93,25 @@ if(staged.head!==head||native.head!==head||staged.tree!==expectedTree
 console.log('RC012_NATIVE_PUBLIC_CORE_ALLOWLIST_PASS files='+files.length+
  ' optionalExtensions=0');
 PUBLIC_CORE_VERIFY
+# Reuse the existing reviewed OS Polkit owner-presence implementation from
+# the exact Git commit in this ONE dpkg-managed unified product. No second
+# installer, setuid helper, service, permission grant, or automatic activation.
+polkit_src="$ROOT/native/linux-owner-polkit"
+for rel in owner-polkit-consent org.chatgpt.remotecommander.owner.policy; do
+  [[ -f "$polkit_src/$rel" && ! -L "$polkit_src/$rel" ]] || {
+    echo RC012_OWNER_POLKIT_SOURCE_MISSING >&2; exit 4;
+  }
+  git -C "$ROOT" cat-file blob "HEAD:native/linux-owner-polkit/$rel" |
+    cmp -s - "$polkit_src/$rel" || {
+      echo RC012_OWNER_POLKIT_SOURCE_DRIFT >&2; exit 4;
+    }
+done
+install -d -m 0755 "$DEB$PACKAGE_DIR/bin" "$DEB/usr/share/polkit-1/actions"
+install -m 0755 "$polkit_src/owner-polkit-consent" \
+  "$DEB$PACKAGE_DIR/bin/owner-polkit-consent"
+install -m 0644 "$polkit_src/org.chatgpt.remotecommander.owner.policy" \
+  "$DEB/usr/share/polkit-1/actions/org.chatgpt.remotecommander.owner.policy"
+echo RC012_OWNER_POLKIT_DPKG_MANAGED_STAGED_NO_GRANT
 test "$(node -p 'require(process.argv[1]).version' "$APP/package.json")" = "$VERSION"
 # Every build of the single v0.12 Linux product MUST contain the real protected
 # Core + J01 + signed Worker implementation. Version strings alone are not proof.

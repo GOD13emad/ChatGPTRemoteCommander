@@ -1,0 +1,125 @@
+#!/usr/bin/python3 -I
+"""Fixed one-time owner-presence receipt; no shell, file mutation, or grants.
+
+Must be deployed root-owned at the exact reviewed path and invoked by pkexec.
+The parent authorizer must verify the owner/Worker context before and after
+this independent OS-authenticated presence check. No remote request data is
+trusted by this helper.
+"""
+import hashlib
+import json
+import os
+import pathlib
+import pwd
+import re
+import stat
+import subprocess
+import sys
+
+TRUSTED_PATH = pathlib.Path(
+    "/usr/lib/chatgpt-remote-commander/bin/owner-polkit-consent"
+)
+DIGEST = re.compile(r"[0-9a-f]{64}\Z")
+MAX_MESSAGE = 5000
+
+
+def deny():
+    raise SystemExit(4)
+
+
+def owned_immutable(path):
+    item = path
+    while True:
+        st = item.lstat()
+        if stat.S_ISLNK(st.st_mode) or st.st_uid != 0 or st.st_mode & 0o022:
+            deny()
+        if item == pathlib.Path("/"):
+            break
+        item = item.parent
+    if not stat.S_ISREG(path.lstat().st_mode):
+        deny()
+
+
+def local_active_owner(uid, expected_session):
+    # Check independently maintained local logind state, not GUI variables.
+    result = subprocess.run(
+        ["/usr/bin/loginctl", "list-sessions", "--no-legend", "--no-pager"],
+        capture_output=True, text=True, timeout=4, check=False,
+        env={"PATH": "/usr/bin:/bin", "LANG": "C"}
+    )
+    if result.returncode != 0 or result.stderr.strip():
+        return False
+    for line in result.stdout.splitlines():
+        fields = line.split()
+        if len(fields) < 3 or fields[1] != str(uid):
+            continue
+        sid = fields[0]
+        if sid != expected_session or not re.fullmatch(r"[A-Za-z0-9]{1,32}", sid):
+            continue
+        detail = subprocess.run([
+            "/usr/bin/loginctl", "show-session", sid, "--no-pager",
+            "-p", "User", "-p", "Active", "-p", "Remote",
+            "-p", "Class", "-p", "State", "-p", "Type"
+        ], capture_output=True, text=True, timeout=4, check=False,
+            env={"PATH": "/usr/bin:/bin", "LANG": "C"})
+        if detail.returncode != 0 or detail.stderr.strip():
+            continue
+        attrs = dict(line.split("=", 1) for line in
+                     detail.stdout.splitlines() if "=" in line)
+        if (attrs.get("User") == str(uid)
+                and attrs.get("Active") == "yes"
+                and attrs.get("Remote") == "no"
+                and attrs.get("Class") == "user"
+                and attrs.get("State") == "active"
+                and attrs.get("Type") in ("x11", "wayland")):
+            return True
+    return False
+
+
+def main():
+    if len(sys.argv) != 4 or sys.argv[1] != "--consent":
+        deny()
+    digest = sys.argv[2]
+    session_match = re.fullmatch(r"linux-logind-([A-Za-z0-9]{1,32})\Z", sys.argv[3])
+    if session_match is None:
+        deny()
+    expected_session = session_match.group(1)
+    if DIGEST.fullmatch(digest) is None:
+        deny()
+    if os.getuid() != 0 or os.geteuid() != 0:
+        deny()
+    if pathlib.Path(__file__).resolve(strict=True) != TRUSTED_PATH:
+        deny()
+    owned_immutable(TRUSTED_PATH)
+    try:
+        uid_text = os.environ.get("PKEXEC_UID", "")
+        if not re.fullmatch(r"[0-9]{1,10}", uid_text):
+            deny()
+        owner_uid = int(uid_text)
+        if owner_uid < 1000 or owner_uid > 2**31 - 1:
+            deny()
+        pwd.getpwuid(owner_uid)
+        if not local_active_owner(owner_uid, expected_session):
+            deny()
+        # Read all input through EOF; reject partial/oversized/non-UTF-8
+        # messages without showing any approval or emitting a grant.
+        payload = sys.stdin.buffer.read(MAX_MESSAGE + 2)
+        if not payload.endswith(b"\n") or len(payload) > MAX_MESSAGE + 1:
+            deny()
+        message = payload[:-1]
+        if not message or b"\0" in message:
+            deny()
+        text = message.decode("utf-8", errors="strict")
+        if any(ord(c) < 32 and c not in "\t\r\n" for c in text):
+            deny()
+        if hashlib.sha256(message).hexdigest() != digest:
+            deny()
+        print(json.dumps({"approved": True, "digest": digest,
+                          "ownerUid": owner_uid,
+                          "osSessionId": sys.argv[3]}, separators=(",", ":")))
+    except (OSError, ValueError, UnicodeError, subprocess.SubprocessError):
+        deny()
+
+
+if __name__ == "__main__":
+    main()

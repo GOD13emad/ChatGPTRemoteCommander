@@ -538,3 +538,42 @@ test('long owner-pair identifiers cannot cause an X11 approval dialog to launch'
   }),false);
   assert.deepEqual(seen,[],'no password, grant summary, or bearer displayed in GUI');
 });
+
+
+test('installed protected Polkit admits verified Wayland owner while read-only witness stays independent',async()=>{
+  const environment=env();
+  delete environment.XDG_SESSION_ID;
+  delete environment.XDG_SESSION_TYPE;
+  delete environment.WAYLAND_DISPLAY;
+  const calls=[];
+  let prompts=0;
+  const provider=createLinuxNativeOwnerSessionProvider({
+    ...providerOptions({envValue:environment,
+      execFileImpl:(file,args,options,callback)=>{
+        calls.push(file);
+        callback(null,logind({Type:'wayland',Display:''}),'');
+      }
+    }),
+    protectedRunner:async proof=>{
+      prompts++;
+      return {approved:true,digest:proof.digest,ownerUid:1000,
+        osSessionId:'linux-logind-4'};
+    }
+  });
+  const witness=await provider.getOwnerReadOnlyWitnessSnapshot();
+  assert.equal(witness.displayId,'WAYLAND_NATIVE_READ_ONLY_NO_GUI');
+  assert.equal(witness.source,'native-linux-owner-readonly-witness');
+  const snapshot=await provider.getOwnerSessionSnapshot();
+  assert.equal(snapshot.osSessionId,'linux-logind-4');
+  assert.equal(snapshot.displayId,'polkit-logind-4');
+  const approved=await provider.requestConsent({
+    title:'Verify owner with system Polkit',
+    message:'One pinned scoped Worker until revoked',
+    expectedOwnerSidHash:snapshot.ownerSidHash,
+    expectedOsSessionId:snapshot.osSessionId
+  });
+  assert.equal(approved,true);
+  assert.equal(prompts,1);
+  assert.ok(calls.length>=4);
+  assert.ok(calls.every(file=>file===LOGINCTL));
+});
