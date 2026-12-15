@@ -21,6 +21,16 @@ const check=(opts={})=>assertWindowsCanaryUpgradeSafe({
   inspectUnmanagedPilot:async()=>false,
   ...opts
 });
+test('read-only Canary preflight may inspect a stopped stale pin but never mutate it',()=>{
+  const source=fs.readFileSync(new URL('../tools/universal-install/native-canary-upgrade-gate-windows.mjs',import.meta.url),'utf8');
+  const start=source.indexOf('async function prepareReadOnlyCanaryUpgrade(');
+  const end=source.indexOf('/** Read-only Canary admission',start);
+  assert.ok(start>=0&&end>start);
+  const preflight=source.slice(start,end);
+  assert.match(preflight,/allowInactiveStalePin:true/);
+  assert.match(preflight,/runPowerShell:\(\)=>deny\('RC012_WINDOWS_CANARY_PREFLIGHT_EFFECT_FORBIDDEN'\)/);
+  assert.doesNotMatch(preflight,/Stop-ScheduledTask|Start-ScheduledTask/);
+});
 test('native Windows upgrade probe is read-only and allows only absent private Canary and task',async()=>{
   const r=await check();
   assert.equal(r.scope,'NO_EXISTING_CANARY');

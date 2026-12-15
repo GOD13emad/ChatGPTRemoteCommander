@@ -117,6 +117,9 @@ async function prepareReadOnlyCanaryUpgrade({installedVersion}){
     await import('./native-canary-package-transition-windows.mjs');
   return prepareWindowsCanaryPackageTransition({
     installedVersion,
+    // Read-only eligibility observation for a stale but stopped owner Task.
+    // No source pin write, owner approval or effective upgrade is possible here.
+    allowInactiveStalePin:true,
     runPowerShell:()=>deny('RC012_WINDOWS_CANARY_PREFLIGHT_EFFECT_FORBIDDEN')
   });
 }
