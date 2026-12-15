@@ -663,7 +663,11 @@ export function createNativeOsAdapter({
             ||target.head===plan.expectedCommit),
         'RC012_PILOT_TRANSITION_INSTALLED_SOURCE_DRIFT');
         const receipt=await pilot.complete(target);
-        check(receipt?.productionPilotRebound===true
+        const outcome=(receipt?.productionPilotRebound===true
+          &&receipt.productionPilotPreservedInactive===false)
+          ||(receipt?.productionPilotRebound===false
+            &&receipt.productionPilotPreservedInactive===true);
+        check(outcome
           &&receipt.mainChatCutover===false
           &&receipt.workerGrantIssued===false
           &&receipt.taskReregistered===false,

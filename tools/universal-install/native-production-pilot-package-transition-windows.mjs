@@ -187,15 +187,17 @@ export function planOwnerProductionPilotUpgradeFromEvidence({
  * The caller must persist the real package transaction journal, not retry
  * blindly after an unknown result. */
 export function createWindowsProductionPilotTransaction({
- pilot,originalBytes,operations
+ pilot,originalBytes,operations,
+ planLauncher=planWindowsProductionPilotLauncherMigration
 }={}){
  const names=['readInstalled','readTask','readLauncherSha256',
   'stopTask','startTask','replaceLauncher','restoreLauncher',
   'verifyProtectedIngress','finalizeLauncherBackup'];
  if(pilot?.scope!=='OWNER_PINNED_UNMANAGED_PRODUCTION_PILOT'
-   ||pilot.taskVerified!==true||pilot.wasRunning!==true
+   ||pilot.taskVerified!==true||typeof pilot.wasRunning!=='boolean'
    ||!Buffer.isBuffer(originalBytes)
    ||digest(originalBytes)!==pilot.originalLauncherSha256
+   ||typeof planLauncher!=='function'
    ||!operations||names.some(n=>typeof operations[n]!=='function'))
    fail('RC012_PRODUCTION_PILOT_TRANSACTION_EVIDENCE_UNTRUSTED');
  const old={version:pilot.installedVersion,head:pilot.sourceHead,
@@ -267,9 +269,11 @@ export function createWindowsProductionPilotTransaction({
      await ensureInstalled(old);
      if(await operations.readLauncherSha256()!==pilot.originalLauncherSha256)
        fail('RC012_PRODUCTION_PILOT_LAUNCHER_CONCURRENT_CHANGE');
-     // Mark uncertain BEFORE any potentially partially successful OS action.
+     // A verified inactive Pilot requires no Task start/stop. Never turn
+     // a package-only migration into new privileged owner execution.
      phase='STOP_OUTCOME_UNKNOWN';
-     await stop();
+     if(pilot.wasRunning)await stop();
+     else await task('Ready');
      phase='SUSPENDED';
      return Object.freeze({taskStopped:true,portsClosed:true,
        packageInstalled:false,workerGrantIssued:false});
@@ -283,7 +287,7 @@ export function createWindowsProductionPilotTransaction({
      if(target.version!==old.version){
        if(phase!=='SUSPENDED')
          fail('RC012_PRODUCTION_PILOT_EFFECT_OUT_OF_ORDER');
-       const plan=planWindowsProductionPilotLauncherMigration({
+       const plan=planLauncher({
          originalBytes,fromVersion:old.version,toVersion:version,
          fromHead:old.head,toHead:head,
          fromExecutableSha256:old.exeSha,toExecutableSha256:exeSha
@@ -305,12 +309,14 @@ export function createWindowsProductionPilotTransaction({
          fail('RC012_PRODUCTION_PILOT_ROLLBACK_SCRIPT_MISMATCH');
      }
      phase='START_OUTCOME_UNKNOWN';
-     await start(target);
+     if(pilot.wasRunning)await start(target);
+     else await task('Ready');
      completedTarget={...target};
      phase='COMPLETE';
      return Object.freeze({
-       productionPilotRebound:true,installedHead:head,
-       version,launcherSha256:effectiveSha,
+       productionPilotRebound:pilot.wasRunning,
+       productionPilotPreservedInactive:!pilot.wasRunning,
+       installedHead:head,version,launcherSha256:effectiveSha,
        previousLauncherSha256:pilot.originalLauncherSha256,
        rollbackSourcePreserved:true,
        taskReregistered:false,workerGrantIssued:false,
@@ -325,16 +331,18 @@ export function createWindowsProductionPilotTransaction({
      // because one Task has already started successfully.
      phase='FINALIZATION_OUTCOME_UNKNOWN';
      await ensureInstalled(completedTarget);
-     await task('Running');
+     await task(pilot.wasRunning?'Running':'Ready');
      if(await operations.readLauncherSha256()!==effectiveSha)
        fail('RC012_PRODUCTION_PILOT_FINALIZATION_SOURCE_DRIFT');
-     const proof=await operations.verifyProtectedIngress(completedTarget);
-     if(proof?.privateMtlsVerified!==true
-       ||proof.ownerPidVerified!==true
-       ||proof.installedVersion!==completedTarget.version
-       ||proof.installedHead!==completedTarget.head
-       ||proof.mainChatCutover!==false||proof.workerGrantIssued!==false)
-       fail('RC012_PRODUCTION_PILOT_FINALIZATION_INGRESS_DENIED');
+     if(pilot.wasRunning){
+       const proof=await operations.verifyProtectedIngress(completedTarget);
+       if(proof?.privateMtlsVerified!==true
+         ||proof.ownerPidVerified!==true
+         ||proof.installedVersion!==completedTarget.version
+         ||proof.installedHead!==completedTarget.head
+         ||proof.mainChatCutover!==false||proof.workerGrantIssued!==false)
+         fail('RC012_PRODUCTION_PILOT_FINALIZATION_INGRESS_DENIED');
+     }
      const cleanup=await operations.finalizeLauncherBackup({
        currentSha256:effectiveSha,
        previousSha256:pilot.originalLauncherSha256,
@@ -345,6 +353,7 @@ export function createWindowsProductionPilotTransaction({
        fail('RC012_PRODUCTION_PILOT_FINALIZATION_UNVERIFIED');
      phase='FINAL';
      return Object.freeze({productionPilotFinalized:true,
+       productionPilotPreservedInactive:!pilot.wasRunning,
        installedHead:completedTarget.head,
        workerGrantIssued:false,mainChatCutover:false});
    },
@@ -354,8 +363,10 @@ export function createWindowsProductionPilotTransaction({
        fail('RC012_PRODUCTION_PILOT_EFFECT_OUT_OF_ORDER');
      phase='ROLLBACK_RECOVERY_UNKNOWN';
      const t=await operations.readTask();
-     if(t?.state==='Running')await stop();
+     if(pilot.wasRunning&&t?.state==='Running')await stop();
      else await task('Ready');
+     // A foreign start of a previously inactive owner Pilot is NEVER
+     // silently stopped or adopted to make package rollback appear safe.
      await restore();
      phase='ROLLBACK_PREPARED';
      return Object.freeze({sourcePinRestored:true,taskStopped:true});
@@ -367,6 +378,8 @@ export function createWindowsProductionPilotTransaction({
      phase='RECOVERY_OUTCOME_UNKNOWN';
      await ensureInstalled(old);
      let t=await operations.readTask();
+     if(!pilot.wasRunning&&t?.state!=='Ready')
+       fail('RC012_PRODUCTION_PILOT_INACTIVE_RUNTIME_DRIFT');
      if(t?.state==='Starting'){
        // After a lost stop acknowledgment, an OS owner Task may be Running
        // while only ONE of its exact two pinned loopback listeners is ready.
@@ -382,10 +395,11 @@ export function createWindowsProductionPilotTransaction({
          fail('RC012_PRODUCTION_PILOT_RECOVERY_STARTING_UNVERIFIED');
        t=await operations.readTask();
      }
-     if(t?.state==='Running')await stop();
+     if(pilot.wasRunning&&t?.state==='Running')await stop();
      else await task('Ready');
      await restore();
-     await start(old);
+     if(pilot.wasRunning)await start(old);
+     else await task('Ready');
      // A reverted candidate may leave only its .superseded private file.
      // Remove it solely after old-package, original launcher and pinned
      // private mTLS/Task rebound are independently proven; a failure here
@@ -400,8 +414,9 @@ export function createWindowsProductionPilotTransaction({
        fail('RC012_PRODUCTION_PILOT_RECOVERY_CLEANUP_UNVERIFIED');
      phase='RECOVERED';
      return Object.freeze({restoredOriginalSource:true,
-       productionPilotRebound:true,workerGrantIssued:false,
-       mainChatCutover:false});
+       productionPilotRebound:pilot.wasRunning,
+       productionPilotPreservedInactive:!pilot.wasRunning,
+       workerGrantIssued:false,mainChatCutover:false});
    }
  });
 }

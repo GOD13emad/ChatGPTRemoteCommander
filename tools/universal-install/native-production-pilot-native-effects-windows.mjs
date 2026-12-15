@@ -313,9 +313,15 @@ export async function prepareNativeWindowsProductionPilotTransition({
   expectedInstalledVersion:installedVersion
  });
  if(pilot.scope==='ABSENT')return null;
- if(pilot.wasRunning!==true)
-   fail('RC012_PILOT_NATIVE_TASK_NOT_RUNNING');
+ if(typeof pilot.wasRunning!=='boolean')
+   fail('RC012_PILOT_NATIVE_TASK_STATE_UNVERIFIED');
  const files=ownerFiles();
+ if(pilot.wasRunning===false){
+   const inactive=inspectTask(files,runPowerShell);
+   if(inactive.state!=='Ready'||inactive.taskBound!==true
+     ||inactive.privateOwnerVerified!==true)
+     fail('RC012_PILOT_NATIVE_INACTIVE_TASK_UNVERIFIED');
+ }
  if([files.stage,files.backup,files.superseded]
    .some(file=>fs.existsSync(file)))
    fail('RC012_PILOT_NATIVE_UNRESOLVED_RECOVERY_PRESENT');
@@ -383,12 +389,14 @@ export async function prepareNativeWindowsProductionPilotTransition({
 /** Dedicated live read-only process inspection. No Task transition or file
  * write; tests and admission may prove the exact owner/PID/parent tuple. */
 export function inspectNativeWindowsProductionPilotProcess({
- runPowerShell,expectedInstalledVersion
+ runPowerShell,expectedInstalledVersion,allowInactive=false
 }={}){
  if(typeof runPowerShell!=='function')
    fail('RC012_PILOT_NATIVE_PS_RUNNER_REQUIRED');
  if(typeof expectedInstalledVersion!=='string'||!VERSION.test(expectedInstalledVersion))
    fail('RC012_PILOT_NATIVE_EXPECTED_VERSION_REQUIRED');
+ if(typeof allowInactive!=='boolean')
+   fail('RC012_PILOT_NATIVE_INACTIVE_MODE_INVALID');
  const pilot=inspectWindowsProductionPilotUpgradeCandidate({
    expectedInstalledVersion
  });
@@ -399,8 +407,19 @@ export function inspectNativeWindowsProductionPilotProcess({
  const onDisk=installed(files);
  if(onDisk.version!==pilot.installedVersion
    ||onDisk.head!==pilot.sourceHead
-   ||onDisk.exeSha!==pilot.installedExecutableSha256
-   ||active.state!=='Running')
+   ||onDisk.exeSha!==pilot.installedExecutableSha256)
+   fail('RC012_PILOT_NATIVE_RUNTIME_SOURCE_DRIFT');
+ // The Task read proof returns Ready only with ZERO owner Pilot listeners.
+ // Preserve inactive state during package-only upgrade instead of forcing
+ // a broken old owner Pilot to start before upgrading its source.
+ if(allowInactive&&pilot.wasRunning===false&&active.state==='Ready'
+   &&active.taskBound===true&&active.privateOwnerVerified===true)
+   return Object.freeze({schema:'rc012-owner-production-process-evidence-v1',
+     scope:'OWNER_PINNED_INACTIVE_OPERATIONS_PILOT_READ_ONLY',
+     inactiveTaskVerified:true,portsClosed:true,ownerProcessVerified:false,
+     taskBound:true,sourceHead:onDisk.head,version:onDisk.version,
+     changesApplied:false,workerGrantIssued:false,mainChatCutover:false});
+ if(active.state!=='Running'||pilot.wasRunning!==true)
    fail('RC012_PILOT_NATIVE_RUNTIME_SOURCE_DRIFT');
  return Object.freeze({
    schema:'rc012-owner-production-process-evidence-v1',

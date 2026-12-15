@@ -93,21 +93,34 @@ export async function prepareReadOnlyProductionPilotUpgrade({
   if(typeof probe!=='function')
     deny('RC012_WINDOWS_OWNER_PILOT_RUNTIME_PROBE_REQUIRED');
   let observed;
-  try{observed=await probe({
-    expectedInstalledVersion:installedVersion,runPowerShell
-  });}catch{deny('RC012_WINDOWS_OWNER_PILOT_RUNTIME_NOT_READY');}
-  if(observed?.scope!=='OWNER_PINNED_OPERATIONS_PILOT_READ_ONLY'
-    ||observed.ownerProcessVerified!==true
-    ||observed.taskBound!==true
-    ||observed.sourceHead!==candidate.sourceHead
-    ||observed.version!==candidate.installedVersion
-    ||!Number.isSafeInteger(observed.pid)||observed.pid<1
-    ||!Number.isSafeInteger(observed.startedAtMs)||observed.startedAtMs<1
-    ||!Number.isSafeInteger(observed.parentPid)||observed.parentPid<1
-    ||observed.changesApplied!==false
-    ||observed.workerGrantIssued!==false||observed.mainChatCutover!==false)
+  try{
+    observed=await probe({
+      expectedInstalledVersion:installedVersion,runPowerShell,
+      allowInactive:candidate.wasRunning===false
+    });
+  }catch{deny('RC012_WINDOWS_OWNER_PILOT_RUNTIME_NOT_READY');}
+  const common=observed?.taskBound===true
+    &&observed.sourceHead===candidate.sourceHead
+    &&observed.version===candidate.installedVersion
+    &&observed.changesApplied===false
+    &&observed.workerGrantIssued===false
+    &&observed.mainChatCutover===false;
+  const running=candidate.wasRunning===true
+    &&observed?.scope==='OWNER_PINNED_OPERATIONS_PILOT_READ_ONLY'
+    &&observed.ownerProcessVerified===true
+    &&Number.isSafeInteger(observed.pid)&&observed.pid>0
+    &&Number.isSafeInteger(observed.startedAtMs)&&observed.startedAtMs>0
+    &&Number.isSafeInteger(observed.parentPid)&&observed.parentPid>0;
+  const inactive=candidate.wasRunning===false
+    &&observed?.scope==='OWNER_PINNED_INACTIVE_OPERATIONS_PILOT_READ_ONLY'
+    &&observed.ownerProcessVerified===false
+    &&observed.inactiveTaskVerified===true
+    &&observed.portsClosed===true
+    &&observed.pid===undefined;
+  if(!common||(!running&&!inactive))
     deny('RC012_WINDOWS_OWNER_PILOT_RUNTIME_NOT_READY');
-  return candidate;
+  return inactive?Object.freeze({...candidate,
+    inactiveNativePilotVerified:true}):candidate;
 }
 async function prepareReadOnlyCanaryUpgrade({installedVersion}){
   // The existing transaction owns owner/Task/PID/source-CAS recovery. It
@@ -194,7 +207,9 @@ export async function assertWindowsCanaryUpgradeSafe({
       ||ownerPilot?.launcherReadOnlyVerified!==true
       ||ownerPilot?.legacyConfigVerified!==true
       ||ownerPilot?.installedManifestVerified!==true
-      ||ownerPilot?.wasRunning!==true
+      ||!(ownerPilot?.wasRunning===true
+        ||(ownerPilot?.wasRunning===false
+          &&ownerPilot?.inactiveNativePilotVerified===true))
       ||ownerPilot?.journaledNativeMigrationImplemented!==true
       ||ownerPilot?.workerGrantIssued!==false
       ||ownerPilot?.mainChatCutover!==false

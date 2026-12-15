@@ -69,3 +69,28 @@ test('when no Pilot exists, no owner Pilot inspector may be invoked',async()=>{
   assert.equal(value.scope,'NO_EXISTING_CANARY');
   assert.equal(value.ownerPilotMigrationPrepared,false);
 });
+
+test('an independently verified, stopped owner Pilot admits package-only transition without starting it',async()=>{
+ const inactive=Object.freeze({...CANDIDATE,
+  wasRunning:false,inactiveNativePilotVerified:true
+ });
+ const result=await assertWindowsCanaryUpgradeSafe(fixture({
+  inspectOwnerPilot:async()=>inactive
+ }));
+ assert.equal(result.scope,'NO_EXISTING_CANARY');
+ assert.equal(result.ownerPilotMigrationPrepared,true);
+ assert.equal(result.effectsApplied,false);
+ assert.equal(result.ownerConsentGranted,false);
+});
+test('inactive Pilot without exact no-listener native witness is never admitted',async()=>{
+ for(const broken of [
+  {...CANDIDATE,wasRunning:false},
+  {...CANDIDATE,wasRunning:false,inactiveNativePilotVerified:false},
+  {...CANDIDATE,wasRunning:'Ready',inactiveNativePilotVerified:true},
+  {...CANDIDATE,wasRunning:null,inactiveNativePilotVerified:true}
+ ]){
+  await assert.rejects(assertWindowsCanaryUpgradeSafe(fixture({
+   inspectOwnerPilot:async()=>broken
+  })),{code:'RC012_WINDOWS_OWNER_PILOT_MIGRATION_REQUIRED'});
+ }
+});
