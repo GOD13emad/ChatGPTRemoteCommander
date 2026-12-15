@@ -223,11 +223,15 @@ jobs:
           old_hash="$(jq -er '.sha256' <<< "$selected")"
           old_bytes="$(jq -er '.bytes|tostring' <<< "$selected")"
           signer="$(jq -er '.signerWorkflow' <<< "$selected")"
-          dest="$GITHUB_WORKSPACE/dist/qa-historical"
-          test ! -e "$dest" && test ! -L "$dest"
-          mkdir -m 700 "$dest"
-          gh run download "$run" --repo "$repo" --name "$asset" --dir "$dest"
-          old="$dest/$filename"
+          # Untrusted workflow artifacts must never extract into the checkout.
+          # Verify the exact file under a private ephemeral runner directory first.
+          intake="$RUNNER_TEMP/rc012-historical-untrusted"
+          test ! -e "$intake" && test ! -L "$intake"
+          mkdir -m 700 "$intake"
+          gh run download "$run" --repo "$repo" --name "$asset" --dir "$intake"
+          old="$intake/$filename"
+          # Reject multi-member, nested or symlink-containing artifact payloads.
+          test "$(find "$intake" -mindepth 1 -print | wc -l)" -eq 1
           test -f "$old" && test ! -L "$old"
           test "$(stat -c %s "$old")" = "$old_bytes"
           printf '%s  %s\n' "$old_hash" "$old" | sha256sum -c -
@@ -238,6 +242,17 @@ jobs:
           test "$(dpkg-deb --field "$old" Architecture)" = amd64
           candidate="$(node -p "require('./package.json').version.replace('-dev.','~dev.')")"
           dpkg --compare-versions "$candidate" gt "${old_version/-dev./~dev.}"
+          # Stage only verified immutable bytes for the existing native QA contract.
+          dest="$GITHUB_WORKSPACE/dist/qa-historical"
+          test ! -e "$dest" && test ! -L "$dest"
+          mkdir -m 700 "$dest"
+          install -m 600 -- "$old" "$dest/$filename"
+          staged="$dest/$filename"
+          test -f "$staged" && test ! -L "$staged"
+          test "$(stat -c %s "$staged")" = "$old_bytes"
+          printf '%s  %s\n' "$old_hash" "$staged" | sha256sum -c -
+          cmp -s -- "$old" "$staged"
+          echo RC012_HISTORICAL_DEB_ATTESTED_BEFORE_WORKSPACE_STAGE
           echo RC012_HISTORICAL_DEB_NEWER_CANDIDATE_ASSERTED
           echo RC012_HISTORICAL_DEB_ATTESTED_PASS
       - name: Retain verified historical Linux DEB, private nonpromoted QA
