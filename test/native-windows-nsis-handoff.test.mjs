@@ -121,6 +121,8 @@ test('NSIS owner package hook is one-shot and production Windows upgrade remains
   assert.ok(nsh.includes('ReadEnvStr $R8 "RC012_NATIVE_NSIS_PIPE"'));
   assert.ok(nsh.includes('ReadEnvStr $R8 "RC012_NATIVE_NSIS_NONCE"'));
   assert.ok(nsh.includes('windows-nsis-handoff-client.ps1'));
+  assert.ok(nsh.includes('${PROJECT_DIR}\\windows-nsis-handoff-client.ps1'));
+  assert.ok(!nsh.includes('${__FILEDIR__}\\windows-nsis-handoff-client.ps1'));
   assert.ok(nsh.includes('nsExec::ExecToStack'));
   assert.ok(nsh.includes('StrCmp $R8 "0" rc012_native_init_complete'));
   assert.ok(nsh.includes('RC012_OWNER_NATIVE_UPGRADE_TRANSACTION_REQUIRED'));
