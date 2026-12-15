@@ -5,6 +5,7 @@
 // A pair scope does NOT independently authenticate any individual ChatGPT chat.
 // Do not use this staging bootstrap as the final Full Access promotion.
 import { readPinnedFileSync } from './pinned-file-read-sync.mjs';
+import {readLinuxMappedRootStatUid} from './native-linux-host-owner-identity.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -23,27 +24,61 @@ import {deriveV101PrivatePairSessionHandle}
 
 const ID=/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const fail=code=>{throw Object.assign(new Error(code),{code});};
+const ROOT_OWNED_FIXED_ANCESTORS=new Set([
+  '/','/home','/run','/run/user','/tmp','/var','/var/tmp'
+]);
+// Kernel overflowuid is also used for unrelated unmapped owners. Only
+// structurally fixed system ancestors may have a mapped root UID.
+export function isTrustedBootstrapSystemAncestor({
+  cursor,statUid,mappedRootUid,ownerUid
+}={}){
+  return typeof cursor==='string'&&path.posix.isAbsolute(cursor)
+    &&cursor===path.posix.resolve(cursor)
+    &&Number.isSafeInteger(statUid)&&Number.isSafeInteger(mappedRootUid)
+    &&Number.isSafeInteger(ownerUid)&&ownerUid>0
+    &&mappedRootUid!==ownerUid&&statUid===mappedRootUid
+    &&(mappedRootUid===0||ROOT_OWNED_FIXED_ANCESTORS.has(cursor));
+}
+const sameDirectorySnapshot=(a,b)=>
+  a.isDirectory()&&b.isDirectory()&&!a.isSymbolicLink()
+  &&!b.isSymbolicLink()&&a.dev===b.dev&&a.ino===b.ino
+  &&a.uid===b.uid&&a.gid===b.gid&&a.mode===b.mode
+  &&a.ctimeNs===b.ctimeNs&&a.nlink===b.nlink;
 export function privateDirectory(dir,uid){
   const deny=()=>fail('RC012_OWNER_BOOTSTRAP_DIRECTORY_NOT_PRIVATE');
   if(typeof dir!=='string'||!path.isAbsolute(dir)||dir!==path.resolve(dir)
-    ||dir.length>4096||!Number.isSafeInteger(uid)||uid<1)deny();
-  // A private leaf is insufficient if an ancestor can be replaced by a
-  // foreign account. Accept only the standard root-owned sticky temp roots.
+    ||dir.length>4096||!Number.isSafeInteger(uid)||uid<1
+    ||uid!==process.getuid?.())deny();
+  let rootUid;
+  try{rootUid=readLinuxMappedRootStatUid();}catch{deny();}
   const parsed=path.parse(dir);
   let cursor=parsed.root;
   const components=dir.slice(parsed.root.length).split(path.sep).filter(Boolean);
+  if(components.length>64)deny();
+  const snapshots=[];
   for(const component of [null,...components]){
     if(component!==null)cursor=path.join(cursor,component);
-    const st=fs.lstatSync(cursor);
-    const trustedSticky=st.uid===0&&(cursor==='/tmp'||cursor==='/var/tmp')
-      &&(st.mode&0o1000)!==0;
+    let st;
+    try{st=fs.lstatSync(cursor,{bigint:true});}catch{deny();}
+    const rootOwned=isTrustedBootstrapSystemAncestor({
+      cursor,statUid:Number(st.uid),mappedRootUid:rootUid,ownerUid:uid
+    });
+    const sticky=rootOwned&&(cursor==='/tmp'||cursor==='/var/tmp')
+      &&(st.mode&0o1000n)!==0n;
     if(!st.isDirectory()||st.isSymbolicLink()
-      ||(st.uid!==uid&&st.uid!==0)
-      ||((st.mode&0o022)!==0&&!trustedSticky))deny();
+      ||(st.uid!==BigInt(uid)&&!rootOwned)
+      ||((st.mode&0o022n)!==0n&&!sticky))deny();
+    snapshots.push({cursor,st});
   }
-  const s=fs.lstatSync(dir);
-  if(s.uid!==uid||(s.mode&0o077)!==0||fs.realpathSync.native(dir)!==dir)
-    deny();
+  const leaf=snapshots.at(-1).st;
+  try{
+    if(leaf.uid!==BigInt(uid)||(leaf.mode&0o077n)!==0n
+      ||fs.realpathSync.native(dir)!==dir)deny();
+    for(const entry of snapshots){
+      const current=fs.lstatSync(entry.cursor,{bigint:true});
+      if(!sameDirectorySnapshot(entry.st,current))deny();
+    }
+  }catch{deny();}
 }
 function privateFile(p,uid,maxBytes=65536){
   const s=fs.lstatSync(p,{bigint:true});
