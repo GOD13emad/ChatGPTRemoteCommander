@@ -13,6 +13,8 @@ import {
 import {fileURLToPath} from 'node:url';
 import {createLinuxNativeOwnerSessionProvider}
   from '../src/native-owner-session-provider-linux.mjs';
+import {createLinuxPolkitProtectedRunner}
+  from '../src/native-owner-polkit-authority-linux.mjs';
 import {createPinnedLinuxPrivateTunnelIdentity,readLinuxOwnerTunnelPin,resolvePinnedOwnerTunnelDirectory}
   from '../src/linux-private-tunnel-owner-pin.mjs';
 import {assertTrustedLinuxMappedRootExecutable}
@@ -363,7 +365,10 @@ async function main(){
     home,profile:requestedProfile,ownerUid:uid
   });
   const native=createLinuxNativeOwnerSessionProvider({
-    ownerIdentityMode:'host-uid-v2'
+    ownerIdentityMode:'host-uid-v2',
+    // The existing owner-only Worker capsule uses the same installed,
+    // OS-protected Polkit channel; never trust synthesized KDE/X11 clicks.
+    protectedRunner:createLinuxPolkitProtectedRunner()
   });
   const seat=await native.getOwnerSessionSnapshot();
   const identity=await createPinnedLinuxPrivateTunnelIdentity({

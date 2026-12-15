@@ -462,3 +462,12 @@ test('audit postverify history swap must reject rebind commit', {skip:process.pl
     fs.rmSync(root,{recursive:true,force:true});
   }
 });
+
+test('existing encrypted Linux Worker key enrollment uses protected OS Polkit on X11',()=>{
+  const source=fs.readFileSync(script,'utf8');
+  assert.match(source,/createLinuxPolkitProtectedRunner/);
+  assert.match(source,/protectedRunner:createLinuxPolkitProtectedRunner\(\)/);
+  assert.match(source,/ownerIdentityMode:'host-uid-v2'/);
+  assert.match(source,/native\.requestConsent\(/);
+  assert.match(source,/workerGrantIssued:false/);
+});
