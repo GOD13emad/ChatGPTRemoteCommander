@@ -171,6 +171,35 @@ export function planLinuxOfficialTunnelPinUpgrade({old,observed,nowMs=Date.now()
     fail('RC012_LINUX_TUNNEL_UPGRADE_SCOPE');
   return after;
 }
+// Exact historical default-pair rebind for the existing Emad owner Tunnel.
+// Only its old 0.0.15 source-verified binary may advance to the upstream-
+// pinned 0.0.23 sibling while the real profile label becomes Emad. This
+// operation does not migrate other accounts, grant Worker, or switch a route.
+export function planLinuxLegacyEmadProfileRebind({old,observed,nowMs=Date.now()}={}){
+  const before=normalizeLinuxOwnerTunnelPin(old,{nowMs});
+  const after=normalizeLinuxOwnerTunnelPin(observed,{nowMs});
+  const release=officialLinuxTunnelRelease();
+  if(before.profileId!=='chatgpt-remote-commander'||after.profileId!=='Emad'
+    ||path.basename(path.dirname(before.expectedExecutablePath))!==
+      'tunnel-client-v0.0.15-linux-'+release.arch)
+    fail('RC012_LINUX_LEGACY_EMAD_PROFILE_SCOPE');
+  const withOriginalProfile={...after,profileId:before.profileId};
+  try{
+    planLinuxOfficialTunnelPinUpgrade({old:before,observed:withOriginalProfile,nowMs});
+  }catch{fail('RC012_LINUX_LEGACY_EMAD_PROFILE_SCOPE');}
+  return after;
+}
+
+export function verifyLinuxLegacyEmadProfileRebindFiles({
+  old,observed,ownerUid=process.getuid?.(),nowMs=Date.now()
+}={}){
+  const next=planLinuxLegacyEmadProfileRebind({old,observed,nowMs});
+  verifyLinuxOfficialTunnelPinUpgradeFiles({
+    old,observed:{...next,profileId:old.profileId},ownerUid,nowMs
+  });
+  return next;
+}
+
 function verifiedUpgradeDigest(file,uid){
   const code='RC012_LINUX_TUNNEL_UPGRADE_BINARY_UNTRUSTED';
   const chain=()=>{
@@ -239,6 +268,18 @@ function replacePinBytes({directory,ownerUid,expected,bytes,nowMs,expectedDirect
 export async function migrateLinuxPackagedTunnelPin(options={}){
   return migrateLinuxTunnelPinWithPlan(options,planLinuxPackagedTunnelPinMigration,
     'owner-tunnel-trust.before-packaged-executable.json');
+}
+export async function migrateLinuxLegacyEmadProfileRebind(options={}){
+  const expected=normalizeLinuxOwnerTunnelPin(
+    options.expectedOld,{nowMs:options.nowMs??Date.now()});
+  const plan=args=>{
+    if(JSON.stringify(args.old)!==JSON.stringify(expected))
+      fail('RC012_LINUX_LEGACY_EMAD_PREVIOUS_PIN_CHANGED');
+    return planLinuxLegacyEmadProfileRebind(args);
+  };
+  return migrateLinuxTunnelPinWithPlan(options,plan,
+    'owner-tunnel-trust.before-legacy-emad-profile-rebind.json',
+    verifyLinuxLegacyEmadProfileRebindFiles);
 }
 export async function migrateLinuxOfficialTunnelPinUpgrade(options={}){
   const expected=normalizeLinuxOwnerTunnelPin(options.expectedOld,{nowMs:options.nowMs??Date.now()});

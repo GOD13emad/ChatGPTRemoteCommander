@@ -20,6 +20,11 @@ import {readLinuxOwnerTunnelPin,enrollLinuxOwnerTunnelPin,
   from '../src/linux-private-tunnel-owner-pin.mjs';
 import {resolveLinuxNativeWitnessEnrollmentMode}
   from '../src/linux-native-witness-enrollment-mode.mjs';
+import {createLinuxPolkitProtectedRunner}
+  from '../src/native-owner-polkit-authority-linux.mjs';
+import {planLinuxLegacyEmadProfileRebind,
+  verifyLinuxLegacyEmadProfileRebindFiles,migrateLinuxLegacyEmadProfileRebind}
+  from '../src/linux-private-tunnel-owner-pin.mjs';
 
 const fail=code=>{throw Object.assign(new Error(code),{code});};
 const ID=/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
@@ -144,14 +149,17 @@ function sameSeat(a,b){
 const ENROLL_OPERATIONS=Object.freeze({
   '--migrate-packaged-executable':'migrate-packaged',
   '--plan-official-binary-upgrade':'plan-official-binary',
-  '--migrate-official-binary':'migrate-official-binary'
+  '--migrate-official-binary':'migrate-official-binary',
+  '--preflight-legacy-emad-rebind':'preflight-legacy-emad',
+  '--apply-legacy-emad-rebind':'apply-legacy-emad'
 });
 async function main(){
   const args=process.argv.slice(2);
   const operation=Object.hasOwn(ENROLL_OPERATIONS,args[0])
     ?ENROLL_OPERATIONS[args[0]]:'enroll-existing';
   if(operation==='migrate-packaged')args.shift();
-  else if(operation==='plan-official-binary'||operation==='migrate-official-binary')args.shift();
+  else if(['plan-official-binary','migrate-official-binary',
+    'preflight-legacy-emad','apply-legacy-emad'].includes(operation))args.shift();
   if(process.platform!=='linux'||args.length!==2)
     fail('RC012_LINUX_TUNNEL_OWNER_ENROLL_ARGS_REQUIRED');
   const [requestedProfile,hostId]=args;
@@ -183,13 +191,18 @@ async function main(){
   const trustFile=path.join(directory,'owner-tunnel-trust.json');
   const enrolledPin=fs.existsSync(trustFile)
     ?readLinuxOwnerTunnelPin({directory}):null;
+  // Only the narrowly allowlisted, explicit owner-profile rebind receives
+  // the installed OS Polkit backend; never trust a CLI-supplied approval.
+  const emadRebind=['preflight-legacy-emad','apply-legacy-emad'].includes(operation);
+  const protectedOptions=emadRebind
+    ?{protectedRunner:createLinuxPolkitProtectedRunner()}:{};
   const v1Owner=createLinuxNativeOwnerSessionProvider({
-    ownerIdentityMode:'namespace-v1'
+    ownerIdentityMode:'namespace-v1',...protectedOptions
   });
   let owner=v1Owner;
   if(enrolledPin){
     const v2Owner=createLinuxNativeOwnerSessionProvider({
-      ownerIdentityMode:'host-uid-v2'
+      ownerIdentityMode:'host-uid-v2',...protectedOptions
     });
     const selection=resolveLinuxNativeWitnessEnrollmentMode({
       pinnedOwnerSidHash:enrolledPin.ownerSidHash,
@@ -220,7 +233,78 @@ async function main(){
     enrolledAtMs:Date.now()
   };
   let result;
-  if(operation==='migrate-packaged'){
+  if(emadRebind){
+    // The historical default pair may be rebound only to the exact existing
+    // Emad profile on this same host, with the same owner and mTLS leaf.
+    if(!enrolledPin||profileId!=='Emad'
+      ||enrolledPin.profileId!=='chatgpt-remote-commander'
+      ||hostId!==enrolledPin.hostId
+      ||enrolledPin.ownerSidHash!==ownerSidHash
+      ||enrolledPin.expectedClientLeafDerSha256!==expectedClientLeafDerSha256
+      ||enrolledPin.healthPort!==profile.port)
+      fail('RC012_LINUX_LEGACY_EMAD_PROFILE_SCOPE');
+    verifyLinuxLegacyEmadProfileRebindFiles({
+      old:enrolledPin,observed:record,ownerUid:uid
+    });
+    const seat=await owner.getOwnerSessionSnapshot();
+    if(seat.ownerSidHash!==ownerSidHash)
+      fail('RC012_NATIVE_OWNER_TUNNEL_NOT_ATTESTED');
+    const current=await native.resolveTransportIdentity();
+    if(current.authenticated!==true||current.controlPlanePollOk!==true)
+      fail('RC012_NATIVE_OWNER_TUNNEL_NOT_ATTESTED');
+    const verifyCurrent=async()=>{
+      if(!sameSeat(seat,await owner.getOwnerSessionSnapshot()))return false;
+      verifyLinuxLegacyEmadProfileRebindFiles({
+        old:enrolledPin,observed:record,ownerUid:uid
+      });
+      const live=await native.resolveTransportIdentity();
+      const running=currentTunnelExecutable(profileId,uid);
+      return live.authenticated===true&&live.controlPlanePollOk===true
+        &&live.tunnelIdHash===current.tunnelIdHash
+        &&live.ownerSidHash===ownerSidHash
+        &&running.exe===executable.exe
+        &&running.sha256===executable.sha256
+        &&activeHealthPort(profileId,uid).yamlSha256===profile.yamlSha256
+        &&hash(ownerFile(path.join(directory,'client.crt'),uid))===hash(clientPem)
+        &&sameSeat(seat,await owner.getOwnerSessionSnapshot());
+    };
+    if(!await verifyCurrent())
+      fail('RC012_LINUX_LEGACY_EMAD_OBSERVATION_CHANGED');
+    if(operation==='preflight-legacy-emad'){
+      console.log(JSON.stringify({
+        result:'RC012_LEGACY_EMAD_OWNER_REBIND_PREFLIGHT_PASS',
+        hostId,oldProfile:enrolledPin.profileId,newProfile:profileId,
+        sourceBinaryVerified:true,officialBinaryVerified:true,
+        mTLSClientLeafUnchanged:true,ownerIdentityUnchanged:true,
+        currentTunnelAuthenticated:true,
+        ownerConsentRequired:true,ownerConsentRequested:false,
+        serviceChanged:false,workerGrantIssued:false,
+        mainChatCutover:false,noMutation:true
+      }));
+      return;
+    }
+    result=await migrateLinuxLegacyEmadProfileRebind({
+      directory,record,expectedOld:enrolledPin,ownerUid:uid,
+      authorizeOwner:async()=>owner.requestConsent({
+        title:'Commander - approve existing Emad Tunnel owner rebind',
+        message:[
+          'Approve ONLY the existing local Emad Tunnel identity migration?',
+          'Host: '+hostId,
+          'Old profile label: '+enrolledPin.profileId,
+          'New existing profile label: '+profileId,
+          'Old SHA256: '+enrolledPin.expectedExecutableSha256,
+          'Official pinned current SHA256: '+executable.sha256,
+          'Same owner, certificate, health port and host.',
+          'Native Polkit authentication is required; the exact prior PIN',
+          'is saved before an atomic, verified local replacement.',
+          'No Tunnel restart, account change, tool grant or route cutover.'
+        ].join('\\n'),
+        expectedOwnerSidHash:ownerSidHash,
+        expectedOsSessionId:seat.osSessionId
+      }),
+      verifyCurrent
+    });
+  }else if(operation==='migrate-packaged'){
     if(!enrolledPin)fail('RC012_LINUX_PACKAGED_TUNNEL_PIN_MIGRATION_SCOPE');
     const proposed=planLinuxPackagedTunnelPinMigration({old:enrolledPin,observed:record});
     verifyPackagedRelocationFiles(enrolledPin,proposed,uid);
@@ -363,7 +447,8 @@ async function main(){
     ||stored.expectedClientLeafDerSha256!==expectedClientLeafDerSha256
     ||final.authenticated!==true)fail('RC012_OWNER_TUNNEL_PIN_READBACK_FAILED');
   console.log(JSON.stringify({
-    result:operation==='migrate-packaged'?'RC012_LINUX_PACKAGED_TUNNEL_PIN_MIGRATED_PASS'
+    result:emadRebind?'RC012_LEGACY_EMAD_OWNER_REBIND_PASS'
+      :operation==='migrate-packaged'?'RC012_LINUX_PACKAGED_TUNNEL_PIN_MIGRATED_PASS'
       :operation==='migrate-official-binary'?'RC012_LINUX_OFFICIAL_BINARY_UPGRADE_PIN_MIGRATED_PASS'
       :'RC012_LINUX_OWNER_SINGLE_TUNNEL_PIN_ENROLLED_PASS',
     packagedExecutableMigration:operation==='migrate-packaged',

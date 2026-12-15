@@ -1,4 +1,4 @@
-# Release Train 0.12 — one development candidate: 0.12.0.152 (`0.12.0-dev.152`)
+# Release Train 0.12 — one development candidate: 0.12.0.153 (`0.12.0-dev.153`)
 
 **Status: NoPromote / `INTEGRATION_CANDIDATE_NOT_FINAL`.** No public Stable, installation promotion or unattended update is authorized. The canonical source and release authority is the [personal repository](https://github.com/GOD13emad/ChatGPTRemoteCommander). Organizational `main` is a **fast-forward exact-source mirror** under the 2026-12-14 owner consolidation decision, not an independent publication, Stable or update authority.
 
@@ -6,8 +6,8 @@
 
 | Purpose | Current / next |
 |---|---|
-| Owner-facing development label | `0.12.0.152`; future builds increment monotonically |
-| npm/Electron/Plugin SemVer | `0.12.0-dev.152`; future builds increment monotonically |
+| Owner-facing development label | `0.12.0.153`; future builds increment monotonically |
+| npm/Electron/Plugin SemVer | `0.12.0-dev.153`; future builds increment monotonically |
 | First Stable release | `v0.12.1` in personal first |
 | Future release train | `0.12.x` → `0.13.x` → qualified updates → `1.0.0` |
 
@@ -21,6 +21,6 @@ Both development labels represent one product, not two versions or two source br
 4. **Personal Stable:** freeze a single source commit, build and verify artifacts, publish and read back authorized first Stable `v0.12.1` in personal GitHub after independent gate acceptance.
 5. **Downstream organization:** maintain the fast-forward exact-source mirror of reviewed `main` without separate tags, releases, updater feed, or owner-host installation. Personal Stable must be independently accepted before any deployment or release-asset distribution. Historical branches/repositories are not current update feeds.
 
-**Current objective is one 0.12.0.152 candidate, not claimed final integration.** Only a status supported by exact tests may be marked PASS. Historical tests never transfer to a new SHA. Earlier v0.12.0 release approval remains historical. The standing 2026-12-05 unsigned **distribution-mode** authorization applies to v0.12.1 and subsequent versions, but does not permit release before all remaining NoPromote acceptance gates pass.
+**Current objective is one 0.12.0.153 candidate, not claimed final integration.** Only a status supported by exact tests may be marked PASS. Historical tests never transfer to a new SHA. Earlier v0.12.0 release approval remains historical. The standing 2026-12-05 unsigned **distribution-mode** authorization applies to v0.12.1 and subsequent versions, but does not permit release before all remaining NoPromote acceptance gates pass.
 
 See the [single owner release authority](RELEASE_AUTHORITY.md).
