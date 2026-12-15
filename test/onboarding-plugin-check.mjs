@@ -7,6 +7,7 @@ const exists = (p) => fs.existsSync(path.join(root, p));
 const fail = (m) => { throw new Error(m); };
 
 const pkg = JSON.parse(read('package.json'));
+let firstStable;
 // Preserve the exact historical 0.10.26 acceptance gate, while admitting
 // only development candidates pinned to their own all-false release manifest.
 if (pkg.version !== '0.10.26') {
@@ -16,6 +17,10 @@ if (pkg.version !== '0.10.26') {
     fail('source-candidate package version not allowed by release train');
   const train = JSON.parse(read(trainPath));
   const expectedTrain = pkg.version.startsWith('0.12.') ? '0.12' : '0.11';
+  if (expectedTrain === '0.12') {
+    firstStable = train.firstStable;
+    if (!/^0\.12\.[1-9][0-9]*$/.test(firstStable)) fail('invalid first Stable version');
+  }
   if (train.train !== expectedTrain || train.sourceVersion !== pkg.version || train.isStable !== false ||
       train.publishApproved !== false || train.autoupdateApproved !== false ||
       train.installedPromotionApproved !== false || train.releaseTag !== null)
@@ -45,7 +50,9 @@ const start = read('START_HERE.md');
 if (start.includes('releases/latest/download/')) fail('START_HERE references unqualified latest asset');
 for (const required of [
   ...(pkg.version.startsWith('0.12.') ? [
-    'Assisted installation — first public v0.12.0',
+    `Assisted installation — first planned Stable v${firstStable}.`,
+    'https://github.com/GOD13emad/ChatGPTRemoteCommander/releases)',
+    'node tools/universal-install/managed-updates.mjs --download',
     'NoPromote',
     'Never install a CI artifact',
     'one native installation per host'
