@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import {privateDirectory}
+import {privateDirectory,isTrustedBootstrapSystemAncestor}
   from '../src/rc012-owner-enrolled-no-grant-bootstrap-linux.mjs';
 
 test('Linux owner no-grant bootstrap rejects shared-writable and symlink ancestors',{
@@ -34,4 +34,20 @@ test('Linux owner no-grant bootstrap rejects shared-writable and symlink ancesto
   fs.renameSync(parent,path.join(root,'profiles-original'));
   fs.symlinkSync('profiles-original',parent,'dir');
   denied(leaf);
+});
+
+test('unmapped root owner only matches fixed system ancestors',()=>{
+  const check=(cursor,statUid,rootUid=65534)=>
+    isTrustedBootstrapSystemAncestor({
+      cursor,statUid,mappedRootUid:rootUid,ownerUid:1000
+    });
+  for(const fixed of ['/','/home','/run','/run/user','/tmp','/var','/var/tmp'])
+    assert.equal(check(fixed,65534),true,fixed);
+  for(const foreign of ['/home/other','/home/owner/.config','/run/user/1000',
+    '/run/user/1001','/tmp/attacker','/var/tmp/attacker','/opt/foreign'])
+    assert.equal(check(foreign,65534),false,foreign);
+  assert.equal(check('/home',1001),false);
+  assert.equal(check('/home',65534,1000),false);
+  assert.equal(check('/home/foreign',0,0),true,
+    'mapped host-root behavior is unchanged');
 });

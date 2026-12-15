@@ -47,19 +47,48 @@ function classifyOwnerNativeRecovery({manifestHead,configText,pilotLauncherText,
  issues.push('NATIVE_OWNER_CHANNEL_UNAVAILABLE');
  return response(issues);
 }
+const sameSnapshot=(a,b)=>a&&b&&a.dev===b.dev&&a.ino===b.ino
+ &&a.uid===b.uid&&a.gid===b.gid&&a.mode===b.mode
+ &&a.nlink===b.nlink&&a.size===b.size
+ &&a.mtimeNs===b.mtimeNs&&a.ctimeNs===b.ctimeNs;
 function trustedOwnerText(file){
- const info=fs.lstatSync(file,{throwIfNoEntry:false});
- if(!info?.isFile()||info.isSymbolicLink()||info.nlink!==1||
-    info.size<2||info.size>MAX_FILE_BYTES)throw Error('READ_ONLY_OWNER_FILE_UNTRUSTED');
- // Avoid following a reparse ancestor. A private file's existence is not
- // permission to adopt its source head or run its launcher.
+ const deny=()=>{throw Error('READ_ONLY_OWNER_FILE_UNTRUSTED');};
+ const before=fs.lstatSync(file,{bigint:true,throwIfNoEntry:false});
+ if(!before?.isFile()||before.isSymbolicLink()||before.nlink!==1n
+   ||before.size<2n||before.size>BigInt(MAX_FILE_BYTES))deny();
+ const parents=[];
  for(let parent=path.win32.dirname(file);parent&&parent!==path.win32.dirname(parent);
      parent=path.win32.dirname(parent)){
-  const part=fs.lstatSync(parent,{throwIfNoEntry:false});
-  if(!part?.isDirectory()||part.isSymbolicLink())
-   throw Error('READ_ONLY_OWNER_DIRECTORY_UNTRUSTED');
+  const st=fs.lstatSync(parent,{bigint:true,throwIfNoEntry:false});
+  if(!st?.isDirectory()||st.isSymbolicLink())deny();
+  parents.push({parent,st});
  }
- return fs.readFileSync(file,'utf8');
+ const flags=fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW??0)
+   |(fs.constants.O_NONBLOCK??0);
+ let fd,bytes;
+ try{
+  fd=fs.openSync(file,flags);
+  const opened=fs.fstatSync(fd,{bigint:true});
+  if(!opened.isFile()||!sameSnapshot(before,opened)
+    ||!sameSnapshot(opened,fs.lstatSync(file,{bigint:true})))deny();
+  bytes=Buffer.alloc(Number(opened.size));
+  for(let offset=0;offset<bytes.length;){
+    const count=fs.readSync(fd,bytes,offset,bytes.length-offset,offset);
+    if(count===0)deny();
+    offset+=count;
+  }
+  if(!sameSnapshot(opened,fs.fstatSync(fd,{bigint:true}))
+    ||!sameSnapshot(opened,fs.lstatSync(file,{bigint:true})))deny();
+  for(const entry of parents){
+    const st=fs.lstatSync(entry.parent,{bigint:true});
+    if(!st.isDirectory()||st.isSymbolicLink()
+      ||!sameSnapshot(entry.st,st))deny();
+  }
+  return bytes.toString('utf8');
+ }finally{
+  bytes?.fill(0);
+  if(fd!==undefined)fs.closeSync(fd);
+ }
 }
 function inspectOwnerNativeRecoveryReadOnly({platform=process.platform,packaged=false,
  coreRoot,validateCore}={}){
@@ -94,4 +123,4 @@ function inspectOwnerNativeRecoveryReadOnly({platform=process.platform,packaged=
  return classifyOwnerNativeRecovery({manifestHead:manifest.head,
    configText,pilotLauncherText,canaryRollbackText});
 }
-module.exports={classifyOwnerNativeRecovery,inspectOwnerNativeRecoveryReadOnly};
+module.exports={classifyOwnerNativeRecovery,inspectOwnerNativeRecoveryReadOnly,trustedOwnerText};
