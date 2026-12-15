@@ -1,4 +1,4 @@
-# Release Train 0.12 — one development candidate: 0.12.0.158 (`0.12.0-dev.158`)
+# Release Train 0.12 — one development candidate: 0.12.0.159 (`0.12.0-dev.159`)
 
 **Status: NoPromote / `INTEGRATION_CANDIDATE_NOT_FINAL`.** No public Stable, installation promotion or unattended update is authorized. The canonical source and release authority is the [personal repository](https://github.com/GOD13emad/ChatGPTRemoteCommander). Organizational `main` is a **fast-forward exact-source mirror** under the 2026-12-14 owner consolidation decision, not an independent publication, Stable or update authority.
 
@@ -6,8 +6,8 @@
 
 | Purpose | Current / next |
 |---|---|
-| Owner-facing development label | `0.12.0.158`; future builds increment monotonically |
-| npm/Electron/Plugin SemVer | `0.12.0-dev.158`; future builds increment monotonically |
+| Owner-facing development label | `0.12.0.159`; future builds increment monotonically |
+| npm/Electron/Plugin SemVer | `0.12.0-dev.159`; future builds increment monotonically |
 | First Stable release | `v0.12.1` in personal first |
 | Future release train | `0.12.x` → `0.13.x` → qualified updates → `1.0.0` |
 
@@ -23,6 +23,6 @@ Both development labels represent one product, not two versions or two source br
 
 **Linux owner-gate correction (2026-12-15):** The dev.153 unified DEB installed its root-owned Polkit action but omitted the Core-relative source copy read by the owner verifier; consequently genuine desktop approval failed before reaching the OS challenge. Dev.154 keeps the same single dpkg-owned action and pins its exact SHA-256 in the installed Core, with source-byte parity and mutation-denial tests. This is a packaging/runtime gate fix, **not** approval of a Native owner grant, Witness, ChatGPT connection cutover, Windows recovery or Stable promotion.
 
-**Current objective is one 0.12.0.158 candidate, not claimed final integration.** Only a status supported by exact tests may be marked PASS. Historical tests never transfer to a new SHA. Earlier v0.12.0 release approval remains historical. The standing 2026-12-05 unsigned **distribution-mode** authorization applies to v0.12.1 and subsequent versions, but does not permit release before all remaining NoPromote acceptance gates pass.
+**Current objective is one 0.12.0.159 candidate, not claimed final integration.** Only a status supported by exact tests may be marked PASS. Historical tests never transfer to a new SHA. Earlier v0.12.0 release approval remains historical. The standing 2026-12-05 unsigned **distribution-mode** authorization applies to v0.12.1 and subsequent versions, but does not permit release before all remaining NoPromote acceptance gates pass.
 
 See the [single owner release authority](RELEASE_AUTHORITY.md).
