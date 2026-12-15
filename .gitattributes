@@ -22,3 +22,4 @@ packaging/unified/*.cjs text eol=lf
 packaging/unified/*.js text eol=lf
 packaging/unified/*.html text eol=lf
 packaging/unified/*.css text eol=lf
+native/linux-owner-polkit/*.policy text eol=lf
