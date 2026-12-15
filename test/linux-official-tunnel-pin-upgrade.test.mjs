@@ -115,7 +115,7 @@ test('historical owner rebind rejects fake binary before owner consent and keeps
     const pair=path.join(root,'pair');
     fs.mkdirSync(pair,{mode:0o700});
     const name=path.join(pair,'owner-tunnel-trust.json');
-    const bytes=JSON.stringify(input.old)+'\\n';
+    const bytes=JSON.stringify(input.old)+'\n';
     fs.writeFileSync(name,bytes,{mode:0o600});
     assert.throws(()=>verifyLinuxLegacyEmadProfileRebindFiles(input),
       {code:'RC012_LINUX_TUNNEL_UPGRADE_BINARY_UNTRUSTED'});

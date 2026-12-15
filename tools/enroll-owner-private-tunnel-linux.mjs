@@ -298,7 +298,7 @@ async function main(){
           'Native Polkit authentication is required; the exact prior PIN',
           'is saved before an atomic, verified local replacement.',
           'No Tunnel restart, account change, tool grant or route cutover.'
-        ].join('\\n'),
+        ].join('\n'),
         expectedOwnerSidHash:ownerSidHash,
         expectedOsSessionId:seat.osSessionId
       }),
