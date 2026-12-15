@@ -277,14 +277,15 @@ test('owner Task Job runner preserves Windows PowerShell 5.1 persistent and boun
  const helper=path.join(root,'tools','run-owned-process-tree-windows.ps1');
  const child=path.join(dir,'child.cjs');
  fs.writeFileSync(child,'setTimeout(()=>{process.stdout.write("RC_JOB_STDOUT");process.stderr.write("RC_JOB_STDERR");},2500);');
- const quote=s=>"'"+String(s).replaceAll("'","''")+"'";
  function invoke(mode){
    const stdout=path.join(dir,mode+'.out'),stderr=path.join(dir,mode+'.err'),report=path.join(dir,mode+'.json');
-   let script="$ErrorActionPreference='Stop'; & "+quote(helper)+" -Program "+quote(process.execPath)+" -WorkingDirectory "+quote(dir)+" -ArgumentsJson "+quote(JSON.stringify([child]))+" -RunId "+quote('rc_owner_job_contract_'+mode)+" -TimeoutSeconds 1 -DrainGraceMs 0 -ReportPath "+quote(report);
-   if(mode==='persistent')script+=" -PersistentOwnerTask -ChildStdoutFile "+quote(stdout)+" -ChildStderrFile "+quote(stderr);
-   if(mode==='missing-pair')script+=" -PersistentOwnerTask -ChildStdoutFile "+quote(stdout);
-   script+="; exit $LASTEXITCODE";
-   const p=spawnSync(shell,['-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(script,'utf16le').toString('base64')],{windowsHide:true,encoding:'utf8',timeout:25000,maxBuffer:32768});
+   const args=['-NoLogo','-NoProfile','-NonInteractive','-File',helper,
+     '-Program',process.execPath,'-WorkingDirectory',dir,
+     '-ArgumentsJson',JSON.stringify([child]),'-RunId','rc_owner_job_contract_'+mode,
+     '-TimeoutSeconds','1','-DrainGraceMs','0','-ReportPath',report];
+   if(mode==='persistent')args.push('-PersistentOwnerTask','-ChildStdoutFile',stdout,'-ChildStderrFile',stderr);
+   if(mode==='missing-pair')args.push('-PersistentOwnerTask','-ChildStdoutFile',stdout);
+   const p=spawnSync(shell,args,{shell:false,windowsHide:true,encoding:'utf8',timeout:25000,maxBuffer:32768});
    assert.ifError(p.error);
    return {p,stdout,stderr,report};
  }
