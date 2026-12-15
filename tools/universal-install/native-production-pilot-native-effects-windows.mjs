@@ -3,6 +3,7 @@
 // ChatGPT route writes. Caller supplies the transaction's native PS executor.
 // These effects are NOT independently authorized by loading this module.
 import fs from 'node:fs';
+import {readPinnedFileSync} from '../../src/pinned-file-read-sync.mjs';
 import path from 'node:path';
 import os from 'node:os';
 import {createHash} from 'node:crypto';
@@ -41,17 +42,13 @@ function ownerFiles(){
   superseded:path.win32.join(privateRoot,'.rc012-pilot-source.superseded')
  });
 }
-function safeFile(file,{min=1,max=256*1024*1024}={}){
- const st=fs.lstatSync(file);
- if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1
-   ||st.size<min||st.size>max)
+export function safeFile(file,{min=1,max=256*1024*1024}={}){
+ const st=fs.lstatSync(file,{bigint:true});
+ if(!Number.isSafeInteger(min)||!Number.isSafeInteger(max)||min<1||max<min
+   ||!st.isFile()||st.isSymbolicLink()||st.nlink!==1n
+   ||st.size<BigInt(min)||st.size>BigInt(max))
    fail('RC012_PILOT_NATIVE_FILE_UNTRUSTED');
- const data=fs.readFileSync(file);
- const after=fs.lstatSync(file);
- if(data.length!==st.size||after.dev!==st.dev||after.ino!==st.ino
-   ||after.mtimeMs!==st.mtimeMs||after.ctimeMs!==st.ctimeMs)
-   fail('RC012_PILOT_NATIVE_FILE_CHANGED');
- return data;
+ return readPinnedFileSync(file,max,st,'RC012_PILOT_NATIVE_FILE_CHANGED');
 }
 function jsonFile(file,max=131072){
  try{return JSON.parse(safeFile(file,{min:32,max}).toString('utf8'));}
