@@ -31,7 +31,7 @@
   StrCmp $R8 "" rc012_native_blocked
   InitPluginsDir
   ClearErrors
-  File /oname=$PLUGINSDIR\rc012-one-shot.ps1 "${__FILEDIR__}\windows-nsis-handoff-client.ps1"
+  File /oname=$PLUGINSDIR\rc012-one-shot.ps1 "${PROJECT_DIR}\windows-nsis-handoff-client.ps1"
   IfErrors rc012_native_blocked
   nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "$PLUGINSDIR\rc012-one-shot.ps1"'
   Pop $R8
