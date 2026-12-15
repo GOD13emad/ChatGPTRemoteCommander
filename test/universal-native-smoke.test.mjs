@@ -282,3 +282,69 @@ test('native private Core broker QA cleanup remains shell-parseable and fail-clo
   assert.equal(parsed.status,0,parsed.stderr);
  }
 });
+test('historical Linux artifact intake cannot stage unverified archive members',()=>{
+  const yaml=fs.readFileSync(path.join(root,'.github/workflows/unified-installer-pilot.yml'),'utf8');
+  const section=yaml.split('      - name: Fetch exact attested historical Linux DEB (NoPromote)\n')[1]
+    ?.split('      - name: Retain verified historical Linux DEB')[0];
+  assert.ok(section,'historical migration gate must remain');
+  const body=section.split('        run: |\n')[1];
+  assert.ok(body,'exact historical download shell required');
+  const script=body.split('\n').map(s=>s.startsWith('          ')?s.slice(10):s).join('\n');
+  assert.match(script,/intake="\$RUNNER_TEMP\/rc012-historical-untrusted"/);
+  assert.match(script,/gh run download "\$run" --repo "\$repo" --name "\$asset" --dir "\$intake"/);
+  assert.doesNotMatch(script,/gh run download[^\n]*--dir "\$dest"/);
+  const phases=[
+    'gh run download "$run"',
+    'find "$intake" -mindepth 1',
+    'sha256sum -c -',
+    'gh attestation verify "$old"',
+    'dpkg --compare-versions "$candidate"',
+    'dest="$GITHUB_WORKSPACE/dist/qa-historical"',
+    'install -m 600 -- "$old"',
+    'cmp -s -- "$old" "$staged"'
+  ];
+  let last=-1;
+  for(const phase of phases){
+    const i=script.indexOf(phase);
+    assert.ok(i>last,'strict trust-first staging order: '+phase);
+    last=i;
+  }
+  if(process.platform!=='linux')return;
+  assert.equal(spawnSync('jq',['--version'],{timeout:2000}).status,0);
+  // The command executed is a FIXED literal, never source read from YAML.
+  // The exact guard statements and their order are asserted above.
+  const guard=[
+    'set -euo pipefail',
+    'intake="$RUNNER_TEMP/rc012-historical-untrusted"',
+    'old="$intake/$filename"',
+    'test "$(find "$intake" -mindepth 1 -print | wc -l)" -eq 1',
+    'test -f "$old" && test ! -L "$old"'
+  ].join('\n');
+  for(const line of guard.split('\n').slice(1))
+    assert.ok(script.includes(line),'production guard must match fixed tested contract: '+line);
+  const base=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-artifact-intake-'));
+  try{
+    const foreign=path.join(base,'foreign-regular.deb');
+    fs.writeFileSync(foreign,'foreign');
+    for(const scenario of ['valid','extra','link']){
+      const runner=path.join(base,'runner-'+scenario);
+      const workspace=path.join(base,'workspace-'+scenario);
+      const intake=path.join(runner,'rc012-historical-untrusted');
+      fs.mkdirSync(runner);fs.mkdirSync(workspace);
+      fs.mkdirSync(intake,{mode:0o700});
+      const old=path.join(intake,'old.deb');
+      if(scenario==='link')fs.symlinkSync(foreign,old);
+      else fs.writeFileSync(old,'baseline');
+      if(scenario==='extra')fs.writeFileSync(path.join(intake,'unexpected'),'foreign');
+      const run=spawnSync('/bin/bash',['--noprofile','--norc','-c',guard],{
+        cwd:root,encoding:'utf8',timeout:7000,
+        env:{...process.env,RUNNER_TEMP:runner,GITHUB_WORKSPACE:workspace,
+          filename:'old.deb'}
+      });
+      assert.equal(run.status,scenario==='valid'?0:1,
+        'the fixed production guard must admit exactly one real file: '+scenario);
+      assert.equal(fs.existsSync(path.join(workspace,'dist','qa-historical')),false,
+        'no artifact is staged before byte and Sigstore verification: '+scenario);
+    }
+  }finally{fs.rmSync(base,{recursive:true,force:true});}
+});
