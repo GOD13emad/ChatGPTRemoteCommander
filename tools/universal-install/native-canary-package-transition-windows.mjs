@@ -352,25 +352,32 @@ export async function prepareWindowsCanaryPackageTransition({
     wasRunning,taskProfile:binding.profile,sourceConfigSha256:sha(original),
     async suspend(){
       if(done)fail('RC012_CANARY_TRANSITION_ALREADY_FINAL');
+      // Even a stopped Canary has an exact private rollback preimage.
       if(wasRunning){
-        suspended=true;
         taskAction(runPowerShell,'stop',
           [binding.corePort,binding.protectedPort],originalProcess,binding,actionMode());
       }
+      suspended=true;
     },
     async prepareRollbackRecovery(){
       if(done)fail('RC012_CANARY_TRANSITION_ALREADY_FINAL');
       denyResidualPending(files.config);
+      // Re-establish verified suspension before restoring any private file.
       const taskState=inspectTask(binding.profile);
+      if(taskState.schedulerRunning!==true
+        &&taskState.schedulerRunning!==false)
+        fail('RC012_CANARY_TRANSITION_TASK_STATE_UNVERIFIED');
       if(taskState.schedulerRunning===true){
         const active=await inspectBinding();
         if(active.profile!==binding.profile)
           fail('RC012_CANARY_TRANSITION_PROFILE_CHANGED');
         const observed=await waitForCanaryProcess(active,inspectProcess,sleep,now);
-        suspended=true;
         taskAction(runPowerShell,'stop',
           [active.corePort,active.protectedPort],observed,active,actionMode());
       }
+      if(inspectTask(binding.profile).schedulerRunning!==false)
+        fail('RC012_CANARY_TRANSITION_TASK_NOT_SUSPENDED');
+      suspended=true;
       const backup=path.join(path.dirname(files.config),
         '.native-owner-source-pin.rollback');
       if(fs.existsSync(backup)){
@@ -386,19 +393,33 @@ export async function prepareWindowsCanaryPackageTransition({
       if(done||provisionalTarget)fail('RC012_CANARY_TRANSITION_ALREADY_FINAL');
       if(!suspended&&wasRunning)
         fail('RC012_CANARY_TRANSITION_TASK_NOT_SUSPENDED');
+      // A formerly inactive Task must stay inactive throughout the upgrade.
+      if(!wasRunning&&inspectTask(binding.profile).schedulerRunning!==false)
+        fail('RC012_CANARY_TRANSITION_TASK_NOT_SUSPENDED');
       const target=inspectInstalled(files,version,expectedHead);
       const old=privateFile(files.config);
       if(sha(old)!==sha(current))
         fail('RC012_CANARY_TRANSITION_CONCURRENT_CONFIG_CHANGE');
+      // On rollback from a stopped stale owner Canary, the original profile
+      // bytes are the authority. Do not rewrite its historical source pin to
+      // match the old installed package merely to make a strict read pass.
+      const restoringStaleOriginal=allowInactiveStalePin&&!wasRunning
+        &&configuredHead!==head&&version===installedVersion&&target===head
+        &&sha(old)===sha(original);
       let backup=null;
-      if(target!==JSON.parse(current.toString('utf8')).nativeOwnerService.sourceHead){
+      if(!restoringStaleOriginal
+        &&target!==JSON.parse(current.toString('utf8')).nativeOwnerService.sourceHead){
         const transition=planWindowsNativeCanarySourcePin(current,
           JSON.parse(current.toString('utf8')).nativeOwnerService.sourceHead,target);
         backup=replacePinAtomic(files.config,current,transition.updatedBytes,runPowerShell);
         current=transition.updatedBytes;
       }
-      const updated=await inspectBinding();
-      if(updated.sourceHead!==target||updated.profile!==binding.profile)
+      const updated=await inspectBinding({
+        allowStaleOwnerSourcePin:restoringStaleOriginal
+      });
+      if(updated.sourceHead!==target||updated.profile!==binding.profile
+        ||(restoringStaleOriginal&&(updated.configSourceHead!==configuredHead
+          ||updated.configSha256!==sha(original))))
         fail('RC012_CANARY_TRANSITION_NEW_BINDING_DENIED');
       if(wasRunning){
         taskAction(runPowerShell,'start',[],null,updated,actionMode());
@@ -414,7 +435,8 @@ export async function prepareWindowsCanaryPackageTransition({
         if(!deferFinalization)fs.rmSync(backup);
       }
       provisionalTarget=deferFinalization?{version,head:target,
-        currentSha:sha(current),backupRequired:Boolean(backup)}:null;
+        currentSha:sha(current),backupRequired:Boolean(backup),
+        restoringStaleOriginal}:null;
       done=!deferFinalization; suspended=false;
       return {nativeCanaryRebound:true,sourceHead:target,
         ownerCanaryResumed:wasRunning,workerGrantIssued:false,
@@ -427,9 +449,14 @@ export async function prepareWindowsCanaryPackageTransition({
       if(inspectInstalled(files,target.version,target.head)!==target.head
         ||sha(privateFile(files.config))!==target.currentSha)
         fail('RC012_CANARY_TRANSITION_FINALIZATION_SOURCE_DRIFT');
-      const active=await inspectBinding();
+      if(!wasRunning&&inspectTask(binding.profile).schedulerRunning!==false)
+        fail('RC012_CANARY_TRANSITION_FINALIZATION_TASK_DRIFT');
+      const active=await inspectBinding({
+        allowStaleOwnerSourcePin:target.restoringStaleOriginal===true
+      });
       if(active.profile!==binding.profile||active.sourceHead!==target.head
-        ||active.configSha256!==target.currentSha)
+        ||active.configSha256!==target.currentSha
+        ||(target.restoringStaleOriginal&&active.configSourceHead!==configuredHead))
         fail('RC012_CANARY_TRANSITION_FINALIZATION_BINDING_DRIFT');
       if(wasRunning){
         const observed=await waitForCanaryProcess(active,inspectProcess,sleep,now);
@@ -450,7 +477,13 @@ export async function prepareWindowsCanaryPackageTransition({
         mainChatCutover:false});
     },
     async recoverUnchanged(){
-      if(!suspended)return;
+      // A stopped Canary and a successfully staged provisional upgrade
+      // still require exact original-byte recovery after the package rolls back.
+      if(!suspended&&!provisionalTarget)return;
+      if(!suspended&&provisionalTarget&&wasRunning)
+        fail('RC012_CANARY_TRANSITION_RECOVERY_TASK_NOT_SUSPENDED');
+      if(inspectTask(binding.profile).schedulerRunning!==false)
+        fail('RC012_CANARY_TRANSITION_RECOVERY_TASK_NOT_SUSPENDED');
       denyResidualPending(files.config);
       if(inspectInstalled(files,installedVersion)!==head)
         fail('RC012_CANARY_TRANSITION_RECOVERY_PACKAGE_CHANGED');
@@ -469,7 +502,7 @@ export async function prepareWindowsCanaryPackageTransition({
         if((observed?.scope!=='OWNER_PINNED_READ_ONLY_CANARY'||observed.nativeOwnerProcessVerified!==true||observed.legacyCoreProtected!==true||observed.installedVersion!==installedVersion||observed.sourceHead!==head))
           fail('RC012_CANARY_TRANSITION_RECOVERY_WITNESS_DENIED');
       }
-      suspended=false;done=true;
+      suspended=false;done=true;provisionalTarget=null;
     }
   });
 }

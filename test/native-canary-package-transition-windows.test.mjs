@@ -212,7 +212,143 @@ test('approved upgrade repairs only a stopped stale Canary pin with rollback aut
     assert.equal((await import('node:fs')).existsSync(control.backup),false);
   }finally{control.cleanup();}
 });
-test('signed owner package upgrade rebinds one source pin and restores only its Task',async()=>{
+test('stopped Canary restores exact preimage after a failed provisional pin update',async()=>{
+  const {control,injections}=await simulatedOwnerCanary();
+  const fs=(await import('node:fs')).default;
+  try{
+    control.setRunning(false);
+    const original=fs.readFileSync(control.files.config);
+    const tx=await prepareWindowsCanaryPackageTransition({
+      installedVersion:'0.12.0-dev.8',...injections,deferFinalization:true
+    });
+    await tx.suspend();
+    control.setPackage('0.12.0-dev.9',NEW);
+    control.failNextBinding();
+    await assert.rejects(tx.complete({version:'0.12.0-dev.9',expectedHead:NEW}),
+      /MCP_WITNESS_TEMP_FAIL/);
+    assert.equal(control.head,NEW);
+    assert.equal(fs.existsSync(control.backup),true);
+    control.setPackage('0.12.0-dev.8',OLD);
+    await tx.recoverUnchanged();
+    assert.deepEqual(fs.readFileSync(control.files.config),original);
+    assert.equal(fs.existsSync(control.backup),false);
+    assert.equal(control.running,false);
+  }finally{control.cleanup();}
+});
+test('inactive stale Canary rollback retains exact original owner source pin',async()=>{
+  const {control,injections}=await simulatedOwnerCanary();
+  const fs=(await import('node:fs')).default;
+  const next='d'.repeat(40);
+  try{
+    control.setRunning(false);
+    control.setPackage('0.12.0-dev.8',NEW);
+    const original=fs.readFileSync(control.files.config);
+    const tx=await prepareWindowsCanaryPackageTransition({
+      installedVersion:'0.12.0-dev.8',...injections,deferFinalization:true,
+      allowInactiveStalePin:true
+    });
+    await tx.suspend();
+    control.setPackage('0.12.0-dev.9',next);
+    await tx.complete({version:'0.12.0-dev.9',expectedHead:next});
+    assert.equal(fs.existsSync(control.backup),true);
+    await tx.prepareRollbackRecovery();
+    assert.deepEqual(fs.readFileSync(control.files.config),original);
+    control.setPackage('0.12.0-dev.8',NEW);
+    await tx.complete({version:'0.12.0-dev.8',expectedHead:NEW});
+    assert.deepEqual(fs.readFileSync(control.files.config),original);
+    await tx.finalizeVerified();
+    assert.equal(fs.existsSync(control.backup),false);
+    assert.equal(control.running,false);
+  }finally{control.cleanup();}
+});
+test('inactive provisional Canary recovers after a completed upgrade and later package rollback',async()=>{
+  const {control,injections}=await simulatedOwnerCanary();
+  const fs=(await import('node:fs')).default;
+  try{
+    control.setRunning(false);
+    const original=fs.readFileSync(control.files.config);
+    const tx=await prepareWindowsCanaryPackageTransition({
+      installedVersion:'0.12.0-dev.8',...injections,deferFinalization:true
+    });
+    await tx.suspend();
+    control.setPackage('0.12.0-dev.9',NEW);
+    await tx.complete({version:'0.12.0-dev.9',expectedHead:NEW});
+    assert.equal(control.head,NEW);
+    assert.equal(fs.existsSync(control.backup),true);
+    control.setPackage('0.12.0-dev.8',OLD);
+    await tx.recoverUnchanged();
+    assert.deepEqual(fs.readFileSync(control.files.config),original);
+    assert.equal(fs.existsSync(control.backup),false);
+    assert.equal(control.running,false);
+    await assert.rejects(tx.finalizeVerified(),
+      {code:'RC012_CANARY_TRANSITION_ALREADY_FINAL'});
+  }finally{control.cleanup();}
+});
+test('out-of-band activation cannot finalize a previously stopped Canary',async()=>{
+  const {control,injections}=await simulatedOwnerCanary();
+  const fs=(await import('node:fs')).default;
+  try{
+    control.setRunning(false);
+    const tx=await prepareWindowsCanaryPackageTransition({
+      installedVersion:'0.12.0-dev.8',...injections,deferFinalization:true
+    });
+    await tx.suspend();
+    control.setPackage('0.12.0-dev.9',NEW);
+    await tx.complete({version:'0.12.0-dev.9',expectedHead:NEW});
+    const digestBefore=fs.readFileSync(control.files.config);
+    control.setRunning(true);
+    await assert.rejects(tx.finalizeVerified(),
+      {code:'RC012_CANARY_TRANSITION_FINALIZATION_TASK_DRIFT'});
+    assert.deepEqual(fs.readFileSync(control.files.config),digestBefore);
+    assert.equal(fs.existsSync(control.backup),true);
+    control.setRunning(false);
+    await tx.finalizeVerified();
+  }finally{control.cleanup();}
+});
+test('deferred running Canary never restores bytes before native Task suspension',async()=>{
+  const {control,injections}=await simulatedOwnerCanary();
+  const fs=(await import('node:fs')).default;
+  try{
+    const tx=await prepareWindowsCanaryPackageTransition({
+      installedVersion:'0.12.0-dev.8',...injections,deferFinalization:true
+    });
+    await tx.suspend();
+    control.setPackage('0.12.0-dev.9',NEW);
+    await tx.complete({version:'0.12.0-dev.9',expectedHead:NEW});
+    const candidate=fs.readFileSync(control.files.config);
+    assert.equal(control.running,true);
+    await assert.rejects(tx.recoverUnchanged(),
+      {code:'RC012_CANARY_TRANSITION_RECOVERY_TASK_NOT_SUSPENDED'});
+    assert.deepEqual(fs.readFileSync(control.files.config),candidate);
+    assert.equal(fs.existsSync(control.backup),true);
+    await tx.prepareRollbackRecovery();
+    assert.equal(control.running,false);
+    assert.equal(control.head,OLD);
+    control.setPackage('0.12.0-dev.8',OLD);
+    await tx.complete({version:'0.12.0-dev.8',expectedHead:OLD});
+    await tx.finalizeVerified();
+    assert.equal(control.running,true);
+    assert.equal(fs.existsSync(control.backup),false);
+  }finally{control.cleanup();}
+});
+test('stopped Canary rejects foreign Task activation before any source pin change',async()=>{
+  const {control,injections}=await simulatedOwnerCanary();
+  const fs=(await import('node:fs')).default;
+  try{
+    control.setRunning(false);
+    const original=fs.readFileSync(control.files.config);
+    const tx=await prepareWindowsCanaryPackageTransition({
+      installedVersion:'0.12.0-dev.8',...injections,deferFinalization:true
+    });
+    await tx.suspend();
+    control.setRunning(true);
+    control.setPackage('0.12.0-dev.9',NEW);
+    await assert.rejects(tx.complete({version:'0.12.0-dev.9',expectedHead:NEW}),
+      {code:'RC012_CANARY_TRANSITION_TASK_NOT_SUSPENDED'});
+    assert.deepEqual(fs.readFileSync(control.files.config),original);
+    assert.equal(fs.existsSync(control.backup),false);
+  }finally{control.cleanup();}
+});test('signed owner package upgrade rebinds one source pin and restores only its Task',async()=>{
   const {control,injections}=await simulatedOwnerCanary();
   try{
     const s=await prepareWindowsCanaryPackageTransition({
