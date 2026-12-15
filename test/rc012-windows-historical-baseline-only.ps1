@@ -13,7 +13,7 @@ if((git -C $env:GITHUB_WORKSPACE rev-parse HEAD).Trim() -cne $env:GITHUB_SHA){th
 function Sha([string]$p){(Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash.ToLowerInvariant()}
 $dest=Join-Path $env:RUNNER_TEMP 'rc012-baseline-assets'
 $old=Join-Path $dest 'Remote-Commander-Unified-0.12.0-dev.88-Windows-x64.exe'
-$new=Join-Path $dest 'Remote-Commander-Unified-0.12.0-dev.153-Windows-x64.exe'
+$new=Join-Path $dest 'Remote-Commander-Unified-0.12.0-dev.154-Windows-x64.exe'
 $pin=Join-Path $PSScriptRoot 'rc012-dev88-archive-inventory.json'
 if((Sha $old) -cne 'a3440414849c474b981d45cc4aa1fb33cf984ebc0a3cfb5ce4ec53e2f550ffaa' -or
  (Sha $new) -cne 'bcf5fb1dfa8d93b7448706c6a77d385bcefdfc051c13efb1aa16378a884419c3' -or
@@ -165,7 +165,7 @@ if((Sha $new) -cne 'bcf5fb1dfa8d93b7448706c6a77d385bcefdfc051c13efb1aa16378a8844
 if((Invoke-Native $new) -ne 0){throw 'RC012_RECOVERY_CANDIDATE_FRESH_INSTALL_FAILED'}
 $installedNew=Read-Tree $install
 $r=Get-ItemProperty -LiteralPath $key
-if($r.DisplayVersion -cne '0.12.0-dev.153'){throw 'RC012_RECOVERY_CANDIDATE_REGISTRATION_DRIFT'}
+if($r.DisplayVersion -cne '0.12.0-dev.154'){throw 'RC012_RECOVERY_CANDIDATE_REGISTRATION_DRIFT'}
 foreach($name in $candidateReference.files.Keys){
  if(!$installedNew.files.Contains($name) -or $installedNew.files[$name].sha256 -cne $candidateReference.files[$name].sha256 -or
   $installedNew.files[$name].bytes -ne $candidateReference.files[$name].bytes){throw "RC012_RECOVERY_CANDIDATE_FILE_MISMATCH $name"}
@@ -174,7 +174,7 @@ $extra=@($installedNew.files.Keys|Where-Object {!$candidateReference.files.Conta
 if($extra.Count -ne 1 -or $extra[0] -cne 'Uninstall Remote Commander.exe'){throw 'RC012_RECOVERY_CANDIDATE_EXTRA_FILES'}
 Assert-NoNativeOwner
 Write-Output ('RC012_RECOVERY_CANDIDATE_FRESH_PAYLOAD_PASS count='+$candidateReference.files.Count)
-Remove-ObservedNative $installedNew '0.12.0-dev.153'
+Remove-ObservedNative $installedNew '0.12.0-dev.154'
 if((Sha $old) -cne 'a3440414849c474b981d45cc4aa1fb33cf984ebc0a3cfb5ce4ec53e2f550ffaa'){throw 'RC012_RECOVERY_HISTORICAL_DRIFT'}
 if((Invoke-Native $old) -ne 0){throw 'RC012_RECOVERY_HISTORICAL_REINSTALL_FAILED'}
 $restored=Read-Tree $install

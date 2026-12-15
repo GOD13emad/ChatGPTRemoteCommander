@@ -565,3 +565,20 @@ test('one merged native DEB owns the existing protected Polkit action and exact 
   assert.match(server,/options\.security\.productionOperationIdentity===true/);
   assert.ok(!src.includes('sudoers'));
 });
+
+
+test('single root-owned policy pinned by runtime digest, not an absent installed source file',()=>{
+  const policy=fs.readFileSync(path.join(root,
+    'native/linux-owner-polkit/org.chatgpt.remotecommander.owner.policy'));
+  const digest=createHash('sha256').update(policy).digest('hex');
+  const runtime=fs.readFileSync(path.join(root,
+    'src/native-owner-polkit-authority-linux.mjs'),'utf8');
+  assert.match(runtime,new RegExp("PINNED_POLICY_SHA256='"+digest+"'"));
+  assert.match(runtime,/verifyPinnedLinuxPolkitPolicyBytes\(installed\)/);
+  assert.doesNotMatch(runtime,/osFile\(SOURCE\)/);
+  assert.doesNotMatch(runtime,/fs\.readFileSync\(SOURCE\)/);
+  assert.match(source,/install -m 0644 "\$polkit_src\/org\.chatgpt\.remotecommander\.owner\.policy"/);
+  const workflow=fs.readFileSync(path.join(root,
+    '.github/workflows/unified-installer-pilot.yml'),'utf8');
+  assert.match(workflow,/cmp -s native\/linux-owner-polkit\/org\.chatgpt\.remotecommander\.owner\.policy "\$policy"/);
+});

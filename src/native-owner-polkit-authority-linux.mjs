@@ -1,10 +1,11 @@
 // System-polkit-backed owner presence without setuid or pkexec inside Core.
-// Native OS authorization is not an MCP grant. Policy is root-owned, checked
-// against the SAME installed source; a live local logind seat must match the
-// kernel process identity before and after the OS authorization request.
+// Native OS authorization is not an MCP grant. Policy is root-owned and
+// SHA-256 pinned to the exact reviewed policy source. The original source
+// file is not present in the installed Core artifact; verifying its path
+// would falsely reject every legitimate owner. CI proves the fixed digest
+// matches that source and the dpkg-owned OS policy bytes.
 import fs from 'node:fs';
 import path from 'node:path';
-import {fileURLToPath} from 'node:url';
 import {execFile} from 'node:child_process';
 import {createHash,timingSafeEqual} from 'node:crypto';
 import {isProxy} from 'node:util/types';
@@ -13,8 +14,9 @@ import {readLinuxMappedRootStatUid,assertTrustedLinuxMappedRootExecutable}
 
 const ACTION='org.chatgpt.remotecommander.owner.enableOnce';
 const POLICY='/usr/share/polkit-1/actions/org.chatgpt.remotecommander.owner.policy';
-const SOURCE=fileURLToPath(new URL(
-  '../native/linux-owner-polkit/org.chatgpt.remotecommander.owner.policy',import.meta.url));
+// SHA-256 of native/linux-owner-polkit/org.chatgpt.remotecommander.owner.policy
+// This literal is tested against source and the actual unified-DEB payload.
+const PINNED_POLICY_SHA256='8f59fc97d1890ca8e6d3afb174874d4821fd1d50c24af036b3bf2b363785be6f';
 const PKCHECK='/usr/bin/pkcheck',LOGINCTL='/usr/bin/loginctl';
 const HASH=/^[a-f0-9]{64}$/,SEAT=/^linux-logind-([A-Za-z0-9]{1,32})$/;
 const deny=code=>{throw Object.assign(new Error(code),{code});};
@@ -33,11 +35,16 @@ function osFile(file,{executable=false}={}){
     current=parent;
   }
 }
-function verifyPolicy(){
-  osFile(POLICY);osFile(SOURCE);
-  const original=fs.readFileSync(SOURCE),installed=fs.readFileSync(POLICY);
-  if(original.length!==installed.length||!original.equals(installed))
+export function verifyPinnedLinuxPolkitPolicyBytes(bytes){
+  if(!Buffer.isBuffer(bytes)||bytes.length<64||bytes.length>8192
+    ||createHash('sha256').update(bytes).digest('hex')!==PINNED_POLICY_SHA256)
     deny('RC012_POLKIT_POLICY_SOURCE_MISMATCH');
+  return true;
+}
+function verifyPolicy(){
+  osFile(POLICY);
+  const installed=fs.readFileSync(POLICY);
+  verifyPinnedLinuxPolkitPolicyBytes(installed);
   const xml=installed.toString('utf8');
   if(!xml.includes('<action id="'+ACTION+'">')
     ||!xml.includes('<allow_any>no</allow_any>')

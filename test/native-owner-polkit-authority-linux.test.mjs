@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import fs from 'node:fs';
-import {createLinuxPolkitProtectedRunner}
+import {createLinuxPolkitProtectedRunner,verifyPinnedLinuxPolkitPolicyBytes}
   from '../src/native-owner-polkit-authority-linux.mjs';
 import {createProtectedOwnerPresence}
   from '../src/native-owner-protected-presence.mjs';
@@ -133,4 +133,25 @@ test('root-owned static Polkit action describes one-time owner pairing without r
   assert.match(policy,/<allow_inactive>no<\/allow_inactive>/);
   assert.match(policy,/<allow_active>auth_admin<\/allow_active>/);
   assert.doesNotMatch(policy,/auth_(?:self|admin)_keep/);
+});
+
+test('installed root-owned Polkit policy is accepted by exact compiled source digest, never a missing Core-relative source file',()=>{
+  const policy=fs.readFileSync(new URL(
+    '../native/linux-owner-polkit/org.chatgpt.remotecommander.owner.policy',
+    import.meta.url));
+  const expected='8f59fc97d1890ca8e6d3afb174874d4821fd1d50c24af036b3bf2b363785be6f';
+  assert.equal(createHash('sha256').update(policy).digest('hex'),expected);
+  assert.equal(verifyPinnedLinuxPolkitPolicyBytes(policy),true);
+  const corrupted=Buffer.from(policy);
+  corrupted[20]^=1;
+  for(const variant of [
+    corrupted,Buffer.concat([policy,Buffer.from('\n')]),
+    policy.subarray(0,policy.length-1),
+    Buffer.from(policy.toString('utf8').replace('<allow_active>auth_admin</allow_active>',
+      '<allow_active>yes</allow_active>')),
+    Buffer.alloc(0),null,'a malicious string'
+  ]){
+    assert.throws(()=>verifyPinnedLinuxPolkitPolicyBytes(variant),
+      {code:'RC012_POLKIT_POLICY_SOURCE_MISMATCH'});
+  }
 });
