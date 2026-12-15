@@ -268,3 +268,47 @@ test('windowless parent proof requires exact host ancestry and does not accept a
   assert.match(body,/RcExactArgv \$rcHost \$rcHostExe \$rcHostArgs/);
  }
 });
+
+test('owner Task Job runner preserves Windows PowerShell 5.1 persistent and bounded modes', {
+ skip:process.platform!=='win32',timeout:90000
+},()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rc-owner-job-contract-'));
+ // Use the same fixed Windows PowerShell 5.1 fixture executable as the Task contract above; do not let inherited environment select a command.
+ const shell='C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe';
+ const helper=path.join(root,'tools','run-owned-process-tree-windows.ps1');
+ const child=path.join(dir,'child.cjs');
+ fs.writeFileSync(child,'setTimeout(()=>{process.stdout.write("RC_JOB_STDOUT");process.stderr.write("RC_JOB_STDERR");},2500);');
+ function invoke(mode){
+   const stdout=path.join(dir,mode+'.out'),stderr=path.join(dir,mode+'.err'),report=path.join(dir,mode+'.json');
+   const args=['-NoLogo','-NoProfile','-NonInteractive','-File',helper,
+     '-Program',process.execPath,'-WorkingDirectory',dir,
+     '-ArgumentsJson',JSON.stringify([child]),'-RunId','rc_owner_job_contract_'+mode,
+     '-TimeoutSeconds','1','-DrainGraceMs','0','-ReportPath',report];
+   if(mode==='persistent')args.push('-PersistentOwnerTask','-ChildStdoutFile',stdout,'-ChildStderrFile',stderr);
+   if(mode==='missing-pair')args.push('-PersistentOwnerTask','-ChildStdoutFile',stdout);
+   const p=spawnSync(shell,args,{shell:false,windowsHide:true,encoding:'utf8',timeout:25000,maxBuffer:32768});
+   assert.ifError(p.error);
+   return {p,stdout,stderr,report};
+ }
+ try{
+   const a=invoke('persistent');
+   assert.equal(a.p.status,0,a.p.stderr||a.p.stdout);
+   assert.equal(fs.readFileSync(a.stdout,'utf8'),'RC_JOB_STDOUT');
+   assert.equal(fs.readFileSync(a.stderr,'utf8'),'RC_JOB_STDERR');
+   const ar=JSON.parse(fs.readFileSync(a.report,'utf8').replace(/^\uFEFF/,''));
+   assert.equal(ar.persistentOwnerTask,true);
+   assert.equal(ar.cleanupVerified,true);
+   assert.equal(ar.activeAfterCleanup,0);
+   const b=invoke('bounded');
+   assert.equal(b.p.status,124,b.p.stderr||b.p.stdout);
+   const br=JSON.parse(fs.readFileSync(b.report,'utf8').replace(/^\uFEFF/,''));
+   assert.equal(br.persistentOwnerTask,false);
+   assert.equal(br.timedOut,true);
+   assert.equal(br.cleanupVerified,true);
+   assert.equal(br.activeAfterCleanup,0);
+   const c=invoke('missing-pair');
+   assert.notEqual(c.p.status,0);
+   assert.match(c.p.stderr+c.p.stdout,/OWNED_PROCESS_TREE_LOG_PAIR_REQUIRED/);
+   assert.equal(fs.existsSync(c.stdout),false);
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});

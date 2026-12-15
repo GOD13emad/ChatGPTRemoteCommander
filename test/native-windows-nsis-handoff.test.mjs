@@ -82,13 +82,13 @@ test('Windows handoff refuses forged owner receipt before creating a pipe',
 
 test('PowerShell 5.1 NSIS client exchanges exact one-shot challenge and denies absent broker',
   {skip:process.platform!=='win32'},async()=>{
-    const powershell=path.win32.join(process.env.SystemRoot??'C:\\Windows',
-      'System32','WindowsPowerShell','v1.0','powershell.exe');
+    // Fixed QA executable, matching the other native Windows PowerShell 5.1 fixtures.
+    const powershell='C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe';
     const clientFile=path.resolve('packaging/unified/windows-nsis-handoff-client.ps1');
-    async function invoke(env,script=clientFile){
+    async function invoke(env){
       return new Promise((resolve,reject)=>{
         const child=spawn(powershell,['-NoLogo','-NoProfile','-NonInteractive',
-          '-File',script],{windowsHide:true,env:{
+          '-File',clientFile],{shell:false,windowsHide:true,env:{
           ...process.env,...env}});
         const stdout=[],stderr=[];
         child.stdout.on('data',b=>stdout.push(b));

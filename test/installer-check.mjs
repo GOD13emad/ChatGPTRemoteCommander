@@ -50,6 +50,33 @@ if (!windowsInstaller.includes('[Collections.Generic.HashSet[string]]::new([Stri
 if (!windowsInstaller.includes('Write-Warning ("UPDATER_TEMP_CLEANUP_DEFER')) throw new Error('existing-update temp cleanup must be best-effort after update outcome is known');
 if (windowsInstaller.includes('if (Test-Path -LiteralPath $temp) { throw }')) throw new Error('temp cleanup must not convert a successful update into installer failure');
 if (windowsInstaller.includes('@openai/codex@')) throw new Error('install.ps1 must not provision Codex');
+const tunnelPinDefaultContract = /\[string\]\$TunnelClientVersion\s*=\s*''/;
+if (!tunnelPinDefaultContract.test(windowsInstaller)) throw new Error('Windows bootstrap must use pinned Tunnel version by default');
+if (!windowsInstaller.includes("if($TunnelClientVersion){$args += @('-ExpectedVersion',$TunnelClientVersion)}")) throw new Error('Explicit Tunnel version must remain a verifier constraint only');
+if (process.platform === 'win32') {
+  const tunnelDelegationTest = [
+    "$ErrorActionPreference='Stop'",
+    "$src=Get-Content -Raw -LiteralPath 'install.ps1'",
+    "$tok=$null;$err=$null;$ast=[System.Management.Automation.Language.Parser]::ParseInput($src,[ref]$tok,[ref]$err)",
+    "if($err.Count){throw 'PARSE_FAILED'}",
+    "$param=$ast.ParamBlock.Parameters | Where-Object {$_.Name.VariablePath.UserPath -eq 'TunnelClientVersion'}",
+    "if($param.DefaultValue.Value -cne ''){throw 'PIN_DEFAULT_NOT_DELEGATED'}",
+    "$def=$ast.Find({param($x) $x -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $x.Name -eq 'Install-TunnelClient'},$false)",
+    "if(-not $def){throw 'INSTALL_FUNCTION_MISSING'}",
+    ". ([scriptblock]::Create($def.Extent.Text))",
+    "function pwsh.exe {$script:captured=@($args);$global:LASTEXITCODE=0}",
+    "$InstallDir=(Get-Location).Path;$TunnelClientVersion='';$SkipTunnelClient=$false;Install-TunnelClient",
+    "if($captured -contains '-ExpectedVersion'){throw 'DEFAULT_OVERRIDE_FORWARDED'}",
+    "$TunnelClientVersion='0.0.21';Install-TunnelClient",
+    "$i=[array]::IndexOf($captured,'-ExpectedVersion');if($i -lt 0 -or $captured[$i+1] -cne '0.0.21'){throw 'EXPLICIT_CONSTRAINT_LOST'}",
+    "$TunnelClientVersion='';$SkipTunnelClient=$true;Install-TunnelClient",
+    "if($captured -contains '-ExpectedVersion' -or $captured -notcontains '-VerifyOnly'){throw 'VERIFY_ONLY_CONTRACT_CHANGED'}",
+    "Write-Output 'WINDOWS_TUNNEL_PIN_DELEGATION_PASS'"
+  ].join('; ');
+  const result = spawnSync('pwsh.exe', ['-NoLogo','-NoProfile','-NonInteractive','-Command',tunnelDelegationTest], {encoding:'utf8',timeout:15000,windowsHide:true});
+  if (result.status !== 0 || !result.stdout.includes('WINDOWS_TUNNEL_PIN_DELEGATION_PASS')) throw new Error('Windows Tunnel delegation contract failed: '+(result.stderr || result.error || result.stdout));
+  console.log('WINDOWS_TUNNEL_PIN_DELEGATION_PASS');
+}
 for (const required of [
   "PowerShell-$version-win-x64.msi",
   '958838FF55091E1C8705D89EFED0CC7E8245A3A6EF6C0CCFAE20015227108AD8',
