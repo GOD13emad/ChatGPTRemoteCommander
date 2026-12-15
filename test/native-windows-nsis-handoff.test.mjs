@@ -113,3 +113,18 @@ test('PowerShell 5.1 NSIS client exchanges exact one-shot challenge and denies a
       assert.equal(result.packageHandoffVerified,true);
     });
 });
+
+test('NSIS owner package hook is one-shot and production Windows upgrade remains gated',()=>{
+  const nsh=fs.readFileSync(new URL('../packaging/unified/legacy-inno-guard.nsh',import.meta.url),'utf8');
+  const client=fs.readFileSync(new URL('../packaging/unified/windows-nsis-handoff-client.ps1',import.meta.url),'utf8');
+  const adapter=fs.readFileSync(new URL('../tools/universal-install/native-os-adapters.mjs',import.meta.url),'utf8');
+  assert.ok(nsh.includes('ReadEnvStr $R8 "RC012_NATIVE_NSIS_PIPE"'));
+  assert.ok(nsh.includes('ReadEnvStr $R8 "RC012_NATIVE_NSIS_NONCE"'));
+  assert.ok(nsh.includes('windows-nsis-handoff-client.ps1'));
+  assert.ok(nsh.includes('nsExec::ExecToStack'));
+  assert.ok(nsh.includes('StrCmp $R8 "0" rc012_native_init_complete'));
+  assert.ok(nsh.includes('RC012_OWNER_NATIVE_UPGRADE_TRANSACTION_REQUIRED'));
+  assert.ok(client.includes('$pipe.Connect(12000)'));
+  assert.ok(client.includes('RC012_NATIVE_NSIS_ADMIT_V1'));
+  assert.ok(adapter.includes("return platform==='linux';"));
+});
