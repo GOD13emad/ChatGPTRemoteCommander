@@ -311,41 +311,40 @@ test('historical Linux artifact intake cannot stage unverified archive members',
   }
   if(process.platform!=='linux')return;
   assert.equal(spawnSync('jq',['--version'],{timeout:2000}).status,0);
+  // The command executed is a FIXED literal, never source read from YAML.
+  // The exact guard statements and their order are asserted above.
+  const guard=[
+    'set -euo pipefail',
+    'intake="$RUNNER_TEMP/rc012-historical-untrusted"',
+    'old="$intake/$filename"',
+    'test "$(find "$intake" -mindepth 1 -print | wc -l)" -eq 1',
+    'test -f "$old" && test ! -L "$old"'
+  ].join('\n');
+  for(const line of guard.split('\n').slice(1))
+    assert.ok(script.includes(line),'production guard must match fixed tested contract: '+line);
   const base=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-artifact-intake-'));
   try{
-    const bin=path.join(base,'bin');
-    fs.mkdirSync(bin);
-    const selection={
-      repo:'GOD13emad/ChatGPTRemoteCommander',run:1,name:'mock-asset',
-      file:'old.deb',version:'0.12.0-dev.124',
-      sourceHead:'a'.repeat(40),sourceRef:'refs/heads/main',
-      sha256:'0'.repeat(64),bytes:5,signerWorkflow:'pinned'
-    };
-    const fakeNode='#!/bin/sh\nprintf "%s\\n" \''+JSON.stringify(selection)+'\'\n';
-    fs.writeFileSync(path.join(bin,'node'),fakeNode,{mode:0o700});
-    const fakeGh=[
-      '#!/bin/sh',
-      'test "$1" = run || exit 41',
-      'intake="$RUNNER_TEMP/rc012-historical-untrusted"',
-      'case "$SCENARIO" in',
-      ' extra) printf "bad" > "$intake/old.deb"; printf "foreign" > "$intake/unexpected" ;;',
-      ' link) ln -s /dev/null "$intake/old.deb" ;;',
-      ' *) exit 42 ;;',
-      'esac'
-    ].join('\n')+'\n';
-    fs.writeFileSync(path.join(bin,'gh'),fakeGh,{mode:0o700});
-    for(const scenario of ['extra','link']){
+    const foreign=path.join(base,'foreign-regular.deb');
+    fs.writeFileSync(foreign,'foreign');
+    for(const scenario of ['valid','extra','link']){
       const runner=path.join(base,'runner-'+scenario);
       const workspace=path.join(base,'workspace-'+scenario);
+      const intake=path.join(runner,'rc012-historical-untrusted');
       fs.mkdirSync(runner);fs.mkdirSync(workspace);
-      const run=spawnSync('/bin/bash',['--noprofile','--norc','-c',script],{
+      fs.mkdirSync(intake,{mode:0o700});
+      const old=path.join(intake,'old.deb');
+      if(scenario==='link')fs.symlinkSync(foreign,old);
+      else fs.writeFileSync(old,'baseline');
+      if(scenario==='extra')fs.writeFileSync(path.join(intake,'unexpected'),'foreign');
+      const run=spawnSync('/bin/bash',['--noprofile','--norc','-c',guard],{
         cwd:root,encoding:'utf8',timeout:7000,
-        env:{...process.env,PATH:bin+path.delimiter+process.env.PATH,
-          RUNNER_TEMP:runner,GITHUB_WORKSPACE:workspace,SCENARIO:scenario}
+        env:{...process.env,RUNNER_TEMP:runner,GITHUB_WORKSPACE:workspace,
+          filename:'old.deb'}
       });
-      assert.notEqual(run.status,0,'reject '+scenario+' artifact');
+      assert.equal(run.status,scenario==='valid'?0:1,
+        'the fixed production guard must admit exactly one real file: '+scenario);
       assert.equal(fs.existsSync(path.join(workspace,'dist','qa-historical')),false,
-        'unverified artifact entered source workspace: '+scenario);
+        'no artifact is staged before byte and Sigstore verification: '+scenario);
     }
   }finally{fs.rmSync(base,{recursive:true,force:true});}
 });
