@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {needsLinuxNativePolkitForTunnelOperation}
+  from '../tools/enroll-owner-private-tunnel-linux.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -71,6 +73,14 @@ test('unverified binary set cannot reach owner approval or mutate an existing PI
     assert.deepEqual(fs.readdirSync(pair),['owner-tunnel-trust.json']);
   }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
+test('only exact native owner rebind and official upstream upgrades select Polkit',()=>{
+  for(const op of ['preflight-legacy-emad','apply-legacy-emad',
+    'plan-official-binary','migrate-official-binary'])
+    assert.equal(needsLinuxNativePolkitForTunnelOperation(op),true,op);
+  for(const op of ['enroll-existing','migrate-packaged',undefined,
+    'upgrade','--migrate-official-binary','migrate-official-binary-extra'])
+    assert.equal(needsLinuxNativePolkitForTunnelOperation(op),false,String(op));
+});
 test('native binary migration and read-only plan are separate explicit operations',()=>{
   const source=fs.readFileSync(new URL('../tools/enroll-owner-private-tunnel-linux.mjs',import.meta.url),'utf8');
   assert.match(source,/'--plan-official-binary-upgrade':'plan-official-binary'/);
@@ -79,8 +89,9 @@ test('native binary migration and read-only plan are separate explicit operation
   assert.match(source,/result=await migrateLinuxOfficialTunnelPinUpgrade/);
   assert.match(source,/expectedOwnerSidHash:ownerSidHash,expectedOsSessionId:seat\.osSessionId/);
   assert.match(source,/The old PIN does not prove a persistent upstream Tunnel identifier/);
-  assert.match(source,/BLOCKED_X11_INDEPENDENT_APPROVAL_REQUIRED/);
+  assert.match(source,/NATIVE_OS_POLKIT_OWNER_CONFIRMATION_REQUIRED/);
   assert.match(source,/ownerConsentChannelAvailable:false,readyForLiveMigration:false/);
+  assert.match(source,/const protectedOptions=needsLinuxNativePolkitForTunnelOperation\(operation\)/);
   assert.match(source,/authorizeOwner:async\(\)=>owner\.requestConsent\(/);
 
 });

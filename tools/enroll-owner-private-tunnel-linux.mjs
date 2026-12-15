@@ -153,6 +153,10 @@ const ENROLL_OPERATIONS=Object.freeze({
   '--preflight-legacy-emad-rebind':'preflight-legacy-emad',
   '--apply-legacy-emad-rebind':'apply-legacy-emad'
 });
+export function needsLinuxNativePolkitForTunnelOperation(operation){
+  return ['preflight-legacy-emad','apply-legacy-emad',
+    'plan-official-binary','migrate-official-binary'].includes(operation);
+}
 async function main(){
   const args=process.argv.slice(2);
   const operation=Object.hasOwn(ENROLL_OPERATIONS,args[0])
@@ -191,10 +195,10 @@ async function main(){
   const trustFile=path.join(directory,'owner-tunnel-trust.json');
   const enrolledPin=fs.existsSync(trustFile)
     ?readLinuxOwnerTunnelPin({directory}):null;
-  // Only the narrowly allowlisted, explicit owner-profile rebind receives
+  // Only the allowlisted, exact owner rebind and same-profile official binary upgrade receive
   // the installed OS Polkit backend; never trust a CLI-supplied approval.
   const emadRebind=['preflight-legacy-emad','apply-legacy-emad'].includes(operation);
-  const protectedOptions=emadRebind
+  const protectedOptions=needsLinuxNativePolkitForTunnelOperation(operation)
     ?{protectedRunner:createLinuxPolkitProtectedRunner()}:{};
   const v1Owner=createLinuxNativeOwnerSessionProvider({
     ownerIdentityMode:'namespace-v1',...protectedOptions
@@ -361,10 +365,11 @@ async function main(){
         &&sameSeat(seat,await owner.getOwnerSessionSnapshot());
     };
     // A successful technical plan is not proof that an owner can approve it.
-    // The current native provider denies X11 consent and denies Wayland
-    // privileged snapshots. Report the blocker without relaxing either rule.
-    const consentChannel=seat.sessionType==='x11'
-      ?'BLOCKED_X11_INDEPENDENT_APPROVAL_REQUIRED':'UNQUALIFIED_NATIVE_APPROVAL_CHANNEL';
+    // Genuine OS Polkit consent is required in the later migration. This
+    // no-effect plan cannot claim that approval or native prompt availability.
+    // Only a genuine native Polkit challenge may approve this same-profile
+    // upgrade. A technical plan never claims the challenge has succeeded.
+    const consentChannel='NATIVE_OS_POLKIT_OWNER_CONFIRMATION_REQUIRED';
     if(operation==='plan-official-binary'){
       if(!await verifyCurrent())fail('RC012_LINUX_OWNER_TRUST_CHANGED_DURING_CONSENT');
       const latest=readLinuxOwnerTunnelPin({directory});
