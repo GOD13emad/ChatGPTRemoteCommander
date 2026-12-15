@@ -349,3 +349,19 @@ test('native approval always displays the effective rollback or removal destinat
  assert.match(absent,/NATIVE_ABSENCE.*uninstall/);
  assert.throws(()=>nativeApprovalDescription(plan,{action:'erase'}),/UNIVERSAL_NATIVE_ACTION_INVALID/);
 });
+
+test('named Linux activation Witness socket discovery is only an exact constrained selector',async()=>{
+  const {selectActivationWitnessSocket:select}=await import('../tools/universal-install/native-activation-witness.mjs');
+  const raw=(value)=>'LoadState=loaded\nEnvironment=RC012_NATIVE_BROKER_SCOPE=READ_ONLY_OWNER_WITNESS '+value+'\n';
+  const socket='/run/user/1000/rc012-owner-a-witness/proof.sock';
+  const key='RC012_OWNER_WITNESS_SOCKET_PATH=';
+  assert.equal(select(raw(key+socket)),socket);
+  assert.equal(select('LoadState=not-found\nEnvironment=\n'),undefined);
+  assert.equal(select(raw('')),undefined);
+  for(const value of [key+'/tmp/attacker.sock',key+socket+' '+key+socket,
+    key+'/run/user/1000/rc012-owner-a-witness/../proof.sock',
+    '"'+key+socket+'"',key+'',key+socket+'\nLoadState=loaded']){
+    assert.throws(()=>select(raw(value)),/RC012_ACTIVATION_WITNESS_UNIT_UNTRUSTED/);
+  }
+  assert.throws(()=>select('LoadState=loaded\nEnvironment='+key+socket+'\n'),/RC012_ACTIVATION_WITNESS_UNIT_UNTRUSTED/);
+});
