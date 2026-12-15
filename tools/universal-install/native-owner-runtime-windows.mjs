@@ -256,7 +256,10 @@ export async function inspectWindowsNativeOwnerCanary({
     fail('RC_NATIVE_CANARY_OWNER_TASK_NOT_READY');
   // The production main Tunnel and the isolated Canary HTTPS listener differ.
   const main=readMainTunnelBinding({profileName:binding.profile});
-  if(main?.profilePresent!==true||main.valid!==true||main.tls!==true
+  // Before cutover, the owner-pinned main profile must still use the old
+  // loopback-only HTTP Core. Independently authenticate the NEW Native
+  // HTTPS/mTLS Canary; never mistake a source-route probe for cutover.
+  if(main?.profilePresent!==true||main.valid!==true||main.tls!==false
     ||!Number.isSafeInteger(main.port)||main.port<1024||main.port>65535
     ||main.port===binding.protectedPort||main.port===binding.corePort)
     fail('RC_NATIVE_CANARY_MAIN_TUNNEL_UNTRUSTED');
@@ -264,7 +267,7 @@ export async function inspectWindowsNativeOwnerCanary({
   const [canary,transport,canaryIngress]=await Promise.all([
     readHealth(binding.corePort),
     qualifyTransport({profile:binding.profile,
-      protectedPort:main.port,platform:'windows'}),
+      protectedPort:binding.protectedPort,platform:'windows'}),
     inspectCanaryIngress({profile:binding.profile,
       protectedPort:binding.protectedPort,platform:'windows'})
   ]);
@@ -280,7 +283,11 @@ export async function inspectWindowsNativeOwnerCanary({
     ||canary.protectedIngress?.ready!==false
     ||transport?.schema!=='rc-native-connection-status-v1'
     ||transport.platform!=='windows'||transport.profile!==binding.profile
-    ||transport.protectedPort!==main.port
+    ||transport.protectedPort!==binding.protectedPort
+    ||transport.sourcePort!==main.port
+    ||transport.oldProfileUntouched!==true
+    ||transport.exactStaticMtlsTargetPlanned!==true
+    ||transport.ownerPairTlsServerPinned!==true
     ||transport.pinnedPrivateMcpStatusAuthenticated!==true
     ||transport.ownerNativeTunnelWitnessAuthenticated!==true
     ||transport.authenticatedCurrentChatConnectorVerified!==false
