@@ -131,3 +131,22 @@ test('NSIS owner package hook is one-shot and production Windows upgrade remains
   assert.ok(adapter.includes("return true;"));
   assert.ok(adapter.includes("effectContext?.nativeOwnerApproval?.transactionId===plan.transactionId"));
 });
+
+test('production Windows upgrade launches exact signed NSIS via direct non-shell child, matching hosted positive lifecycle',()=>{
+ const adapter=fs.readFileSync(
+   new URL('../tools/universal-install/native-os-adapters.mjs',import.meta.url),'utf8');
+ const broker=fs.readFileSync(
+   new URL('../tools/universal-install/native-windows-nsis-handoff.mjs',import.meta.url),'utf8');
+ assert.match(adapter,/function runWindowsNsisDirectAsync\(executable,env\)/);
+ assert.match(adapter,/spawn\(executable,\['\/S'\],\{/);
+ assert.match(adapter,/shell:false,windowsHide:true,timeout:180000/);
+ assert.match(adapter,/stdio:'ignore'/);
+ assert.match(adapter,/WINDOWS_NSIS_BASENAME\.test\(path\.win32\.basename\(executable\)\)/);
+ assert.match(adapter,/Object\.keys\(env\)\.sort\(\)\.join\(','\)==='RC012_NATIVE_NSIS_NONCE,RC012_NATIVE_NSIS_PIPE'/);
+ assert.match(adapter,/launch:env=>runWindowsNsisDirectAsync\(p,env\)/);
+ assert.doesNotMatch(adapter,/runWindowsNsisPowerShellAsync/);
+ assert.match(adapter,/withWindowsOwnerNsisHandoff\(/);
+ assert.match(broker,/ownerApproval\.transactionId!==plan\.transactionId/);
+ assert.match(broker,/socket\.end\('RC012_NATIVE_NSIS_ADMIT_V1 '/);
+ assert.match(adapter,/if\(code!==0\|\|signal\)/);
+});

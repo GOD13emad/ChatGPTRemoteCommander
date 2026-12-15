@@ -173,38 +173,44 @@ function ps(script,run,{timeoutMs=30000}={}){
   return run(windowsNativePowerShell(),['-NoLogo','-NoProfile','-NonInteractive',
     '-EncodedCommand',enc],{timeoutMs}).stdout;
 }
-// An authorized NSIS upgrade needs a responsive Node named-pipe broker
-// while Windows PowerShell 5.1 waits for the child installer. Never invoke
-// the synchronous runner during that broker window. No shell interpretation,
-// external elevation or Owner Task modification is performed here.
-function runWindowsNsisPowerShellAsync(script,env){
-  check(typeof script==='string'&&script.length>0&&script.length<16384
-    &&env&&/^rc012-native-nsis-[a-f0-9]{48}$/.test(env.RC012_NATIVE_NSIS_PIPE??'')
-    &&HASH.test(env.RC012_NATIVE_NSIS_NONCE??''),
+// The approved native NSIS broker runs on the Node event loop. Spawn only the
+// independently hash-verified exact installer; do NOT add an intermediate
+// PowerShell Start-Process -Wait process tree. Hosted disposable Windows QA
+// uses this same direct child process path. The trusted native transaction,
+// one-shot nonce broker, exact old rollback and OS owner consent remain the
+// ONLY admission route. No shell, elevation, credentials or output logging.
+const WINDOWS_NSIS_BASENAME=/^Remote-Commander-Unified-\d+\.\d+\.\d+(?:-dev\.[1-9]\d*)?-Windows-x64\.exe$/;
+function runWindowsNsisDirectAsync(executable,env){
+  check(process.platform==='win32'
+    &&typeof executable==='string'&&path.win32.isAbsolute(executable)
+    &&WINDOWS_NSIS_BASENAME.test(path.win32.basename(executable))
+    &&env&&Object.keys(env).sort().join(',')==='RC012_NATIVE_NSIS_NONCE,RC012_NATIVE_NSIS_PIPE'
+    &&/^rc012-native-nsis-[a-f0-9]{48}$/.test(env.RC012_NATIVE_NSIS_PIPE)
+    &&HASH.test(env.RC012_NATIVE_NSIS_NONCE),
     'RC012_NSIS_OWNER_HANDOFF_LAUNCH_INVALID');
-  const encoded=Buffer.from(script,'utf16le').toString('base64');
   return new Promise((resolve,reject)=>{
-    const child=spawn(windowsNativePowerShell(),[
-      '-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',encoded
-    ],{windowsHide:true,timeout:180000,killSignal:'SIGKILL',
-      env:{...process.env,
-        RC012_NATIVE_NSIS_PIPE:env.RC012_NATIVE_NSIS_PIPE,
-        RC012_NATIVE_NSIS_NONCE:env.RC012_NATIVE_NSIS_NONCE}});
-    let stdout='',stderr='',overflow=false;
-    child.stdout?.on('data',data=>{
-      stdout+=data.toString('utf8');
-      if(stdout.length>2048){overflow=true;child.kill();}
-    });
-    child.stderr?.on('data',data=>{
-      stderr+=data.toString('utf8');
-      if(stderr.length>2048){overflow=true;child.kill();}
-    });
+    let child;
+    try{
+      child=spawn(executable,['/S'],{
+        shell:false,windowsHide:true,timeout:180000,killSignal:'SIGKILL',
+        // The authoritative result is the exact child exit code AND the
+        // one-time broker admission, not PowerShell startup stderr text.
+        // No untrusted package output or environment is logged.
+        stdio:'ignore',
+        env:{...process.env,
+          RC012_NATIVE_NSIS_PIPE:env.RC012_NATIVE_NSIS_PIPE,
+          RC012_NATIVE_NSIS_NONCE:env.RC012_NATIVE_NSIS_NONCE}
+      });
+    }catch{
+      reject(Object.assign(Error('RC012_NSIS_OWNER_HANDOFF_PROCESS_FAILED'),
+        {code:'RC012_NSIS_OWNER_HANDOFF_PROCESS_FAILED'}));
+      return;
+    }
     child.once('error',()=>reject(Object.assign(
       Error('RC012_NSIS_OWNER_HANDOFF_PROCESS_FAILED'),
       {code:'RC012_NSIS_OWNER_HANDOFF_PROCESS_FAILED'})));
     child.once('close',(code,signal)=>{
-      if(overflow||signal||code!==0||stderr.trim()
-        ||stdout.trim()!=='NATIVE_NSIS_EXIT_ZERO')
+      if(code!==0||signal)
         reject(Object.assign(Error('RC012_NSIS_OWNER_HANDOFF_EFFECT_UNVERIFIED'),
           {code:'RC012_NSIS_OWNER_HANDOFF_EFFECT_UNVERIFIED'}));
       else resolve('NATIVE_NSIS_EXIT_ZERO');
@@ -640,7 +646,7 @@ export function createNativeOsAdapter({
         const witnessed=await withWindowsOwnerNsisHandoff({
           artifact,plan:{...plan,ownerApprovedAction:effectContext?.nativeOwnerAction},
           ownerApproval:effectContext?.nativeOwnerApproval,
-          launch:env=>runWindowsNsisPowerShellAsync(script,env)
+          launch:env=>runWindowsNsisDirectAsync(p,env)
         });
         check(witnessed.packageHandoffVerified===true,
           'UNIVERSAL_NATIVE_NSIS_EFFECT_FAILED');
