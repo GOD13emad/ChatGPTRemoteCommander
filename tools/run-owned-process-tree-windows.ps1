@@ -5,11 +5,15 @@ param(
   [Parameter(Mandatory=$true)][string]$RunId,
   [ValidateRange(1,86400)][int]$TimeoutSeconds = 1200,
   [ValidateRange(0,30000)][int]$DrainGraceMs = 2000,
+  [switch]$PersistentOwnerTask,
+  [string]$ChildStdoutFile = '',
+  [string]$ChildStderrFile = '',
   [string]$ReportPath = ''
 )
 
 $ErrorActionPreference='Stop'
-if(-not $IsWindows){ throw 'OWNED_PROCESS_TREE_WINDOWS_ONLY' }
+if(-not [Runtime.InteropServices.RuntimeInformation]::IsOSPlatform([Runtime.InteropServices.OSPlatform]::Windows)){ throw 'OWNED_PROCESS_TREE_WINDOWS_ONLY' }
+if([bool]$ChildStdoutFile -xor [bool]$ChildStderrFile){throw 'OWNED_PROCESS_TREE_LOG_PAIR_REQUIRED'}
 if($RunId -notmatch '^[A-Za-z0-9._:-]{1,160}$'){ throw 'OWNED_PROCESS_TREE_RUN_ID_INVALID' }
 if(-not(Test-Path -LiteralPath $WorkingDirectory -PathType Container)){ throw 'OWNED_PROCESS_TREE_CWD_MISSING' }
 
@@ -29,6 +33,8 @@ using System.Text;
 
 public static class RcQualificationJobNative {
   public const uint CREATE_SUSPENDED = 0x00000004;
+  // Background qualification and owner-service children must never allocate a console.
+  public const uint CREATE_NO_WINDOW = 0x08000000;
   public const uint CREATE_UNICODE_ENVIRONMENT = 0x00000400;
   public const uint STARTF_USESTDHANDLES = 0x00000100;
   public const uint JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000;
@@ -146,6 +152,27 @@ public static class RcQualificationJobNative {
   [DllImport("kernel32.dll", SetLastError=true)]
   static extern IntPtr GetStdHandle(Int32 nStdHandle);
 
+  [StructLayout(LayoutKind.Sequential)]
+  public struct SECURITY_ATTRIBUTES {
+    public UInt32 nLength;
+    public IntPtr lpSecurityDescriptor;
+    [MarshalAs(UnmanagedType.Bool)] public bool bInheritHandle;
+  }
+  [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+  static extern IntPtr CreateFileW(string name, UInt32 access, UInt32 share,
+    ref SECURITY_ATTRIBUTES attributes, UInt32 disposition,
+    UInt32 flags, IntPtr template);
+  static IntPtr OpenChildLog(string file) {
+    var attributes=new SECURITY_ATTRIBUTES();
+    attributes.nLength=(UInt32)Marshal.SizeOf(attributes);
+    attributes.bInheritHandle=true;
+    // GENERIC_WRITE + CREATE_ALWAYS, exactly one owner-private output per start.
+    var handle=CreateFileW(file,0x40000000,0x00000003,
+      ref attributes,2,0x00000080,IntPtr.Zero);
+    if(handle==new IntPtr(-1))throw new Win32Exception(Marshal.GetLastWin32Error(),"CreateFileW");
+    return handle;
+  }
+
   static void Check(bool ok, string name) {
     if(!ok) throw new Win32Exception(Marshal.GetLastWin32Error(), name);
   }
@@ -169,17 +196,26 @@ public static class RcQualificationJobNative {
     }
   }
 
-  public static PROCESS_INFORMATION CreateSuspended(string application, string commandLine, string cwd) {
+  public static PROCESS_INFORMATION CreateSuspended(string application, string commandLine, string cwd,
+    string stdoutFile, string stderrFile) {
     var si=new STARTUPINFO();
     si.cb=(UInt32)Marshal.SizeOf(si);
     si.dwFlags=STARTF_USESTDHANDLES;
     si.hStdInput=GetStdHandle(-10);
-    si.hStdOutput=GetStdHandle(-11);
-    si.hStdError=GetStdHandle(-12);
-    PROCESS_INFORMATION pi;
-    var cmd=new StringBuilder(commandLine);
-    Check(CreateProcessW(application,cmd,IntPtr.Zero,IntPtr.Zero,true,CREATE_SUSPENDED|CREATE_UNICODE_ENVIRONMENT,IntPtr.Zero,cwd,ref si,out pi),"CreateProcessW");
-    return pi;
+    IntPtr stdout=IntPtr.Zero,stderr=IntPtr.Zero;
+    try {
+      stdout=String.IsNullOrEmpty(stdoutFile)?IntPtr.Zero:OpenChildLog(stdoutFile);
+      stderr=String.IsNullOrEmpty(stderrFile)?IntPtr.Zero:OpenChildLog(stderrFile);
+      si.hStdOutput=stdout==IntPtr.Zero?GetStdHandle(-11):stdout;
+      si.hStdError=stderr==IntPtr.Zero?GetStdHandle(-12):stderr;
+      PROCESS_INFORMATION pi;
+      var cmd=new StringBuilder(commandLine);
+      Check(CreateProcessW(application,cmd,IntPtr.Zero,IntPtr.Zero,true,CREATE_SUSPENDED|CREATE_UNICODE_ENVIRONMENT|CREATE_NO_WINDOW,IntPtr.Zero,cwd,ref si,out pi),"CreateProcessW");
+      return pi;
+    } finally {
+      if(stdout!=IntPtr.Zero)CloseHandle(stdout);
+      if(stderr!=IntPtr.Zero)CloseHandle(stderr);
+    }
   }
 
   public static void Assign(IntPtr job, IntPtr process) {
@@ -272,6 +308,7 @@ $report=[ordered]@{
   program=$Program
   workingDirectory=$WorkingDirectory
   timeoutSeconds=$TimeoutSeconds
+  persistentOwnerTask=[bool]$PersistentOwnerTask
   drainGraceMs=$DrainGraceMs
   rootPid=$null
   childExitCode=$null
@@ -314,7 +351,7 @@ try{
   $commandLine=$commandParts -join ' '
 
   $job=[RcQualificationJobNative]::CreateKillOnCloseJob()
-  $pi=[RcQualificationJobNative]::CreateSuspended($app,$commandLine,$WorkingDirectory)
+  $pi=[RcQualificationJobNative]::CreateSuspended($app,$commandLine,$WorkingDirectory,$ChildStdoutFile,$ChildStderrFile)
   $report.rootPid=[int]$pi.dwProcessId
   try{
     [RcQualificationJobNative]::Assign($job,$pi.hProcess)
@@ -325,7 +362,10 @@ try{
     throw
   }
 
-  $wait=[RcQualificationJobNative]::WaitForSingleObject($pi.hProcess,[uint32]($TimeoutSeconds*1000))
+  # A Task Scheduler owner daemon must not be torn down at a fixed timer.
+  # The owning Task process retains the only Job handle; its exit closes it.
+  $waitBudget=if($PersistentOwnerTask){[uint32]::MaxValue}else{[uint32]($TimeoutSeconds*1000)}
+  $wait=[RcQualificationJobNative]::WaitForSingleObject($pi.hProcess,$waitBudget)
   if($wait -eq [RcQualificationJobNative]::WAIT_TIMEOUT){
     $report.timedOut=$true
     $report.status='TIMEOUT'
