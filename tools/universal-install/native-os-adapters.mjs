@@ -308,6 +308,20 @@ export async function recoverWindowsCanaryOrDeny(canary){
 // Shared capability policy: hosted Windows one-use NSIS install + rollback qualified (2026-12-15).
 // Actual owner approval, independently pinned candidate/previous bytes, journal,
 // owner Task preservation and live connectivity remain separate admission gates.
+// Static, bounded Windows package-effect phase labels. The native journal
+// records only these codes; never record exception text, paths or IPC payloads.
+const OWNER_PACKAGE_PHASE_CODES=Object.freeze({
+ OWNER_PREFLIGHT:'RC012_OWNER_PACKAGE_PREFLIGHT_DENIED',
+ NSIS:'RC012_OWNER_PACKAGE_NSIS_EFFECT_DENIED',
+ OWNER_TASK_ALIGN:'RC012_OWNER_PACKAGE_TASK_ACTION_ALIGN_DENIED',
+ CANARY_TRANSITION:'RC012_OWNER_PACKAGE_CANARY_TRANSITION_DENIED',
+ PILOT_TRANSITION:'RC012_OWNER_PACKAGE_PILOT_TRANSITION_DENIED'
+});
+export function classifyOwnerPackageFailurePhase(phase){
+ return typeof phase==='string'
+   &&Object.hasOwn(OWNER_PACKAGE_PHASE_CODES,phase)
+   ?OWNER_PACKAGE_PHASE_CODES[phase]:'UNIVERSAL_NATIVE_POST_EFFECT_VERIFICATION_FAILED';
+}
 export function nativePackageUpgradeImplementationAvailable(platform){
   check(['windows','linux'].includes(platform),'UNIVERSAL_NATIVE_PLATFORM_UNSUPPORTED');
   return true;
@@ -536,6 +550,7 @@ export function createNativeOsAdapter({
     const eligible=process.platform==='win32'&&run===defaultRun
       &&plan?.installationKind==='upgrade';
     let canary=null,pilot=null;
+    let effectStage='OWNER_PREFLIGHT';
     try{
       if(eligible){
         // The caller reached this point only after independent native
@@ -600,6 +615,7 @@ export function createNativeOsAdapter({
           await captureOwnerAction('canary',canary,originalTarget,effectContext);
         }
       }
+      effectStage='NSIS';
       const script=[
         "$ErrorActionPreference='Stop'",
         "$identity=[Security.Principal.WindowsIdentity]::GetCurrent()",
@@ -632,6 +648,7 @@ export function createNativeOsAdapter({
         check(ps(script,run,{timeoutMs:180000})==='NATIVE_NSIS_EXIT_ZERO',
           'UNIVERSAL_NATIVE_NSIS_EFFECT_FAILED');
       }
+      effectStage='OWNER_TASK_ALIGN';
       if(eligible&&(pilot||canary)){
         const candidate=artifact.version===plan.candidate.version;
         // The new signed package must contain the qualified host. Explicit
@@ -642,6 +659,7 @@ export function createNativeOsAdapter({
           candidate?plan.expectedCommit:null,candidate);
         await alignOwnerActions(target);
       }
+      effectStage='CANARY_TRANSITION';
       if(canary){
         const receipt=await canary.complete({
           version:artifact.version,
@@ -654,6 +672,7 @@ export function createNativeOsAdapter({
         'RC012_CANARY_TRANSITION_POST_INSTALL_UNVERIFIED');
         // Preserve the Canary rollback witness until the shared journal commits.
       }
+      effectStage='PILOT_TRANSITION';
       if(pilot){
         const {readNativeWindowsInstalledProductionPilotTarget}=
           await import('./native-production-pilot-native-effects-windows.mjs');
@@ -713,6 +732,16 @@ export function createNativeOsAdapter({
           activeOwnerPilotTransition=null;
           activeOwnerActionTransitions.delete('pilot');
         }
+      }
+      // A completed owner-preserving recovery may still leave the precise
+      // original OS error too sensitive or too broad to journal. Preserve
+      // the recovery-critical codes and classify all other failures by a
+      // CLOSED, source-defined phase. This does not approve a retry.
+      if(eligible&&effectContext?.nativeOwnerAction==='apply'
+        &&error?.code!=='RC012_OWNER_TASKS_RECOVERY_UNVERIFIED'
+        &&error?.code!=='RC012_CANARY_TRANSITION_RECOVERY_UNVERIFIED'){
+        const code=classifyOwnerPackageFailurePhase(effectStage);
+        throw Object.assign(new Error(code),{code,cause:error});
       }
       throw error;
     }

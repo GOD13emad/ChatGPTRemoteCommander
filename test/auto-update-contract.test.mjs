@@ -880,7 +880,10 @@ test('Windows qualification Job Object leaves zero descendants after fail, leak-
     const psArgs=['-NoLogo','-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',runner,
       '-Program',node,'-WorkingDirectory',fixture,'-ArgumentsJson',JSON.stringify(args),'-RunId',runId,
       '-TimeoutSeconds',String(timeoutSeconds),'-DrainGraceMs','300','-ReportPath',report];
-    const wrapperBudgetMs=Math.max(30000,timeoutSeconds*1000+15000);
+    // Hosted Windows file-concurrency pressure can delay a newly spawned
+    // shell beyond 30 s. The inner Job lifetime and descendant leak checks
+    // are unchanged; only the OUTER evidence-collection watchdog increases.
+    const wrapperBudgetMs=Math.max(60000,timeoutSeconds*1000+15000);
     const result=spawnSync('pwsh.exe',psArgs,{cwd:root,encoding:'utf8',timeout:wrapperBudgetMs});
     assert.equal(result.error?.code??null,null,'qualification wrapper failed before report runId='+runId+' budgetMs='+wrapperBudgetMs+' error='+(result.error?.code??'none'));
     assert.ok(fs.existsSync(report),result.stderr||result.stdout||('missing report runId='+runId+' budgetMs='+wrapperBudgetMs));
