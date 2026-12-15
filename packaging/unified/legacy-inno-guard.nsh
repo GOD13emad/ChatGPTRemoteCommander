@@ -16,8 +16,29 @@
   ; replacing only executable files invalidates the manifest-bound owner source
   ; head and leaves the owner's protected ingress stopped. No file or registry
   ; changes are authorized in this installer guard.
+  ; A pre-existing native app or owner profile must have a live one-use,
+  ; hash-bound transaction witness; standalone NSIS always refuses the upgrade.
+  ; The transaction coordinator retains a separate qualification/recovery gate.
+  StrCpy $R9 "0"
   IfFileExists "$LOCALAPPDATA\Programs\remote-commander-unified\Remote Commander.exe" 0 +2
-    Abort "RC012_OWNER_NATIVE_UPGRADE_TRANSACTION_REQUIRED: Existing Native install needs owner-pinned reversible updater. No changes made."
+    StrCpy $R9 "1"
   IfFileExists "$APPDATA\ChatGPTRemoteCommander\unified-profiles\*.*" 0 +2
-    Abort "RC012_OWNER_NATIVE_UPGRADE_TRANSACTION_REQUIRED: Existing Native owner profiles need an approved migration. No changes made."
+    StrCpy $R9 "1"
+  StrCmp $R9 "0" rc012_native_init_complete
+  ReadEnvStr $R8 "RC012_NATIVE_NSIS_PIPE"
+  StrCmp $R8 "" rc012_native_blocked
+  ReadEnvStr $R8 "RC012_NATIVE_NSIS_NONCE"
+  StrCmp $R8 "" rc012_native_blocked
+  InitPluginsDir
+  ClearErrors
+  File /oname=$PLUGINSDIR\rc012-one-shot.ps1 "${__FILEDIR__}\windows-nsis-handoff-client.ps1"
+  IfErrors rc012_native_blocked
+  nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "$PLUGINSDIR\rc012-one-shot.ps1"'
+  Pop $R8
+  Pop $R7
+  StrCmp $R8 "0" rc012_native_init_complete
+rc012_native_blocked:
+  Abort "RC012_OWNER_NATIVE_UPGRADE_TRANSACTION_REQUIRED: Native install or owner profiles require a verified one-shot owner transaction. No changes made."
+rc012_native_init_complete:
+  Nop
 !macroend
