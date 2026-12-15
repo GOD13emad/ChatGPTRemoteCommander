@@ -564,5 +564,5 @@ jobs:
           $version=(node -p 'require("./package.json").version').Trim()
           $old=Join-Path $env:RUNNER_TEMP 'rc012-old-nsis/Remote-Commander-Unified-0.12.0-dev.124-Windows-x64.exe'
           $new=Join-Path $env:RUNNER_TEMP ('rc012-new-nsis/Remote-Commander-Unified-'+$version+'-Windows-x64.exe')
-          & ./test/unified-windows-same-family-upgrade-smoke.ps1 -OldInstaller $old -CandidateInstaller $new -ExpectGuardedDenial -QualifyHostedOneShotHandoff
+          & ./test/unified-windows-same-family-upgrade-smoke.ps1 -OldInstaller $old -CandidateInstaller $new -ExpectGuardedDenial
           if($LASTEXITCODE -ne 0){throw 'RC012_NSIS_STANDALONE_DENIAL_QA_FAILED'}
