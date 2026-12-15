@@ -11,6 +11,27 @@ const script=fs.readFileSync(source,'utf8');
 const pwsh=process.platform==='win32'?'pwsh.exe':'pwsh';
 const found=spawnSync(pwsh,['-NoLogo','-NoProfile','-Command','$PSVersionTable.PSVersion.Major'],{encoding:'utf8',timeout:3000});
 const native={skip:found.error?.code==='ENOENT'};
+const cuaPin=JSON.parse(fs.readFileSync(path.join(root,'tools/cua-driver-pin.json'),'utf8'));
+for(const [arch,cpu] of [['amd64','AMD64'],['arm64','ARM64']]) test('Windows CUA self-test uses exact pinned version and architecture: '+arch,native,t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-cua-pin-test-'));
+ t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const helper=path.join(dir,'install-cua-driver-windows.ps1'),pinFile=path.join(dir,'cua-driver-pin.json');
+ fs.copyFileSync(source,helper);fs.writeFileSync(pinFile,JSON.stringify(cuaPin));
+ const args=['-NoLogo','-NoProfile','-NonInteractive','-Command',"$env:PROCESSOR_ARCHITECTURE=$env:RC_CUA_TEST_CPU;Remove-Item Env:PROCESSOR_ARCHITEW6432 -ErrorAction SilentlyContinue;& $env:RC_CUA_TEST_HELPER -InstallRoot $env:RC_CUA_TEST_ROOT -SelfTest;exit $LASTEXITCODE"];
+ const opts={encoding:'utf8',timeout:15000,windowsHide:true,env:{...process.env,RC_CUA_TEST_CPU:cpu,RC_CUA_TEST_HELPER:helper,RC_CUA_TEST_ROOT:dir}};
+ const ok=spawnSync(pwsh,args,opts);
+ assert.equal(ok.status,0,ok.stderr||String(ok.error));
+ const result=JSON.parse(ok.stdout);
+ assert.equal(result.version,cuaPin.version);
+ assert.equal(result.asset,cuaPin.assets['windows-'+arch].file);
+ for(const invalid of [cuaPin.assets['windows-'+(arch==='amd64'?'arm64':'amd64')].file,'cua-driver-rs-0.38.0-windows-x86_64-binary.zip']){
+  const bad=structuredClone(cuaPin);bad.assets['windows-'+arch].file=invalid;
+  fs.writeFileSync(pinFile,JSON.stringify(bad));
+  const denied=spawnSync(pwsh,args,opts);
+  assert.notEqual(denied.status,0);
+  assert.match(denied.stderr,/CUA_DRIVER_PIN_ASSET_INVALID/);
+ }
+});
 const harness=String.raw`
 $ErrorActionPreference='Stop'
 $tokens=$null;$errors=$null

@@ -73,7 +73,7 @@ if (process.platform === 'win32') {
     "if($captured -contains '-ExpectedVersion' -or $captured -notcontains '-VerifyOnly'){throw 'VERIFY_ONLY_CONTRACT_CHANGED'}",
     "Write-Output 'WINDOWS_TUNNEL_PIN_DELEGATION_PASS'"
   ].join('; ');
-  const result = spawnSync('pwsh.exe', ['-NoLogo','-NoProfile','-NonInteractive','-Command',tunnelDelegationTest], {encoding:'utf8',timeout:15000});
+  const result = spawnSync('pwsh.exe', ['-NoLogo','-NoProfile','-NonInteractive','-Command',tunnelDelegationTest], {encoding:'utf8',timeout:15000,windowsHide:true});
   if (result.status !== 0 || !result.stdout.includes('WINDOWS_TUNNEL_PIN_DELEGATION_PASS')) throw new Error('Windows Tunnel delegation contract failed: '+(result.stderr || result.error || result.stdout));
   console.log('WINDOWS_TUNNEL_PIN_DELEGATION_PASS');
 }
