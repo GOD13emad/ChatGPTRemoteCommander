@@ -194,9 +194,15 @@ export function verifyLinuxLegacyEmadProfileRebindFiles({
   old,observed,ownerUid=process.getuid?.(),nowMs=Date.now()
 }={}){
   const next=planLinuxLegacyEmadProfileRebind({old,observed,nowMs});
-  verifyLinuxOfficialTunnelPinUpgradeFiles({
-    old,observed:{...next,profileId:old.profileId},ownerUid,nowMs
-  });
+  // Missing or replaced binary paths fail as one fixed trust rejection
+  // before an owner prompt. Do not expose raw ENOENT or filesystem details.
+  try{
+    verifyLinuxOfficialTunnelPinUpgradeFiles({
+      old,observed:{...next,profileId:old.profileId},ownerUid,nowMs
+    });
+  }catch{
+    fail('RC012_LINUX_TUNNEL_UPGRADE_BINARY_UNTRUSTED');
+  }
   return next;
 }
 
