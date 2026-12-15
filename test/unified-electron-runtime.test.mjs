@@ -4,6 +4,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import http from 'node:http';
+import {createHash} from 'node:crypto';
+import {performance} from 'node:perf_hooks';
 import net from 'node:net';
 import {spawn} from 'node:child_process';
 import {createRequire} from 'node:module';
@@ -31,26 +33,49 @@ test('bundled Electron Node starts exact Core via isolated loopback health', {sk
    assert.match(head,/^[a-f0-9]{40}$/);
    const port=await freePort();
    const {file}=previewConfig(target,temp,port);
+   const expectedConfig=createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+   const expectedVersion=JSON.parse(fs.readFileSync(path.join(target,'package.json'),'utf8')).version;
    child=spawn(exe,[path.join(target,'src/server-v0.3.mjs')],{
       cwd:target,windowsHide:true,stdio:['ignore','pipe','pipe'],
       env:{...process.env,ELECTRON_RUN_AS_NODE:'1',REMOTE_COMMANDER_CONFIG:file,COMMANDER_ONE_REQUIRE_TRUSTED_INGRESS:'0'}
    });
-   let logs='';
-   for(const stream of [child.stdout,child.stderr]) stream.on('data',d=>{logs=(logs+d.toString()).slice(-2800);});
-   let passed=false;
-   const start=Date.now();
-   while(Date.now()-start<12000 && child.exitCode===null){
+   // Windows cold starts share the same allowance as the real Core packaging test.
+   const limit=process.platform==='win32'?30000:12000;
+   const start=performance.now();
+   let last='waiting',passed=false,spawnError;
+   child.once('error',error=>{spawnError=error.code||'spawn error';});
+   for(const stream of [child.stdout,child.stderr])stream.resume();
+   while(performance.now()-start<limit && child.exitCode===null &&
+     child.signalCode===null && !spawnError){
      passed=await new Promise(resolve=>{
-       const req=http.get({hostname:'127.0.0.1',port,path:'/health',timeout:700},res=>{
-         res.resume();resolve(res.statusCode===200);
+       const req=http.get({hostname:'127.0.0.1',port,path:'/health',agent:false,
+         signal:AbortSignal.timeout(1000)},res=>{
+         last='HTTP '+res.statusCode;
+         if(res.statusCode!==200){res.resume();resolve(false);return;}
+         const chunks=[];
+         let size=0;
+         res.on('error',()=>resolve(false));
+         res.on('data',chunk=>{
+           size+=chunk.length;
+           if(size>32768){last='oversize';res.destroy();resolve(false);return;}
+           chunks.push(chunk);
+         });
+         res.on('end',()=>{
+           try{
+             const body=JSON.parse(Buffer.concat(chunks).toString('utf8'));
+             last='identity mismatch';
+             resolve(body.ok===true && body.name==='chatgpt-remote-commander' &&
+               body.configSha256===expectedConfig && body.version===expectedVersion);
+           }catch{last='invalid JSON';resolve(false);}
+         });
        });
-       req.on('error',()=>resolve(false));
-       req.on('timeout',()=>{req.destroy();resolve(false);});
+       req.on('error',error=>{last=error.code||'request error';resolve(false);});
      });
      if(passed)break;
      await new Promise(resolve=>setTimeout(resolve,200));
    }
-   assert.ok(passed,'embedded Electron Node Core health must pass: '+logs);
+   assert.ok(passed,'Embedded Core health failed after '+Math.round(performance.now()-start)+
+     ' ms, exit='+child.exitCode+', signal='+child.signalCode+', last='+(spawnError||last));
  }finally{
    if(child){
      child.kill();
