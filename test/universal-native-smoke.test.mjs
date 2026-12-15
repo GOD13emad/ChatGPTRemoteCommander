@@ -282,3 +282,70 @@ test('native private Core broker QA cleanup remains shell-parseable and fail-clo
   assert.equal(parsed.status,0,parsed.stderr);
  }
 });
+test('historical Linux artifact intake cannot stage unverified archive members',()=>{
+  const yaml=fs.readFileSync(path.join(root,'.github/workflows/unified-installer-pilot.yml'),'utf8');
+  const section=yaml.split('      - name: Fetch exact attested historical Linux DEB (NoPromote)\n')[1]
+    ?.split('      - name: Retain verified historical Linux DEB')[0];
+  assert.ok(section,'historical migration gate must remain');
+  const body=section.split('        run: |\n')[1];
+  assert.ok(body,'exact historical download shell required');
+  const script=body.split('\n').map(s=>s.startsWith('          ')?s.slice(10):s).join('\n');
+  assert.match(script,/intake="\$RUNNER_TEMP\/rc012-historical-untrusted"/);
+  assert.match(script,/gh run download "\$run" --repo "\$repo" --name "\$asset" --dir "\$intake"/);
+  assert.doesNotMatch(script,/gh run download[^\n]*--dir "\$dest"/);
+  const phases=[
+    'gh run download "$run"',
+    'find "$intake" -mindepth 1',
+    'sha256sum -c -',
+    'gh attestation verify "$old"',
+    'dpkg --compare-versions "$candidate"',
+    'dest="$GITHUB_WORKSPACE/dist/qa-historical"',
+    'install -m 600 -- "$old"',
+    'cmp -s -- "$old" "$staged"'
+  ];
+  let last=-1;
+  for(const phase of phases){
+    const i=script.indexOf(phase);
+    assert.ok(i>last,'strict trust-first staging order: '+phase);
+    last=i;
+  }
+  if(process.platform!=='linux')return;
+  assert.equal(spawnSync('jq',['--version'],{timeout:2000}).status,0);
+  const base=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-artifact-intake-'));
+  try{
+    const bin=path.join(base,'bin');
+    fs.mkdirSync(bin);
+    const selection={
+      repo:'GOD13emad/ChatGPTRemoteCommander',run:1,name:'mock-asset',
+      file:'old.deb',version:'0.12.0-dev.124',
+      sourceHead:'a'.repeat(40),sourceRef:'refs/heads/main',
+      sha256:'0'.repeat(64),bytes:5,signerWorkflow:'pinned'
+    };
+    const fakeNode='#!/bin/sh\nprintf "%s\\n" \''+JSON.stringify(selection)+'\'\n';
+    fs.writeFileSync(path.join(bin,'node'),fakeNode,{mode:0o700});
+    const fakeGh=[
+      '#!/bin/sh',
+      'test "$1" = run || exit 41',
+      'intake="$RUNNER_TEMP/rc012-historical-untrusted"',
+      'case "$SCENARIO" in',
+      ' extra) printf "bad" > "$intake/old.deb"; printf "foreign" > "$intake/unexpected" ;;',
+      ' link) ln -s /dev/null "$intake/old.deb" ;;',
+      ' *) exit 42 ;;',
+      'esac'
+    ].join('\n')+'\n';
+    fs.writeFileSync(path.join(bin,'gh'),fakeGh,{mode:0o700});
+    for(const scenario of ['extra','link']){
+      const runner=path.join(base,'runner-'+scenario);
+      const workspace=path.join(base,'workspace-'+scenario);
+      fs.mkdirSync(runner);fs.mkdirSync(workspace);
+      const run=spawnSync('/bin/bash',['--noprofile','--norc','-c',script],{
+        cwd:root,encoding:'utf8',timeout:7000,
+        env:{...process.env,PATH:bin+path.delimiter+process.env.PATH,
+          RUNNER_TEMP:runner,GITHUB_WORKSPACE:workspace,SCENARIO:scenario}
+      });
+      assert.notEqual(run.status,0,'reject '+scenario+' artifact');
+      assert.equal(fs.existsSync(path.join(workspace,'dist','qa-historical')),false,
+        'unverified artifact entered source workspace: '+scenario);
+    }
+  }finally{fs.rmSync(base,{recursive:true,force:true});}
+});
