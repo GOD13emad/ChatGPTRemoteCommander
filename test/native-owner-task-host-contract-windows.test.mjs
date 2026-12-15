@@ -273,7 +273,8 @@ test('owner Task Job runner preserves Windows PowerShell 5.1 persistent and boun
  skip:process.platform!=='win32',timeout:90000
 },()=>{
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rc-owner-job-contract-'));
- const shell=path.join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe');
+ // Use the same fixed Windows PowerShell 5.1 fixture executable as the Task contract above; do not let inherited environment select a command.
+ const shell='C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe';
  const helper=path.join(root,'tools','run-owned-process-tree-windows.ps1');
  const child=path.join(dir,'child.cjs');
  fs.writeFileSync(child,'setTimeout(()=>{process.stdout.write("RC_JOB_STDOUT");process.stderr.write("RC_JOB_STDERR");},2500);');
