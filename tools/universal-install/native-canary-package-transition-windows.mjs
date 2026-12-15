@@ -123,8 +123,8 @@ function nativeTask(profile='chatgpt-remote-commander'){
     fail('RC012_CANARY_TRANSITION_OWNER_TASK_UNQUALIFIED');
   return state;
 }
-async function ownerBinding(){
-  try{return await readInstalledWindowsCanary();}
+async function ownerBinding({allowStaleOwnerSourcePin=false}={}){
+  try{return await readInstalledWindowsCanary({allowStaleOwnerSourcePin});}
   catch{fail('RC012_CANARY_TRANSITION_OWNER_BINDING_UNQUALIFIED');}
 }
 function taskAction(runPowerShell,action,ports=[],proof=null,binding=null,launchMode='legacy'){
@@ -307,9 +307,10 @@ export async function prepareWindowsCanaryPackageTransition({
   inspectInstalled=installed,inspectWitness=inspectWindowsNativeOwnerCanary,
   inspectProcess=inspectWindowsCanaryProcess,
   sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms)),
-  now=()=>performance.now()
+  now=()=>performance.now(),allowInactiveStalePin=false
 }={}){
-  if(typeof runPowerShell!=='function'||typeof deferFinalization!=='boolean')
+  if(typeof runPowerShell!=='function'||typeof deferFinalization!=='boolean'||
+    typeof allowInactiveStalePin!=='boolean')
     fail('RC012_CANARY_TRANSITION_NATIVE_ADAPTER_REQUIRED');
   const files=resolveFiles();
   const actionMode=()=>resolveFiles===ownerFiles
@@ -326,13 +327,19 @@ export async function prepareWindowsCanaryPackageTransition({
       fail('RC012_CANARY_TRANSITION_ORPHAN_OWNER_CONFIG');
     return null;
   }
-  const binding=await inspectBinding();
+  const binding=await inspectBinding({allowStaleOwnerSourcePin:allowInactiveStalePin});
   if(binding.profile!==requestedProfile)
     fail('RC012_CANARY_TRANSITION_PROFILE_CHANGED');
   if(!eq(binding.configPath,files.config))
     fail('RC012_CANARY_TRANSITION_OWNER_CONFIG_ALIAS');
   const head=inspectInstalled(files,installedVersion);
   if(binding.sourceHead!==head)
+    fail('RC012_CANARY_TRANSITION_SOURCE_HEAD_DRIFT');
+  const configuredHead=binding.configSourceHead??binding.sourceHead;
+  // A stale source pin is repairable only inside an approved upgrade and only
+  // while the owner-limited Canary Task is stopped. Never adopt a live process.
+  if(configuredHead!==head&&(!allowInactiveStalePin||
+     task.scope!=='REGISTERED_READ_ONLY_CANARY'||task.schedulerRunning!==false))
     fail('RC012_CANARY_TRANSITION_SOURCE_HEAD_DRIFT');
   const original=privateFile(files.config);
   if(sha(original)!==binding.configSha256)

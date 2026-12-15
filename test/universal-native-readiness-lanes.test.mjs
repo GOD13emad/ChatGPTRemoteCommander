@@ -41,15 +41,15 @@ test('one shared package-upgrade lane does not require J01 on either OS',()=>{
   }
 });
 
-test('Windows upgrade implementation gap is explicit and cannot block independent canary observation',()=>{
+test('qualified Windows package lane still requires publisher/rollback and owner consent',()=>{
   const r=partitionNativeDeploymentReadiness({...fullyObserved,platform:'windows'});
   assert.deepEqual(r.packageUpgrade.blockers,[
-    'nativeWindowsUpgradeImplementationRequired',
+
     'independentPublisherAndRollbackAdmissionRequired','nativeOwnerConsentRequired'
   ]);
   assert.equal(r.nativeCanary.ready,true);
-  assert.ok(!r.clientConnection.blockers.includes('nativeWindowsUpgradeImplementationRequired'));
-  assert.ok(!r.privilegedTools.blockers.includes('nativeWindowsUpgradeImplementationRequired'));
+  assert.equal(r.packageUpgrade.ready,false);
+  assert.ok(r.packageUpgrade.blockers.includes('nativeOwnerConsentRequired'));
 });
 
 test('missing package, service and witness cannot be disguised as ready',()=>{
@@ -130,8 +130,8 @@ test('Windows native task registration is not a canary, J01 or route grant',asyn
     })})
   });
   assert.equal(r.readiness.nativeCanary.ready,false);
-  assert.ok(r.readiness.packageUpgrade.blockers.includes('nativeWindowsUpgradeImplementationRequired'));
-  assert.ok(r.blockers.includes('nativeWindowsUpgradeImplementationRequired'));
+  assert.ok(r.readiness.packageUpgrade.blockers.includes('nativeOwnerConsentRequired'));
+  assert.ok(r.blockers.includes('nativeOwnerConsentRequired'));
   assert.deepEqual(r.readiness.nativeCanary.blockers,[
     'ownerCandidateServiceRequired','trustedNativeWitnessRequired'
   ]);

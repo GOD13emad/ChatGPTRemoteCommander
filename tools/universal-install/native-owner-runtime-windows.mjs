@@ -50,7 +50,8 @@ function sourceFile(base,manifest,name,max=524288){
   return bytes;
 }
 // Pure diagnostic shared by the pinned reader. Never returns a repaired pin.
-export function assertWindowsCanaryConfigBinding(config,manifest){
+export function assertWindowsCanaryConfigBinding(config,manifest,{allowStaleOwnerSourcePin=false}={}){
+  if(typeof allowStaleOwnerSourcePin!=='boolean')fail('RC_NATIVE_CANARY_STALE_SOURCE_OPTION_INVALID');
   const opts=config?.nativeOwnerService;
   let coreProfile;
   try {
@@ -72,12 +73,13 @@ export function assertWindowsCanaryConfigBinding(config,manifest){
     ||!Number.isSafeInteger(opts.httpsPort)||opts.httpsPort<49152
     ||opts.httpsPort>65535||opts.httpsPort===config.port)
     fail('RC_NATIVE_CANARY_CONFIG_NOT_QUALIFIED');
-  if(opts.sourceHead!==manifest.head)
+  if(opts.sourceHead!==manifest.head&&!allowStaleOwnerSourcePin)
     fail('RC_NATIVE_CANARY_SOURCE_PIN_MISMATCH');
 }
 
 export async function readInstalledWindowsCanary({
-  resolveRoaming=resolveWindowsNativeOwnerRoamingDirectory
+  resolveRoaming=resolveWindowsNativeOwnerRoamingDirectory,
+  allowStaleOwnerSourcePin=false
 }={}){
   if(process.platform!=='win32')fail('RC_NATIVE_CANARY_WINDOWS_REQUIRED');
   const home=os.userInfo().homedir;
@@ -102,7 +104,7 @@ export async function readInstalledWindowsCanary({
   try{config=JSON.parse(raw.toString('utf8'));}catch{
     fail('RC_NATIVE_CANARY_CONFIG_INVALID');
   }
-  assertWindowsCanaryConfigBinding(config,manifest);
+  assertWindowsCanaryConfigBinding(config,manifest,{allowStaleOwnerSourcePin});
   const opts=config.nativeOwnerService;
   // Do not infer the installed executable/source from package metadata alone.
   sourceFile(core,manifest,'src/server-v0.3.mjs');
@@ -110,7 +112,7 @@ export async function readInstalledWindowsCanary({
     'tools/universal-install/native-owner-service-launcher-windows.ps1');
   return Object.freeze({
     schema:'rc-native-owner-canary-installed-binding-v1',platform:'windows',
-    configPath:cfgFile,configSha256:sha(raw),sourceHead:manifest.head,
+    configPath:cfgFile,configSha256:sha(raw),sourceHead:manifest.head,configSourceHead:opts.sourceHead,
     corePort:config.port,protectedPort:opts.httpsPort,
     profile:opts.tunnelProfile,installedExecutable:path.win32.join(base,
       'Remote Commander.exe'),

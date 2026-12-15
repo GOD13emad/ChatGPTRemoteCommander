@@ -77,7 +77,7 @@ const approval=async plan=>({
 const journal=()=>({
   claim:async()=>{},write:async()=>{},close:async()=>{}
 });
-test('native command interfaces admit Linux upgrade but reject unqualified Windows upgrade before effects',async()=>{
+test('native command interfaces plan both OS upgrades without owner approval or effects',async()=>{
   const root=fs.mkdtempSync(path.join(os.homedir(),'rc-universal-adapter-qa-'));
   try{
     for(const platform of ['windows','linux']){
@@ -86,17 +86,16 @@ test('native command interfaces admit Linux upgrade but reject unqualified Windo
       const native=mockedAdapter(platform,events);
       if(platform==='windows'){
         let approvals=0,journalClaims=0;
-        const deny={code:'UNIVERSAL_NATIVE_WINDOWS_UPGRADE_NOT_QUALIFIED'};
         const approve=async()=>{approvals++;throw Error('UNEXPECTED_APPROVAL');};
         const j={...journal(),claim:async()=>{journalClaims++;}};
-        for(const action of ['plan','apply','rollback'])
-          await assert.rejects(executeNativeTransaction({
-            action,input,adapter:native.adapter,approve,journal:j
-          }),deny);
+        const readOnly=await executeNativeTransaction({
+          action:'plan',input,adapter:native.adapter
+        });
+        assert.equal(readOnly.status,'READY_TO_APPLY');
+        await assert.rejects(executeNativeTransaction({
+          action:'apply',input,adapter:native.adapter
+        }),{code:'UNIVERSAL_NATIVE_EFFECT_AUTHORITY_REQUIRED'});
         assert.equal(approvals,0);assert.equal(journalClaims,0);
-        const plan={...input,installationKind:'upgrade'};
-        await assert.rejects(native.adapter.install(input.candidate,plan),deny);
-        await assert.rejects(native.adapter.restore(input.previous,plan),deny);
         assert.equal(native.installed,'0.12.0-dev.8');
         assert.equal(events.some(x=>x.bin==='pkexec'||(
           x.bin.toLowerCase().endsWith('powershell.exe')&&Buffer.from(x.args.at(-1),'base64')
@@ -140,8 +139,8 @@ test('native Windows adapter needs only built-in PowerShell 5.1 and standard .NE
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-win51-adapter-'));
   try{
     const input=spec('windows',dir);
-    await assert.rejects(executeNativeTransaction({action:'plan',input,adapter:native.adapter}),
-      {code:'UNIVERSAL_NATIVE_WINDOWS_UPGRADE_NOT_QUALIFIED'});
+    const observed=await executeNativeTransaction({action:'plan',input,adapter:native.adapter});
+    assert.equal(observed.status,'READY_TO_APPLY');
     assert.ok(events.length>=4);
     for(const event of events){
       assert.match(event.bin,/powershell\.exe$/i);
@@ -565,14 +564,12 @@ test('dpkg config-files is a distinct residual state and other partial states re
 });
 
 
-test('Windows standalone package support is fresh only; Linux support is unchanged',()=>{
+test('qualified Windows and Linux support read-only native upgrade admission',()=>{
   const run=()=>{throw Error('UNEXPECTED_NATIVE_COMMAND');};
   const w=createNativeOsAdapter({platform:'windows',architecture:'x64',run});
   const l=createNativeOsAdapter({platform:'linux',architecture:'x64',run});
-  assert.doesNotThrow(()=>w.assertPackageTransitionAdmitted({installationKind:'fresh'}));
-  for(const spec of [{installationKind:'upgrade'},{},null])
-    assert.throws(()=>w.assertPackageTransitionAdmitted(spec),
-      {code:'UNIVERSAL_NATIVE_WINDOWS_UPGRADE_NOT_QUALIFIED'});
+  for(const installationKind of ['fresh','upgrade'])
+    assert.doesNotThrow(()=>w.assertPackageTransitionAdmitted({installationKind}));
   for(const installationKind of ['fresh','upgrade'])
     assert.doesNotThrow(()=>l.assertPackageTransitionAdmitted({installationKind}));
 });

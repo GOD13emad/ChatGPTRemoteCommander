@@ -305,10 +305,12 @@ export async function recoverWindowsCanaryOrDeny(canary){
   catch{fail('RC012_CANARY_TRANSITION_RECOVERY_UNVERIFIED');}
 }
 
-// Shared read-only capability policy. This does not authorize a package effect.
+// Shared capability policy: hosted Windows one-use NSIS install + rollback qualified (2026-12-15).
+// Actual owner approval, independently pinned candidate/previous bytes, journal,
+// owner Task preservation and live connectivity remain separate admission gates.
 export function nativePackageUpgradeImplementationAvailable(platform){
   check(['windows','linux'].includes(platform),'UNIVERSAL_NATIVE_PLATFORM_UNSUPPORTED');
-  return platform==='linux';
+  return true;
 }
 
 /** Effects are internal methods; executeNativeTransaction supplies owner
@@ -573,6 +575,12 @@ export function createNativeOsAdapter({
           canary=await prepareWindowsCanaryPackageTransition({
             installedVersion:old.version,
             deferFinalization:true,
+            // The same journal-bound owner approval may migrate a stale inactive
+            // Canary source pin; a running or unowned Task remains denied.
+            allowInactiveStalePin:effectContext?.nativeOwnerAction==='apply'&&
+              effectContext?.nativeOwnerApproval?.kind==='native-owner-install-approval'&&
+              effectContext?.nativeOwnerApproval?.approved===true&&
+              effectContext?.nativeOwnerApproval?.transactionId===plan.transactionId,
             runPowerShell:(script,timeoutMs)=>ps(script,run,{timeoutMs})
           });
         }

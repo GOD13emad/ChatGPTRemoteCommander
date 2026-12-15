@@ -126,6 +126,7 @@ async function simulatedOwnerCanary(){
     corruptConfig(){fs.appendFileSync(files.config,' ')},
     failNextBinding(){failBindingOnce=true},
     setPackage,
+    setRunning(v){if(typeof v!=='boolean')throw Error('TEST_RUNNING_INVALID');running=v},
     cleanup(){fs.rmSync(root,{recursive:true,force:true})}
   };
   const injections={
@@ -142,7 +143,7 @@ async function simulatedOwnerCanary(){
     inspectBinding:async()=>{
       if(failBindingOnce){failBindingOnce=false;throw Error('MCP_WITNESS_TEMP_FAIL');}
       const raw=fs.readFileSync(files.config);
-      return {configPath:files.config,profile:JSON.parse(raw).nativeOwnerService.tunnelProfile,sourceHead:JSON.parse(raw).nativeOwnerService.sourceHead,
+      return {configPath:files.config,profile:JSON.parse(raw).nativeOwnerService.tunnelProfile,sourceHead:packageHead,configSourceHead:JSON.parse(raw).nativeOwnerService.sourceHead,
         configSha256:H(raw),corePort:53201,protectedPort:53202,
         installedExecutable:'C:\\Owner\\remote-commander-unified\\Remote Commander.exe',
         coreEntrypoint:'C:\\Owner\\remote-commander-unified\\resources\\core\\src\\server-v0.3.mjs'};
@@ -184,6 +185,33 @@ async function simulatedOwnerCanary(){
   };
   return {control,injections};
 }
+test('approved upgrade repairs only a stopped stale Canary pin with rollback authority',async()=>{
+  const {control,injections}=await simulatedOwnerCanary();
+  const next='d'.repeat(40);
+  try{
+    control.setPackage('0.12.0-dev.8',NEW);
+    await assert.rejects(prepareWindowsCanaryPackageTransition({
+      installedVersion:'0.12.0-dev.8',...injections,allowInactiveStalePin:true
+    }),{code:'RC012_CANARY_TRANSITION_SOURCE_HEAD_DRIFT'});
+    control.setRunning(false);
+    await assert.rejects(prepareWindowsCanaryPackageTransition({
+      installedVersion:'0.12.0-dev.8',...injections
+    }),{code:'RC012_CANARY_TRANSITION_SOURCE_HEAD_DRIFT'});
+    const tx=await prepareWindowsCanaryPackageTransition({
+      installedVersion:'0.12.0-dev.8',...injections,allowInactiveStalePin:true
+    });
+    assert.equal(tx.wasRunning,false);
+    await tx.suspend();
+    assert.equal(control.head,OLD);
+    control.setPackage('0.12.0-dev.9',next);
+    const done=await tx.complete({version:'0.12.0-dev.9',expectedHead:next});
+    assert.equal(done.nativeCanaryRebound,true);
+    assert.equal(done.ownerCanaryResumed,false);
+    assert.equal(control.head,next);
+    assert.equal(control.running,false);
+    assert.equal((await import('node:fs')).existsSync(control.backup),false);
+  }finally{control.cleanup();}
+});
 test('signed owner package upgrade rebinds one source pin and restores only its Task',async()=>{
   const {control,injections}=await simulatedOwnerCanary();
   try{

@@ -128,5 +128,6 @@ test('NSIS owner package hook is one-shot and production Windows upgrade remains
   assert.ok(nsh.includes('RC012_OWNER_NATIVE_UPGRADE_TRANSACTION_REQUIRED'));
   assert.ok(client.includes('$pipe.Connect(12000)'));
   assert.ok(client.includes('RC012_NATIVE_NSIS_ADMIT_V1'));
-  assert.ok(adapter.includes("return platform==='linux';"));
+  assert.ok(adapter.includes("return true;"));
+  assert.ok(adapter.includes("effectContext?.nativeOwnerApproval?.transactionId===plan.transactionId"));
 });

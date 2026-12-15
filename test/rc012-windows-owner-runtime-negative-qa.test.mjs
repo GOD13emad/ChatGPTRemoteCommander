@@ -209,6 +209,14 @@ test('strict binding distinguishes stale valid pin from malformed config without
   assert.throws(()=>assertWindowsCanaryConfigBinding(config,manifest),
     {code:'RC_NATIVE_CANARY_SOURCE_PIN_MISMATCH'});
   assert.equal(JSON.stringify(config),before);
+  assert.doesNotThrow(()=>assertWindowsCanaryConfigBinding(
+    config,manifest,{allowStaleOwnerSourcePin:true}));
+  assert.throws(()=>assertWindowsCanaryConfigBinding(
+    config,manifest,{allowStaleOwnerSourcePin:'true'}),
+    {code:'RC_NATIVE_CANARY_STALE_SOURCE_OPTION_INVALID'});
+  assert.throws(()=>assertWindowsCanaryConfigBinding(
+    {...config,host:'0.0.0.0'},manifest,{allowStaleOwnerSourcePin:true}),
+    {code:'RC_NATIVE_CANARY_CONFIG_NOT_QUALIFIED'});
   assert.throws(()=>assertWindowsCanaryConfigBinding({...config,host:'0.0.0.0'},manifest),
     {code:'RC_NATIVE_CANARY_CONFIG_NOT_QUALIFIED'});
   assert.throws(()=>assertWindowsCanaryConfigBinding({...config,nativeOwnerService:{...config.nativeOwnerService,sourceHead:'bad'}},manifest),
