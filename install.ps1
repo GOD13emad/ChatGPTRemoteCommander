@@ -10,7 +10,7 @@ param(
   [switch]$StartServer,
   [switch]$SkipTunnelClient,
   [switch]$SkipCuaDriver,
-  [string]$TunnelClientVersion = '0.0.21',
+  [string]$TunnelClientVersion = '',
   [string]$SourceRef = 'v0.12.0',
   [string]$ExpectedCommit = '',
   [string]$SourceBundle = '',
@@ -355,7 +355,8 @@ function Install-TunnelClient {
   $helper=Join-Path $InstallDir 'tools\install-tunnel-client-windows.ps1'
   if(-not(Test-Path -LiteralPath $helper -PathType Leaf)){throw 'TUNNEL_CLIENT_PINNED_INSTALLER_MISSING'}
   $args=@('-NoLogo','-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',$helper,
-    '-InstallDir',$InstallDir,'-ExpectedVersion',$TunnelClientVersion)
+    '-InstallDir',$InstallDir)
+  if($TunnelClientVersion){$args += @('-ExpectedVersion',$TunnelClientVersion)}
   if($SkipTunnelClient){$args += '-VerifyOnly'}
   & pwsh.exe @args
   if($LASTEXITCODE -ne 0){throw "TUNNEL_CLIENT_INSTALL_FAILED:$LASTEXITCODE"}
