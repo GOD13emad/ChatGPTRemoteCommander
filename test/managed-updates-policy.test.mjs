@@ -894,3 +894,52 @@ test('interrupted proof retries are bounded and preserve all competing file byte
    }
  }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
+
+test('explicit first download resolves only an approved stable pair from the exact commit',async()=>{
+ const tag='v0.12.1',head='c'.repeat(40);
+ const discover=(train,assets=[r(tag)])=>discoverApprovedUpdate({
+  allowFirstDownload:true,readInstalled:()=>null,api:async endpoint=>{
+   if(endpoint==='releases?per_page=30')return assets;
+   if(endpoint==='commits/'+tag)return {sha:head};
+   assert.equal(endpoint,'contents/docs/release-train-0.12.json?ref='+head);
+   return {type:'file',encoding:'base64',content:Buffer.from(JSON.stringify(train)).toString('base64')};
+  }
+ });
+ const result=await discover(valid(tag));
+ assert.equal(result.current,null);
+ assert.equal(result.selected.sourceHead,head);
+ assert.equal(result.selected.tag,tag);
+ for(const platform of ['linux','win32'])
+  assert.ok(expectedArtifact(result.selected.release,platform,'x64'));
+ assert.equal((await discover(valid(tag,{publishApproved:false}))).selected,null);
+ assert.equal((await discover(valid(tag),[])).selected,null);
+ assert.equal((await discover(valid(tag),[{...r(tag),draft:true}])).selected,null);
+ assert.equal((await discover(valid(tag),[{...r(tag),prerelease:true}])).selected,null);
+ assert.equal((await discover(valid(tag),[{...r(tag),assets:r(tag).assets.slice(1)}])).selected,null);
+});
+
+test('default release transport omits credentials on every hop and pins the release version',async t=>{
+ const os=await import('node:os'),path=await import('node:path'),crypto=await import('node:crypto');
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-anonymous-'));
+ const data=Buffer.alloc(1200,5),urls=[];
+ const name='Remote-Commander-Unified-0.12.1-Windows-x64.exe';
+ const request={name,destination:path.join(dir,name),expectedBytes:data.length,
+   expectedSha256:crypto.createHash('sha256').update(data).digest('hex')};
+ t.mock.method(globalThis,'fetch',async(url,options)=>{
+   urls.push(url);
+   assert.equal(options.credentials,'omit');
+   assert.equal(options.redirect,'manual');
+   assert.deepEqual(options.headers,{Accept:'application/octet-stream'});
+   if(urls.length===1)return new Response(null,{status:302,
+     headers:{location:'https://release-assets.githubusercontent.com/fixture'}});
+   return new Response(data);
+ });
+ try{
+   await assert.rejects(downloadPublicReleaseAsset({...request,tag:'v0.12.2'}),/ARGS_INVALID/);
+   assert.equal(urls.length,0);
+   await downloadPublicReleaseAsset({...request,tag:'v0.12.1'});
+   assert.deepEqual(urls,['https://github.com/GOD13emad/ChatGPTRemoteCommander/releases/download/v0.12.1/'+name,
+     'https://release-assets.githubusercontent.com/fixture']);
+   assert.deepEqual(fs.readFileSync(request.destination),data);
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});

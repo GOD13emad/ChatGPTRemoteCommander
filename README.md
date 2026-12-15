@@ -1,6 +1,6 @@
 # ChatGPT Remote Commander
 
-> **Single personal development candidate: `0.12.0.124`** (`0.12.0-dev.124` for npm/Electron/Plugin). **NoPromote:** first planned Stable is `v0.12.1`, not accepted or published. All developer integration, CodeQL, CI and release work occurs in the personal repository first; the organization is README-only until personal Stable acceptance. [Owner authority](docs/RELEASE_AUTHORITY.md) · [Roadmap](docs/RELEASE_TRAIN_0.12.md) · [Release manifest](docs/release-train-0.12.json).
+> **Single personal development candidate: `0.12.0.152`** (`0.12.0-dev.152` for npm/Electron/Plugin). **NoPromote:** first planned Stable is `v0.12.1`, not accepted or published. All developer integration, CodeQL, CI and release work occurs in the personal repository first; the organization mirrors the source. [Owner authority](docs/RELEASE_AUTHORITY.md) · [Roadmap](docs/RELEASE_TRAIN_0.12.md) · [Release manifest](docs/release-train-0.12.json).
 
 **[TandemVector Labs](https://github.com/TandemVector-Labs)** · [Maintainers and publisher information](docs/PUBLISHER_AND_MAINTAINERS.md)
 
@@ -15,6 +15,10 @@ Cross-platform Windows + Linux MCP server for controlled remote project and mach
 [Product architecture](docs/COMMANDER_ARCHITECTURE.md) · [Documentation](docs/README.md) · [Universal native installer](docs/UNIVERSAL_INSTALLER_V012.md) · [Current release roadmap](docs/RELEASE_TRAIN_0.12.md)
 
 ## Installation and updates
+
+[Public downloads](https://github.com/GOD13emad/ChatGPTRemoteCommander/releases) · [Download and verify on a new computer](START_HERE.md#public-downloads)
+
+Windows x64 and Linux amd64 packages appear here after Stable approval. A GitHub account is optional. If the release list is empty, no installer is available yet.
 
 The 0.12 architecture targets one native installation per host: Windows NSIS and Linux DEB, with a shared transaction and update authority. Platform builds, exact-source verification, owner consent and installed acceptance are separate gates.
 

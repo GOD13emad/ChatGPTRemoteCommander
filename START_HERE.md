@@ -1,8 +1,31 @@
 # START HERE — ChatGPT Remote Commander
 
-> **Assisted installation — first public v0.12.0.** The native package architecture is Windows NSIS and Linux DEB, with one native installation per host. The current source is a development candidate (NoPromote), not an admitted release. Never install a CI artifact as an admitted public release. Preserve existing profiles, credentials and recovery state. Do not proceed to installation before the [release admission](docs/RELEASE_0.12.0.md) gates pass.
+> **Assisted installation — first planned Stable v0.12.1.** The native package architecture is Windows NSIS and Linux DEB, with one native installation per host. The current source is a development candidate (NoPromote), not an admitted release. Never install a CI artifact as an admitted public release. Preserve existing profiles, credentials and recovery state. Do not proceed to installation before the [release admission](docs/RELEASE_0.12.0.md) gates pass.
 
 Repository: https://github.com/GOD13emad/ChatGPTRemoteCommander
+
+## Public downloads
+
+Open [Remote Commander Releases](https://github.com/GOD13emad/ChatGPTRemoteCommander/releases) in a browser. Public assets are available without a GitHub login, token, or GitHub CLI. Select the approved Stable version and the package for your system.
+
+| System | Asset name |
+| --- | --- |
+| Windows x64 | `Remote-Commander-Unified-<version>-Windows-x64.exe` |
+| Debian or Ubuntu amd64 | `Remote-Commander-Unified-<version>-Linux-amd64.deb` |
+
+If no approved release appears, wait for publication. GitHub Actions artifacts are reserved for development. Never substitute them for a release.
+
+### Verify from a source checkout
+
+With Node.js 22.13+ and the official GitHub CLI installed, run this from the repository root on either platform. Leave GitHub signed out if you prefer.
+
+```sh
+node tools/universal-install/managed-updates.mjs --download
+```
+
+This explicit command can stage an installer on a fresh host. It checks the approval record at the exact source commit, downloads the platform package over HTTPS, checks length and SHA-256, and verifies the GitHub attestation against the publisher, workflow, tag, and commit. The verifier uses a temporary bundle and may need network access to refresh its trust roots. No login is required.
+
+Only a successful verification returns a usable `candidatePath`. `NO_APPROVED_NEW_RELEASE` means no eligible new package was found. Installation, rollback approval, and connection migration remain separate. The scheduled `--stage` command still leaves a new computer untouched.
 
 ## Rules for the assisting ChatGPT
 

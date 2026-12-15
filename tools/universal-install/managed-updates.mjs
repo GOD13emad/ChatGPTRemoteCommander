@@ -4,10 +4,10 @@
 import os from 'node:os';
 import fs from 'node:fs';
 import path from 'node:path';
-import {spawn,spawnSync} from 'node:child_process';
+import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {createHash,randomUUID} from 'node:crypto';
-import {hashBoundNativeCandidate,verifyPublicSignedNativeRelease,windowsNativePowerShell,ensureWindowsPrivateNativeUpdaterStage,officialNativeVerifierBinary,assertTrustedGhVerifierExecutable,assertSafeGhAttestationVersion} from './signed-native-provenance.mjs';
+import {hashBoundNativeCandidate,verifyPublicSignedNativeRelease,windowsNativePowerShell,ensureWindowsPrivateNativeUpdaterStage} from './signed-native-provenance.mjs';
 import {verifyV012Publication,nativeV012ReleaseAssetSet,isV012InstalledVersion} from './release-admission-0.12.mjs';
 
 const REPO='GOD13emad/ChatGPTRemoteCommander';
@@ -37,15 +37,20 @@ export function compareReleaseVersions(a,b){
   return 0;
 }
 export function approvedRelease({current,releases,trainFor}={}){
-  if(typeof current!=='string'||!Array.isArray(releases)
+  if(typeof current!=='string')fail('RC012_AUTO_UPDATE_ARGUMENT_INVALID');
+  return selectStable({current,releases,trainFor});
+}
+// Only explicit first-download discovery may enter with no installed version.
+function selectStable({current,releases,trainFor}){
+  if(!Array.isArray(releases)
     ||typeof trainFor!=='function')
     fail('RC012_AUTO_UPDATE_ARGUMENT_INVALID');
-  if(!isV012InstalledVersion(current))return null;
+  if(current!==null&&!isV012InstalledVersion(current))return null;
   const sorted=releases.filter(r=>r&&!r.draft&&!r.prerelease&&TAG.test(r.tag_name||'')&&nativeV012ReleaseAssetSet(r))
     .sort((a,b)=>compareReleaseVersions(b.tag_name.slice(1),a.tag_name.slice(1)));
   for(const release of sorted){
     const tag=release.tag_name,version=tag.slice(1);
-    if(compareReleaseVersions(version,current)<=0)continue;
+    if(current!==null&&compareReleaseVersions(version,current)<=0)continue;
     const majorMinor=version.split('.').slice(0,2).join('.');
     const train=trainFor(tag,majorMinor);
     if(!train||train.schema!=='rc-suite-release-train-v1'
@@ -63,7 +68,7 @@ function installedNativeVersion(){
   if(process.platform==='linux'){
     const result=spawnSync('dpkg-query',
       ['-W','-f=${Version}','chatgpt-remote-commander'],{
-        encoding:'utf8',timeout:15000,windowsHide:true});
+        encoding:'utf8',timeout:15000,windowsHide:true,env:{...process.env,LC_ALL:'C'}});
     if(result.status===1&&typeof result.stderr==='string'
       &&/no packages found/i.test(result.stderr))return null;
     if(result.error||result.signal||result.status!==0
@@ -300,12 +305,12 @@ export function stageDirectory(){
     'native-auto-update-staging');
 }
 export async function discoverApprovedUpdate({
-  api=publicGitHubJson,readInstalled=installedNativeVersion
+  api=publicGitHubJson,readInstalled=installedNativeVersion,allowFirstDownload=false
 }={}){
   const current=readInstalled();
-  if(current===null)return {current:null,selected:null,
+  if(current===null&&allowFirstDownload!==true)return {current:null,selected:null,
     needsFirstInstall:true};
-  if(!isV012InstalledVersion(current))return {current,selected:null,migrationRequired:true};
+  if(current!==null&&!isV012InstalledVersion(current))return {current,selected:null,migrationRequired:true};
   const releases=await api('releases?per_page=30');
   if(!Array.isArray(releases)||releases.length>30)
     fail('RC012_AUTO_UPDATE_RELEASE_INDEX_INVALID');
@@ -313,7 +318,7 @@ export async function discoverApprovedUpdate({
     .sort((a,b)=>compareReleaseVersions(b.tag_name.slice(1),a.tag_name.slice(1)));
   for(const release of sorted){
     const tag=release.tag_name,version=tag.slice(1);
-    if(compareReleaseVersions(version,current)<=0)continue;
+    if(current!==null&&compareReleaseVersions(version,current)<=0)continue;
     const target=await api('commits/'+tag);
     const sourceHead=target?.sha;
     if(typeof sourceHead!=='string'||!COMMIT.test(sourceHead))
@@ -321,50 +326,18 @@ export async function discoverApprovedUpdate({
     // Read train from the resolved *immutable commit*, never a moving tag.
     const train=await signedSourceTrain(sourceHead,
       version.split('.').slice(0,2).join('.'),api);
-    const selected=approvedRelease({current,releases:[release],
+    const selected=selectStable({current,releases:[release],
       trainFor:()=>train});
     if(selected)return {current,selected:{...selected,sourceHead}};
   }
   return {current,selected:null};
 }
-// Stream from the OS-validated GitHub CLI with fixed release identity.
-// We still reject an unauthenticated download and independently verify
-// byte count, SHA-256, filesystem custody and signed release provenance.
-function officialReleaseByteStream(tag,name){
-  const gh=officialNativeVerifierBinary();
-  assertTrustedGhVerifierExecutable(gh);
-  assertSafeGhAttestationVersion(gh);
-  const controller=new AbortController();
-  const timeout=setTimeout(()=>controller.abort(),180000);
-  let child;
-  try{
-    child=spawn(gh,['release','download',tag,'--repo',REPO,
-      '--pattern',name,'--output','-'],{stdio:['ignore','pipe','pipe'],
-      windowsHide:true,signal:controller.signal});
-  }catch{
-    clearTimeout(timeout);
-    fail('RC012_AUTO_UPDATE_ASSET_DOWNLOAD_UNAVAILABLE');
-  }
-  child.stderr.resume(); // Diagnostics must never be treated as package bytes.
-  const completed=new Promise(resolve=>{
-    child.once('error',()=>resolve(false));
-    child.once('close',(code,signal)=>resolve(code===0&&!signal));
-  });
-  return {body:child.stdout,
-    finish:async()=>{
-      const ok=await completed;
-      clearTimeout(timeout);
-      if(!ok)fail('RC012_AUTO_UPDATE_ASSET_DOWNLOAD_UNAVAILABLE');
-    },
-    abort:()=>{
-      clearTimeout(timeout);
-      if(child.exitCode===null)controller.abort();
-    }};
-}
+// Public Release bytes only. Never invoke a credential-bearing CLI for transport.
 export async function downloadPublicReleaseAsset({
-  tag,name,destination,expectedSha256,expectedBytes,fetcher
+  tag,name,destination,expectedSha256,expectedBytes,fetcher=fetch
 }={}){
-  if(!TAG.test(tag??'')||typeof name!=='string'
+  if(typeof tag!=='string'||!TAG.test(tag)||typeof name!=='string'
+    ||!name.startsWith('Remote-Commander-Unified-'+tag.slice(1)+'-')
     ||!/^Remote-Commander-Unified-[0-9.]+-(?:Linux-amd64\.deb|Windows-x64\.exe)$/.test(name)
     ||!SHA256.test(expectedSha256??'')
     ||!Number.isSafeInteger(expectedBytes)||expectedBytes<1024
@@ -384,15 +357,13 @@ export async function downloadPublicReleaseAsset({
       fail('RC012_AUTO_UPDATE_ASSET_REDIRECT_DENIED');
     return target.href;
   };
-  let response,native;
-  if(fetcher===undefined){
-    // Production: the official CLI performs TLS/release retrieval.
-    response={status:200,body:null};
-  }else{
+  let response;
+  {
     let current=approvedUrl(url);
     const signal=AbortSignal.timeout(180000);
     for(let hop=0;;hop++){
-      try{response=await fetcher(current,{signal,redirect:'manual'});}
+      try{response=await fetcher(current,{signal,redirect:'manual',credentials:'omit',
+        headers:{Accept:'application/octet-stream'}});}
       catch{fail('RC012_AUTO_UPDATE_ASSET_DOWNLOAD_UNAVAILABLE');}
       if(typeof response?.url==='string'&&response.url)approvedUrl(response.url);
       if(![301,302,303,307,308].includes(response?.status))break;
@@ -432,10 +403,6 @@ export async function downloadPublicReleaseAsset({
   try{
     created=fs.fstatSync(fd,{bigint:true});
     if(created.nlink!==1n)fail('RC012_AUTO_UPDATE_STAGE_CHANGED');
-    if(fetcher===undefined){
-      native=officialReleaseByteStream(tag,name);
-      response.body=native.body;
-    }
     for await(const data of response.body){
       const chunk=Buffer.from(data);
       bytes+=chunk.length;
@@ -450,7 +417,6 @@ export async function downloadPublicReleaseAsset({
       }
       hash.update(chunk);
     }
-    if(native)await native.finish();
     if(bytes!==expectedBytes||hash.digest('hex')!==expectedSha256)
       fail('RC012_AUTO_UPDATE_ASSET_HASH_MISMATCH');
     if(fs.fstatSync(fd).size!==expectedBytes)
@@ -468,7 +434,6 @@ export async function downloadPublicReleaseAsset({
       fail('RC012_AUTO_UPDATE_STAGE_CHANGED');
     complete=true;
   }finally{
-    if(native)native.abort();
     if(fd!==undefined){
       if(!complete){
         // Truncate only the inode opened with O_EXCL, via its existing handle.
@@ -626,9 +591,12 @@ export function prepareCandidateAttestationProof({dir,commit,platform,digest,byt
   }finally{if(fd!==undefined)fs.closeSync(fd);}
 }
 
-export async function stageApprovedUpdate({run=spawnSync,api=publicGitHubJson}={}){
-  const {current,selected,migrationRequired}=await discoverApprovedUpdate({api});
-  if(!selected)return {status:current===null
+export async function stageApprovedUpdate({
+  run=spawnSync,api=publicGitHubJson,allowFirstDownload=false
+}={}){
+  const {current,selected,migrationRequired,needsFirstInstall}=
+    await discoverApprovedUpdate({api,allowFirstDownload});
+  if(!selected)return {status:needsFirstInstall
     ?'NATIVE_FIRST_INSTALL_REQUIRED':migrationRequired?'NATIVE_012_MIGRATION_REQUIRED':'NO_APPROVED_NEW_RELEASE',
     current,installed:false};
   const platform=process.platform;
@@ -672,21 +640,24 @@ export async function stageApprovedUpdate({run=spawnSync,api=publicGitHubJson}={
     digest,bytes:Number(st.size)});
   const checked=await verifyPublicSignedNativeRelease({
     manifestPath:proof,candidatePath:dst,
-    expectedCommit:commit,
+    expectedCommit:commit,expectedReleaseTag:selected.tag,
     platform:platform==='win32'?'windows':platform
   },{run});
   if(checked.signedCandidateVerified!==true
     ||checked.candidateSha256!==digest)
     fail('RC012_AUTO_UPDATE_SIGNED_ASSET_REJECTED');
-  return {status:'SIGNED_UPDATE_STAGED_AWAITING_OWNER',
+  return {status:current===null?'SIGNED_FIRST_DOWNLOAD_STAGED_AWAITING_OWNER':
+      'SIGNED_UPDATE_STAGED_AWAITING_OWNER',
     from:current,to:selected.version,sourceHead:commit,
     tag:selected.tag,candidatePath:dst,sha256:digest,installed:false,
-    ownerConsentNeeded:true,rollbackAcceptanceNeeded:true};
+    ownerConsentNeeded:true,rollbackAcceptanceNeeded:current!==null};
 }
 async function main(args){
-  if(args.length!==1||!['--check','--stage'].includes(args[0]))
+  if(args.length!==1||!['--check','--stage','--download'].includes(args[0]))
     fail('RC012_AUTO_UPDATE_USAGE');
-  const result=args[0]==='--stage'?await stageApprovedUpdate():
+  const result=args[0]!=='--check'?await stageApprovedUpdate({
+    allowFirstDownload:args[0]==='--download'
+  }):
     await (async()=>{const v=await discoverApprovedUpdate();return {
       status:v.needsFirstInstall?'NATIVE_FIRST_INSTALL_REQUIRED'
         :v.migrationRequired?'NATIVE_012_MIGRATION_REQUIRED':v.selected?'APPROVED_UPDATE_DISCOVERED':'NO_APPROVED_NEW_RELEASE',

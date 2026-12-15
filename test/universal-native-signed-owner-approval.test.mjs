@@ -283,7 +283,7 @@ test('public attestation stream enforces its size limit before materializing the
   }),/PUBLIC_ATTESTATION_UNTRUSTED/);
   assert.equal(consumed,5);
 });
-test('public verifier fetches directly via pinned gh and never writes a bundle',async()=>{
+test('public verifier checks the anonymous bundle in private scratch and removes it',async()=>{
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rc012-public-sigstore-test-'));
   const artifact=path.join(dir,'Remote-Commander-Unified-0.12.0-dev.10-Linux-amd64.deb');
   const manifest=path.join(dir,'receipt.json');
@@ -293,7 +293,7 @@ test('public verifier fetches directly via pinned gh and never writes a bundle',
     const sha=createHash('sha256').update(bytes).digest('hex');
     fs.writeFileSync(manifest,JSON.stringify({schema:1,sourceHead:head,
       platform:'linux',candidate:{sha256:sha,bytes:4096}}),{flag:'wx'});
-    let url,verifyCalls=0;
+    let url,bundlePath,verifyCalls=0;
     const fetcher=async u=>{
       url=u;return {status:200,text:async()=>JSON.stringify({attestations:[
         {bundle:{mediaType:'application/vnd.dev.sigstore.bundle.v0.3+json',
@@ -303,7 +303,12 @@ test('public verifier fetches directly via pinned gh and never writes a bundle',
       if(args[0]==='--version')return ghOk;
       verifyCalls++;
       assert.deepEqual(args.slice(0,2),['attestation','verify']);
-      assert.equal(args.includes('--bundle'),false);
+      assert.equal(args.filter(a=>a==='--bundle').length,1);
+      bundlePath=args[args.indexOf('--bundle')+1];
+      assert.ok(path.isAbsolute(bundlePath));
+      assert.equal(JSON.parse(fs.readFileSync(bundlePath,'utf8')).mediaType,
+        'application/vnd.dev.sigstore.bundle.v0.3+json');
+      if(process.platform==='linux')assert.equal(fs.statSync(bundlePath).mode&0o777,0o600);
       assert.ok(args.includes('--deny-self-hosted-runners'));
       assert.ok(args.includes('--source-digest')&&args.includes(head));
       return {status:0,stdout:verifiedJson(path.basename(artifact),sha)};
@@ -312,6 +317,7 @@ test('public verifier fetches directly via pinned gh and never writes a bundle',
     const result=await verifyPublicSignedNativeRelease(args,{fetcher,run:fakeVerifier});
     assert.equal(result.signedCandidateVerified,true);
     assert.ok(url.endsWith('sha256:'+sha));
+    assert.equal(fs.existsSync(bundlePath),false);
     assert.equal(verifyCalls,1);
     await assert.rejects(verifyPublicSignedNativeRelease(args,{
       fetcher,run:(_exe,argv)=>argv[0]==='--version'?ghOk:{status:1,stdout:''}

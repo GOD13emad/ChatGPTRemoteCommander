@@ -429,7 +429,7 @@ export function verifySignedNativeRelease(args={}, {run=spawnSync}={}){
 }
 function verifyNativeRelease({
   manifestPath,candidatePath,expectedCommit,platform,expectedReleaseTag
-}={}, {run,previousCandidate}={}){
+}={}, {run,previousCandidate,bundlePath}={}){
   const requiredRef=requiredReleaseRef(expectedReleaseTag,expectedCommit);
   if(typeof expectedCommit!=='string'||!HEAD.test(expectedCommit)
     ||!['linux','windows'].includes(platform)
@@ -462,6 +462,7 @@ function verifyNativeRelease({
   if(before.sha256!==digest)
     fail('UNIVERSAL_NATIVE_SIGSTORE_CANDIDATE_HASH_MISMATCH');
   const args=['attestation','verify',candidatePath,'--repo',REPO,
+    ...(bundlePath?['--bundle',bundlePath]:[]),
     '--source-digest',expectedCommit,'--signer-workflow',WORKFLOW,
     ...(requiredRef?['--source-ref',requiredRef]:[]),
     '--deny-self-hosted-runners','--format','json'];
@@ -595,16 +596,21 @@ export async function publicNativeAttestationBundles(sha256,{fetcher=fetch}={}){
 export async function verifyPublicSignedNativeRelease(args,{
   fetcher,run=spawnSync
 }={}){
-  // The pinned official gh verifier obtains GitHub's signed attestations.
-  // Its online mode validates the currently named repository and avoids
-  // persisting untrusted network metadata to a local filesystem.
+  // Material retrieved anonymously is untrusted until gh verifies its signature
+  // and verifiedAttestationSubject checks the immutable repository and owner IDs.
   const candidate=args?.candidatePath,manifest=args?.manifestPath;
   if(typeof candidate!=='string'||!path.isAbsolute(candidate)
     ||typeof manifest!=='string'||!path.isAbsolute(manifest))
     fail('UNIVERSAL_NATIVE_SIGSTORE_ARGUMENT_INVALID');
   const previousCandidate=hashBoundNativeCandidate(candidate);
-  // A test-injected transport is bounded and parsed, but never becomes proof.
-  if(fetcher!==undefined)
-    await publicNativeAttestationBundles(previousCandidate.sha256,{fetcher});
-  return verifyNativeRelease(args,{previousCandidate,run});
+  const bundles=await publicNativeAttestationBundles(previousCandidate.sha256,{fetcher});
+  const dir=createOwnerPrivateNativeScratch('rc012-native-sigstore-');
+  const bundlePath=path.join(dir,'attestations.jsonl');
+  try{
+    const lines=bundles.map(bundle=>JSON.stringify(bundle)).join('\n')+'\n';
+    fs.writeFileSync(bundlePath,lines,{flag:'wx',mode:0o600});
+    return verifyNativeRelease(args,{previousCandidate,run,bundlePath});
+  }finally{
+    fs.rmSync(dir,{recursive:true,force:true});
+  }
 }
