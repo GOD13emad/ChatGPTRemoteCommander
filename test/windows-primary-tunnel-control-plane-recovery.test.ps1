@@ -235,3 +235,47 @@ $positive503=Invoke-MockedRecoveryCase -FreshCategory 'http_error' -FreshHttp 50
 if($positive503.First -ne 1 -or $positive503.Second -ne 1){throw 'HTTP_503_RECOVERY_NOT_BOUNDED'}
 Write-Output ("PASS integration="+(2+$blocked.Count)+
  " synthetic-process-only=true foreign-profiles-preserved=true")
+
+# A pinned local listener may be healthy while the provider's first long poll
+# is still in progress. Do not kill/restart it only because /readyz returns 503.
+$liveFns=@($ast.FindAll({
+ param($n)
+ $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq 'Test-OwnerTunnelLive'
+},$true))
+if($liveFns.Count -ne 1){throw 'OWNER_TUNNEL_LIVENESS_FUNCTION_MISSING'}
+. ([scriptblock]::Create($liveFns[0].Extent.Text))
+$script:LocalOwnerPid=77111;$script:LocalOwnerAddress='127.0.0.1';$script:LocalOwnerHttp=200
+function Get-NetTCPConnection {
+ [CmdletBinding()]param([int]$LocalPort,[string]$State)
+ if($LocalPort -eq 47832 -and $script:LocalOwnerPid -gt 0){
+  [pscustomobject]@{LocalPort=47832;LocalAddress=$script:LocalOwnerAddress;OwningProcess=$script:LocalOwnerPid}
+ }
+}
+function Invoke-WebRequest {
+ [CmdletBinding()]param([string]$Uri,[switch]$UseBasicParsing,[int]$TimeoutSec)
+ if($Uri -cne 'http://127.0.0.1:47832/healthz'){throw 'FOREIGN_HEALTH_ENDPOINT'}
+ [pscustomobject]@{StatusCode=$script:LocalOwnerHttp}
+}
+$owned=[pscustomobject]@{ProcessId=77111}
+if(-not(Test-OwnerTunnelLive 47832 $owned)){throw 'HEALTHY_OWNED_LOCAL_TUNNEL_REFUSED'}
+$script:LocalOwnerHttp=503
+if(Test-OwnerTunnelLive 47832 $owned){throw 'UNHEALTHY_LOCAL_LISTENER_ADMITTED'}
+$script:LocalOwnerHttp=200;$script:LocalOwnerPid=99999
+if(Test-OwnerTunnelLive 47832 $owned){throw 'FOREIGN_LISTENER_PID_ADMITTED'}
+$script:LocalOwnerPid=77111;$script:LocalOwnerAddress='0.0.0.0'
+if(Test-OwnerTunnelLive 47832 $owned){throw 'FOREIGN_LISTENER_BIND_ADMITTED'}
+$script:LocalOwnerAddress='127.0.0.1'
+if(Test-OwnerTunnelLive 47833 $owned){throw 'FOREIGN_PROFILE_PORT_ADMITTED'}
+$starts=@($ast.FindAll({
+ param($n)
+ $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq 'Start-TunnelProfile'
+},$true))
+if($starts.Count -ne 1){throw 'TUNNEL_START_FUNCTION_INVALID'}
+$bodySource=$starts[0].Extent.Text
+foreach($snippet in @('Test-OwnerTunnelLive $Item.HealthPort $existing',
+ 'Test-OwnerTunnelLive $Item.HealthPort $ownedTunnel',
+ 'if (-not $ready -and -not $localLive)',
+ 'TUNNEL_CONTROL_PLANE_PENDING')){
+ if(-not $bodySource.Contains($snippet)){throw ('STARTUP_PENDING_CONTROL_PROOF_ABSENT_'+$snippet)}
+}
+Write-Output 'PASS owner-pinned-local-liveness-and-provider-pending-mocked=true'
