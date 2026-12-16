@@ -1,6 +1,6 @@
 # ChatGPT Remote Commander
 
-> **Single personal development candidate: `0.12.0.159`** (`0.12.0-dev.159` for npm/Electron/Plugin). **NoPromote:** first planned Stable is `v0.12.1`, not accepted or published. All developer integration, CodeQL, CI and release work occurs in the personal repository first; the organization mirrors the source. [Owner authority](docs/RELEASE_AUTHORITY.md) · [Roadmap](docs/RELEASE_TRAIN_0.12.md) · [Release manifest](docs/release-train-0.12.json).
+> **Single personal development candidate: `0.12.0.160`** (`0.12.0-dev.160` for npm/Electron/Plugin). **NoPromote:** first planned Stable is `v0.12.1`, not accepted or published. All developer integration, CodeQL, CI and release work occurs in the personal repository first; the organization mirrors the source. [Owner authority](docs/RELEASE_AUTHORITY.md) · [Roadmap](docs/RELEASE_TRAIN_0.12.md) · [Release manifest](docs/release-train-0.12.json).
 
 **[TandemVector Labs](https://github.com/TandemVector-Labs)** · [Maintainers and publisher information](docs/PUBLISHER_AND_MAINTAINERS.md)
 

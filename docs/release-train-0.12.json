@@ -1,7 +1,7 @@
 {
   "schema": "rc-suite-release-train-v1",
   "train": "0.12",
-  "sourceVersion": "0.12.0-dev.159",
+  "sourceVersion": "0.12.0-dev.160",
   "targetPrerelease": "0.12.0",
   "firstStable": "0.12.1",
   "majorTarget": "1.0.0",
@@ -116,7 +116,7 @@
     "ownerConfirmed": true,
     "source": "owner-corrected mapping confirmed on 2026-11-10",
     "scope": "chatgpt-account-profile-identities-across-eight-known-hosts",
-    "targetVersion": "0.12.0-dev.159",
+    "targetVersion": "0.12.0-dev.160",
     "targetTier": "FULL_ACCESS",
     "tierEnrollmentStatus": "requires-native-os-acceptance-per-host",
     "noCrossAccountCredentialMoves": true,
@@ -289,5 +289,5 @@
       }
     ]
   },
-  "displayVersion": "0.12.0.159"
+  "displayVersion": "0.12.0.160"
 }
