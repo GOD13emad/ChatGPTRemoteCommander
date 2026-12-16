@@ -98,6 +98,28 @@ test('owner-admin diagnostics retain only fixed codes and redact sensitive error
     'UNCLASSIFIED');
   assert.equal(safeWindowsOwnerAdminFailureCode({code:'OWNER_DENIED'}),
     'UNCLASSIFIED');
+  // Owner-pair registry failures are literal diagnostics, never raw error text.
+  for(const code of [
+    'V2_OWNER_PAIR_BINDING_REUSE',
+    'V2_OWNER_PAIR_CLOCK_INVALID',
+    'V2_OWNER_PAIR_ENROLLMENT_INVALID',
+    'V2_OWNER_PAIR_EPOCH_CHANGED',
+    'V2_OWNER_PAIR_EXISTING_ACTIVE',
+    'V2_OWNER_PAIR_EXISTING_OR_REPLAYED',
+    'V2_OWNER_PAIR_NATIVE_APPROVAL_REQUIRED',
+    'V2_OWNER_PAIR_POLICY_ACTIVE_EPOCH_CONFLICT',
+    'V2_OWNER_PAIR_POLICY_IDENTITY_CHANGED',
+    'V2_OWNER_PAIR_RESERVED_SCOPE',
+    'V2_OWNER_PAIR_RESTORE_EPOCH_CHANGED',
+    'V2_OWNER_PAIR_RESTORE_INVALID',
+    'V2_OWNER_PAIR_RESTORE_SCOPE_CHANGED',
+    'V2_OWNER_PAIR_WORKER_IDENTITY_CHANGED',
+    'V2_WORKER_POLICY_DUPLICATE_SCOPE',
+    'V2_WORKER_POLICY_SCOPE_INVALID',
+  ]){
+    assert.equal(safeWindowsOwnerAdminFailureCode({code}),code);
+    assert.equal(safeWindowsOwnerAdminFailureCode({code:code+'_PRIVATE'}),'UNCLASSIFIED');
+  }
   // Prefix-shaped attacker-controlled strings are not fixed machine codes.
   for(const code of ['V2_PRIVATE_TOKEN_ABC123',
     'RC012_OWNER_SECRET_ABC123','ERR_SQLITE_HOST_IDENTIFIER_ABC123',
