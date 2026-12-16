@@ -239,7 +239,7 @@ export async function inspectWindowsEnrolledOwnerPair({
   const observer=createWindowsNativeOwnerTunnelObserver({
     pin,resolveOwnerSidHash:owner.resolveOwnerSidHash
   });
-  const attested=await observer.enrollSnapshot();
+  const attested=await observer.enrollBootstrapSnapshot();
   if(attested.authenticated!==true||attested.controlPlanePollOk!==true
     ||attested.ownerSidHash!==scope.expectedOwnerSidHash
     ||attested.profileId!==scope.tunnelProfileId
@@ -284,7 +284,9 @@ export async function inspectWindowsEnrolledOwnerPair({
       expectedOwnerSidHash:scope.expectedOwnerSidHash,
       // OS-verified at native bootstrap; only an unexpired, mTLS-pinned
       // read-only discovery lease may reuse it. Never authorize host effects.
-      startupOwnerTransportProof:attested,
+      ...(attested.readyzStatus===200?{startupOwnerTransportProof:attested}:{}),
+      // A pending MCP probe is never passed as a ready startup lease.
+      // Every subsequent request must obtain strict /readyz=200 native proof.
       resolveTransportIdentity:observer.resolveTransportIdentity
     }),
     tls:Object.freeze({

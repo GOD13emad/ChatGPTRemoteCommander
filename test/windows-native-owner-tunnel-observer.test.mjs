@@ -1,7 +1,7 @@
 import test from 'node:test';
 import {execFileSync} from 'node:child_process';
 import assert from 'node:assert/strict';
-import {createWindowsNativeOwnerTunnelObserver} from '../src/windows-native-owner-tunnel-observer.mjs';
+import {createWindowsNativeOwnerTunnelObserver,verifyWindowsPendingMcpBootstrap} from '../src/windows-native-owner-tunnel-observer.mjs';
 const winTest=process.platform==='win32'?test:test.skip;
 const stamp=Date.parse('2026-12-06T03:40:00.000Z');
 const pin=Object.freeze({
@@ -13,7 +13,7 @@ const pin=Object.freeze({
 });
 function fixture({owner=pin.ownerSidHash,changedPid=false,badHealth=false,listenerAddresses=['127.0.0.1'],
   processPid=111,processStartedAtMs=stamp-20000,clientInstanceId='rc012-synthetic-fixture-instance-12345',
-  selectedPin=pin}={}){
+  selectedPin=pin,pending=null}={}){
   let count=0;
   const inspectProcess=async()=>({
     schema:1,source:'windows-native-owner-cim-tcp',profileId:selectedPin.profileId,
@@ -24,7 +24,7 @@ function fixture({owner=pin.ownerSidHash,changedPid=false,badHealth=false,listen
   });
   const fetchImpl=async url=>{
     const data=url.endsWith('/health?details=true')?{
-      live:true,ready:true,runtime:{
+      live:true,ready:pending?.value!==true,components:pending?.value===true?{mcp:{status:'unknown',state:'not_observed'}}:{mcp:{status:'ok',state:'observed'}},runtime:{
         started_at:new Date(processStartedAtMs).toISOString(),
         instance_id:clientInstanceId
       }
@@ -33,7 +33,7 @@ function fixture({owner=pin.ownerSidHash,changedPid=false,badHealth=false,listen
       details:{consecutive_failures:0,
         last_success:new Date(stamp-(badHealth?130000:1000)).toISOString()}
     }:{};
-    return new Response(JSON.stringify(data),{status:200});
+    return new Response(JSON.stringify(data),{status:url.endsWith('/readyz')&&pending?.value===true?503:200});
   };
   return createWindowsNativeOwnerTunnelObserver({
     pin:selectedPin,resolveOwnerSidHash:async()=>owner,hostname:()=>selectedPin.hostId,
@@ -179,4 +179,65 @@ test('native observer on slow owner hosts preserves bounded PowerShell timeout c
  assert.match(helper,/listenerAddresses=@\('127\.0\.0\.1'\)/);
  assert.equal(helper.includes('Get-NetTCPConnection'),false);
  assert.equal(helper.includes('Invoke-CimMethod'),false);
+});
+
+winTest('pre-MCP bounded owner bootstrap preserves native identity without faking readyz',async()=>{
+  const pending={value:true};
+  const observer=fixture({pending});
+  await assert.rejects(observer.resolveTransportIdentity(),
+    /RC012_WINDOWS_NATIVE_OBSERVER_NOT_INITIALIZED/);
+  const proof=await observer.enrollBootstrapSnapshot();
+  assert.equal(proof.authenticated,true);
+  assert.equal(proof.controlPlanePollOk,true);
+  assert.equal(proof.healthzStatus,200);
+  assert.equal(proof.readyzStatus,503);
+  assert.match(proof.tunnelIdHash,/^[a-f0-9]{64}$/);
+  await assert.rejects(observer.resolveTransportIdentity(),
+    /RC012_WINDOWS_NATIVE_OBSERVER_HEALTH_NOT_READY/);
+  pending.value=false;
+  const ready=await observer.resolveTransportIdentity();
+  assert.equal(ready.readyzStatus,200);
+  assert.equal(ready.tunnelIdHash,proof.tunnelIdHash);
+  await assert.rejects(observer.enrollBootstrapSnapshot(),
+    /RC012_WINDOWS_NATIVE_OBSERVER_ALREADY_INITIALIZED/);
+});
+winTest('a pending MCP never authorizes foreign PID, owner, stale poll or non-loopback listener',async()=>{
+ for(const bad of [
+  {owner:'d'.repeat(64)},
+  {changedPid:true},
+  {badHealth:true},
+  {listenerAddresses:['0.0.0.0']}
+ ]){
+  await assert.rejects(fixture({...bad,pending:{value:true}}).enrollBootstrapSnapshot(),
+    /RC012_WINDOWS_(?:NATIVE_OBSERVER|BOOTSTRAP_MCP_PENDING)_|NATIVE_TUNNEL_/);
+ }
+ const healthy=await fixture().enrollSnapshot();
+ assert.equal(healthy.readyzStatus,200);
+});
+winTest('pre-MCP pending verifier cannot be used with an unobserved, stale, or unauthenticated control plane',()=>{
+ const started=stamp-20000;
+ const base={
+  runtimeHealth:{
+   live:true,ready:false,
+   runtime:{started_at:new Date(started).toISOString(),
+    instance_id:'rc012-pending-mcp-fixture-1234567'},
+   components:{mcp:{status:'unknown',state:'not_observed'}}
+  },
+  controlHealth:{component:'control-plane',status:'ok',state:'polling',
+   limited:false,details:{consecutive_failures:0,
+    last_success:new Date(stamp-1000).toISOString()}},
+  startedAtMs:started,nowMs:stamp
+ };
+ assert.equal(verifyWindowsPendingMcpBootstrap(base).lastPollAtMs,stamp-1000);
+ for(const changed of [
+  {runtimeHealth:{...base.runtimeHealth,ready:true}},
+  {runtimeHealth:{...base.runtimeHealth,components:{mcp:{status:'ok',state:'observed'}}}},
+  {controlHealth:{...base.controlHealth,status:'degraded'}},
+  {controlHealth:{...base.controlHealth,details:{consecutive_failures:1,last_success:new Date(stamp-1000).toISOString()}}},
+  {controlHealth:{...base.controlHealth,details:{consecutive_failures:0,last_success:new Date(stamp-130000).toISOString()}}},
+  {startedAtMs:started-5000}
+ ]){
+  assert.throws(()=>verifyWindowsPendingMcpBootstrap({...base,...changed}),
+   /RC012_WINDOWS_BOOTSTRAP_MCP_PENDING_UNVERIFIED/);
+ }
 });

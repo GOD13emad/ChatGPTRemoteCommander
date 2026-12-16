@@ -238,9 +238,15 @@ export async function createOwnerPrivatePairBootstrap({
     approvedOperationScopes:policy.scopes
   });
   // Source-only native feasibility, not a Worker grant or consent.
-  const proof=await evidence.resolveVerifiedWorkerKey();
-  if(proof.verified!==true||proof.hostId!==hostId)
-    fail('RC012_WINDOWS_PRODUCTION_WORKER_UNVERIFIED');
+  // A bootstrap-only pinned Tunnel may have a fresh authenticated poll but
+  // /readyz=503 until this MCP listener exists. Never issue or authenticate
+  // Worker grants from that bounded observation. Full key/transport evidence
+  // remains mandatory in the installed operation gate on every real request.
+  if(pinned.identity.startupOwnerTransportProof!==undefined){
+    const proof=await evidence.resolveVerifiedWorkerKey();
+    if(proof.verified!==true||proof.hostId!==hostId)
+      fail('RC012_WINDOWS_PRODUCTION_WORKER_UNVERIFIED');
+  }
 
   const isMutation=tool=>
     isWindowsOwnerProductionMutation(policy.catalog,tool);
