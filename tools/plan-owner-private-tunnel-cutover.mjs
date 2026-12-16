@@ -31,7 +31,7 @@ export function planOwnerPrivateTunnelCutover({
     ||protectedPort<1024||protectedPort>65535||typeof staticMtls!=='boolean')
     fail('RC012_OWNER_TUNNEL_PLAN_INPUT_INVALID');
   const old=parseMainTunnelBinding(currentYaml);
-  if(!old||old.tls||old.port===protectedPort)
+  if(!old||old.port===protectedPort||(old.tls&&!staticMtls))
     fail('RC012_OWNER_TUNNEL_SINGLE_PLAINTEXT_MAIN_REQUIRED');
   const cert=ownerCertFile(clientCertPath),key=ownerCertFile(clientKeyPath);
   const ca=ownerCertFile(clientCaPath);
@@ -49,6 +49,9 @@ export function planOwnerPrivateTunnelCutover({
   const end=next===-1?lines.length:next;
   const hasIdentity=lines.slice(start+1,end).some(v=>/^ {2}(?:client_cert|client_key)\s*:/.test(v));
   const preStaged=hasCa&&hasIdentity;
+  // An HTTPS main must already carry the exact pinned static mTLS identity.
+  // Never downgrade it to HTTP or accept an untrusted TLS source.
+  if(old.tls&&!preStaged)fail('RC012_OWNER_TUNNEL_SECURE_SOURCE_UNQUALIFIED');
   // Existing full TLS/discovery configuration still requires explicit static mode.
   if(preStaged&&!staticMtls)fail('RC012_OWNER_TUNNEL_EXISTING_CA_CONFLICT');
   if(staticMtls){
@@ -100,7 +103,7 @@ export function planOwnerPrivateTunnelCutover({
     const url=/^( {6}url: )(?:'([^']+)'|"([^"]+)"|([^\s#]+))\s*$/.exec(line);
     if(url){
       const value=url[2]??url[3]??url[4];
-      if(value!=='http://127.0.0.1:'+old.port+'/mcp')
+      if(value!==(old.tls?'https://':'http://')+'127.0.0.1:'+old.port+'/mcp')
         fail('RC012_OWNER_TUNNEL_MAIN_URL_DRIFT');
       candidates.push(i);
     }
@@ -130,6 +133,7 @@ export function planOwnerPrivateTunnelCutover({
     schema:1,mode:'OFFLINE_PLAN_NO_CUTOVER',
     sourceSha256:sha(currentYaml),candidateSha256:sha(candidateYaml),
     sourcePort:old.port,protectedPort,
+    originalTlsTarget:old.tls,
     originalTunnelControlPlanePreserved:true,
     originalApiKeyReferencePreserved:true,
     ownerNativeConsentRequired:true,rollbackRequired:true,

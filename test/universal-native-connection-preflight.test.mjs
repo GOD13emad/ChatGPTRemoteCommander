@@ -34,6 +34,7 @@ function fixtures(platform='linux'){
   const planProbe=args=>{
     calls.push({type:'plan',args});
     const v=planned();
+    if(variant.startsWith('secure-'))v.originalTlsTarget=true;
     if(variant==='plan-secret')v.candidateYaml='private-key-material';
     if(variant==='plan-not-static')v.staticMtlsOnly=false;
     if(variant==='plan-version-downgrade')v.requiredTunnelVersion='0.0.21';
@@ -53,7 +54,18 @@ function fixtures(platform='linux'){
     if(variant==='wrong-http')v.readyzStatus=404;
     return v;
   };
-  return {platform,planProbe,linuxWitnessProbe:witnessProbe,
+  const sourceIngressProbe=args=>{
+    calls.push({type:'source',args});
+    return {schema:'rc-native-connection-ingress-v1',platform,
+      profile:PROFILE,protectedPort:variant==='secure-wrong-port'?checkedPort:sourcePort,
+      readOnlyPrivateStatusVerified:true,authenticatedOwnerPair:true,
+      localPinnedTlsServerVerified:variant!=='secure-unpinned',
+      authenticatedCurrentChatConnectorVerified:false,
+      ownerConsentGranted:false,workerGrantIssued:variant==='secure-worker',
+      hostToolExecuted:false,mainRouteChanged:false,
+      mainChatCutoverVerified:false,connectionReady:false};
+  };
+  return {platform,planProbe,sourceIngressProbe,linuxWitnessProbe:witnessProbe,
     windowsWitnessProbe:witnessProbe,calls,
     setVariant:x=>{variant=x;}};
 }
@@ -144,3 +156,26 @@ test('new read-only CLI refuses malformed arguments without effect',()=>{
       /UNIVERSAL_NATIVE_CLI_ARGUMENTS_INVALID/);
   }
 });
+
+for(const platform of ['linux','windows']){
+ test(platform+': secure-source plan requires independent live pinned mTLS before owner witness',async()=>{
+  const f=fixtures(platform);f.setVariant('secure-ok');
+  const result=await inspectConnectionPreflight({profile:PROFILE,
+    protectedPort:checkedPort,...f});
+  assert.equal(result.ownerWitnessAuthenticated,true);
+  assert.equal(result.connectionReady,false);
+  assert.equal(result.noChangesApplied,true);
+  assert.deepEqual(f.calls.map(x=>x.type),['plan','source','witness']);
+  assert.deepEqual(f.calls[1].args,{
+    profile:PROFILE,protectedPort:sourcePort,platform});
+ });
+ test(platform+': reject secure source missing TLS pin, mismatched port, or unauthorized Worker',async()=>{
+  for(const variant of ['secure-unpinned','secure-wrong-port','secure-worker']){
+   const f=fixtures(platform);f.setVariant(variant);
+   await assert.rejects(inspectConnectionPreflight({profile:PROFILE,
+     protectedPort:checkedPort,...f}),
+     {code:'CONNECTION_PREFLIGHT_SOURCE_MTLS_UNVERIFIED'});
+   assert.deepEqual(f.calls.map(x=>x.type),['plan','source']);
+  }
+ });
+}

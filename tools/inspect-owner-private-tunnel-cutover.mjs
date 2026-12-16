@@ -118,7 +118,7 @@ export function inspectOwnerPrivateTunnelCutover({
   return Object.freeze({
     ...evidence,profileName,
     candidateBytes:Buffer.byteLength(candidateYaml,'utf8'),
-    originalTlsTarget:false,candidateTlsTarget:true,
+    originalTlsTarget:plan.originalTlsTarget,candidateTlsTarget:true,
     candidateYamlIncluded:false,
     ownerCredentialsInOutput:false
   });

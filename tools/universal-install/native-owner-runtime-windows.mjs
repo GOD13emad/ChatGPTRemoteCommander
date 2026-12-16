@@ -259,7 +259,7 @@ export async function inspectWindowsNativeOwnerCanary({
   // Before cutover, the owner-pinned main profile must still use the old
   // loopback-only HTTP Core. Independently authenticate the NEW Native
   // HTTPS/mTLS Canary; never mistake a source-route probe for cutover.
-  if(main?.profilePresent!==true||main.valid!==true||main.tls!==false
+  if(main?.profilePresent!==true||main.valid!==true||typeof main.tls!=='boolean'
     ||!Number.isSafeInteger(main.port)||main.port<1024||main.port>65535
     ||main.port===binding.protectedPort||main.port===binding.corePort)
     fail('RC_NATIVE_CANARY_MAIN_TUNNEL_UNTRUSTED');
@@ -308,11 +308,32 @@ export async function inspectWindowsNativeOwnerCanary({
     ||canaryIngress.mainChatCutoverVerified!==false
     ||canaryIngress.connectionReady!==false)
     fail('RC_NATIVE_CANARY_TRANSPORT_NOT_QUALIFIED');
-  const old=await readHealth(transport.sourcePort);
-  if(old?.ok!==true||typeof old.version!=='string'
-    ||old.version===canary.version
-    ||old.privilegedLegacyHttpQuarantined===true)
-    fail('RC_NATIVE_CANARY_LEGACY_ROUTE_NOT_HEALTHY');
+  if(main.tls===true){
+    // An earlier secured Pilot may have the SAME package version as Canary.
+    // Its HTTPS endpoint cannot be checked with HTTP legacy health.
+    const source=await inspectCanaryIngress({
+      profile:binding.profile,protectedPort:transport.sourcePort,platform:'windows'
+    });
+    if(source?.schema!=='rc-native-connection-ingress-v1'
+      ||source.platform!=='windows'||source.profile!==binding.profile
+      ||source.protectedPort!==transport.sourcePort
+      ||source.readOnlyPrivateStatusVerified!==true
+      ||source.authenticatedOwnerPair!==true
+      ||source.localPinnedTlsServerVerified!==true
+      ||source.authenticatedCurrentChatConnectorVerified!==false
+      ||source.ownerConsentGranted!==false
+      ||source.workerGrantIssued!==false||source.hostToolExecuted!==false
+      ||source.mainRouteChanged!==false
+      ||source.mainChatCutoverVerified!==false
+      ||source.connectionReady!==false)
+      fail('RC_NATIVE_CANARY_SECURE_SOURCE_NOT_QUALIFIED');
+  }else{
+    const old=await readHealth(transport.sourcePort);
+    if(old?.ok!==true||typeof old.version!=='string'
+      ||old.version===canary.version
+      ||old.privilegedLegacyHttpQuarantined===true)
+      fail('RC_NATIVE_CANARY_LEGACY_ROUTE_NOT_HEALTHY');
+  }
   const after=await observeProcess(binding);
   if(!exactProcess(before,after))
     fail('RC_NATIVE_CANARY_PROCESS_CHANGED_DURING_OBSERVATION');

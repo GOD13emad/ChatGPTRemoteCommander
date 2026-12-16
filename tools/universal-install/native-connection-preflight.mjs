@@ -26,7 +26,8 @@ export async function inspectConnectionPreflight({
   platform=process.platform==='win32'?'windows':process.platform,
   planProbe=inspectOwnerPrivateTunnelCutover,
   linuxWitnessProbe=observeLinuxActivationWitness,
-  windowsWitnessProbe=observeWindowsActivationWitness
+  windowsWitnessProbe=observeWindowsActivationWitness,
+  sourceIngressProbe=inspectConnectionIngress
 }={}){
   if(!['linux','windows'].includes(platform)
     ||typeof profile!=='string'||!PROFILE.test(profile)
@@ -59,9 +60,36 @@ export async function inspectConnectionPreflight({
     ||plan.oauthDiscoveryMode!=='disabled'
     ||plan.requiredTunnelVersion!==REQUIRED_STATIC_MTLS_TUNNEL_VERSION
     ||plan.staticMtlsOnly!==true
-    ||plan.originalTlsTarget!==false||plan.candidateTlsTarget!==true
+    ||typeof plan.originalTlsTarget!=='boolean'||plan.candidateTlsTarget!==true
     ||plan.candidateYamlIncluded!==false||plan.ownerCredentialsInOutput!==false)
     fail('CONNECTION_PREFLIGHT_PROFILE_UNTRUSTED');
+  // HTTPS -> HTTPS requires the actual source to answer pinned read-only mTLS
+  // independently of the candidate. Configured certificate paths alone fail.
+  if(plan.originalTlsTarget===true){
+    let source;
+    try{source=await sourceIngressProbe({
+      profile,protectedPort:plan.sourcePort,platform
+    });}catch{fail('CONNECTION_PREFLIGHT_SOURCE_MTLS_UNVERIFIED');}
+    const expected=['schema','platform','profile','protectedPort',
+      'readOnlyPrivateStatusVerified','authenticatedOwnerPair',
+      'localPinnedTlsServerVerified','authenticatedCurrentChatConnectorVerified',
+      'ownerConsentGranted','workerGrantIssued','hostToolExecuted',
+      'mainRouteChanged','mainChatCutoverVerified','connectionReady'];
+    if(!exact(source,expected)
+      ||source.schema!=='rc-native-connection-ingress-v1'
+      ||source.platform!==platform||source.profile!==profile
+      ||source.protectedPort!==plan.sourcePort
+      ||source.readOnlyPrivateStatusVerified!==true
+      ||source.authenticatedOwnerPair!==true
+      ||source.localPinnedTlsServerVerified!==true
+      ||source.authenticatedCurrentChatConnectorVerified!==false
+      ||source.ownerConsentGranted!==false
+      ||source.workerGrantIssued!==false||source.hostToolExecuted!==false
+      ||source.mainRouteChanged!==false
+      ||source.mainChatCutoverVerified!==false
+      ||source.connectionReady!==false)
+      fail('CONNECTION_PREFLIGHT_SOURCE_MTLS_UNVERIFIED');
+  }
   const witness=await (platform==='linux'?linuxWitnessProbe:windowsWitnessProbe)({profile});
   const keys=['schema','platform','profile','authenticated',
     'controlPlanePollOk','healthzStatus','readyzStatus',

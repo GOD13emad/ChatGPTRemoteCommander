@@ -94,3 +94,35 @@ test('exact CA-only preparation is reusable without weakening the canonical scop
     {code:'RC012_OWNER_TUNNEL_EXISTING_CA_CONFLICT'});
  }
 });
+
+test('HTTPS mTLS source is retained and migrated to independently protected HTTPS without downgrade',()=>{
+ const currentYaml=original.replace('url: http://127.0.0.1:47831/mcp',
+   'url: https://127.0.0.1:47831/mcp');
+ const plan=planOwnerPrivateTunnelCutover({...options,currentYaml});
+ assert.equal(plan.originalTlsTarget,true);
+ assert.equal(plan.sourcePort,47831);
+ assert.equal(plan.protectedPort,53198);
+ assert.equal(plan.activeTunnelChanged,false);
+ assert.equal(plan.ownerNativeConsentRequired,true);
+ assert.equal(plan.rollbackRequired,true);
+ assert.equal(plan.candidateYaml,currentYaml.replace('https://127.0.0.1:47831/mcp',
+   'https://127.0.0.1:53198/mcp'));
+ assert.equal(parseMainTunnelBinding(plan.candidateYaml).tls,true);
+ assert.notEqual(plan.sourceSha256,plan.candidateSha256);
+ assert.equal(plan.candidateYaml.includes('api_key: env:FIXTURE_ONLY'),true);
+ assert.equal(plan.staticMtlsOnly,true);
+});
+test('secure HTTPS source rejects absent or weakened static-mTLS identity',()=>{
+ const secure=original.replace('url: http://127.0.0.1:47831/mcp',
+   'url: https://127.0.0.1:47831/mcp');
+ assert.throws(()=>planOwnerPrivateTunnelCutover({...options,
+   currentYaml:secure,staticMtls:false}),
+   {code:'RC012_OWNER_TUNNEL_SINGLE_PLAINTEXT_MAIN_REQUIRED'});
+ const missingIdentity=secure.split('\n').filter(x=>!/^  (?:client_cert|client_key):/.test(x)).join('\n');
+ assert.throws(()=>planOwnerPrivateTunnelCutover({...options,
+   currentYaml:missingIdentity}),
+   {code:'RC012_OWNER_TUNNEL_SECURE_SOURCE_UNQUALIFIED'});
+ const foreign=secure.replace(JSON.stringify(cert),JSON.stringify(path.join(root,'foreign-client.crt')));
+ assert.throws(()=>planOwnerPrivateTunnelCutover({...options,
+   currentYaml:foreign}),{code:'RC012_OWNER_TUNNEL_STATIC_MTLS_SCOPE'});
+});
