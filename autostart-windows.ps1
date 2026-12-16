@@ -162,7 +162,7 @@ function Test-TunnelReady([int]$Port) {
   }
   try {
     $response = Invoke-WebRequest -Uri "http://127.0.0.1:$Port/readyz" -UseBasicParsing -TimeoutSec 2
-    return ($response.StatusCode -eq 200 -and $response.Content.Trim() -eq 'ready')
+    return ($response.StatusCode -eq 200 -and ($response.Content.Trim() -eq 'ready' -or $response.Content.Trim().StartsWith('ready (mcp startup probe timed out:') -or $response.Content.Trim().StartsWith('ready (mcp initialize requires auth:')))
   } catch {
     return $false
   }
@@ -226,6 +226,11 @@ function Start-TunnelProfile($Item) {
     throw "profile $($Item.Profile) process exists but readiness failed"
   }
 
+  # Exact owner HTTPS main: do not launch Tunnel before its loopback MCP exists.
+  if ($Item.Profile -ceq 'chatgpt-remote-commander' -and [int]$Item.McpPort -ne 47831) {
+    $listeners = @(Get-NetTCPConnection -LocalPort $Item.McpPort -State Listen -ErrorAction SilentlyContinue)
+    if ($listeners.Count -ne 1 -or $listeners[0].LocalAddress -cne '127.0.0.1') { return }
+  }
   $plain = Read-RcCredentialPlainText $Item.Credential $CredentialScope
 
   try {

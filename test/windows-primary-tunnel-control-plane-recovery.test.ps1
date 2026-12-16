@@ -278,4 +278,30 @@ foreach($snippet in @('Test-OwnerTunnelLive $Item.HealthPort $existing',
  'TUNNEL_CONTROL_PLANE_PENDING')){
  if(-not $bodySource.Contains($snippet)){throw ('STARTUP_PENDING_CONTROL_PROOF_ABSENT_'+$snippet)}
 }
+# The upstream transport allows two documented HTTP 200 readiness suffixes.
+$readyFns=@($ast.FindAll({param($n)
+ $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+ $n.Name -ceq 'Test-TunnelReady'},$true))
+if($readyFns.Count -ne 1){throw 'TUNNEL_READY_FUNCTION_INVALID'}
+. ([scriptblock]::Create($readyFns[0].Extent.Text))
+$script:ReadyMockStatus=200;$script:ReadyMockBody='ready'
+function Invoke-WebRequest {
+ [CmdletBinding()]param([string]$Uri,[switch]$UseBasicParsing,[int]$TimeoutSec)
+ if($Uri -cne 'http://127.0.0.1:47832/readyz'){throw 'FOREIGN_READY_ENDPOINT'}
+ [pscustomobject]@{StatusCode=$script:ReadyMockStatus;Content=$script:ReadyMockBody}
+}
+foreach($body in @('ready','ready (mcp initialize requires auth: 401)',
+ 'ready (mcp startup probe timed out: context deadline exceeded)')){
+ $script:ReadyMockBody=$body
+ if(-not(Test-TunnelReady 47832)){throw 'DOCUMENTED_READY_REJECTED'}
+}
+$script:ReadyMockBody='unready'
+if(Test-TunnelReady 47832){throw 'NONREADY_200_ADMITTED'}
+$script:ReadyMockStatus=503;$script:ReadyMockBody='ready'
+if(Test-TunnelReady 47832){throw 'FAILED_HTTP_ADMITTED'}
+foreach($needle in @('Get-NetTCPConnection -LocalPort $Item.McpPort',
+ 'if ($listeners.Count -ne 1',"$Item.Profile -ceq 'chatgpt-remote-commander'")){
+ if(-not($bodySource.Contains($needle))){throw 'PRELAUNCH_MCP_GATE_MISSING'}
+}
+Write-Output 'PASS documented-ready-and-protected-loopback-startup-gate=true'
 Write-Output 'PASS owner-pinned-local-liveness-and-provider-pending-mocked=true'
