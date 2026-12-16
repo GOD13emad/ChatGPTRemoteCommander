@@ -454,6 +454,36 @@ test('renewal journal classifier redacts arbitrary error text and accepts exact 
   'UNCLASSIFIED');
  assert.equal(safeSignedWorkerRenewalFailureCode(new Error('private /tmp/file')),
   'UNCLASSIFIED');
+ // Recognize fixed native registration refusals without exposing raw errors.
+ for(const code of [
+   'WORKER_IDENTITY_ACTIVE_BINDING_CONFLICT',
+   'WORKER_IDENTITY_CLAIMS_INVALID',
+   'WORKER_IDENTITY_ENVELOPE_EXPIRED',
+   'WORKER_IDENTITY_ENVELOPE_INVALID',
+   'WORKER_IDENTITY_ENVELOPE_LIMIT',
+   'WORKER_IDENTITY_EXPIRED',
+   'WORKER_IDENTITY_JOURNAL_APPEND_FAILED',
+   'WORKER_IDENTITY_JOURNAL_CORRUPT',
+   'WORKER_IDENTITY_JOURNAL_LIMIT',
+   'WORKER_IDENTITY_OWNER_GRANT_CHANGED',
+   'WORKER_IDENTITY_PROJECTION_CORRUPT',
+   'WORKER_IDENTITY_PUBLIC_KEY_INVALID',
+   'WORKER_IDENTITY_REENROLLMENT_EPOCH_REQUIRED',
+   'WORKER_IDENTITY_REGISTER_NOT_AUTHORIZED',
+   'WORKER_IDENTITY_REGISTRY_CAS_INVALID',
+   'WORKER_IDENTITY_REGISTRY_ID_INVALID',
+   'WORKER_IDENTITY_REGISTRY_READBACK_FAILED',
+   'WORKER_IDENTITY_RENEWAL_IDENTITY_CHANGED',
+   'WORKER_IDENTITY_SIGNATURE_INVALID',
+   'WORKER_IDENTITY_SIGNED_NATIVE_SCOPE_MISMATCH',
+   'WORKER_IDENTITY_TRUST_CHANGED',
+ ]){
+   assert.equal(safeSignedWorkerRenewalFailureCode({code}),code);
+   assert.equal(safeSignedWorkerRenewalFailureCode({workerIdentityCode:code}),code);
+   assert.equal(safeSignedWorkerRenewalFailureCode({workflowCode:code}),code);
+   assert.equal(safeSignedWorkerRenewalFailureStage('SIGNED_REGISTER',{code}),code);
+   assert.equal(safeSignedWorkerRenewalFailureCode({code:code+'_PRIVATE'}),'UNCLASSIFIED');
+ }
  // Regex-shaped user input is not an authoritative, enumerated error code.
  for(const code of ["RC012_OWNER_PRIVATE_ACCESSKEY_123","V2_SESSION_SECRET_OWNER_123","WORKFLOW_PRIVATE_SECRET_123","WORKER_IDENTITY_USER_TOKEN_123","ERR_SQLITE_PRIVATE_PATH_123"]){
    assert.equal(safeSignedWorkerRenewalFailureCode({code}),
