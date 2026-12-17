@@ -1,5 +1,15 @@
 # Project Brain — ChatGPT Remote Commander
 
+## 2026-12-18 active release and PC Ultimate checkpoint — dev.163 / NoPromote
+
+Canonical source remains `GOD13emad/ChatGPTRemoteCommander`; PR #1031 (`fix/rc012-dev163-pending-mcp-bootstrap-20261217`) is an open integration candidate, not a Stable or deployment authorization. The exact preceding PR head `4ff37970dfac3f32a0ff4472ad0fe91638ca5615` has CodeQL analyses green; Windows CI, Server Install Canary and Windows R157 were still running at the last source check. Locally, `npm run test:release-train` passes 18 tests with 17 platform-specific skips and no failures.
+
+Owner-directed fleet scope is refreshed in the machine release manifest: seven hosts and twelve Emad/MMZ profile mappings, excluding `Saeed`, `Saeid_PC` and all `Saeid` account profiles. This updates active scope only; historical evidence is retained. No mapped host is accepted or deployed: `acceptedHostIds=[]`, mapping/boot/rollback verification false, and development stays NoPromote.
+
+On PC Ultimate, the owner Production Pilot read-only precheck returns `RC012_PRODUCTION_PILOT_OWNER_PRECHECK_PASS` for installed `0.12.0-dev.162`, loopback ports 53199/53198, with no task/runtime changes, no Worker grant and no main ChatGPT cutover. `/health` is OK, but this does not prove the protected tunnel is bound to the current ChatGPT chat. The production-launch allowlist drift was corrected locally by adding the exact already-staged route SHA `a78c19f4de15dec93a91530f9211b18131d34ca009f98d6a258dbe81d8e7a594`; the prior launcher is preserved at `AppData/Roaming/ChatGPTRemoteCommander/private-pair/default/production-launch/owner-production-launch.ps1.before-native-route-20261218T014500Z`. The official owner-grant CLI returned `RC012_WINDOWS_ADMIN_OWNER_DENIED` / `V2_SESSION_NOT_BOUND`; therefore effective Full Access, Signed Worker admission and route cutover remain false. Do not retry or simulate owner binding. The active session has no PC Ultimate Commander owner-bind connector; a real bound v2 owner session plus native owner authorization is the prerequisite.
+
+Next: finish exact-head PR checks and required review, then establish genuine current-chat owner binding, Signed Worker, scoped grant and reversible route acceptance on PC Ultimate. Only then source-pin and verify host installs; Stable `v0.12.1` remains blocked on exact-source release/provenance, native binding/Worker and applicable host installation/rollback/fleet acceptance. Preserve the `0.11` route and rollback until each host independently passes.
+
 <!-- RC012-EMAD-FAST-CUTOVER-P0-CHECKPOINT -->
 <!-- RC012-OWNER-XML-NS-FIX-20261210 -->
 <!-- RC012-OWNER-G01-MTLS-INIT-DEV112-20261210 -->
