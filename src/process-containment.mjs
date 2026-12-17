@@ -14,7 +14,7 @@ import { readPinnedFileSync } from './pinned-file-read-sync.mjs';
 // read-only verifier for Microsoft's signed PowerShell 7 executable.
 const WINDOWS_NATIVE_PS5='C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe';
 const WINDOWS_NATIVE_PWSH='C:\\Program Files\\PowerShell\\7\\pwsh.exe';
-const WINDOWS_JOB_RUNNER_SHA256='f4fa1c8564b87d45bc0844384816810bebb578b3a815ff87bcc0b4055871f99c';
+const WINDOWS_JOB_RUNNER_SHA256='654e388d93fadacaf831d226774d5b982caa9baf943ac9af94e6db6e15bcd2ea';
 // The helper must never be executed from a mutable pathname after validation.
 // Bind its execution to these exact bytes, pinned through one inode/handle.
 function pinnedWindowsJobRunnerBytes(){
