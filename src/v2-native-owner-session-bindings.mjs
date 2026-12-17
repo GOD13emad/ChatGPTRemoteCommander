@@ -169,8 +169,12 @@ export function createV2NativeOwnerSessionBindings({
       }
       fail('V2_SESSION_TRUST_LOST');
     }
-    if(active.get(handle)!==record)fail('V2_SESSION_BINDING_REVOKED');
-    expire(handle,record,timestamp());
+    // A replacement lease can reuse both the handle and durable binding ID.
+    function checkLease(){
+      if(active.get(handle)!==record)fail('V2_SESSION_BINDING_REVOKED');
+      expire(handle,record,timestamp());
+    }
+    checkLease();
     if(record.persisted===true){
       let grant=null;
       try{grant=exactPersistentGrant(await resolvePersistentPairGrant(
@@ -190,6 +194,7 @@ export function createV2NativeOwnerSessionBindings({
       // A revoked or rotated key is never re-authorized by a previously
       // observed OS seat, especially while registry resolution awaited.
       const last=await trustedState(handle);
+      checkLease();
       if(!same(last.route,observed.route)
         ||last.seat!==observed.seat
         ||last.ownerSidHash!==observed.ownerSidHash){
