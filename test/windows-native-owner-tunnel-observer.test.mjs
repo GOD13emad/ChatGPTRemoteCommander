@@ -191,12 +191,14 @@ winTest('pre-MCP bounded owner bootstrap preserves native identity without fakin
   assert.equal(proof.controlPlanePollOk,true);
   assert.equal(proof.healthzStatus,200);
   assert.equal(proof.readyzStatus,503);
+  assert.equal(proof.pendingMcpBootstrap,true);
   assert.match(proof.tunnelIdHash,/^[a-f0-9]{64}$/);
   await assert.rejects(observer.resolveTransportIdentity(),
     /RC012_WINDOWS_NATIVE_OBSERVER_HEALTH_NOT_READY/);
   pending.value=false;
   const ready=await observer.resolveTransportIdentity();
   assert.equal(ready.readyzStatus,200);
+  assert.equal(ready.pendingMcpBootstrap,undefined);
   assert.equal(ready.tunnelIdHash,proof.tunnelIdHash);
   await assert.rejects(observer.enrollBootstrapSnapshot(),
     /RC012_WINDOWS_NATIVE_OBSERVER_ALREADY_INITIALIZED/);
