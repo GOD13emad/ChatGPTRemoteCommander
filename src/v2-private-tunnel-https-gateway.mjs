@@ -79,11 +79,15 @@ export function createV2CandidatePrivateTunnelHttpsGateway({
   // permits owner binding, private status or host tools without fresh proof.
   const proof=privatePair?.startupOwnerTransportProof;
   if(proof!==undefined){
-    const fields=['source','provider','profileId','ownerSidHash',
+    const baseFields=['source','provider','profileId','ownerSidHash',
       'tunnelIdHash','authenticated','controlPlanePollOk','healthzStatus',
       'readyzStatus','lastPollAtMs','expiresAtMs'];
-    if(!proof||typeof proof!=='object'||Array.isArray(proof)
-      ||isProxy(proof)||Object.getPrototypeOf(proof)!==Object.prototype
+    const plainProof=!!proof&&typeof proof==='object'&&!Array.isArray(proof)
+      &&!isProxy(proof)&&Object.getPrototypeOf(proof)===Object.prototype;
+    const pending=plainProof
+      &&Object.getOwnPropertyDescriptor(proof,'readyzStatus')?.value===503;
+    const fields=pending?[...baseFields,'pendingMcpBootstrap']:baseFields;
+    if(!plainProof
       ||!Object.isFrozen(proof)
       ||Reflect.ownKeys(proof).length!==fields.length
       ||fields.some(k=>{
@@ -96,11 +100,11 @@ export function createV2CandidatePrivateTunnelHttpsGateway({
       ||proof.ownerSidHash!==privatePair.expectedOwnerSidHash
       ||proof.tunnelIdHash!==privatePair.expectedTunnelIdHash
       ||proof.authenticated!==true||proof.controlPlanePollOk!==true
-      ||proof.healthzStatus!==200||proof.readyzStatus!==200
+      ||proof.healthzStatus!==200||(!pending&&proof.readyzStatus!==200)||(pending&&proof.pendingMcpBootstrap!==true)
       ||!Number.isSafeInteger(proof.lastPollAtMs)
       ||proof.lastPollAtMs>current||current-proof.lastPollAtMs>120000
       ||!Number.isSafeInteger(proof.expiresAtMs)
-      ||proof.expiresAtMs>current+15000)
+      ||proof.expiresAtMs<=current||proof.expiresAtMs>current+15000)
       fail('V2_PRIVATE_PAIR_STARTUP_PROOF_UNTRUSTED');
   }
   const serverCert=certificate(certificatePem,'V2_TUNNEL_TLS_SERVER_IDENTITY_REQUIRED');
