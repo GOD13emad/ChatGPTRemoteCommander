@@ -47,55 +47,6 @@ function Test-McpHealth([int]$Port,[string]$ExpectedConfigSha='',[string]$Expect
   if ($ExpectedProfile -and [string]$h.instance.profile -ne $ExpectedProfile) { return $false }
   return $true
 }
-function Test-PrimaryOwnerCoreReady([int]$ProtectedPort) {
-  if ($ProtectedPort -lt 49152 -or $ProtectedPort -gt 65535) { return $false }
-  try {
-    $core = Join-Path $OwnerUserProfile 'AppData\Local\Programs\remote-commander-unified\resources\core'
-    if ($ProtectedPort -eq 53202) {
-      $mode = 'canary'
-      $configPath = Join-Path $OwnerUserProfile 'AppData\Roaming\ChatGPTRemoteCommander\unified-profiles\default\config.json'
-      $expectedCorePort = 53201
-    } elseif ($ProtectedPort -eq 53198) {
-      $mode = 'production'
-      $configPath = Join-Path $OwnerUserProfile 'AppData\Roaming\ChatGPTRemoteCommander\private-pair\default\production-config.json'
-      $expectedCorePort = 53199
-    } else { return $false }
-    $manifestPath = Join-Path $core 'source-manifest.json'
-    $packagePath = Join-Path $core 'package.json'
-    foreach ($filePath in @($configPath,$manifestPath,$packagePath)) {
-      $file = Get-Item -LiteralPath $filePath -Force -ErrorAction Stop
-      if ($file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $false }
-    }
-    $config = Get-Content -LiteralPath $configPath -Raw -Encoding UTF8 | ConvertFrom-Json
-    $manifest = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
-    $package = Get-Content -LiteralPath $packagePath -Raw -Encoding UTF8 | ConvertFrom-Json
-    $corePort = [int]$config.port
-    if ($config.host -cne '127.0.0.1' -or $corePort -ne $expectedCorePort -or
-        $config.instance.profile -cne 'default' -or $manifest.schema -ne 2 -or
-        $manifest.head -cnotmatch '^[a-f0-9]{40}$' -or $null -eq $manifest.files -or
-        [string]$package.version -notmatch '^\d+\.\d+\.\d+(?:-dev\.\d+)?$') { return $false }
-    if ($mode -eq 'canary') {
-      $native = $config.nativeOwnerService
-      if ($config.requireTrustedIngress -ne $true -or $config.instance.isolated -ne $true -or
-          $native.schema -cne 'rc012-windows-owner-canary-v1' -or
-          $native.tunnelProfile -cne 'chatgpt-remote-commander' -or
-          $native.sourceHead -cne $manifest.head -or
-          [int]$native.httpsPort -ne $ProtectedPort -or
-          $config.autoUpdate.enabled -ne $false -or $config.powerMode.enabled -ne $false) { return $false }
-    } else {
-      if ($config.deviceName -ine [System.Net.Dns]::GetHostName() -or
-          $config.capabilityProfile.tier -notin @('FULL_POWER','FULL_ACCESS') -or
-          $config.capabilityProfile.explicitlyAuthorized -ne $true -or
-          $config.powerMode.enabled -ne $true -or $config.powerMode.allowShell -ne $true -or
-          $config.powerMode.fullFilesystem -ne $true -or
-          $config.durableWorkflows.enabled -ne $true) { return $false }
-    }
-    $configSha = (Get-FileHash -LiteralPath $configPath -Algorithm SHA256).Hash.ToLowerInvariant()
-    return (Test-McpHealth $corePort $configSha 'default')
-  } catch { return $false }
-}
-
-
 $script:PrimaryHealthFailures = 0
 
 function Find-TunnelExe {
@@ -277,7 +228,7 @@ function Start-TunnelProfile($Item) {
   # Gate on the installed Core, not the protected HTTPS listener itself:
   # that listener is created by this Tunnel and checking it here would deadlock.
   if ($Item.Profile -ceq 'chatgpt-remote-commander') {
-    if (-not (Test-PrimaryOwnerCoreReady -ProtectedPort ([int]$Item.McpPort))) {
+    if (-not (Test-PrimaryOwnerCoreReady -OwnerUserProfile $OwnerUserProfile -ProtectedPort ([int]$Item.McpPort))) {
       Write-SupervisorLog "TUNNEL_WAITING_FOR_OWNER_CORE profile=$($Item.Profile) port=$($Item.McpPort)"
       return
     }
