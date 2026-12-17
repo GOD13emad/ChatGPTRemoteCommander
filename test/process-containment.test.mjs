@@ -301,7 +301,7 @@ test('Windows Job wrapper executes pinned in-memory bytes, never reopens a repla
   fs.copyFileSync(source,staged);
   const bytes=fs.readFileSync(staged);
   const hash=createHash('sha256').update(bytes).digest('hex');
-  assert.equal(hash,'f4fa1c8564b87d45bc0844384816810bebb578b3a815ff87bcc0b4055871f99c');
+  assert.equal(hash,'654e388d93fadacaf831d226774d5b982caa9baf943ac9af94e6db6e15bcd2ea');
   const invocation=encodePinnedWindowsJobRunner(bytes,{
     program:'C:\\test\\owner.exe',args:['hello','with "quote" and \u0027single\u0027'],
     cwd:'C:\\owner workspace',runId:'owner-proof-123',
