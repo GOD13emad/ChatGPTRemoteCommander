@@ -92,6 +92,7 @@
       "Emad_PC_LIte",
       "Emad_Labtop",
       "MMZ_Labtop",
+      "Saeid_PC",
       "Emad_Server",
       "Server_103",
       "Server_Amirreza"
@@ -103,6 +104,7 @@
           "Emad_PC_LIte",
           "Emad_Labtop",
           "MMZ_Labtop",
+          "Saeid_PC",
           "Emad_Server",
           "Server_103",
           "Server_Amirreza"
@@ -119,7 +121,7 @@
         ]
       }
     },
-    "accountScopeNote": "Owner-directed fleet scope on 2026-12-18 excludes Saeed, the Saeid_PC host, and every Saeid-account profile entry. Remaining Emad/MMZ identities inherit the owner-corrected 2026-11-10 mapping; this is not live identity proof, permission grant, profile migration, or release acceptance.",
+    "accountScopeNote": "Owner-directed fleet scope on 2026-12-18 excludes Saeed's account and every Saeid-account profile entry, while retaining the Saeid_PC host with its Emad profile. Remaining Emad/MMZ identities inherit the owner-corrected 2026-11-10 mapping; this is not live identity proof, permission grant, profile migration, or release acceptance.",
     "acceptedHostIds": [],
     "mappingVerified": false,
     "bootLoginAndRollbackVerified": false
@@ -128,8 +130,8 @@
     "id": "V012-FLEET-ACCOUNT-MAPPING-20261218",
     "schema": 1,
     "ownerConfirmed": true,
-    "source": "owner-directed scope refresh on 2026-12-18; retained Emad/MMZ identities from the owner-corrected 2026-11-10 map and excluded Saeed",
-    "scope": "chatgpt-account-profile-identities-across-seven-authorized-hosts-excluding-saeed",
+    "source": "owner-directed scope refresh on 2026-12-18; retained Emad/MMZ identities from the owner-corrected 2026-11-10 map and excluded Saeed account profiles",
+    "scope": "chatgpt-account-profile-identities-across-eight-authorized-hosts-excluding-saeed-account",
     "targetVersion": "0.12.0-dev.163",
     "targetTier": "FULL_ACCESS",
     "tierEnrollmentStatus": "requires-native-os-acceptance-per-host",
@@ -238,6 +240,18 @@
             "account": "MMZ",
             "targetProfile": "MMZ",
             "sourcePort": 47835
+          }
+        ]
+      },
+      {
+        "host": "Saeid_PC",
+        "mode": "desktop",
+        "profiles": [
+          {
+            "legacyProfile": "Emad",
+            "account": "Emad",
+            "targetProfile": "Emad",
+            "sourcePort": 47834
           }
         ]
       },
