@@ -336,7 +336,7 @@ $productionConfig=@{
  durableWorkflows=@{enabled=$true}
 }
 $manifest=@{schema=2;head=$head;count=100;files=@{}}
-$package=@{version='0.12.0-dev.162'}
+$package=@{version='0.12.0-dev.163'}
 [IO.File]::WriteAllText($canaryConfigPath,($canaryConfig|ConvertTo-Json -Depth 8),[Text.UTF8Encoding]::new($false))
 [IO.File]::WriteAllText($productionConfigPath,($productionConfig|ConvertTo-Json -Depth 8),[Text.UTF8Encoding]::new($false))
 [IO.File]::WriteAllText((Join-Path $coreRoot 'source-manifest.json'),($manifest|ConvertTo-Json -Depth 5),[Text.UTF8Encoding]::new($false))
