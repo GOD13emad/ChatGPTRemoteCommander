@@ -28,7 +28,7 @@ test('0.12 development train has one valid NoPromote identity and a pinned sourc
    'qualified successor advances existing QA dev.24 without reusing its package identity');
  assert.equal(compareReleaseVersions(manifest.firstStable,manifest.sourceVersion),1,'must remain development, never Stable');
  assert.equal(manifest.status,'INTEGRATION_CANDIDATE_NOT_FINAL');
- assert.equal(manifest.sourceBaseSha,'40256873627780cc7b62359935e43bac5ef856b3');
+ assert.equal(manifest.sourceBaseSha,'56874906da1813e7ae65ff62cc8cfc5da57e1cba');
  assert.equal(manifest.isStable,false);
  assert.equal(manifest.publishApproved,false);
  assert.equal(manifest.autoupdateApproved,false);
