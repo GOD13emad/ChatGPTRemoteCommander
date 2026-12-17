@@ -1,7 +1,7 @@
 {
   "schema": "rc-suite-release-train-v1",
   "train": "0.12",
-  "sourceVersion": "0.12.0-dev.162",
+  "sourceVersion": "0.12.0-dev.163",
   "targetPrerelease": "0.12.0",
   "firstStable": "0.12.1",
   "majorTarget": "1.0.0",
@@ -11,7 +11,7 @@
   "publishApproved": false,
   "autoupdateApproved": false,
   "installedPromotionApproved": false,
-  "sourceBaseSha": "40256873627780cc7b62359935e43bac5ef856b3",
+  "sourceBaseSha": "56874906da1813e7ae65ff62cc8cfc5da57e1cba",
   "releaseTag": null,
   "components": [
     {
@@ -99,10 +99,26 @@
     ],
     "accountScopes": {
       "Emad": {
-        "expectedHostIds": ["Emad_PC_Ultimate", "Emad_PC_LIte", "Emad_Labtop", "MMZ_Labtop", "Saeid_PC", "Emad_Server", "Server_103", "Server_Amirreza"]
+        "expectedHostIds": [
+          "Emad_PC_Ultimate",
+          "Emad_PC_LIte",
+          "Emad_Labtop",
+          "MMZ_Labtop",
+          "Saeid_PC",
+          "Emad_Server",
+          "Server_103",
+          "Server_Amirreza"
+        ]
       },
       "MMZ": {
-        "expectedHostIds": ["Emad_PC_Ultimate", "Emad_PC_LIte", "Emad_Labtop", "MMZ_Labtop", "Emad_Server", "Server_Amirreza"]
+        "expectedHostIds": [
+          "Emad_PC_Ultimate",
+          "Emad_PC_LIte",
+          "Emad_Labtop",
+          "MMZ_Labtop",
+          "Emad_Server",
+          "Server_Amirreza"
+        ]
       }
     },
     "accountScopeNote": "Owner-confirmed ChatGPT account connection scope on 2026-12-14; not a live identity proof, permission grant, profile migration, or release acceptance.",
@@ -116,7 +132,7 @@
     "ownerConfirmed": true,
     "source": "owner-corrected mapping confirmed on 2026-11-10",
     "scope": "chatgpt-account-profile-identities-across-eight-known-hosts",
-    "targetVersion": "0.12.0-dev.162",
+    "targetVersion": "0.12.0-dev.163",
     "targetTier": "FULL_ACCESS",
     "tierEnrollmentStatus": "requires-native-os-acceptance-per-host",
     "noCrossAccountCredentialMoves": true,
@@ -289,5 +305,5 @@
       }
     ]
   },
-  "displayVersion": "0.12.0.162"
+  "displayVersion": "0.12.0.163"
 }
