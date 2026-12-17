@@ -17,6 +17,32 @@ const HERE=path.dirname(fileURLToPath(import.meta.url));
 const HELPER=path.join(HERE,'..','tools','inspect-owner-tunnel-process-windows.ps1');
 const PWSH='C:\\Program Files\\PowerShell\\7\\pwsh.exe';
 
+// Bootstrap-only proof for an owner-pinned local Tunnel whose control plane
+// is already authenticated but whose MCP probe awaits THIS listener. This
+// is NOT /readyz=200 and never authorizes Worker grants or protected tools.
+export function verifyWindowsPendingMcpBootstrap({
+  runtimeHealth,controlHealth,startedAtMs,nowMs
+}={}){
+  const r=runtimeHealth,c=controlHealth;
+  const lastPollAtMs=Date.parse(c?.details?.last_success);
+  const started=Date.parse(r?.runtime?.started_at);
+  const instance=r?.runtime?.instance_id;
+  if(r?.live!==true||r?.ready!==false
+    ||r?.components?.mcp?.state!=='not_observed'
+    ||r?.components?.mcp?.status!=='unknown'
+    ||c?.component!=='control-plane'||c?.status!=='ok'
+    ||c?.state!=='polling'||c?.limited!==false
+    ||c?.details?.consecutive_failures!==0
+    ||!Number.isSafeInteger(lastPollAtMs)||lastPollAtMs>nowMs
+    ||nowMs-lastPollAtMs>120000
+    ||!Number.isSafeInteger(startedAtMs)
+    ||!Number.isSafeInteger(started)||Math.abs(started-startedAtMs)>2000
+    ||typeof instance!=='string'
+    ||!/^[A-Za-z0-9][A-Za-z0-9._:-]{15,254}$/.test(instance))
+    fail('RC012_WINDOWS_BOOTSTRAP_MCP_PENDING_UNVERIFIED');
+  return Object.freeze({lastPollAtMs});
+}
+
 function trustedExecutable(file){
   const s=fs.lstatSync(file);
   if(!s.isFile()||s.isSymbolicLink())
@@ -96,7 +122,7 @@ export function createWindowsNativeOwnerTunnelObserver({
       ||record.executableSha256!==scope.expectedExecutableSha256)
       fail('RC012_WINDOWS_NATIVE_OBSERVER_PROCESS_MISMATCH');
   };
-  async function snapshot(){
+  async function snapshot({allowMcpPending=false}={}){
     const at=now();
     if(!Number.isSafeInteger(at)||at<1)fail('RC012_WINDOWS_NATIVE_OBSERVER_CLOCK_INVALID');
     if(await resolveOwnerSidHash()!==scope.ownerSidHash)
@@ -110,12 +136,19 @@ export function createWindowsNativeOwnerTunnelObserver({
       readJsonBounded(base+'/health?details=true',fetchImpl),
       readJsonBounded(base+'/health/control-plane',fetchImpl)
     ]);
-    if(healthz.status!==200||readyz.status!==200)
+    const pending=allowMcpPending&&readyz.status===503;
+    if(healthz.status!==200||(readyz.status!==200&&!pending))
       fail('RC012_WINDOWS_NATIVE_OBSERVER_HEALTH_NOT_READY');
     await Promise.all([healthz.body?.cancel().catch(()=>{}),readyz.body?.cancel().catch(()=>{})]);
-    const verified=verifyLinuxTunnelHealthPayload({
-      runtimeHealth:runtime,controlHealth:control,startedAtMs:before.startedAtMs,nowMs:now()
-    });
+    const verified=pending
+      ?verifyWindowsPendingMcpBootstrap({
+        runtimeHealth:runtime,controlHealth:control,
+        startedAtMs:before.startedAtMs,nowMs:now()
+      })
+      :verifyLinuxTunnelHealthPayload({
+        runtimeHealth:runtime,controlHealth:control,
+        startedAtMs:before.startedAtMs,nowMs:now()
+      });
     const after=await inspectProcess(scope.profileId,scope.healthPort);
     consistent(after);
     if(before.pid!==after.pid||before.startedAtMs!==after.startedAtMs)
@@ -139,7 +172,7 @@ export function createWindowsNativeOwnerTunnelObserver({
       source:'native-tunnel-attestor',provider:'openai-secure-mcp-tunnel',
       profileId:scope.profileId,ownerSidHash:scope.ownerSidHash,
       tunnelIdHash,authenticated:true,controlPlanePollOk:true,
-      healthzStatus:200,readyzStatus:200,lastPollAtMs:verified.lastPollAtMs,
+      healthzStatus:200,readyzStatus:readyz.status,lastPollAtMs:verified.lastPollAtMs,
       expiresAtMs:Math.min(stamp+15000,verified.lastPollAtMs+120000)
     });
   }
@@ -148,6 +181,11 @@ export function createWindowsNativeOwnerTunnelObserver({
     async enrollSnapshot(){
       if(first)fail('RC012_WINDOWS_NATIVE_OBSERVER_ALREADY_INITIALIZED');
       first=await snapshot();
+      return first;
+    },
+    async enrollBootstrapSnapshot(){
+      if(first)fail('RC012_WINDOWS_NATIVE_OBSERVER_ALREADY_INITIALIZED');
+      first=await snapshot({allowMcpPending:true});
       return first;
     },
     async resolveTransportIdentity(){

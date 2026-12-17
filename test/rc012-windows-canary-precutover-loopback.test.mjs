@@ -30,7 +30,8 @@ const old=Object.freeze({
   ok:true,version:'0.11.0-dev.23',privilegedLegacyHttpQuarantined:false
 });
 function fixture({legacy=main,sourcePort=47831,protectedPort=53202,
-  authenticated=true,serverPinned=true,sourceUntouched=true}={}){
+  authenticated=true,serverPinned=true,sourceUntouched=true,
+  sourceAuthenticated=true}={}){
   const called=[];
   return {called,
     readTask:()=>task,
@@ -52,10 +53,11 @@ function fixture({legacy=main,sourcePort=47831,protectedPort=53202,
         mainChatCutoverVerified:false,noChangesApplied:true
       };
     },
-    inspectCanaryIngress:async()=>({
+    inspectCanaryIngress:async({protectedPort:requestedPort})=>({
       schema:'rc-native-connection-ingress-v1',platform:'windows',
-      profile:'chatgpt-remote-commander',protectedPort:53202,
-      readOnlyPrivateStatusVerified:true,authenticatedOwnerPair:true,
+      profile:'chatgpt-remote-commander',protectedPort:requestedPort,
+      readOnlyPrivateStatusVerified:true,
+      authenticatedOwnerPair:requestedPort===sourcePort?sourceAuthenticated:true,
       localPinnedTlsServerVerified:true,
       authenticatedCurrentChatConnectorVerified:false,
       ownerConsentGranted:false,workerGrantIssued:false,
@@ -89,7 +91,8 @@ test('precutover Canary refuses unbound legacy, changed source port and missing 
   {skip:process.platform!=='win32'},async()=>{
     for(const opt of [
       fixture({legacy:{...main,valid:false}}),
-      fixture({legacy:{...main,tls:true}}),
+      fixture({legacy:{...main,tls:'unqualified'}}),
+      fixture({legacy:{...main,tls:true},sourceAuthenticated:false}),
       fixture({legacy:{...main,port:53202}}),
       fixture({legacy:{...main,port:47832}}),
       fixture({sourcePort:47832}),
@@ -99,7 +102,21 @@ test('precutover Canary refuses unbound legacy, changed source port and missing 
       fixture({sourceUntouched:false})
     ]){
       await assert.rejects(inspectWindowsNativeOwnerCanary(opt),{
-        code:/^RC_NATIVE_CANARY_(?:MAIN_TUNNEL_UNTRUSTED|TRANSPORT_NOT_QUALIFIED)$/
+        code:/^RC_NATIVE_CANARY_(?:MAIN_TUNNEL_UNTRUSTED|TRANSPORT_NOT_QUALIFIED|SECURE_SOURCE_NOT_QUALIFIED)$/
       });
     }
+});
+
+test('existing pinned HTTPS main may be verified independently of the isolated HTTPS Canary',
+ {skip:process.platform!=='win32'},async()=>{
+  const options=fixture({
+    legacy:{...main,tls:true,port:53198},
+    sourcePort:53198,sourceAuthenticated:true
+  });
+  const observed=await inspectWindowsNativeOwnerCanary(options);
+  assert.equal(observed.nativeOwnerProcessVerified,true);
+  assert.equal(observed.pinnedPrivateIngressVerified,true);
+  assert.equal(observed.mainRouteChanged,false);
+  assert.equal(observed.workerGrantIssued,false);
+  assert.equal(observed.currentClientConnectionVerified,false);
 });

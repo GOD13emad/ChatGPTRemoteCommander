@@ -162,10 +162,20 @@ function Test-TunnelReady([int]$Port) {
   }
   try {
     $response = Invoke-WebRequest -Uri "http://127.0.0.1:$Port/readyz" -UseBasicParsing -TimeoutSec 2
-    return ($response.StatusCode -eq 200 -and $response.Content.Trim() -eq 'ready')
+    return ($response.StatusCode -eq 200 -and ($response.Content.Trim() -eq 'ready' -or $response.Content.Trim().StartsWith('ready (mcp startup probe timed out:') -or $response.Content.Trim().StartsWith('ready (mcp initialize requires auth:')))
   } catch {
     return $false
   }
+}
+function Test-OwnerTunnelLive([int]$Port,$TunnelProcess) {
+  if ($Port -le 0 -or $null -eq $TunnelProcess -or [int]$TunnelProcess.ProcessId -le 0) { return $false }
+  try {
+    $links=@(Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction Stop)
+    if ($links.Count -ne 1 -or $links[0].LocalAddress -cne '127.0.0.1' -or
+        [int]$links[0].OwningProcess -ne [int]$TunnelProcess.ProcessId) { return $false }
+    $response=Invoke-WebRequest -Uri "http://127.0.0.1:$Port/healthz" -UseBasicParsing -TimeoutSec 2 -ErrorAction Stop
+    return ($response.StatusCode -eq 200)
+  } catch { return $false }
 }
 $script:TunnelControlPlaneNextCheck = @{}; $script:TunnelControlPlaneLastState = @{}; $script:PrimaryTunnelTransientSince = @{}; $script:PrimaryTunnelTransientAttempted = @{}; $script:PrimaryTunnelTransientGeneration = @{}
 function Observe-TunnelControlPlane([string]$Profile,[int]$Port,$Process=$null) {
@@ -212,9 +222,15 @@ function Start-TunnelProfile($Item) {
     if (Test-TunnelReady $Item.HealthPort) {
       return
     }
+    if (Test-OwnerTunnelLive $Item.HealthPort $existing) { return }
     throw "profile $($Item.Profile) process exists but readiness failed"
   }
 
+  # Exact owner HTTPS main: do not launch Tunnel before its loopback MCP exists.
+  if ($Item.Profile -ceq 'chatgpt-remote-commander' -and [int]$Item.McpPort -ne 47831) {
+    $listeners = @(Get-NetTCPConnection -LocalPort $Item.McpPort -State Listen -ErrorAction SilentlyContinue)
+    if ($listeners.Count -ne 1 -or $listeners[0].LocalAddress -cne '127.0.0.1') { return }
+  }
   $plain = Read-RcCredentialPlainText $Item.Credential $CredentialScope
 
   try {
@@ -229,18 +245,21 @@ function Start-TunnelProfile($Item) {
     $process = Start-RcTunnelWithRotatingLog $node $runner $exe $Root $Item.Profile $ProfileDir $log $rotationStatus $plain
 
     $ready = $false
+    $localLive = $false
     foreach ($i in 1..40) {
       Start-Sleep -Milliseconds 500
-      if (Test-TunnelReady $Item.HealthPort) {
-        $ready = $true
+      $ownedTunnel=Get-TunnelProcess $Item.Profile $exe
+      if ($ownedTunnel -and (Test-OwnerTunnelLive $Item.HealthPort $ownedTunnel)) {
+        $localLive = $true
+        if (Test-TunnelReady $Item.HealthPort) { $ready = $true }
         break
       }
-      if ($process.HasExited) {
-        break
-      }
+      if ($process.HasExited) { break }
     }
 
-    if (-not $ready) {
+    # A valid local health listener may predate completion of the provider
+    # long poll; /readyz 503 alone must not terminate an owned process.
+    if (-not $ready -and -not $localLive) {
       $ownedTunnel = Get-TunnelProcess $Item.Profile $exe
       if ($ownedTunnel) {
         Stop-Process -Id ([int]$ownedTunnel.ProcessId) -Force -ErrorAction SilentlyContinue
@@ -251,7 +270,11 @@ function Start-TunnelProfile($Item) {
       throw "tunnel readiness failed for profile $($Item.Profile)"
     }
 
-    Write-SupervisorLog "TUNNEL_READY profile=$($Item.Profile) pid=$($process.Id) port=$($Item.HealthPort) logRotation=8MiB/3"
+    if ($ready) {
+      Write-SupervisorLog "TUNNEL_READY profile=$($Item.Profile) pid=$($process.Id) port=$($Item.HealthPort) logRotation=8MiB/3"
+    } else {
+      Write-SupervisorLog "TUNNEL_CONTROL_PLANE_PENDING profile=$($Item.Profile) port=$($Item.HealthPort) ownedLocalHealth=200"
+    }
   } finally {
     $plain = $null
   }

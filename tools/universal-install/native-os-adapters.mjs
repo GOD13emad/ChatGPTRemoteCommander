@@ -318,6 +318,13 @@ export async function recoverWindowsCanaryOrDeny(canary){
 // records only these codes; never record exception text, paths or IPC payloads.
 const OWNER_PACKAGE_PHASE_CODES=Object.freeze({
  OWNER_PREFLIGHT:'RC012_OWNER_PACKAGE_PREFLIGHT_DENIED',
+ OWNER_PILOT_PREPARE:'RC012_OWNER_PACKAGE_PILOT_PREPARE_DENIED',
+ OWNER_CANARY_PREPARE:'RC012_OWNER_PACKAGE_CANARY_PREPARE_DENIED',
+ OWNER_PILOT_SUSPEND:'RC012_OWNER_PACKAGE_PILOT_SUSPEND_DENIED',
+ OWNER_CANARY_SUSPEND:'RC012_OWNER_PACKAGE_CANARY_SUSPEND_DENIED',
+ OWNER_TASK_TARGET:'RC012_OWNER_PACKAGE_TASK_TARGET_DENIED',
+ OWNER_TASK_PILOT_CAPTURE:'RC012_OWNER_PACKAGE_TASK_PILOT_CAPTURE_DENIED',
+ OWNER_TASK_CANARY_CAPTURE:'RC012_OWNER_PACKAGE_TASK_CANARY_CAPTURE_DENIED',
  NSIS:'RC012_OWNER_PACKAGE_NSIS_EFFECT_DENIED',
  OWNER_TASK_ALIGN:'RC012_OWNER_PACKAGE_TASK_ACTION_ALIGN_DENIED',
  CANARY_TRANSITION:'RC012_OWNER_PACKAGE_CANARY_TRANSITION_DENIED',
@@ -576,6 +583,7 @@ export function createNativeOsAdapter({
         // Existing uncertain transition objects retain their recovery paths.
         const hadPilot=activeOwnerPilotTransition!==null;
         const hadCanary=activeOwnerCanaryTransition!==null;
+        effectStage='OWNER_PILOT_PREPARE';
         if(hadPilot){
           pilot=activeOwnerPilotTransition;
           await pilot.prepareRollbackRecovery();
@@ -587,6 +595,7 @@ export function createNativeOsAdapter({
             runPowerShell:(script,timeoutMs)=>ps(script,run,{timeoutMs})
           });
         }
+        effectStage='OWNER_CANARY_PREPARE';
         if(hadCanary){
           canary=activeOwnerCanaryTransition;
           await canary.prepareRollbackRecovery();
@@ -607,17 +616,22 @@ export function createNativeOsAdapter({
         }
         if(pilot&&!hadPilot){
           activeOwnerPilotTransition=pilot;
+          effectStage='OWNER_PILOT_SUSPEND';
           await pilot.suspend();
         }
         if(canary&&!hadCanary){
           activeOwnerCanaryTransition=canary;
+          effectStage='OWNER_CANARY_SUSPEND';
           await canary.suspend();
         }
         // Persist both exact stopped Task preimages in the SAME native
         // package journal BEFORE NSIS can alter the installed generation.
         if(pilot||canary){
+          effectStage='OWNER_TASK_TARGET';
           const originalTarget=await ownerTaskHostTarget(old.version);
+          effectStage='OWNER_TASK_PILOT_CAPTURE';
           await captureOwnerAction('pilot',pilot,originalTarget,effectContext);
+          effectStage='OWNER_TASK_CANARY_CAPTURE';
           await captureOwnerAction('canary',canary,originalTarget,effectContext);
         }
       }
