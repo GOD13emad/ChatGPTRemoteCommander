@@ -173,7 +173,8 @@ export function createWindowsNativeOwnerTunnelObserver({
       profileId:scope.profileId,ownerSidHash:scope.ownerSidHash,
       tunnelIdHash,authenticated:true,controlPlanePollOk:true,
       healthzStatus:200,readyzStatus:readyz.status,lastPollAtMs:verified.lastPollAtMs,
-      expiresAtMs:Math.min(stamp+15000,verified.lastPollAtMs+120000)
+      expiresAtMs:Math.min(stamp+15000,verified.lastPollAtMs+120000),
+      ...(pending?{pendingMcpBootstrap:true}:{})
     });
   }
   let first;
