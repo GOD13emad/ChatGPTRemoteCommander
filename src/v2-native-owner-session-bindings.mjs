@@ -184,9 +184,10 @@ export function createV2NativeOwnerSessionBindings({
       catch(error){
         if(transientObservation(error))
           fail('V2_SESSION_TRUST_OBSERVATION_UNAVAILABLE');
-        active.delete(handle);
+        if(active.get(handle)===record)active.delete(handle);
         throw error;
       }
+      checkLease();
       if(!grant||grant.bindingId!==record.bindingId){
         active.delete(handle);
         fail('V2_SESSION_PERSISTENT_GRANT_REVOKED');
