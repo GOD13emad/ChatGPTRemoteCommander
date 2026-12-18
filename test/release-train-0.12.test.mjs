@@ -68,7 +68,7 @@ test('0.12.0-dev.9 advances every 0.11 release and rejects noncanonical leading 
  assert.throws(()=>parseReleaseVersion('0.12.0-dev.01'),/RC_VERSION_INVALID/);
 });
 
-test('0.12 development candidate preserves the owner-approved eight-host / 13-profile identity map without promoting deployment',()=>{
+test('0.12 development manifest retains 14 approved account-host pairs and exposes the missing source mapping',()=>{
  const mapping=manifest.migration;
  assert.ok(mapping,'historically approved migration identity map must not disappear during branch integration');
  assert.equal(mapping.id,'V012-FLEET-ACCOUNT-MAPPING-20261218');
@@ -99,6 +99,12 @@ test('0.12 development candidate preserves the owner-approved eight-host / 13-pr
   assert.equal(new Set(host.profiles.map(p=>p.account)).size,host.profiles.length,host.host+' no duplicate account target');
  }
  assert.equal(mapping.hosts.reduce((n,h)=>n+h.profiles.length,0),13);
+ const approvedPairCount=Object.values(manifest.fleetCoverage.accountScopes)
+  .reduce((n,scope)=>n+scope.expectedHostIds.length,0);
+ assert.equal(approvedPairCount,14);
+ assert.ok(manifest.fleetCoverage.accountScopes.MMZ.expectedHostIds.includes('Emad_PC_LIte'));
+ assert.deepEqual(mapping.hosts.find(h=>h.host==='Emad_PC_LIte')?.profiles.map(p=>p.account),['Emad'],
+  'live source inventory must keep the missing MMZ route explicit rather than fabricate it');
  assert.ok(mapping.hosts.every(h=>h.profiles.every(p=>p.account!=='Saeid')),'removed Saeed account has no active profile mapping');
  assert.deepEqual(mapping.hosts.find(h=>h.host==='Saeid_PC')?.profiles.map(p=>[p.legacyProfile,p.account,p.sourcePort]),[['Emad','Emad',47834]],'Saeid_PC retains its authorized Emad profile only');
  assert.equal(manifest.fleetCoverage.mappingVerified,false,'historical identity confirmation is not current host verification');

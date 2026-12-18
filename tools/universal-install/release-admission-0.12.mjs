@@ -39,19 +39,64 @@ export function verifyV012Publication(version,tag,manifest) {
     Object.values(manifest.acceptance).some(value=>value!==true))deny();
  if(!Array.isArray(manifest.fleet)||manifest.fleet.length<5||
     new Set(manifest.fleet).size!==manifest.fleet.length)deny();
- // Historical fiveHostsRuntime alone is insufficient for all known Commander 1 connectors.
+ // Release fleet acceptance must cover the exact current owner-authorized
+ // identity map. Do not hard-code a host count or require the retired
+ // all-known-connectors scope: owners may explicitly remove an account or
+ // host while preserving an auditable, internally consistent map.
  const coverage=manifest.fleetCoverage;
- if(!coverage||coverage.scope!=='all-known-commander1-connectors'||
+ const scopeDate=typeof coverage?.scope==='string'
+   ? /^owner-authorized-commander1-connectors-as-of-(\d{4})-(\d{2})-(\d{2})$/.exec(coverage.scope)
+   : null;
+ const expected=coverage?.expectedHostIds;
+ const accepted=coverage?.acceptedHostIds;
+ const accountScopes=coverage?.accountScopes;
+ const migration=manifest.migration;
+ const mappedHosts=migration?.hosts;
+ const validIds=value=>Array.isArray(value)&&value.length>0&&
+   value.every(id=>typeof id==='string'&&id.trim().length>0)&&
+   new Set(value).size===value.length;
+ const sameIds=(left,right)=>Array.isArray(left)&&Array.isArray(right)&&
+   left.length===right.length&&left.every(id=>right.includes(id));
+ if(!coverage||!scopeDate||
     coverage.mappingVerified!==true||
     coverage.bootLoginAndRollbackVerified!==true||
-    !Array.isArray(coverage.expectedHostIds)||coverage.expectedHostIds.length<8||
-    !Array.isArray(coverage.acceptedHostIds)||
-    new Set(coverage.expectedHostIds).size!==coverage.expectedHostIds.length||
-    new Set(coverage.acceptedHostIds).size!==coverage.acceptedHostIds.length||
-    coverage.expectedHostIds.some(id=>typeof id!=='string'||!id.trim())||
-    coverage.acceptedHostIds.some(id=>typeof id!=='string')||
-    coverage.acceptedHostIds.length!==coverage.expectedHostIds.length||
-    coverage.expectedHostIds.some(id=>!coverage.acceptedHostIds.includes(id)))deny();
+    !validIds(expected)||!validIds(accepted)||!sameIds(expected,accepted)||
+    !accountScopes||typeof accountScopes!=='object'||Array.isArray(accountScopes)||
+    !Object.keys(accountScopes).length||
+    Object.values(accountScopes).some(scope=>!scope||!validIds(scope.expectedHostIds)||
+      scope.expectedHostIds.some(id=>!expected.includes(id)))||
+    !migration||migration.id!==`V012-FLEET-ACCOUNT-MAPPING-${scopeDate.slice(1).join('')}`||
+    migration.ownerConfirmed!==true||migration.targetVersion!==version||
+    migration.targetTier!=='FULL_ACCESS'||
+    migration.noCrossAccountCredentialMoves!==true||
+    migration.noProfileDataOverwrite!==true||
+    !Array.isArray(mappedHosts)||!mappedHosts.length||
+    mappedHosts.some(host=>!host||typeof host.host!=='string'||!host.host.trim()||
+      !Array.isArray(host.profiles)||!host.profiles.length)||
+    !sameIds(expected,mappedHosts.map(host=>host.host)))deny();
+ const scopedHosts=new Set(Object.values(accountScopes).flatMap(scope=>scope.expectedHostIds));
+ if(!sameIds(expected,[...scopedHosts]))deny();
+ for(const [account,scope] of Object.entries(accountScopes)){
+   const mappedAccountHosts=mappedHosts.filter(host=>
+     host.profiles.some(profile=>profile?.account===account)).map(host=>host.host);
+   // The forward membership test below prevents an unauthorized route from
+   // being added; this reciprocal check also prevents an approved owner route
+   // from silently disappearing out of the transfer map.
+   if(!sameIds(scope.expectedHostIds,mappedAccountHosts))deny();
+ }
+ for(const host of mappedHosts){
+   const profileAccounts=host.profiles.map(profile=>profile?.account);
+   const legacyProfiles=host.profiles.map(profile=>profile?.legacyProfile);
+   const sourcePorts=host.profiles.map(profile=>profile?.sourcePort);
+   if(profileAccounts.some(account=>typeof account!=='string'||!account.trim()||
+       !accountScopes[account]?.expectedHostIds?.includes(host.host))||
+      new Set(profileAccounts).size!==profileAccounts.length||
+      new Set(legacyProfiles).size!==legacyProfiles.length||
+      new Set(sourcePorts).size!==sourcePorts.length||
+      host.profiles.some(profile=>profile.targetProfile!==profile.account||
+        typeof profile.legacyProfile!=='string'||!profile.legacyProfile.trim()||
+        !Number.isSafeInteger(profile.sourcePort)||profile.sourcePort<1||profile.sourcePort>65535))deny();
+ }
  if(manifest.distribution?.noPublicStableAccepted!==false||
     manifest.distribution?.keepAssetsAndTags!==true||
     manifest.distribution?.oldReleasesHistorical!==true)deny();

@@ -153,25 +153,48 @@ test('V1-08 v0.12 release requires exact accepted train before attestation and d
    channel:'stable',isStable:true,publishApproved:true,
    autoupdateApproved:true,installedPromotionApproved:true,releaseTag:'v0.12.1',
    components:manifest.components.map(x=>({...x,verified:true})),
+   migration:{...manifest.migration,targetVersion:'0.12.1',hosts:manifest.migration.hosts.map(host=>({
+     ...host,profiles:host.profiles.map(profile=>({...profile}))
+   }))},
    acceptance:Object.fromEntries(Object.keys(manifest.acceptance).map(k=>[k,true])),
    fleetCoverage:{...manifest.fleetCoverage,
      acceptedHostIds:[...manifest.fleetCoverage.expectedHostIds],
      mappingVerified:true,bootLoginAndRollbackVerified:true},
    distribution:{...manifest.distribution,noPublicStableAccepted:false}
  };
+ // Synthetic approval fixture only: represent the owner-confirmed account
+ // identity so the complete-map positive case is separate from live evidence.
+ ready.migration.hosts.find(host=>host.host==='Emad_PC_LIte').profiles.push({
+   account:'MMZ',targetProfile:'MMZ',legacyProfile:'synthetic-mmz-owner-fixture',
+   sourcePort:55000,syntheticTestIdentity:true
+ });
  assert.equal(verifyV012Publication('0.12.1','v0.12.1',ready),
    'V108_V012_RELEASE_APPROVED_MANIFEST_PASS');
  // Synthetic fixtures only: identical approved source train must satisfy publication and discovery.
  const release=tag=>({tag_name:tag,draft:false,prerelease:false,assets:['Windows-x64.exe','Linux-amd64.deb'].map((suffix,i)=>({name:'Remote-Commander-Unified-'+tag.slice(1)+'-'+suffix,state:'uploaded',size:1500,digest:'sha256:'+String(i+1).repeat(64)}))});
  assert.equal(approvedRelease({current:manifest.sourceVersion,releases:[release('v0.12.1')],
    trainFor:()=>ready})?.tag,'v0.12.1');
- const successor={...ready,sourceVersion:'0.12.2',releaseTag:'v0.12.2'};
+ const successor={...ready,sourceVersion:'0.12.2',releaseTag:'v0.12.2',
+    migration:{...ready.migration,targetVersion:'0.12.2'}};
  assert.equal(verifyV012Publication('0.12.2','v0.12.2',successor),
    'V108_V012_RELEASE_APPROVED_MANIFEST_PASS');
  assert.equal(approvedRelease({current:'0.12.1',releases:[release('v0.12.2')],
    trainFor:()=>successor})?.tag,'v0.12.2');
  assert.equal(summarizeV012Readiness(successor).targetVersion,'0.12.2');
  assert.equal(summarizeV012Readiness(successor).manifestEligibilityOnly,true);
+ // The active owner map is data-driven: a smaller explicitly accepted scope
+ // remains valid, provided coverage, account routes and migration identities agree.
+ const compact={...ready,
+    fleetCoverage:{...ready.fleetCoverage},
+    migration:{...ready.migration}};
+  const removedHost='Server_103';
+  compact.fleetCoverage.expectedHostIds=ready.fleetCoverage.expectedHostIds.filter(id=>id!==removedHost);
+  compact.fleetCoverage.acceptedHostIds=[...compact.fleetCoverage.expectedHostIds];
+  compact.fleetCoverage.accountScopes=Object.fromEntries(Object.entries(ready.fleetCoverage.accountScopes)
+    .map(([account,scope])=>[account,{...scope,expectedHostIds:scope.expectedHostIds.filter(id=>id!==removedHost)}]));
+  compact.migration.hosts=ready.migration.hosts.filter(host=>host.host!==removedHost);
+ assert.equal(verifyV012Publication('0.12.1','v0.12.1',compact),
+    'V108_V012_RELEASE_APPROVED_MANIFEST_PASS');
  for(const version of ['0.13.0','0.12.01','0.12.1-dev.1','0.11.99'])
    assert.throws(()=>verifyV012Publication(version,'v'+version,
      {...successor,sourceVersion:version,releaseTag:'v'+version}),/V108_V012_RELEASE_APPROVAL_DENIED/);
@@ -190,9 +213,24 @@ test('V1-08 v0.12 release requires exact accepted train before attestation and d
    {components:ready.components.slice(1)},{fleet:['EmadPC']},
    {firstStable:'1.0.0'},{majorTarget:'0.12.0'},
    {fleetCoverage:{...ready.fleetCoverage,mappingVerified:false}},
+   {fleetCoverage:{...ready.fleetCoverage,scope:'all-known-commander1-connectors'}},
+   {fleetCoverage:{...ready.fleetCoverage,scope:'owner-authorized-commander1-connectors-as-of-2026-12-19'}},
    {fleetCoverage:{...ready.fleetCoverage,bootLoginAndRollbackVerified:false}},
    {fleetCoverage:{...ready.fleetCoverage,acceptedHostIds:ready.fleetCoverage.acceptedHostIds.slice(1)}},
-   {fleetCoverage:{...ready.fleetCoverage,acceptedHostIds:['UNKNOWN',...ready.fleetCoverage.acceptedHostIds.slice(1)]}}
+   {fleetCoverage:{...ready.fleetCoverage,acceptedHostIds:['UNKNOWN',...ready.fleetCoverage.acceptedHostIds.slice(1)]}},
+   {migration:{...ready.migration,targetVersion:'0.12.0-dev.163'}},
+   {migration:{...ready.migration,hosts:ready.migration.hosts.slice(1)}},
+   {migration:{...ready.migration,hosts:ready.migration.hosts.map(host=>host.host==='Emad_PC_LIte'
+     ? {...host,profiles:host.profiles.filter(profile=>profile.account!=='MMZ')}:host)}},
+   {migration:{...ready.migration,hosts:ready.migration.hosts.map(host=>host.host==='Emad_PC_LIte'
+     ? {...host,profiles:host.profiles.map(profile=>profile.account==='MMZ'
+       ? {...profile,legacyProfile:''}:profile)}:host)}},
+   {migration:{...ready.migration,hosts:ready.migration.hosts.map(host=>host.host==='Emad_PC_LIte'
+     ? {...host,profiles:host.profiles.map(profile=>profile.account==='MMZ'
+       ? {...profile,sourcePort:0}:profile)}:host)}},
+   {migration:{...ready.migration,hosts:[...ready.migration.hosts.slice(1),ready.migration.hosts[1]]}},
+   {migration:{...ready.migration,hosts:ready.migration.hosts.map(host=>host.host==='Server_103'
+      ? {...host,profiles:[{...host.profiles[0],account:'MMZ'}]}:host)}}
  ]){
    assert.throws(()=>verifyV012Publication('0.12.1','v0.12.1',{...ready,...patch}),
      /V108_V012_RELEASE_APPROVAL_DENIED/);

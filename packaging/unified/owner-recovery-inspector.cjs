@@ -51,11 +51,10 @@ const sameSnapshot=(a,b)=>a&&b&&a.dev===b.dev&&a.ino===b.ino
  &&a.uid===b.uid&&a.gid===b.gid&&a.mode===b.mode
  &&a.nlink===b.nlink&&a.size===b.size
  &&a.mtimeNs===b.mtimeNs&&a.ctimeNs===b.ctimeNs;
+const sameDirectoryIdentity=(a,b)=>a&&b&&a.dev===b.dev&&a.ino===b.ino
+ &&a.uid===b.uid&&a.gid===b.gid&&a.mode===b.mode&&a.nlink===b.nlink;
 function trustedOwnerText(file){
  const deny=()=>{throw Error('READ_ONLY_OWNER_FILE_UNTRUSTED');};
- const before=fs.lstatSync(file,{bigint:true,throwIfNoEntry:false});
- if(!before?.isFile()||before.isSymbolicLink()||before.nlink!==1n
-   ||before.size<2n||before.size>BigInt(MAX_FILE_BYTES))deny();
  const parents=[];
  for(let parent=path.win32.dirname(file);parent&&parent!==path.win32.dirname(parent);
      parent=path.win32.dirname(parent)){
@@ -69,8 +68,13 @@ function trustedOwnerText(file){
  try{
   fd=fs.openSync(file,flags);
   const opened=fs.fstatSync(fd,{bigint:true});
-  if(!opened.isFile()||!sameSnapshot(before,opened)
+  if(!opened.isFile()||opened.nlink!==1n||opened.size<2n
+    ||opened.size>BigInt(MAX_FILE_BYTES)
     ||!sameSnapshot(opened,fs.lstatSync(file,{bigint:true})))deny();
+  for(const entry of parents){
+    const st=fs.lstatSync(entry.parent,{bigint:true,throwIfNoEntry:false});
+    if(!st?.isDirectory()||st.isSymbolicLink()||!sameDirectoryIdentity(entry.st,st))deny();
+  }
   bytes=Buffer.alloc(Number(opened.size));
   for(let offset=0;offset<bytes.length;){
     const count=fs.readSync(fd,bytes,offset,bytes.length-offset,offset);
@@ -82,7 +86,7 @@ function trustedOwnerText(file){
   for(const entry of parents){
     const st=fs.lstatSync(entry.parent,{bigint:true});
     if(!st.isDirectory()||st.isSymbolicLink()
-      ||!sameSnapshot(entry.st,st))deny();
+      ||!sameDirectoryIdentity(entry.st,st))deny();
   }
   return bytes.toString('utf8');
  }finally{
