@@ -47,7 +47,6 @@ function Test-McpHealth([int]$Port,[string]$ExpectedConfigSha='',[string]$Expect
   if ($ExpectedProfile -and [string]$h.instance.profile -ne $ExpectedProfile) { return $false }
   return $true
 }
-
 $script:PrimaryHealthFailures = 0
 
 function Find-TunnelExe {
@@ -226,10 +225,13 @@ function Start-TunnelProfile($Item) {
     throw "profile $($Item.Profile) process exists but readiness failed"
   }
 
-  # Exact owner HTTPS main: do not launch Tunnel before its loopback MCP exists.
-  if ($Item.Profile -ceq 'chatgpt-remote-commander' -and [int]$Item.McpPort -ne 47831) {
-    $listeners = @(Get-NetTCPConnection -LocalPort $Item.McpPort -State Listen -ErrorAction SilentlyContinue)
-    if ($listeners.Count -ne 1 -or $listeners[0].LocalAddress -cne '127.0.0.1') { return }
+  # Gate on the installed Core, not the protected HTTPS listener itself:
+  # that listener is created by this Tunnel and checking it here would deadlock.
+  if ($Item.Profile -ceq 'chatgpt-remote-commander') {
+    if (-not (Test-PrimaryOwnerCoreReady -OwnerUserProfile $OwnerUserProfile -ProtectedPort ([int]$Item.McpPort))) {
+      Write-SupervisorLog "TUNNEL_WAITING_FOR_OWNER_CORE profile=$($Item.Profile) port=$($Item.McpPort)"
+      return
+    }
   }
   $plain = Read-RcCredentialPlainText $Item.Credential $CredentialScope
 

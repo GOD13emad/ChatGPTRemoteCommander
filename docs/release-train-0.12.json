@@ -1,7 +1,7 @@
 {
   "schema": "rc-suite-release-train-v1",
   "train": "0.12",
-  "sourceVersion": "0.12.0-dev.162",
+  "sourceVersion": "0.12.0-dev.163",
   "targetPrerelease": "0.12.0",
   "firstStable": "0.12.1",
   "majorTarget": "1.0.0",
@@ -11,7 +11,7 @@
   "publishApproved": false,
   "autoupdateApproved": false,
   "installedPromotionApproved": false,
-  "sourceBaseSha": "40256873627780cc7b62359935e43bac5ef856b3",
+  "sourceBaseSha": "56874906da1813e7ae65ff62cc8cfc5da57e1cba",
   "releaseTag": null,
   "components": [
     {
@@ -86,7 +86,7 @@
     "noLatestChannelRetargetUntilUpdaterMigration": true
   },
   "fleetCoverage": {
-    "scope": "all-known-commander1-connectors",
+    "scope": "owner-authorized-commander1-connectors-as-of-2026-12-18",
     "expectedHostIds": [
       "Emad_PC_Ultimate",
       "Emad_PC_LIte",
@@ -99,24 +99,40 @@
     ],
     "accountScopes": {
       "Emad": {
-        "expectedHostIds": ["Emad_PC_Ultimate", "Emad_PC_LIte", "Emad_Labtop", "MMZ_Labtop", "Saeid_PC", "Emad_Server", "Server_103", "Server_Amirreza"]
+        "expectedHostIds": [
+          "Emad_PC_Ultimate",
+          "Emad_PC_LIte",
+          "Emad_Labtop",
+          "MMZ_Labtop",
+          "Saeid_PC",
+          "Emad_Server",
+          "Server_103",
+          "Server_Amirreza"
+        ]
       },
       "MMZ": {
-        "expectedHostIds": ["Emad_PC_Ultimate", "Emad_PC_LIte", "Emad_Labtop", "MMZ_Labtop", "Emad_Server", "Server_Amirreza"]
+        "expectedHostIds": [
+          "Emad_PC_Ultimate",
+          "Emad_PC_LIte",
+          "Emad_Labtop",
+          "MMZ_Labtop",
+          "Emad_Server",
+          "Server_Amirreza"
+        ]
       }
     },
-    "accountScopeNote": "Owner-confirmed ChatGPT account connection scope on 2026-12-14; not a live identity proof, permission grant, profile migration, or release acceptance.",
+    "accountScopeNote": "Owner-directed fleet scope on 2026-12-18 excludes Saeed's account and every Saeid-account profile entry, while retaining the Saeid_PC host with its Emad profile. Remaining Emad/MMZ identities inherit the owner-corrected 2026-11-10 mapping; this is not live identity proof, permission grant, profile migration, or release acceptance.",
     "acceptedHostIds": [],
     "mappingVerified": false,
     "bootLoginAndRollbackVerified": false
   },
   "migration": {
-    "id": "V012-FLEET-ACCOUNT-MAPPING-20261110",
+    "id": "V012-FLEET-ACCOUNT-MAPPING-20261218",
     "schema": 1,
     "ownerConfirmed": true,
-    "source": "owner-corrected mapping confirmed on 2026-11-10",
-    "scope": "chatgpt-account-profile-identities-across-eight-known-hosts",
-    "targetVersion": "0.12.0-dev.162",
+    "source": "owner-directed scope refresh on 2026-12-18; retained Emad/MMZ identities from the owner-corrected 2026-11-10 map and excluded Saeed account profiles",
+    "scope": "chatgpt-account-profile-identities-across-eight-authorized-hosts-excluding-saeed-account",
+    "targetVersion": "0.12.0-dev.163",
     "targetTier": "FULL_ACCESS",
     "tierEnrollmentStatus": "requires-native-os-acceptance-per-host",
     "noCrossAccountCredentialMoves": true,
@@ -140,12 +156,6 @@
             "account": "MMZ",
             "targetProfile": "MMZ",
             "sourcePort": 47910
-          },
-          {
-            "legacyProfile": "saeed-emad",
-            "account": "Saeid",
-            "targetProfile": "Saeid",
-            "sourcePort": 47920
           }
         ]
       },
@@ -157,6 +167,12 @@
             "legacyProfile": "default",
             "account": "Emad",
             "targetProfile": "Emad",
+            "sourcePort": 47831
+          },
+          {
+            "legacyProfile": "MMZ",
+            "account": "MMZ",
+            "targetProfile": "MMZ",
             "sourcePort": 47831
           }
         ]
@@ -176,12 +192,6 @@
             "account": "Emad",
             "targetProfile": "Emad",
             "sourcePort": 47921
-          },
-          {
-            "legacyProfile": "saeid-mmz",
-            "account": "Saeid",
-            "targetProfile": "Saeid",
-            "sourcePort": 47922
           }
         ]
       },
@@ -200,12 +210,6 @@
             "account": "MMZ",
             "targetProfile": "MMZ",
             "sourcePort": 47836
-          },
-          {
-            "legacyProfile": "saeed-emad",
-            "account": "Saeid",
-            "targetProfile": "Saeid",
-            "sourcePort": 47834
           }
         ]
       },
@@ -224,12 +228,6 @@
             "account": "MMZ",
             "targetProfile": "MMZ",
             "sourcePort": 47835
-          },
-          {
-            "legacyProfile": "saeid-secondary",
-            "account": "Saeid",
-            "targetProfile": "Saeid",
-            "sourcePort": 48931
           }
         ]
       },
@@ -248,12 +246,6 @@
             "account": "MMZ",
             "targetProfile": "MMZ",
             "sourcePort": 47835
-          },
-          {
-            "legacyProfile": "saeid-secondary",
-            "account": "Saeid",
-            "targetProfile": "Saeid",
-            "sourcePort": 48931
           }
         ]
       },
@@ -261,12 +253,6 @@
         "host": "Saeid_PC",
         "mode": "desktop",
         "profiles": [
-          {
-            "legacyProfile": "default",
-            "account": "Saeid",
-            "targetProfile": "Saeid",
-            "sourcePort": 47831
-          },
           {
             "legacyProfile": "Emad",
             "account": "Emad",
@@ -289,5 +275,5 @@
       }
     ]
   },
-  "displayVersion": "0.12.0.162"
+  "displayVersion": "0.12.0.163"
 }

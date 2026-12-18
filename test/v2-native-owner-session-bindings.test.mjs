@@ -410,3 +410,62 @@ test('transient Windows WTS and pinned-tunnel observations deny only the request
   assert.ok(snapshots>=8);
  }finally{b.close();}
 });
+
+for(const scenario of ['expires','replaced','missing','error','seat changed']){
+ test('pending persistent check: '+scenario,async t=>{
+  let now=1_800_000_000_000;
+  const grant={bindingId:'d'.repeat(64),expiresAtMs:253402300799000};
+  const entered=Promise.withResolvers(),resume=Promise.withResolvers();
+  let phase='idle';
+  async function waitForReplacement(){
+   phase='idle';
+   entered.resolve();
+   await resume.promise;
+  }
+  const b=createV2NativeOwnerSessionBindings({
+   attestPlatformSession:async()=>({source:'native-platform-session',
+    sessionHandle:'qa-chat',tokenSha256:TOKEN_SHA}),
+   resolveOwnerRoute:async()=>route,
+   observedNativeSession:async()=>{
+    if(phase==='seat'){
+     await waitForReplacement();
+     return 'qa-other';
+    }
+    return 'qa-seat';
+   },
+   resolveOwnerSidHash:async()=>OWNER,
+   authorizeBinding:async()=>false,authorizeRevocation:async()=>false,
+   resolvePersistentPairGrant:async()=>{
+    if(phase==='registry'&&scenario!=='seat changed'){
+     await waitForReplacement();
+     if(scenario==='missing')return null;
+     if(scenario==='error')throw Error('registry unavailable');
+    }
+    if(phase==='registry')phase='seat';
+    return grant;
+   },
+   now:()=>now,ttlMs:3000
+  });
+  t.after(()=>b.close());
+  const read=()=>b.resolveNativeOwnerContext('qa-chat');
+  await b.restoreTrusted('proof');
+  // The first seat observation precedes the persistent registry lookup.
+  phase='registry';
+  const pending=read();
+  await entered.promise;
+  now+=3001;
+  if(scenario!=='expires'){
+   await assert.rejects(read(),{code:'V2_SESSION_BINDING_EXPIRED'});
+   await b.restoreTrusted('proof');
+  }
+  resume.resolve();
+  if(scenario==='expires'){
+   await assert.rejects(pending,{code:'V2_SESSION_BINDING_EXPIRED'});
+   assert.equal(b.size,0);
+  }else{
+   await assert.rejects(pending,scenario==='error'
+    ?/registry unavailable/ : {code:'V2_SESSION_BINDING_REVOKED'});
+   assert.equal((await read()).bindingId,grant.bindingId);
+  }
+ });
+}

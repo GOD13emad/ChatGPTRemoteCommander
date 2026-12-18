@@ -9,6 +9,10 @@ $runtimePath=Join-Path (Split-Path -Parent $Source) 'windows-supervisor-runtime.
 $runtimeTokens=$null; $runtimeErrors=$null
 $runtimeAst=[System.Management.Automation.Language.Parser]::ParseFile($runtimePath,[ref]$runtimeTokens,[ref]$runtimeErrors)
 if(@($runtimeErrors).Count -ne 0){throw 'RECOVERY_RUNTIME_PARSE_INVALID'}
+$routingPath=Join-Path (Split-Path -Parent $Source) 'supervisor-routing.ps1'
+$routingTokens=$null; $routingErrors=$null
+$routingAst=[System.Management.Automation.Language.Parser]::ParseFile($routingPath,[ref]$routingTokens,[ref]$routingErrors)
+if(@($routingErrors).Count -ne 0){throw 'ROUTING_RUNTIME_PARSE_INVALID'}
 $conditionNodes=@($runtimeAst.FindAll({
  param($n)
  $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
@@ -299,9 +303,77 @@ $script:ReadyMockBody='unready'
 if(Test-TunnelReady 47832){throw 'NONREADY_200_ADMITTED'}
 $script:ReadyMockStatus=503;$script:ReadyMockBody='ready'
 if(Test-TunnelReady 47832){throw 'FAILED_HTTP_ADMITTED'}
-foreach($needle in @('Get-NetTCPConnection -LocalPort $Item.McpPort',
- 'if ($listeners.Count -ne 1',"$Item.Profile -ceq 'chatgpt-remote-commander'")){
- if(-not($bodySource.Contains($needle))){throw 'PRELAUNCH_MCP_GATE_MISSING'}
+foreach($needle in @('Test-PrimaryOwnerCoreReady -OwnerUserProfile $OwnerUserProfile -ProtectedPort ([int]$Item.McpPort)',
+ 'TUNNEL_WAITING_FOR_OWNER_CORE',"$Item.Profile -ceq 'chatgpt-remote-commander'")){
+ if(-not($bodySource.Contains($needle))){throw 'PRELAUNCH_OWNER_CORE_GATE_MISSING'}
 }
-Write-Output 'PASS documented-ready-and-protected-loopback-startup-gate=true'
+if($bodySource.Contains('Get-NetTCPConnection -LocalPort $Item.McpPort')){
+ throw 'PROTECTED_HTTPS_GATE_WOULD_DEADLOCK'
+}
+Write-Output 'PASS owner-core-before-protected-ingress-startup-gate=true'
 Write-Output 'PASS owner-pinned-local-liveness-and-provider-pending-mocked=true'
+
+$ownerCoreFns=@($routingAst.FindAll({
+ param($n)
+ $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+ $n.Name -ceq 'Test-PrimaryOwnerCoreReady'
+},$true))
+if($ownerCoreFns.Count -ne 1){throw 'OWNER_CORE_READINESS_FUNCTION_MISSING'}
+$testRoot=Join-Path $env:LOCALAPPDATA ('Temp\rc012-owner-core-readiness-'+[guid]::NewGuid().ToString('N'))
+$canaryRoot=Join-Path $testRoot 'AppData\Roaming\ChatGPTRemoteCommander\unified-profiles\default'
+$productionRoot=Join-Path $testRoot 'AppData\Roaming\ChatGPTRemoteCommander\private-pair\default'
+$coreRoot=Join-Path $testRoot 'AppData\Local\Programs\remote-commander-unified\resources\core'
+New-Item -ItemType Directory -Force -Path $canaryRoot,$productionRoot,$coreRoot|Out-Null
+$canaryConfigPath=Join-Path $canaryRoot 'config.json'
+$productionConfigPath=Join-Path $productionRoot 'production-config.json'
+$head='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+$canaryConfig=@{
+ host='127.0.0.1';port=53201;requireTrustedIngress=$true;autoUpdate=@{enabled=$false};powerMode=@{enabled=$false};
+ instance=@{profile='default';isolated=$true};
+ nativeOwnerService=@{schema='rc012-windows-owner-canary-v1';sourceHead=$head;tunnelProfile='chatgpt-remote-commander';httpsPort=53202}
+}
+$productionConfig=@{
+ host='127.0.0.1';port=53199;deviceName=[System.Net.Dns]::GetHostName();autoUpdate=@{enabled=$true};
+ instance=@{profile='default';isolated=$false};
+ capabilityProfile=@{tier='FULL_ACCESS';explicitlyAuthorized=$true};
+ powerMode=@{enabled=$true;allowShell=$true;fullFilesystem=$true};
+ durableWorkflows=@{enabled=$true}
+}
+$manifest=@{schema=2;head=$head;count=100;files=@{}}
+$package=@{version='0.12.0-dev.163'}
+[IO.File]::WriteAllText($canaryConfigPath,($canaryConfig|ConvertTo-Json -Depth 8),[Text.UTF8Encoding]::new($false))
+[IO.File]::WriteAllText($productionConfigPath,($productionConfig|ConvertTo-Json -Depth 8),[Text.UTF8Encoding]::new($false))
+[IO.File]::WriteAllText((Join-Path $coreRoot 'source-manifest.json'),($manifest|ConvertTo-Json -Depth 5),[Text.UTF8Encoding]::new($false))
+[IO.File]::WriteAllText((Join-Path $coreRoot 'package.json'),($package|ConvertTo-Json -Depth 5),[Text.UTF8Encoding]::new($false))
+$OwnerUserProfile=$testRoot
+$script:ExpectedConfigPath=$canaryConfigPath
+$script:ExpectedCorePort=53201
+$script:CoreHealthReady=$true
+function Test-McpHealth([int]$Port,[string]$ExpectedConfigSha='',[string]$ExpectedProfile=''){
+ $actual=(Get-FileHash -LiteralPath $script:ExpectedConfigPath -Algorithm SHA256).Hash.ToLowerInvariant()
+ return ($Port -eq $script:ExpectedCorePort -and $ExpectedConfigSha -ceq $actual -and
+  $ExpectedProfile -ceq 'default' -and $script:CoreHealthReady)
+}
+. ([scriptblock]::Create($ownerCoreFns[0].Extent.Text))
+try{
+ if(-not(Test-PrimaryOwnerCoreReady -OwnerUserProfile $testRoot -ProtectedPort 53202)){throw 'CANARY_CORE_HEALTHY_CASE_REJECTED'}
+ if(Test-PrimaryOwnerCoreReady -OwnerUserProfile $testRoot -ProtectedPort 53198){throw 'PRODUCTION_WITH_CANARY_CONFIG_ACCEPTED'}
+ $script:ExpectedConfigPath=$productionConfigPath
+ $script:ExpectedCorePort=53199
+ if(-not(Test-PrimaryOwnerCoreReady -OwnerUserProfile $testRoot -ProtectedPort 53198)){throw 'PRODUCTION_CORE_HEALTHY_CASE_REJECTED'}
+ if(Test-PrimaryOwnerCoreReady -OwnerUserProfile $testRoot -ProtectedPort 53197){throw 'UNKNOWN_PROTECTED_PORT_ACCEPTED'}
+ $script:CoreHealthReady=$false
+ if(Test-PrimaryOwnerCoreReady -OwnerUserProfile $testRoot -ProtectedPort 53198){throw 'UNHEALTHY_PRODUCTION_CORE_ACCEPTED'}
+ $script:CoreHealthReady=$true
+ $productionConfig.powerMode.fullFilesystem=$false
+ [IO.File]::WriteAllText($productionConfigPath,($productionConfig|ConvertTo-Json -Depth 8),[Text.UTF8Encoding]::new($false))
+ if(Test-PrimaryOwnerCoreReady -OwnerUserProfile $testRoot -ProtectedPort 53198){throw 'PRODUCTION_WITHOUT_FULL_FILESYSTEM_ACCEPTED'}
+ $productionConfig.powerMode.fullFilesystem=$true
+ [IO.File]::WriteAllText($productionConfigPath,($productionConfig|ConvertTo-Json -Depth 8),[Text.UTF8Encoding]::new($false))
+ $script:ExpectedConfigPath=$canaryConfigPath
+ $script:ExpectedCorePort=53201
+ $canaryConfig.nativeOwnerService.sourceHead='bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
+ [IO.File]::WriteAllText($canaryConfigPath,($canaryConfig|ConvertTo-Json -Depth 8),[Text.UTF8Encoding]::new($false))
+ if(Test-PrimaryOwnerCoreReady -OwnerUserProfile $testRoot -ProtectedPort 53202){throw 'STALE_CANARY_SOURCE_PIN_ACCEPTED'}
+} finally {Remove-Item $testRoot -Recurse -Force -ErrorAction SilentlyContinue}
+Write-Output 'PASS owner-core-canary-and-production-bootstrap-gates=true'

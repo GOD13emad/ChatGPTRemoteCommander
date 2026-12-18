@@ -5,11 +5,18 @@ import {compareReleaseVersions,approvedRelease,expectedArtifact,discoverApproved
  from '../tools/universal-install/managed-updates.mjs';
 import fs from 'node:fs';
 const base=JSON.parse(fs.readFileSync(new URL('../docs/release-train-0.12.json',import.meta.url)));
+const approvedMigrationFixture=version=>{
+ const hosts=base.migration.hosts.map(host=>({
+  ...host,profiles:host.profiles.map(profile=>({...profile}))
+ }));
+ return {...base.migration,targetVersion:version,hosts};
+};
 const valid=(tag,extra={})=>({
  ...base,status:'RELEASE_APPROVED',
  components:base.components.map(x=>({...x,verified:true})),
  acceptance:Object.fromEntries(Object.keys(base.acceptance).map(k=>[k,true])),
  fleetCoverage:{...base.fleetCoverage,acceptedHostIds:[...base.fleetCoverage.expectedHostIds],mappingVerified:true,bootLoginAndRollbackVerified:true},
+ migration:approvedMigrationFixture(tag.slice(1)),
  distribution:{...base.distribution,noPublicStableAccepted:false},
  schema:'rc-suite-release-train-v1',train:'0.12',sourceVersion:tag.slice(1),
  releaseTag:tag,isStable:true,publishApproved:true,

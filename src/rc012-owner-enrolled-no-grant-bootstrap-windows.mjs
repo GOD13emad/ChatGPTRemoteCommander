@@ -282,11 +282,13 @@ export async function inspectWindowsEnrolledOwnerPair({
       principalId:'owner-not-enrolled',
       expectedTunnelIdHash:attested.tunnelIdHash,
       expectedOwnerSidHash:scope.expectedOwnerSidHash,
-      // OS-verified at native bootstrap; only an unexpired, mTLS-pinned
-      // read-only discovery lease may reuse it. Never authorize host effects.
-      ...(attested.readyzStatus===200?{startupOwnerTransportProof:attested}:{}),
-      // A pending MCP probe is never passed as a ready startup lease.
-      // Every subsequent request must obtain strict /readyz=200 native proof.
+      // OS-verified at native bootstrap. A bounded pending-MCP proof may
+      // accelerate only initialize/tools/list metadata; it never authorizes
+      // owner binding, Worker registration, private status or host effects.
+      ...(attested.readyzStatus===200
+        ||(attested.readyzStatus===503&&attested.pendingMcpBootstrap===true)
+        ?{startupOwnerTransportProof:attested}:{}),
+      // Every non-metadata request still obtains strict /readyz=200 proof.
       resolveTransportIdentity:observer.resolveTransportIdentity
     }),
     tls:Object.freeze({

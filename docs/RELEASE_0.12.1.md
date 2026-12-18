@@ -3,8 +3,9 @@
 **Status: NoPromote — NOT PUBLISHED.** This is a draft of version-specific
 release notes, not an announcement, installation receipt, signature waiver,
 accepted release manifest, or permission to create a Git tag or GitHub Release.
-The canonical development source remains `0.12.0-dev.98` until an independently
-qualified Stable build and exact source commit are approved.
+The current canonical development candidate is `0.12.0-dev.163`; it remains an
+integration candidate under NoPromote. A Stable build and exact source commit
+must still be independently qualified and approved before v0.12.1 can ship.
 
 ## Intended contents
 
