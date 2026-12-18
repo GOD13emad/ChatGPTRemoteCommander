@@ -9,6 +9,9 @@ const train={...m,sourceVersion:'0.12.1',releaseTag:tag,channel:'stable',status:
  components:m.components.map(x=>({...x,verified:true})),
  acceptance:Object.fromEntries(Object.keys(m.acceptance).map(k=>[k,true])),
  fleetCoverage:{...m.fleetCoverage,acceptedHostIds:[...m.fleetCoverage.expectedHostIds],mappingVerified:true,bootLoginAndRollbackVerified:true},
+ migration:{...m.migration,targetVersion:'0.12.1',hosts:m.migration.hosts.map(host=>({
+  ...host,profiles:host.profiles.map(profile=>({...profile}))
+ }))},
  distribution:{...m.distribution,noPublicStableAccepted:false}};
 const asset=(suffix,digest='a')=>({name:'Remote-Commander-Unified-0.12.1-'+suffix,
  state:'uploaded',size:1500,digest:'sha256:'+digest.repeat(64)});

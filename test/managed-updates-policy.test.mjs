@@ -9,10 +9,6 @@ const approvedMigrationFixture=version=>{
  const hosts=base.migration.hosts.map(host=>({
   ...host,profiles:host.profiles.map(profile=>({...profile}))
  }));
- hosts.find(host=>host.host==='Emad_PC_LIte').profiles.push({
-  account:'MMZ',targetProfile:'MMZ',legacyProfile:'synthetic-mmz-owner-fixture',
-  sourcePort:55000,syntheticTestIdentity:true
- });
  return {...base.migration,targetVersion:version,hosts};
 };
 const valid=(tag,extra={})=>({

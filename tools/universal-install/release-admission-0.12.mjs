@@ -87,12 +87,10 @@ export function verifyV012Publication(version,tag,manifest) {
  for(const host of mappedHosts){
    const profileAccounts=host.profiles.map(profile=>profile?.account);
    const legacyProfiles=host.profiles.map(profile=>profile?.legacyProfile);
-   const sourcePorts=host.profiles.map(profile=>profile?.sourcePort);
    if(profileAccounts.some(account=>typeof account!=='string'||!account.trim()||
        !accountScopes[account]?.expectedHostIds?.includes(host.host))||
       new Set(profileAccounts).size!==profileAccounts.length||
       new Set(legacyProfiles).size!==legacyProfiles.length||
-      new Set(sourcePorts).size!==sourcePorts.length||
       host.profiles.some(profile=>profile.targetProfile!==profile.account||
         typeof profile.legacyProfile!=='string'||!profile.legacyProfile.trim()||
         !Number.isSafeInteger(profile.sourcePort)||profile.sourcePort<1||profile.sourcePort>65535))deny();

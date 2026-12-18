@@ -162,12 +162,8 @@ test('V1-08 v0.12 release requires exact accepted train before attestation and d
      mappingVerified:true,bootLoginAndRollbackVerified:true},
    distribution:{...manifest.distribution,noPublicStableAccepted:false}
  };
- // Synthetic approval fixture only: represent the owner-confirmed account
- // identity so the complete-map positive case is separate from live evidence.
- ready.migration.hosts.find(host=>host.host==='Emad_PC_LIte').profiles.push({
-   account:'MMZ',targetProfile:'MMZ',legacyProfile:'synthetic-mmz-owner-fixture',
-   sourcePort:55000,syntheticTestIdentity:true
- });
+ // The release fixture inherits the complete owner-observed identity map;
+ // admission eligibility remains a synthetic fixture, not live acceptance.
  assert.equal(verifyV012Publication('0.12.1','v0.12.1',ready),
    'V108_V012_RELEASE_APPROVED_MANIFEST_PASS');
  // Synthetic fixtures only: identical approved source train must satisfy publication and discovery.

@@ -168,6 +168,12 @@
             "account": "Emad",
             "targetProfile": "Emad",
             "sourcePort": 47831
+          },
+          {
+            "legacyProfile": "MMZ",
+            "account": "MMZ",
+            "targetProfile": "MMZ",
+            "sourcePort": 47831
           }
         ]
       },
