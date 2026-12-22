@@ -174,11 +174,19 @@ test('one dev.124 migration contract selects exact verified artifact metadata fo
       jobs:{jobs:b.jobs.map(j=>({...j,status:'completed',conclusion:'success'}))},
       artifacts:{artifacts:[{id:asset.id,name:asset.name,digest:asset.archiveDigest,expired:false}]}
     };
+    const c=b.custodian,copy=c.assets[platform];
+    const copyMeta={
+      run:{id:c.runId,head_sha:c.sourceHead,head_branch:c.sourceRef.slice(11),
+        run_attempt:c.runAttempt,event:'workflow_dispatch',status:'completed',conclusion:'success'},
+      jobs:{jobs:c.jobs.map(j=>({...j,status:'completed',conclusion:'success'}))},
+      artifacts:{artifacts:[{id:copy.id,name:copy.name,digest:copy.archiveDigest,expired:false}]}
+    };
     const options={platform:platform==='windows'?'win32':'linux',token:'fixture-not-a-real-token',
       api:endpoint=>{
-        if(endpoint.endsWith('/attempts/1'))return meta.run;
-        if(endpoint.endsWith('/attempts/1/jobs?per_page=100'))return meta.jobs;
-        if(endpoint.endsWith('/artifacts?per_page=100'))return meta.artifacts;
+        const m=endpoint.includes('/runs/'+c.runId+'/')?copyMeta:meta;
+        if(endpoint.endsWith('/attempts/1'))return m.run;
+        if(endpoint.endsWith('/attempts/1/jobs?per_page=100'))return m.jobs;
+        if(endpoint.endsWith('/artifacts?per_page=100'))return m.artifacts;
         throw Error('unexpected endpoint');
       }};
     const r=recoverMigrationBaseline([platform],options);
@@ -189,7 +197,25 @@ test('one dev.124 migration contract selects exact verified artifact metadata fo
     assert.equal(r.provenanceVerified,false,'metadata is not verified package bytes');
     assert.equal(r.qaOnly,true);
     meta.artifacts.artifacts[0].expired=true;
-    assert.throws(()=>recoverMigrationBaseline([platform],options),/RC012_MIGRATION_BASELINE_ARCHIVE_UNVERIFIED/);
+    const restored=recoverMigrationBaseline([platform],options);
+    assert.equal(restored.run,c.runId);
+    assert.equal(restored.name,copy.name);
+    assert.equal(restored.sha256,asset.sha256);
+    assert.equal(restored.sourceHead,b.sourceHead);
+    assert.equal(restored.sourceRef,b.sourceRef);
+    assert.equal(restored.provenanceVerified,false);
+    const original=meta.artifacts.artifacts.pop();
+    assert.equal(recoverMigrationBaseline([platform],options).run,c.runId);
+    copyMeta.artifacts.artifacts[0].digest='sha256:'+'0'.repeat(64);
+    assert.throws(()=>recoverMigrationBaseline([platform],options),/RC012_MIGRATION_CUSTODIAN_ARCHIVE_UNVERIFIED/);
+    copyMeta.artifacts.artifacts[0].digest=copy.archiveDigest;
+    copyMeta.jobs.jobs[0].conclusion='failure';
+    assert.throws(()=>recoverMigrationBaseline([platform],options),/RC012_MIGRATION_CUSTODIAN_JOBS_UNVERIFIED/);
+    copyMeta.jobs.jobs[0].conclusion='success';
+    copyMeta.run.head_sha='0'.repeat(40);
+    assert.throws(()=>recoverMigrationBaseline([platform],options),/RC012_MIGRATION_CUSTODIAN_RUN_UNVERIFIED/);
+    copyMeta.run.head_sha=c.sourceHead;
+    meta.artifacts.artifacts.push(original);
     meta.artifacts.artifacts[0].expired=false;
     meta.artifacts.artifacts[0].digest='sha256:'+'0'.repeat(64);
     assert.throws(()=>recoverMigrationBaseline([platform],options),/RC012_MIGRATION_BASELINE_ARCHIVE_UNVERIFIED/);

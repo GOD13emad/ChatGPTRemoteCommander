@@ -136,6 +136,21 @@ export function readMigrationBaseline(){
       ||!positive(a.bytes)||a.bytes>1536*1024*1024||!digest(a.sha256))
       fail('RC012_MIGRATION_BASELINE_CONTRACT_INVALID');
   }
+  const c=b.custodian;
+  if(!c||c.runId===b.runId||!positive(c.runId)||!positive(c.runAttempt)
+    ||!/^[a-f0-9]{40}$/.test(c.sourceHead??'')
+    ||!/^refs\/heads\/[A-Za-z0-9._/-]+$/.test(c.sourceRef??'')
+    ||!Array.isArray(c.jobs)||c.jobs.length!==6
+    ||new Set(c.jobs.map(j=>j.id)).size!==6
+    ||c.jobs.some(j=>!positive(j.id)||typeof j.name!=='string'||!j.name)
+    ||!c.assets||Object.keys(c.assets).sort().join(',')!=='linux,windows')
+    fail('RC012_MIGRATION_CUSTODIAN_CONTRACT_INVALID');
+  for(const os of ['linux','windows']){
+    const a=c.assets[os];
+    if(!a||!positive(a.id)||a.name!==`rc012-historical-dev${b.version.split('.').at(-1)}-${os}-verified-nopromote`
+      ||!/^sha256:[a-f0-9]{64}$/.test(a.archiveDigest??''))
+      fail('RC012_MIGRATION_CUSTODIAN_CONTRACT_INVALID');
+  }
   return b;
 }
 
@@ -160,12 +175,33 @@ export function recoverMigrationBaseline(argv,{api=ghApi,platform:hostPlatform=p
   const archives=array(api(endpoint+'/artifacts?per_page=100'),'artifacts',
     'RC012_MIGRATION_BASELINE_ARCHIVE_UNVERIFIED');
   const matching=archives.filter(x=>x.id===a.id||x.name===a.name);
-  if(matching.length!==1||!exactArtifact(matching[0],a.id,a.name,a.archiveDigest)
-    ||matching[0].expired!==false)
+  // An invalid original record is never permission to select another one.
+  if(matching.length>1||matching.length===1&&!exactArtifact(matching[0],a.id,a.name,a.archiveDigest))
     fail('RC012_MIGRATION_BASELINE_ARCHIVE_UNVERIFIED');
-  // Selector only. Both workflows must independently download exact bytes,
-  // verify size/digest and gh attestation, before any hosted package effect.
-  return Object.freeze({run:b.runId,name:a.name,file:a.file,bytes:a.bytes,
+  let selectedRun=b.runId,selectedName=a.name;
+  if(matching.length===0||matching[0].expired){
+    const c=b.custodian,copy=c.assets[platform];
+    const copied='repos/'+b.repository+'/actions/runs/'+c.runId;
+    const custodian=api(copied+'/attempts/'+c.runAttempt);
+    if(!custodian||custodian.id!==c.runId||custodian.head_sha!==c.sourceHead
+      ||'refs/heads/'+custodian.head_branch!==c.sourceRef||custodian.run_attempt!==c.runAttempt
+      ||custodian.event!=='workflow_dispatch'||custodian.status!=='completed'||custodian.conclusion!=='success')
+      fail('RC012_MIGRATION_CUSTODIAN_RUN_UNVERIFIED');
+    const copyJobs=array(api(copied+'/attempts/'+c.runAttempt+'/jobs?per_page=100'),'jobs',
+      'RC012_MIGRATION_CUSTODIAN_JOBS_UNVERIFIED');
+    if(c.jobs.some(j=>copyJobs.filter(x=>x.id===j.id&&x.name===j.name&&x.status==='completed'
+      &&x.conclusion==='success').length!==1))
+      fail('RC012_MIGRATION_CUSTODIAN_JOBS_UNVERIFIED');
+    const copies=array(api(copied+'/artifacts?per_page=100'),'artifacts',
+      'RC012_MIGRATION_CUSTODIAN_ARCHIVE_UNVERIFIED');
+    const hits=copies.filter(x=>x.id===copy.id||x.name===copy.name);
+    if(hits.length!==1||!exactArtifact(hits[0],copy.id,copy.name,copy.archiveDigest)||hits[0].expired!==false)
+      fail('RC012_MIGRATION_CUSTODIAN_ARCHIVE_UNVERIFIED');
+    selectedRun=c.runId;selectedName=copy.name;
+  }
+  // Always keep the ORIGINAL package bytes and provenance in the selection.
+  // Both workflows independently check size, digest and Sigstore before use.
+  return Object.freeze({run:selectedRun,name:selectedName,file:a.file,bytes:a.bytes,
     sha256:a.sha256,version:b.version,repo:b.repository,sourceHead:b.sourceHead,
     sourceRef:b.sourceRef,signerWorkflow:b.repository+'/'+b.workflow,
     provenanceVerified:false,qaOnly:true});
