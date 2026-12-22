@@ -154,6 +154,13 @@ export async function verifyWindowsProductionOwnerEvidence({
     fail('RC012_WINDOWS_PRODUCTION_OWNER_BINDING_CHANGED');
   return context;
 }
+// Production startup performs several native key/ACL checks after enrollment.
+// Re-observe the exact already-pinned tunnel just before handing metadata to
+// the gateway. A stale bootstrap witness must never extend a discovery lease.
+export async function refreshWindowsProductionStartupProof(identity){
+  if(identity.startupOwnerTransportProof===undefined)return undefined;
+  return identity.resolveTransportIdentity();
+}
 export async function createOwnerPrivatePairBootstrap({
   profileId,configSha256,projectDir,trustedCoreHostId,
   trustedCoreBindAddress,ownerWorkerRegistry,
@@ -359,7 +366,7 @@ export async function createOwnerPrivatePairBootstrap({
       hostId,profileId:tunnelProfileId,principalId,
       expectedTunnelIdHash,expectedOwnerSidHash,resolveTransportIdentity,
       // A verified bootstrap proof is metadata-only and expires promptly.
-      startupOwnerTransportProof:pinned.identity.startupOwnerTransportProof
+      startupOwnerTransportProof:await refreshWindowsProductionStartupProof(pinned.identity)
     }),
     tls:pinned.tls,
     security:Object.freeze({

@@ -34,6 +34,18 @@ const NEW_PROCESS_LAUNCH=[
 const JOB_ENTRY="$jobRunner=Join-Path $core 'tools\\run-owned-process-tree-windows.ps1'";
 const JOB_CHECK="  @('tools/run-owned-process-tree-windows.ps1',$jobRunner)";
 
+// A native owner can have pinned more than the historical route variants.
+// This parser recognizes only literal SHA-256 arrays; migration never changes
+// their bytes. Native admission separately verifies the existing launcher.
+export function matchesOwnerTunnelPinDeclaration(line){
+  if(typeof line!=='string')return false;
+  const m=/^\$allowedPrimaryYamlSHA256=@\(('([a-f0-9]{64})'(?:,'[a-f0-9]{64}'){2,7})\)$/.exec(line);
+  if(!m)return false;
+  const pins=m[1].split(',').map(value=>value.slice(1,-1));
+  const historical=['53aa7697ad5e701ca9f070469060a1871e963dbdbd11adbe5240d7e1614f26f5','707a3ddcb898f40aeadd57f6585247a51673f6cd1b7d906183ab4cbaedc00188','363f988de92c2d2f32c8e656c306f9f5eb426453cf0658e0c3b538bb1ea53ba8'];
+  return historical.every((hash,index)=>pins[index]===hash)
+    &&new Set(pins).size===pins.length;
+}
 function migrateWorkerLauncher(raw,oldVersion,oldHead,newVersion,newHead,
   oldExeSha,newExeSha){
   const currentExe="$wantExe='"+oldExeSha+"'";
@@ -60,7 +72,7 @@ function migrateWorkerLauncher(raw,oldVersion,oldHead,newVersion,newHead,
     ||requiredLines.some(line=>!actualLines.has(line))
     ||!raw.includes('RC012_PRODUCTION_PILOT_OWNER_PRECHECK_PASS')
     ||!((pinnedDefinitions===0&&actualLines.has("$wantOld='53aa7697ad5e701ca9f070469060a1871e963dbdbd11adbe5240d7e1614f26f5'"))
-      ||(pinnedDefinitions===1&&actualLines.has("$allowedPrimaryYamlSHA256=@('53aa7697ad5e701ca9f070469060a1871e963dbdbd11adbe5240d7e1614f26f5','707a3ddcb898f40aeadd57f6585247a51673f6cd1b7d906183ab4cbaedc00188','363f988de92c2d2f32c8e656c306f9f5eb426453cf0658e0c3b538bb1ea53ba8')")
+      ||(pinnedDefinitions===1&&[...actualLines].some(matchesOwnerTunnelPinDeclaration)
         &&actualLines.has('  (Pinned $old) -cnotin $allowedPrimaryYamlSHA256){'))))
     deny('RC012_PILOT_LAUNCHER_SOURCE_UNTRUSTED');
   let out=raw;
