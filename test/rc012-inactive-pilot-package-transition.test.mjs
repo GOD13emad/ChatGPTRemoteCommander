@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {createWindowsProductionPilotTransaction}
   from '../tools/universal-install/native-production-pilot-package-transition-windows.mjs';
+import {matchesOwnerTunnelPinDeclaration} from '../tools/universal-install/native-production-pilot-launcher-migration-windows.mjs';
 
 const sha=b=>createHash('sha256').update(b).digest('hex');
 const OLD={version:'0.12.0-dev.143',head:'a'.repeat(40),exeSha:'c'.repeat(64)};
@@ -165,4 +166,16 @@ test('stopped Pilot rejects foreign activation at journal finalization and retai
  assert.deepEqual(f.backup(),original);
  assert.ok(!f.calls.includes('finalizeBackup'));
  assert.ok(!f.calls.includes('startTask'));
+});
+
+
+test('launcher migration preserves owner-pinned literal route extensions and rejects script expressions',()=>{
+ const old=['53aa7697ad5e701ca9f070469060a1871e963dbdbd11adbe5240d7e1614f26f5','707a3ddcb898f40aeadd57f6585247a51673f6cd1b7d906183ab4cbaedc00188','363f988de92c2d2f32c8e656c306f9f5eb426453cf0658e0c3b538bb1ea53ba8'];
+ const line=pins=>"$allowedPrimaryYamlSHA256=@('"+pins.join("','")+"')";
+ assert.equal(matchesOwnerTunnelPinDeclaration(line(old)),true);
+ assert.equal(matchesOwnerTunnelPinDeclaration(line([...old,'a'.repeat(64)])),true);
+ assert.equal(matchesOwnerTunnelPinDeclaration(line([...old,old[0]])),false);
+ assert.equal(matchesOwnerTunnelPinDeclaration(line(old.slice(1))),false);
+ assert.equal(matchesOwnerTunnelPinDeclaration(line([...old,'a'.repeat(64)])+';Invoke-Expression $x'),false);
+ assert.equal(matchesOwnerTunnelPinDeclaration(line([...old,'$(unsafe)'])),false);
 });

@@ -278,6 +278,24 @@
           "name": "Windows NSIS old-to-candidate-to-old rollback (NoPromote)"
         }
       ],
+      "custodian": {
+        "sourceHead": "36ac533662fbef1594fd4a622c0a5ad54916fc2c",
+        "sourceRef": "refs/heads/main",
+        "runId": 50218947126,
+        "runAttempt": 1,
+        "jobs": [
+          {"id": 154881521482, "name": "Linux owner-scoped encrypted credentials v256+ (NoPromote)"},
+          {"id": 154881521784, "name": "windows-latest — source-pinned installer"},
+          {"id": 154881521810, "name": "ubuntu-24.04 — source-pinned installer"},
+          {"id": 154883749178, "name": "Windows + Linux - same Core source, zero live deployment"},
+          {"id": 154883987188, "name": "Source-pinned native QA provenance (NoPromote)"},
+          {"id": 154884434629, "name": "Windows standalone NSIS upgrade denial preserves old install (NoPromote)"}
+        ],
+        "assets": {
+          "linux": {"id": 17191972743, "name": "rc012-historical-dev124-linux-verified-nopromote", "archiveDigest": "sha256:b4fcaf86e0e0efa199c8b638965980afe12cbf8e68e5443a0d9a933246279502"},
+          "windows": {"id": 17192178079, "name": "rc012-historical-dev124-windows-verified-nopromote", "archiveDigest": "sha256:992280b5f319e74c901b0cbcb1ae74ebf1f75f4771ebfe0bb0480d658239b802"}
+        }
+      },
       "assets": {
         "linux": {
           "id": 16666132776,

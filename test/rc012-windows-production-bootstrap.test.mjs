@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  assertWindowsOwnerProductionConfig,createOwnerPrivatePairBootstrap,verifyWindowsProductionOwnerEvidence
+  assertWindowsOwnerProductionConfig,createOwnerPrivatePairBootstrap,verifyWindowsProductionOwnerEvidence,refreshWindowsProductionStartupProof
 } from '../src/rc012-owner-native-production-bootstrap-windows.mjs';
 import {createWindowsNoGrantSecurity}
   from '../src/rc012-owner-enrolled-no-grant-bootstrap-windows.mjs';
@@ -140,4 +140,21 @@ test('Windows production owner evidence uses one coherent native J01 snapshot an
  ]){
   await assert.rejects(invoke(evidence),{code:'RC012_WINDOWS_PRODUCTION_OWNER_BINDING_CHANGED'});
  }
+});
+
+test('production refreshes the metadata-only startup proof after slow native preparation',async()=>{
+  const expired=Object.freeze({expiresAtMs:1});
+  const fresh=Object.freeze({readyzStatus:200,expiresAtMs:16000});
+  let observations=0;
+  const identity={startupOwnerTransportProof:expired,
+    resolveTransportIdentity:async()=>{observations++;return fresh;}};
+  assert.equal(await refreshWindowsProductionStartupProof(identity),fresh);
+  assert.equal(observations,1);
+  assert.equal(await refreshWindowsProductionStartupProof({
+    resolveTransportIdentity:identity.resolveTransportIdentity}),undefined);
+  assert.equal(observations,1);
+  await assert.rejects(refreshWindowsProductionStartupProof({
+    startupOwnerTransportProof:expired,
+    resolveTransportIdentity:async()=>{throw Error('native proof denied');}
+  }),/native proof denied/);
 });
