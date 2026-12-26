@@ -52,7 +52,10 @@ test('existing Linux owner UID mode is preserved without Windows Hello',()=>{
 test('installed Core server actually consumes the allowlisted native owner mode',()=>{
   const server=fs.readFileSync(path.resolve(
     path.dirname(fileURLToPath(import.meta.url)),'../src/server-v0.3.mjs'),'utf8');
-  assert.match(server,/ownerSessionOptions:allowlistedNativeOwnerSessionOptions\(\{/);
+  assert.match(server,/const ownerSessionOptions=allowlistedNativeOwnerSessionOptions\(\{/);
   assert.match(server,/ownerBootstrapScope:process\.env\.RC012_OWNER_BOOTSTRAP_SCOPE/);
+  assert.match(server,/let nativeOwnerSessionOptions=ownerSessionOptions;/);
+  assert.match(server,/ownerSessionOptions:nativeOwnerSessionOptions/);
+  assert.match(server,/nativeOwnerSessionOptions=Object\.freeze\(\{\s*\.\.\.ownerSessionOptions,/);
   assert.doesNotMatch(server,/ownerSessionOptions:process\.platform==='linux'/);
 });

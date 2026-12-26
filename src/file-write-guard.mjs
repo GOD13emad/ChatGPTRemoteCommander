@@ -68,6 +68,44 @@ async function inspectFilePath(target, expected) {
 const MAX_HOST_CONFIG_BYTES = 8 * 1024 * 1024;
 const PROFILE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
+// Only the existing canonical unified profile layout is eligible. The
+// roaming root must be obtained from the Windows known-folder API by the
+// caller. This does not authorize arbitrary paths beneath AppData.
+export function windowsUnifiedProfileConfigPath(requested,roaming){
+  const win=path.win32;
+  if(typeof requested!=='string'||typeof roaming!=='string'
+    ||!win.isAbsolute(requested)||!win.isAbsolute(roaming)
+    ||!/^[a-z]:[\\/]/i.test(roaming))return null;
+  const root=win.join(roaming,'ChatGPTRemoteCommander','unified-profiles');
+  const relative=win.relative(root,requested);
+  const parts=relative.split('\\');
+  if(parts.length!==2||!PROFILE_ID.test(parts[0])||parts[0].includes('..')
+    ||parts[1].toLowerCase()!=='config.json')return null;
+  const candidate=win.join(root,parts[0],'config.json');
+  return win.resolve(candidate).toLowerCase()===win.resolve(requested).toLowerCase()
+    ?candidate:null;
+}
+
+async function windowsUnifiedProfileConfig(requested){
+  // This is only a lexical prefilter. Admission still requires the native
+  // known folder, canonical path and owner-private ACL checks below.
+  if(typeof requested!=='string'||!/[\\/]ChatGPTRemoteCommander[\\/]unified-profiles[\\/][A-Za-z0-9][A-Za-z0-9._-]{0,63}[\\/]config\.json$/i.test(requested))return null;
+  const {resolveWindowsNativeOwnerRoamingDirectory}=await import(
+    './native-owner-session-provider-windows.mjs');
+  const roaming=await resolveWindowsNativeOwnerRoamingDirectory();
+  const candidate=windowsUnifiedProfileConfigPath(requested,roaming);
+  if(!candidate)return null;
+  const profile=path.dirname(candidate),profiles=path.dirname(profile),
+    ownerRoot=path.dirname(profiles);
+  try{
+    await inspectDirectoryPath(profile);
+    await ensureWindowsMonitorDirectories([ownerRoot,profiles,profile],{
+      create:false,ownerFiles:[candidate]
+    });
+  }catch{fail('HOST_CONFIG_PATH_UNTRUSTED');}
+  return candidate;
+}
+
 function sameCanonicalPath(requested,candidate){
   return key(requested)===key(candidate);
 }
@@ -263,7 +301,9 @@ export async function readBoundHostConfiguration({explicitConfigPath,defaultConf
     const approved=process.platform==='win32'
       ?(await ownerProfileConfigPaths()).find(candidate=>sameCanonicalPath(explicitConfigPath,candidate))
       :undefined;
-    const authorized=approved??await ownerSelectedConfigFromDisk(explicitConfigPath,
+    const unified=process.platform==='win32'&&!approved
+      ?await windowsUnifiedProfileConfig(explicitConfigPath):null;
+    const authorized=approved??unified??await ownerSelectedConfigFromDisk(explicitConfigPath,
       {optionalMissing:optionalExplicit});
     if(authorized===ABSENT_OWNER_CONFIG)return null;
     if(!authorized)fail('HOST_CONFIG_PATH_UNTRUSTED');

@@ -7,10 +7,24 @@ import { execFileSync } from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {ensureWindowsMonitorDirectories} from '../src/browser-companion-windows-private.mjs';
 import {WINDOWS_SYSTEM_ROOT} from '../src/platform.mjs';
-import {guardFileWrite,readBoundHostConfiguration,readBoundOwnerTunnelProfile} from '../src/file-write-guard.mjs';
+import {guardFileWrite,readBoundHostConfiguration,readBoundOwnerTunnelProfile,windowsUnifiedProfileConfigPath} from '../src/file-write-guard.mjs';
 import {writeText} from '../src/tools-v0.3.mjs';
 import {canonicalizeRoots,isWithin,safeExistingPath,safeWritablePath} from '../src/security-v0.3.mjs';
 import {resolveExistingTarget,resolveWritableTarget} from '../src/power-tools-v0.3.mjs';
+
+test('Windows unified profile selection admits only the exact known-folder layout',()=>{
+  const roaming='C:\\Users\\owner\\AppData\\Roaming';
+  const root=path.win32.join(roaming,'ChatGPTRemoteCommander','unified-profiles');
+  assert.equal(windowsUnifiedProfileConfigPath(path.win32.join(root,'default','config.json'),roaming),
+    path.win32.join(root,'default','config.json'));
+  for(const candidate of [
+    path.win32.join(root,'default','other.json'),
+    path.win32.join(root,'default','nested','config.json'),
+    path.win32.join(root,'..','other','config.json'),
+    path.win32.join(roaming,'other','default','config.json'),
+    'C:\\Windows\\config.json','relative.json'
+  ])assert.equal(windowsUnifiedProfileConfigPath(candidate,roaming),null,candidate);
+});
 
 function fixture(t) {
   const parent=fs.realpathSync.native(os.tmpdir());
