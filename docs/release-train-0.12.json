@@ -1,7 +1,7 @@
 {
   "schema": "rc-suite-release-train-v1",
   "train": "0.12",
-  "sourceVersion": "0.12.0-dev.164",
+  "sourceVersion": "0.12.0-dev.165",
   "targetPrerelease": "0.12.0",
   "firstStable": "0.12.1",
   "majorTarget": "1.0.0",
@@ -132,7 +132,7 @@
     "ownerConfirmed": true,
     "source": "owner-directed scope refresh on 2026-12-18; retained Emad/MMZ identities from the owner-corrected 2026-11-10 map and excluded Saeed account profiles",
     "scope": "chatgpt-account-profile-identities-across-eight-authorized-hosts-excluding-saeed-account",
-    "targetVersion": "0.12.0-dev.164",
+    "targetVersion": "0.12.0-dev.165",
     "targetTier": "FULL_ACCESS",
     "tierEnrollmentStatus": "requires-native-os-acceptance-per-host",
     "noCrossAccountCredentialMoves": true,
@@ -275,5 +275,5 @@
       }
     ]
   },
-  "displayVersion": "0.12.0.164"
+  "displayVersion": "0.12.0.165"
 }

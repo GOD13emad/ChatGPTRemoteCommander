@@ -3,7 +3,7 @@
 **Status: NoPromote — NOT PUBLISHED.** This is a draft of version-specific
 release notes, not an announcement, installation receipt, signature waiver,
 accepted release manifest, or permission to create a Git tag or GitHub Release.
-The current canonical development candidate is `0.12.0-dev.164`; it remains an
+The current canonical development candidate is `0.12.0-dev.165`; it remains an
 integration candidate under NoPromote. A Stable build and exact source commit
 must still be independently qualified and approved before v0.12.1 can ship.
 
