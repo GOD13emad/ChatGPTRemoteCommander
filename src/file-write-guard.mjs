@@ -86,6 +86,36 @@ export function windowsUnifiedProfileConfigPath(requested,roaming){
     ?candidate:null;
 }
 
+// The installed Production Pilot has one fixed private configuration. Never
+// admit arbitrary private-pair files or another profile through this path.
+export function windowsOwnerProductionConfigPath(requested,roaming){
+  const win=path.win32;
+  if(typeof requested!=='string'||typeof roaming!=='string'
+    ||!win.isAbsolute(requested)||!(/^[a-z]:[\\/]/i).test(roaming))return null;
+  const candidate=win.join(roaming,'ChatGPTRemoteCommander','private-pair',
+    'default','production-config.json');
+  return win.resolve(candidate).toLowerCase()===win.resolve(requested).toLowerCase()
+    &&win.normalize(requested).toLowerCase()===requested.replaceAll('/','\\').toLowerCase()
+    ?candidate:null;
+}
+
+async function windowsOwnerProductionConfig(requested){
+  if(typeof requested!=='string'||!/[\\/]ChatGPTRemoteCommander[\\/]private-pair[\\/]default[\\/]production-config\.json$/i.test(requested))return null;
+  const {resolveWindowsNativeOwnerRoamingDirectory}=await import(
+    './native-owner-session-provider-windows.mjs');
+  const candidate=windowsOwnerProductionConfigPath(requested,
+    await resolveWindowsNativeOwnerRoamingDirectory());
+  if(!candidate)return null;
+  const profile=path.dirname(candidate),pairs=path.dirname(profile),root=path.dirname(pairs);
+  try{
+    await inspectDirectoryPath(profile);
+    await ensureWindowsMonitorDirectories([root,pairs,profile],{
+      create:false,ownerFiles:[candidate]
+    });
+  }catch{fail('HOST_CONFIG_PATH_UNTRUSTED');}
+  return candidate;
+}
+
 async function windowsUnifiedProfileConfig(requested){
   // This is only a lexical prefilter. Admission still requires the native
   // known folder, canonical path and owner-private ACL checks below.
@@ -303,7 +333,9 @@ export async function readBoundHostConfiguration({explicitConfigPath,defaultConf
       :undefined;
     const unified=process.platform==='win32'&&!approved
       ?await windowsUnifiedProfileConfig(explicitConfigPath):null;
-    const authorized=approved??unified??await ownerSelectedConfigFromDisk(explicitConfigPath,
+    const production=process.platform==='win32'&&!approved&&!unified
+      ?await windowsOwnerProductionConfig(explicitConfigPath):null;
+    const authorized=approved??unified??production??await ownerSelectedConfigFromDisk(explicitConfigPath,
       {optionalMissing:optionalExplicit});
     if(authorized===ABSENT_OWNER_CONFIG)return null;
     if(!authorized)fail('HOST_CONFIG_PATH_UNTRUSTED');

@@ -7,7 +7,18 @@ import { execFileSync } from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {ensureWindowsMonitorDirectories} from '../src/browser-companion-windows-private.mjs';
 import {WINDOWS_SYSTEM_ROOT} from '../src/platform.mjs';
-import {guardFileWrite,readBoundHostConfiguration,readBoundOwnerTunnelProfile,windowsUnifiedProfileConfigPath} from '../src/file-write-guard.mjs';
+import {guardFileWrite,readBoundHostConfiguration,readBoundOwnerTunnelProfile,windowsUnifiedProfileConfigPath,windowsOwnerProductionConfigPath} from '../src/file-write-guard.mjs';
+
+test('Windows production configuration admits only the exact owner default path',()=>{
+  const roaming='C:\\Users\\Owner\\AppData\\Roaming';
+  const root=path.win32.join(roaming,'ChatGPTRemoteCommander','private-pair');
+  const exact=path.win32.join(root,'default','production-config.json');
+  assert.equal(windowsOwnerProductionConfigPath(exact,roaming),exact);
+  for(const p of [path.win32.join(root,'other','production-config.json'),
+    path.win32.join(root,'default','config.json'),exact.replace('default','..\\default'),
+    exact.replace('C:','D:'),exact+'\\extra','production-config.json'])
+    assert.equal(windowsOwnerProductionConfigPath(p,roaming),null,p);
+});
 import {writeText} from '../src/tools-v0.3.mjs';
 import {canonicalizeRoots,isWithin,safeExistingPath,safeWritablePath} from '../src/security-v0.3.mjs';
 import {resolveExistingTarget,resolveWritableTarget} from '../src/power-tools-v0.3.mjs';
