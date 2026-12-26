@@ -320,11 +320,18 @@ async function main(){
         RC012_PROTECTED_CANARY_STATE:state}
     });
     child.stderr.on('data',c=>stderr=(stderr+c.toString()).slice(-700));
-    const health=await awaitPrivateCanaryHealth({
+    let health;
+    try{health=await awaitPrivateCanaryHealth({
       probe:()=>fetch('http://127.0.0.1:'+plainPort+'/health',
         {signal:AbortSignal.timeout(400)}),
       hasExited:()=>child.exitCode!==null||child.signalCode!==null
-    });
+    });}catch(error){
+      // Only expose bounded machine error codes from the disposable child.
+      const code=stderr.match(/\b(?:HOST_CONFIG|NATIVE_OWNER_WINDOWS|RC012|V012)_[A-Z0-9_]+\b/)?.[0];
+      if(code&&error?.code==='RC012_PROTECTED_CORE_CHILD_EXITED')
+        fail('RC012_PROTECTED_CORE_CHILD_EXITED_'+code);
+      throw error;
+    }
     if(!health?.protectedIngress?.wired)
       fail('RC012_PROTECTED_INGRESS_FAILED_'+String(health?.protectedIngress?.code??'UNAVAILABLE'));
     assert.equal(health.version,CORE_VERSION);

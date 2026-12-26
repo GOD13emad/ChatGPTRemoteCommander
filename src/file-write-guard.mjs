@@ -87,6 +87,9 @@ export function windowsUnifiedProfileConfigPath(requested,roaming){
 }
 
 async function windowsUnifiedProfileConfig(requested){
+  // This is only a lexical prefilter. Admission still requires the native
+  // known folder, canonical path and owner-private ACL checks below.
+  if(typeof requested!=='string'||!/[\\/]ChatGPTRemoteCommander[\\/]unified-profiles[\\/][A-Za-z0-9][A-Za-z0-9._-]{0,63}[\\/]config\.json$/i.test(requested))return null;
   const {resolveWindowsNativeOwnerRoamingDirectory}=await import(
     './native-owner-session-provider-windows.mjs');
   const roaming=await resolveWindowsNativeOwnerRoamingDirectory();
