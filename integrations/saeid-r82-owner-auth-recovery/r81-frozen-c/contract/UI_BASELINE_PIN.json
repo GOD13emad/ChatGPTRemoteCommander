@@ -1,0 +1,6 @@
+{
+  "sourcePath": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\commander-one-integration-r78\\reviews\\independent-final\\full-qualification\\overlay-i\\tools\\one-install\\native-ui-source\\ManagedPreviewForm.cs",
+  "sourceSha256": "d4d9537836eb0ff3f0aa8682fe649e48cd2421bc6b4316abb3922aae1efdf546",
+  "overlayPath": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\commander-one-local-owner-session-r81\\overlay\\tools\\one-install\\native-ui-source\\ManagedPreviewForm.cs",
+  "changeScope": "existing ControlCenter only; add explicit owner sign-in/session status bridge, preserve existing12feeds/actions and CLI path"
+}

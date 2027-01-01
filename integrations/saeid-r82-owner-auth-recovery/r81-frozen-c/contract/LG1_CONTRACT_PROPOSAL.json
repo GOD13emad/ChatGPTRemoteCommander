@@ -1,0 +1,106 @@
+{
+  "schema": "rc-local-owner-lg1-concrete-contract-r81-v1",
+  "status": "READY_FOR_PARENT_NATIVE_CONTRACT_REVIEW_BEFORE_SECURITY_IMPLEMENTATION",
+  "parentProposalSha256": "c45e235add2eebc297a2528c4b30f12e28a6c1f55814b6a8315b37af07c34795",
+  "scope": "local owner Control Center login only; no-project and no actual deployment/authority effects",
+  "components": {
+    "ordinaryNativeProvider": {
+      "image": "CommanderOwnerLocalSession.exe",
+      "cli": [
+        "--stdio",
+        "--readiness"
+      ],
+      "parent": "existing managed Control Center owns one bounded original provider child and pipes",
+      "commands": [
+        "begin-owner-sign-in",
+        "read-current-owner-status",
+        "drop-local-ui-session"
+      ],
+      "callerIdentityRootGrantFields": false,
+      "bearerAuthorizationCodePkce": "RAM only; never console/file/dashboard; failclosed on provider death, no restart-resume",
+      "refresh": "read-only cached or once fresh signed state; never authorize-begin/consent/UAC",
+      "providerImagePolicy": "fixed protected image path/hash and protected exact session-policy; actual OS owner SID/session and held native process identity; source-only absent policy yields honest unavailable"
+    },
+    "elevatedApproval": {
+      "image": "CommanderOwnerLocalApproval.exe",
+      "cli": [
+        "--approve",
+        "<strict-new-transactionId>"
+      ],
+      "invocation": "only after explicit owner UI begin, fixed pinned protected image via deliberate runas; no refresh trigger",
+      "authority": "actual same-owner UAC, unchanged fixed I native consent helper and existing protected selftest client key only after real human consent",
+      "writes": "fixed protected ProgramData/owner-auth/local-owner-approval/<transactionId> create-only files, BA/SYSTEM write and owner READ; no high writes G",
+      "fixedAssertion": "same source-bound selftest client/endpoint/JWK, exactly60s, one-use jti; no generic sign/scope/key/path API"
+    },
+    "existingUI": {
+      "overlay": "accepted R78 ManagedPreviewForm.cs plus narrow NativeOwnerSessionClient class; no full source tree copies",
+      "actions": [
+        "explicit Sign in as local owner",
+        "drop local session"
+      ],
+      "verifiedLabel": "Owner verified (no project authorization)",
+      "fallback": "Account authentication unknown / exact unavailable/locked/pending/denied/uncertain state",
+      "profileChangeClose": "drop UI-local observation/RAM session; never project cancel/replay or process tree kill"
+    },
+    "nodeAdapterAndCli": {
+      "module": "src/owner-local-session-adapter.mjs",
+      "scope": "bounded status schema/privacy/presentation and fixed native readiness path; cannot invent verified identity from JSON booleans",
+      "headlessCli": "owner-local-readiness only initially; cannot attach to RAM-only UI session through nonexistent service",
+      "noNewListener": "UI consumes original provider stdio directly; no named service/HTTP/session filesystem cache"
+    }
+  },
+  "newProtectedPublicPolicy": {
+    "schema": "RC_LOCAL_OWNER_PROVIDER_POLICY_V1",
+    "path": "ProgramData/ChatGPTRemoteCommander/owner-auth/local-owner-session-policy.json",
+    "binds": [
+      "enrollment epoch",
+      "owner SID/session",
+      "native/oauth/host/client policy hashes",
+      "provider and approver native image/source hashes",
+      "existing protected I consent and C proxy hashes",
+      "fixed private G transaction-root and protected approval-root",
+      "fixed selftest client/resource/redirect/grant only"
+    ],
+    "initialDeploy": "parent reviewed concrete bundle/owner gate later; no I/C peer policy overwrite or key generation"
+  },
+  "transactions": {
+    "newRootProposed": "G:\\CodexWork\\RC1R81OwnerSessions",
+    "ordinaryAcl": "actual owner+SYSTEM only, reparse/ancestor/held-file checks; no authority inferred from owner-writable marker",
+    "id": "fresh unguessable canonical UUID plus provider generation; generated internally, no caller chosen IDs for begin",
+    "durable": "create-only metadata per begin/complete/exchange/state effect with source+policy+SID+session+request binding; no verifier/token/assertion in G",
+    "approvalInput": "public challenge/state/request digest only, held read-only; compare against protected actual issuer pending request; verifier remains ordinary native RAM",
+    "crashOrUnknown": "preserve consumed markers; no automatic resume/retry/reset/reuse of old Probe G dirs; new explicit user begin required for a new transaction",
+    "bounds": "bounded pending transactions and compact metadata byte quota; exhaustion fails closed, no automatic cleanup/deletion of unknown or incomplete history",
+    "assertionTransportChoice": "protected create-only per-transaction 60s assertion file because runas does not expose redirected stdio; never dashboard/ordinary G persistence; one-use protected issuer exchange enforces replay denial"
+  },
+  "session": {
+    "initialVerifiedState": "OWNER_VERIFIED_NO_PROJECT",
+    "profile": "selftest",
+    "root": "no-project",
+    "projectAuthorization": false,
+    "remoteChatConversationProof": false,
+    "expiry": "minimum actual token expiry and policy validity, fresh signed grant-state<=15s, monotonic state sequence",
+    "readinessRefreshNoElevation": true,
+    "logout": "clear native RAM/local observation only, no silent revoke/system task stop",
+    "restart": "no persisted bearer or verified UI cache; unavailable/uncertain until a new explicit native ceremony"
+  },
+  "acceptanceNow": [
+    "source/pin review",
+    "compile native/UI overlay",
+    "RAM/privacy/negative schema and lifecycle evidence",
+    "same-factory known folders and owned child regressions where changed"
+  ],
+  "acceptanceLater": [
+    "parent actual K+E no-project E2E",
+    "reviewed provider/approval policy deployment",
+    "real same-owner human ceremony",
+    "existing UI verifies provider identity and renders verified-no-project",
+    "LG2 separate operational catalog before project actions"
+  ],
+  "actualDeploymentUacTaskKeyOrAuthCallAllowedNow": false,
+  "materialChoicesForParent": [
+    "direct existing UI stdio provider; CLI readiness-only rather than fake shared session",
+    "new two-role native provider/approver and new protected public policy, existing I/C images unchanged",
+    "RAM-only verifier/code/token; protected per-tx fixed assertion handoff, never G bearer state"
+  ]
+}

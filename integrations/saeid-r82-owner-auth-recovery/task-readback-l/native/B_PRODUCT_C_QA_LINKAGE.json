@@ -1,0 +1,146 @@
+{
+  "schema": "RC_OWNER_L_PRODUCTION_B_WITH_QA_C_SOURCE_LINKAGE_V1",
+  "utc": "2027-01-01T18:03:42.632797+00:00",
+  "selectedProductionNative": {
+    "path": "G:\\CodexWork\\RC1R82RecoverL\\native-b\\CommanderOwnerRecoverL.exe",
+    "sha256": "93dbd421d0aa50e101248e1dcdf46895227176f5cddc7459b284a93630ade7a1",
+    "bytes": 4180992,
+    "clrDirectoryZero": true,
+    "dependentLoadFlags": 2048,
+    "persianNativeLiteralPresent": true
+  },
+  "productionReceipt": {
+    "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\owner-auth-task-readback-r82\\qa-native-b\\RECEIPT.json",
+    "sha256": "4fa6910ab49bab1be2dd683d10fbcd9d7704842ebaefd5c08bd76d4b2ec01bd0",
+    "knownHarnessFailure": "B QA output anonymous JsonSerializer refused IL2026/IL3050; no fixture executed"
+  },
+  "correctedNativeQaReceipt": {
+    "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\owner-auth-task-readback-r82\\qa-native-c\\RECEIPT.json",
+    "sha256": "2793974fd0b732572a41c272edd5572369bcde4961c169a11e365e61f4b6298b",
+    "pass": 43,
+    "fail": 0
+  },
+  "productionSourceClosure": [
+    {
+      "role": "Compile",
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\owner-auth-task-readback-r82\\native\\Program.cs",
+      "sha256": "fa304263e415c3ec17a1d36cb30d9d5075215cbe48b586d1f4a40d52dabe748a",
+      "bytes": 10866,
+      "unchangedSinceB": true
+    },
+    {
+      "role": "Compile",
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\owner-auth-task-readback-r82\\native\\LContracts.cs",
+      "sha256": "e46f30cd1720c7429ddaba05de299854cc39b65d3fe9c203e76b6e5ca52ee6d6",
+      "bytes": 5407,
+      "unchangedSinceB": true
+    },
+    {
+      "role": "Compile",
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\owner-auth-task-readback-r82\\native\\AdmittedKStage.cs",
+      "sha256": "7b3662474e213a83e3b66efea8c75b1691b8bb7702a928175e0f44689a3e5618",
+      "bytes": 4887,
+      "unchangedSinceB": true
+    },
+    {
+      "role": "Compile",
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\owner-auth-task-readback-r82\\native\\PolicyRetraction.cs",
+      "sha256": "42deb90bee9ed88bf3c16eee32d1ca29d9b2782c2942e9c8245f0bc9728c8bd2",
+      "bytes": 4379,
+      "unchangedSinceB": true
+    },
+    {
+      "role": "Compile",
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\owner-auth-task-readback-r82\\native\\PolicyPublication.cs",
+      "sha256": "c8d99645fb4176a81e9c71ad244e2e54874deedbfcf80d39ed3e2f1fe6b632d4",
+      "bytes": 2912,
+      "unchangedSinceB": true
+    },
+    {
+      "role": "Compile",
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\commander-one-owner-enrollment-r80\\staged-finalization-k\\src\\KContracts.cs",
+      "sha256": "6b94057954b8170719e428b0de2585203cfca8e020fc00a4ae5f60e16e0a5786",
+      "bytes": 6413,
+      "unchangedSinceB": true
+    },
+    {
+      "role": "Compile",
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\commander-one-owner-enrollment-r80\\staged-finalization-k\\src\\KIO.cs",
+      "sha256": "4d6200fdbc70cdc14c5c0c618ada311b74b11a2b268bcba82431a10d6fd8863f",
+      "bytes": 8883,
+      "unchangedSinceB": true
+    },
+    {
+      "role": "Compile",
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\commander-one-owner-enrollment-r80\\staged-finalization-k\\src\\IStage.cs",
+      "sha256": "d7b3a9a092b9b8cce230040f74d0b32ca646decfe5a755b42e0573fa81a0b9c7",
+      "bytes": 10878,
+      "unchangedSinceB": true
+    },
+    {
+      "role": "Compile",
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\commander-one-integration-r78\\reviews\\durable\\local-owner-auth\\native-consent-aot-j\\OwnerConsentCore.cs",
+      "sha256": "684dd5d8efdc9a90c6d00e1ee6adb7a04bdf3563d716fa9e2dc76c8fab28d663",
+      "bytes": 8372,
+      "unchangedSinceB": true
+    },
+    {
+      "role": "Compile",
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\commander-one-integration-r78\\reviews\\durable\\local-owner-auth\\native-consent-aot-j\\SystemDllPolicy.cs",
+      "sha256": "916e611fd3dfbd23614e774b134f0a5f90fcbecbdc385e53b15d03e32a6d2347",
+      "bytes": 255,
+      "unchangedSinceB": true
+    },
+    {
+      "role": "Compile",
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\commander-one-owner-enrollment-r80\\auth\\src\\WindowsGuard.cs",
+      "sha256": "6ffd5e017ac734572d564ddf4268d02abbee9adecc4e0527081b0b5d0cc331e9",
+      "bytes": 6944,
+      "unchangedSinceB": true
+    },
+    {
+      "role": "Compile",
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\commander-one-native-issuer-r79\\src\\HostPolicy.cs",
+      "sha256": "facd7e6d66b8fc280806d997b1063eac312c74861162564a2f9be132bd418302",
+      "bytes": 6767,
+      "unchangedSinceB": true
+    },
+    {
+      "role": "Compile",
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\commander-one-owner-enrollment-r80\\bootstrap\\src\\OwnedHelper.cs",
+      "sha256": "98810854525cc82b5a0101639290d4cc5177559fd6e6707ea56c510c43553c03",
+      "bytes": 2187,
+      "unchangedSinceB": true
+    },
+    {
+      "role": "EmbeddedResource",
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\commander-one-owner-enrollment-r80\\staged-finalization-k\\src\\TaskFinalizerK.ps1",
+      "sha256": "a9ad8b9ef8d2d3e70bd60e1cfb077a4391da34df3b54ff6b50722b1a8969fa13",
+      "bytes": 10318,
+      "unchangedSinceB": true
+    },
+    {
+      "role": "EmbeddedResource",
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\owner-auth-task-readback-r82\\verifier\\TaskVerifierL.ps1",
+      "sha256": "2e4c53f4fb728b7d9dc476f5ed461a237cdde39d5501b0c737691c6e2116ff95",
+      "bytes": 11318,
+      "unchangedSinceB": true
+    },
+    {
+      "role": "ApplicationManifest",
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\commander-one-native-issuer-r79\\src\\host.manifest",
+      "sha256": "d7ae7f3adbdecb783102a9423e57d41f0c1d13075bfbd2b0dde9485804d02103",
+      "bytes": 395
+    }
+  ],
+  "qaExcludedFromProduction": true,
+  "qaCOutputCorrectionOnly": "Explicit Utf8JsonWriter replaces trim/AOT-incompatible anonymous JsonSerializer; no production input changed",
+  "unnecessaryCProductRecompileAndOrdinaryChecks": "Occurred before parent reuse message arrived; retained as redundant evidence, B native selected",
+  "inheritedBAsInvokerManifest": {
+    "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\owner-auth-task-readback-r82\\qa-native-c\\inherited-b-native.manifest",
+    "sha256": "def1d462ae6ad3b894f6b477823bba3c604183b919df28716953d30ca34e7708"
+  },
+  "actualUacOpened": false,
+  "protectedRetraction": "UNPROVEN",
+  "login": "UNPROVEN"
+}

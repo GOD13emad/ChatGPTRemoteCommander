@@ -1,0 +1,53 @@
+<?xml version='1.0' encoding='utf-8'?>
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <PublishAot>true</PublishAot>
+    <SelfContained>true</SelfContained>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <RuntimeFrameworkVersion>10.0.14</RuntimeFrameworkVersion>
+    <IlcPackageVersion>10.0.14</IlcPackageVersion>
+    <DisableTransitiveFrameworkReferenceDownloads>true</DisableTransitiveFrameworkReferenceDownloads>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <AssemblyName>CommanderOwnerRecoverL</AssemblyName>
+    <ApplicationManifest>G:\CodexWork\RemoteCommander_ConnectionRecovery_20261027\commander-one-native-issuer-r79\src\host.manifest</ApplicationManifest>
+    <StartupObject Condition="'$(LFixtureOnly)'!='true'">CommanderOwnerRecoverL.Program</StartupObject>
+    <StartupObject Condition="'$(LFixtureOnly)'=='true'">CommanderOwnerRecoverL.LQA</StartupObject>
+  </PropertyGroup>
+  <Target Name="VerifyDependencyPins" BeforeTargets="CoreCompile">
+    <ItemGroup>
+      <_Pin Include="@(Compile)" Condition="'%(Compile.ExpectedHash)'!=''" />
+      <_Pin Include="@(EmbeddedResource)" Condition="'%(EmbeddedResource.ExpectedHash)'!=''" />
+    </ItemGroup>
+    <GetFileHash Files="@(_Pin)" Algorithm="SHA256" MetadataName="ActualHash">
+      <Output TaskParameter="Items" ItemName="_Actual" />
+    </GetFileHash>
+    <Error Condition="'%(_Actual.ActualHash)'!='%(_Actual.ExpectedHash)'" Text="Dependency source pin changed. Stop." />
+  </Target>
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+    <Compile Include="LContracts.cs" />
+    <Compile Include="AdmittedKStage.cs" />
+    <Compile Include="PolicyRetraction.cs" />
+    <Compile Include="PolicyPublication.cs" />
+    <Compile Include="G:\CodexWork\RemoteCommander_ConnectionRecovery_20261027\commander-one-owner-enrollment-r80\staged-finalization-k\src\KContracts.cs" ExpectedHash="6B94057954B8170719E428B0DE2585203CFCA8E020FC00A4AE5F60E16E0A5786" />
+    <Compile Include="G:\CodexWork\RemoteCommander_ConnectionRecovery_20261027\commander-one-owner-enrollment-r80\staged-finalization-k\src\KIO.cs" ExpectedHash="4D6200FDBC70CDC14C5C0C618ADA311B74B11A2B268BCBA82431A10D6FD8863F" />
+    <Compile Include="G:\CodexWork\RemoteCommander_ConnectionRecovery_20261027\commander-one-owner-enrollment-r80\staged-finalization-k\src\IStage.cs" ExpectedHash="D7B3A9A092B9B8CCE230040F74D0B32CA646DECFE5A755B42E0573FA81A0B9C7" />
+    <Compile Include="G:\CodexWork\RemoteCommander_ConnectionRecovery_20261027\commander-one-integration-r78\reviews\durable\local-owner-auth\native-consent-aot-j\OwnerConsentCore.cs" ExpectedHash="684DD5D8EFDC9A90C6D00E1EE6ADB7A04BDF3563D716FA9E2DC76C8FAB28D663" />
+    <Compile Include="G:\CodexWork\RemoteCommander_ConnectionRecovery_20261027\commander-one-integration-r78\reviews\durable\local-owner-auth\native-consent-aot-j\SystemDllPolicy.cs" ExpectedHash="916E611FD3DFBD23614E774B134F0A5F90FCBECBDC385E53B15D03E32A6D2347" />
+    <Compile Include="G:\CodexWork\RemoteCommander_ConnectionRecovery_20261027\commander-one-owner-enrollment-r80\auth\src\WindowsGuard.cs" ExpectedHash="6FFD5E017AC734572D564DDF4268D02ABBEE9ADECC4E0527081B0B5D0CC331E9" />
+    <Compile Include="G:\CodexWork\RemoteCommander_ConnectionRecovery_20261027\commander-one-native-issuer-r79\src\HostPolicy.cs" ExpectedHash="FACD7E6D66B8FC280806D997B1063EAC312C74861162564A2F9BE132BD418302" />
+    <Compile Include="G:\CodexWork\RemoteCommander_ConnectionRecovery_20261027\commander-one-owner-enrollment-r80\bootstrap\src\OwnedHelper.cs" ExpectedHash="98810854525CC82B5A0101639290D4CC5177559FD6E6707EA56C510C43553C03" />
+    <EmbeddedResource Include="G:\CodexWork\RemoteCommander_ConnectionRecovery_20261027\commander-one-owner-enrollment-r80\staged-finalization-k\src\TaskFinalizerK.ps1" LogicalName="TaskFinalizerK.ps1" ExpectedHash="A9AD8B9EF8D2D3E70BD60E1CFB077A4391DA34DF3B54FF6B50722B1A8969FA13" />
+    <EmbeddedResource Include="G:\CodexWork\RemoteCommander_ConnectionRecovery_20261027\owner-auth-task-readback-r82\verifier\TaskVerifierL.ps1" LogicalName="TaskVerifierL.ps1" ExpectedHash="2E4C53F4FB728B7D9DC476F5ED461A237CDDE39D5501B0C737691C6E2116FF95" />
+    <LinkerArg Include="/DEPENDENTLOADFLAG:0x800" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(LFixtureOnly)'=='true'">
+    <Compile Include="LQA.cs" />
+  </ItemGroup>
+</Project>

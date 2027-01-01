@@ -1,0 +1,213 @@
+{
+  "schema": "RC_R82_CONSTRUCTOR_CLEANUP_SOURCE_DELTA_MANIFEST_V1",
+  "utc": "2027-01-01T17:58:03.171113+00:00",
+  "status": "FROZEN_MANAGED_SOURCE_COMPILE_FAILURE_PATH_FIXTURE_ONLY",
+  "baselineFrozenR81SourceManifestSha256": "de3073a301a14d4134736fae6607b3f1a657ef864c8f691b38c97c721be8f35e",
+  "replacesOnly": "native/LocalTransaction.cs",
+  "baselineFileSha256": "de4d3bc18af26d92c5fe72512bcf405a7bf1e93409b2accaf3826b502ee8a8e3",
+  "candidateFileSha256": "d836743f72d6c910e5376384674b5d0920aee7db627d9aa29db6758f71b175c8",
+  "files": [
+    {
+      "path": "CANDIDATE_HANDOFF.md",
+      "sha256": "baa87b6edbf1dd19c0a583af79bc001306482df05832e59a0ef66ce3bec7b965",
+      "bytes": 4168
+    },
+    {
+      "path": "ConstructorFailureBaseline.csproj",
+      "sha256": "ff6d1d49209f019d8d86040c9f44d45a7861ef815ccf40998c49344a8dc494ff",
+      "bytes": 954
+    },
+    {
+      "path": "ConstructorFailureFixture.cs",
+      "sha256": "b18547c458ec875666cef02c540d4143e148ed0a73d051b60e1808c8d7a84677",
+      "bytes": 5735
+    },
+    {
+      "path": "ConstructorFailureFixture.csproj",
+      "sha256": "e537feda893c959386ddcb64030cfaf257a8a5ca6b9bf6322dee906de4504f19",
+      "bytes": 682
+    },
+    {
+      "path": "LocalTransaction.cs",
+      "sha256": "d836743f72d6c910e5376384674b5d0920aee7db627d9aa29db6758f71b175c8",
+      "bytes": 4515
+    },
+    {
+      "path": "LocalTransaction.diff",
+      "sha256": "9e1a525ff66f7664c26388a1133e2b420a5634668fd341534aaf69967b2a6e7c",
+      "bytes": 5083
+    },
+    {
+      "path": "OWNER.json",
+      "sha256": "35745185fbc44a65d7bf400606c6f951a9e8f31b901c211a94da895cbcfe249c",
+      "bytes": 711
+    },
+    {
+      "path": "OwnerLocalSession.ConstructorDelta.csproj",
+      "sha256": "0f818bd598d8ffa83e2367926708a400bb0a1b151a31326d1d3befca31becfd7",
+      "bytes": 6088
+    },
+    {
+      "path": "QUALIFY_CONSTRUCTOR_DELTA_B_ONCE.py",
+      "sha256": "a0f267fca58f09a52a902780ed7dc8540fd01a0125920f6ba2b7611683b53e47",
+      "bytes": 6042
+    },
+    {
+      "path": "QUALIFY_CONSTRUCTOR_DELTA_ONCE.py",
+      "sha256": "4fff5db5e2cb5479976a181928b56d154ead5565f6f0abc2f38a95cbf345b081",
+      "bytes": 5685
+    },
+    {
+      "path": "qa-a\\baseline-fixture-restore.stderr.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    {
+      "path": "qa-a\\baseline-fixture-restore.stdout.log",
+      "sha256": "e849eb281b3ef5d880926e2b7edc50022e2a24cfa5d1d041a86433c78f423d34",
+      "bytes": 496
+    },
+    {
+      "path": "qa-a\\RECEIPT.json",
+      "sha256": "64ffe6a62594cf50ff706d5e561999d80d58392e427df4a125255c61cca01669",
+      "bytes": 1093
+    },
+    {
+      "path": "qa-b\\baseline-constructor-failure-cases.stderr.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    {
+      "path": "qa-b\\baseline-constructor-failure-cases.stdout.log",
+      "sha256": "3b5a5c523a9f8d0cea853fb524e8d552660f559e03e3324bb08bf3e2dfd67b9d",
+      "bytes": 771
+    },
+    {
+      "path": "qa-b\\baseline-fixture-compile.stderr.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    {
+      "path": "qa-b\\baseline-fixture-compile.stdout.log",
+      "sha256": "bf7c7a191a603257e7dbd6127d5f131f55cb0ea4ca1d0edd98442ac4c3c3b717",
+      "bytes": 282
+    },
+    {
+      "path": "qa-b\\baseline-fixture-restore.stderr.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    {
+      "path": "qa-b\\baseline-fixture-restore.stdout.log",
+      "sha256": "b81ee584f11753872ae9b3962e722184d7f21a1348a01a479c0e968d350e797d",
+      "bytes": 211
+    },
+    {
+      "path": "qa-b\\delta-constructor-failure-cases.stderr.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    {
+      "path": "qa-b\\delta-constructor-failure-cases.stdout.log",
+      "sha256": "1c15334e371f8baa99c2ebda3ac93cc98bf41bc18ac0588d35ae070030b82a80",
+      "bytes": 554
+    },
+    {
+      "path": "qa-b\\delta-fixture-compile.stderr.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    {
+      "path": "qa-b\\delta-fixture-compile.stdout.log",
+      "sha256": "6454b1dd8a953502385ba7eb1b0a121b6feef1fb07eec222b5b09afa25fb1f61",
+      "bytes": 278
+    },
+    {
+      "path": "qa-b\\delta-fixture-restore.stderr.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    {
+      "path": "qa-b\\delta-fixture-restore.stdout.log",
+      "sha256": "066e09ac837884133936de832fda85e974341174247367ed425b0cf6a79149f1",
+      "bytes": 210
+    },
+    {
+      "path": "qa-b\\production-source-compile-compile.stderr.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    {
+      "path": "qa-b\\production-source-compile-compile.stdout.log",
+      "sha256": "d4a5a1889841da8e8d2ea2f56eabedace7e348e748ee1c5f1155974778946890",
+      "bytes": 316
+    },
+    {
+      "path": "qa-b\\production-source-compile-restore.stderr.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    {
+      "path": "qa-b\\production-source-compile-restore.stdout.log",
+      "sha256": "c09ef4cf7bd77a5ccf2bcdfa25929ebfc42272584498886fd3251b08fa2513cd",
+      "bytes": 219
+    },
+    {
+      "path": "qa-b\\RECEIPT.json",
+      "sha256": "22e329ac89a48d4f62dbeb18fe30a37007f5bb3c28f2d749ba2b6783a41210b6",
+      "bytes": 4480
+    }
+  ],
+  "managedCompileAndFixtureArtifacts": [
+    {
+      "path": "qa-b\\baseline-fixture\\ConstructorFailureFixture.deps.json",
+      "sha256": "053200b0761cb72b9a376c1698e91528d1b5a255166ce9d0649c9ac32d3bc2c2",
+      "bytes": 469
+    },
+    {
+      "path": "qa-b\\baseline-fixture\\ConstructorFailureFixture.dll",
+      "sha256": "414bb0aea23f4013a1ab95941e73c1c376bd44af3d25d22a5a1d34ac132746ed",
+      "bytes": 22016
+    },
+    {
+      "path": "qa-b\\baseline-fixture\\ConstructorFailureFixture.runtimeconfig.json",
+      "sha256": "ba4d8ff456492585d94f42ada392537c985ebdec6fceb1460057e7e10bede877",
+      "bytes": 400
+    },
+    {
+      "path": "qa-b\\delta-fixture\\ConstructorFailureFixture.deps.json",
+      "sha256": "053200b0761cb72b9a376c1698e91528d1b5a255166ce9d0649c9ac32d3bc2c2",
+      "bytes": 469
+    },
+    {
+      "path": "qa-b\\delta-fixture\\ConstructorFailureFixture.dll",
+      "sha256": "7906e520c793bb0e0c3865d70a19379cea58b6c08e37e3ede4ed100f19d692fe",
+      "bytes": 22016
+    },
+    {
+      "path": "qa-b\\delta-fixture\\ConstructorFailureFixture.runtimeconfig.json",
+      "sha256": "ba4d8ff456492585d94f42ada392537c985ebdec6fceb1460057e7e10bede877",
+      "bytes": 400
+    },
+    {
+      "path": "qa-b\\production-source-compile\\CommanderOwnerLocalSessionConstructorDelta.deps.json",
+      "sha256": "d2cf973787fd2c3ecb684972edbec2048fbbc85f50e525a85262652c9aaafc1f",
+      "bytes": 574
+    },
+    {
+      "path": "qa-b\\production-source-compile\\CommanderOwnerLocalSessionConstructorDelta.dll",
+      "sha256": "43f3a21923bf5fe42f26fa06de8d002e1f827de8aaa26d03d07521845b5e0a13",
+      "bytes": 124928
+    },
+    {
+      "path": "qa-b\\production-source-compile\\CommanderOwnerLocalSessionConstructorDelta.runtimeconfig.json",
+      "sha256": "e72ca5b738a92951f4a7b165ce5affbb72abe7d6baeb119abb8aa5ff5dd7b161",
+      "bytes": 507
+    }
+  ],
+  "excludes": "compiler intermediates and SDK local home/temp; no dependency/source tree copies",
+  "nativeAotPublished": false,
+  "realOwnerAuthenticationVisualRuntime": "UNPROVEN",
+  "deployed": false,
+  "consumedRunners": "DO_NOT_RUN_REPLAY"
+}

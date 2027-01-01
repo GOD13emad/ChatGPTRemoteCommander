@@ -1,0 +1,49 @@
+<?xml version='1.0' encoding='utf-8'?>
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <AssemblyName>RemoteCommander</AssemblyName>
+    <RootNamespace>RemoteCommander</RootNamespace>
+    <SelfContained>false</SelfContained>
+    <RuntimeFrameworkVersion>10.0.14</RuntimeFrameworkVersion>
+    <DisableTransitiveFrameworkReferenceDownloads>true</DisableTransitiveFrameworkReferenceDownloads>
+    <ApplicationManifest>G:\CodexWork\RemoteCommander_ConnectionRecovery_20261027\commander-one-integration-r78\reviews\independent-final\full-qualification\overlay-i\tools\one-install\native-ui-source\app.manifest</ApplicationManifest>
+    <Version>0.11.0-dev.23</Version>
+    <FileVersion>0.11.0.23</FileVersion>
+    <AssemblyVersion>0.11.0.23</AssemblyVersion>
+    <Company>TandemVector Labs</Company>
+    <Authors>Aliakbar Emadoddin;MMZ</Authors>
+    <Product>Remote Commander by TandemVector Labs</Product>
+    <Description>Unsigned Windows source candidate; local owner session is not project authorization.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="G:\CodexWork\RemoteCommander_ConnectionRecovery_20261027\commander-one-integration-r78\reviews\independent-final\full-qualification\overlay-i\tools\one-install\native-ui-source\Program.cs" ExpectedHash="7C1E635CC4EAC71CCD2FA9B1FD8AE908AFA0ACC45E3FBE51CEF642A9919E5FAB" Link="Frozen/Program.cs" />
+    <Compile Include="G:\CodexWork\RemoteCommander_ConnectionRecovery_20261027\commander-one-integration-r78\reviews\independent-final\full-qualification\overlay-i\tools\one-install\native-ui-source\ProfileHealthEvidence.cs" ExpectedHash="78D4B5A7FFB06A038B42ABFF047AF6E10E87E8AAA85DABE67E017EFBA57D4AFA" Link="Frozen/ProfileHealthEvidence.cs" />
+    <Compile Include="G:\CodexWork\RemoteCommander_ConnectionRecovery_20261027\commander-one-integration-r78\reviews\independent-final\full-qualification\overlay-i\tools\one-install\native-ui-source\NotionSetupForm.cs" ExpectedHash="A1DEFB781A2ABA02C4B2F2B09B1572B831ADF743689B318FD16EAD2B19D28A96" Link="Frozen/NotionSetupForm.cs" />
+    <Compile Include="G:\CodexWork\RemoteCommander_ConnectionRecovery_20261027\commander-one-integration-r78\reviews\independent-final\full-qualification\overlay-i\tools\one-install\native-ui-source\IsolatedProfileInventory.cs" ExpectedHash="02A378E63EED2070EE04F7F2CAF4B2C5C89CCC997862F5D49D7464591BD58D13" Link="Frozen/IsolatedProfileInventory.cs" />
+    <Compile Include="G:\CodexWork\RemoteCommander_ConnectionRecovery_20261027\commander-one-integration-r78\reviews\independent-final\full-qualification\overlay-i\tools\one-install\native-ui-source\DashboardChrome.cs" ExpectedHash="F7FEC0135233A42F6690BD53B7A106BFCE8F5B98AF656CD179153AB1BD474F21" Link="Frozen/DashboardChrome.cs" />
+    <Compile Include="ManagedPreviewForm.cs" />
+    <Compile Include="NativeOwnerSessionClient.cs" />
+    <Compile Include="G:\CodexWork\RemoteCommander_ConnectionRecovery_20261027\commander-one-owner-enrollment-r80\auth\src\WindowsGuard.cs" ExpectedHash="6FFD5E017AC734572D564DDF4268D02ABBEE9ADECC4E0527081B0B5D0CC331E9" Link="FrozenGuard/WindowsGuard.cs" />
+    <Compile Include="G:\CodexWork\RemoteCommander_ConnectionRecovery_20261027\commander-one-integration-r78\reviews\durable\local-owner-auth\native-consent-aot-j\OwnerConsentCore.cs" ExpectedHash="684DD5D8EFDC9A90C6D00E1EE6ADB7A04BDF3563D716FA9E2DC76C8FAB28D663" Link="FrozenGuard/OwnerConsentCore.cs" />
+    <Compile Include="G:\CodexWork\RemoteCommander_ConnectionRecovery_20261027\commander-one-native-issuer-r79\src\HostPolicy.cs" ExpectedHash="FACD7E6D66B8FC280806D997B1063EAC312C74861162564A2F9BE132BD418302" Link="FrozenGuard/HostPolicy.cs" />
+  </ItemGroup>
+  <Target Name="FrozenUiGuard" BeforeTargets="CoreCompile">
+    <ItemGroup>
+      <_Pin Include="@(Compile)" Condition="'%(Compile.ExpectedHash)'!=''" />
+    </ItemGroup>
+    <GetFileHash Files="@(_Pin)" Algorithm="SHA256" MetadataName="ActualHash">
+      <Output TaskParameter="Items" ItemName="_Actual" />
+    </GetFileHash>
+    <Error Condition="'%(_Actual.ActualHash)'!='%(_Actual.ExpectedHash)'" Text="Frozen UI dependency changed." />
+  </Target>
+  <ItemGroup Condition="'$(UiOwnerFixtureOnly)'=='true'">
+    <Compile Include="UiBridgeNegativeQA.cs" />
+  </ItemGroup>
+</Project>

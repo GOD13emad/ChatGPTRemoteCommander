@@ -1,0 +1,7 @@
+{
+  "baseEProbeIoSha256": "d8659f9e7e2d78c7d71207c17b6df4bcc93303df2e74a4f83876bf854a3db7f8",
+  "extracted": "ChildResult through finite Child/ProbeChild only; no old private/public file methods or acceptance root",
+  "newSourceSha256": "4770fbc404047b80e0e23b18b131197fc40c457c978e7558a3531a14b179ebb9",
+  "functionalCasesInheritedFromE": "23 pure + 3 original-child fixtures; source/name adaptation requires compile/review",
+  "productionApiGenericExecution": false
+}

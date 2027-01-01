@@ -1,0 +1,213 @@
+{
+  "schema": "RC_R81_LG1_SOURCE_MANIFEST_C_V1",
+  "status": "SOURCE_QUALIFIED_NOT_INSTALLED_NOT_AUTH_ACCEPTED",
+  "revision": "LG1-B-native-plus-C-ui-close-drain",
+  "sourceFiles": [
+    {
+      "path": "native/ApprovalBinding.cs",
+      "sha256": "bb73048c861ae4d57f8c43489cab4625b66765a967ec142c10cd016a63e3034f",
+      "bytes": 7511
+    },
+    {
+      "path": "native/Contracts.cs",
+      "sha256": "139bf0d1ad72020aba9d473d0559fee234ac55f677e28c468e6341fc7247725f",
+      "bytes": 3412
+    },
+    {
+      "path": "native/FixedAuth.cs",
+      "sha256": "622a8cfeb6f566ba0bb93ad2bcb68353e67052bc743c63ac182051220b6abc7f",
+      "bytes": 2046
+    },
+    {
+      "path": "native/FreshnessWindow.cs",
+      "sha256": "9262a312b9195e4b85339ed89386b27c0d3551e69d5397fd1c0e64d72cc2212e",
+      "bytes": 753
+    },
+    {
+      "path": "native/LocalCommands.cs",
+      "sha256": "64f2222aed4f7cf3062ed6cdc13af87f0d365125ae0c780aa64b4fd457797ad8",
+      "bytes": 1708
+    },
+    {
+      "path": "native/LocalProcess.cs",
+      "sha256": "4770fbc404047b80e0e23b18b131197fc40c457c978e7558a3531a14b179ebb9",
+      "bytes": 6738
+    },
+    {
+      "path": "native/LocalSessionQA.cs",
+      "sha256": "68f5e6c6041b34ab2dd5a5e27d0c2e302eea7ca54762044bd2a32309b7d649ca",
+      "bytes": 6506
+    },
+    {
+      "path": "native/LocalTransaction.cs",
+      "sha256": "de4d3bc18af26d92c5fe72512bcf405a7bf1e93409b2accaf3826b502ee8a8e3",
+      "bytes": 4228
+    },
+    {
+      "path": "native/NativeOwnerPeer.cs",
+      "sha256": "be64d8bfa256f812c43816b7100c738119f60cdca84cb360baddc2873b9b22cb",
+      "bytes": 5817
+    },
+    {
+      "path": "native/OwnerLocalSession.csproj",
+      "sha256": "31383ee984fb3956c50089fb1a7a9a967273ace31520fd04d47bd5c4090d6b3d",
+      "bytes": 4678
+    },
+    {
+      "path": "native/OwnerSession.cs",
+      "sha256": "1e8dc3e3a58a2c39d0a0be62e4b5d4f3ef044f279966b49e764e0ad72f888db1",
+      "bytes": 10335
+    },
+    {
+      "path": "native/Program.cs",
+      "sha256": "4d060c9edddf74b2760d280e081eba391cf6421b2188b9eb18fd0dc366aef26a",
+      "bytes": 3560
+    },
+    {
+      "path": "native/SessionPolicy.cs",
+      "sha256": "9a2489976c2b3927c57205ce40b91acd4cd32c6a3fb4f1906405168ee45fe79e",
+      "bytes": 3972
+    },
+    {
+      "path": "native/TransactionFiles.cs",
+      "sha256": "da2a3c6e29e0f944fbaa08045c437a1bf34b61ac6f004415f99e79b1e29ecb48",
+      "bytes": 6499
+    },
+    {
+      "path": "overlay/builder-frozen/installer-core.cjs",
+      "sha256": "214cf37c03406da0b78b63160ee6d12e27565290307716161061047153fc3bf7",
+      "bytes": 61566
+    },
+    {
+      "path": "overlay/src/owner-local-session-adapter.mjs",
+      "sha256": "a3ee2dbd8347ca81247bab9033f9d293ba0b25c8560f2922fb9282f9c2e1b330",
+      "bytes": 4790
+    },
+    {
+      "path": "overlay/tools/one-install/native-ui-source/ManagedPreviewForm.cs",
+      "sha256": "6c87252a4e429cc4b9e1a58d4fd288120c1ee8881948832b51cc521df1ba558f",
+      "bytes": 44287
+    },
+    {
+      "path": "overlay/tools/one-install/native-ui-source/NativeOwnerSessionClient.cs",
+      "sha256": "0f433b65d5cb55633c33dfdafda1a3d4859028d09331c900735cc4b8b64c3193",
+      "bytes": 13510
+    },
+    {
+      "path": "overlay/tools/one-install/native-ui-source/OwnerCloseDrain.cs",
+      "sha256": "f1f7d2dd408e153c4aef4710551152d873643b6b55020be46fe5185c97cabc02",
+      "bytes": 586
+    },
+    {
+      "path": "overlay/tools/one-install/native-ui-source/RemoteCommanderLG1.csproj",
+      "sha256": "773d748e2033c4e491556cf48b91d96ecb4170990a4d3fc9aeb58e8277d949dd",
+      "bytes": 4683
+    },
+    {
+      "path": "overlay/tools/one-install/native-ui-source/UiBridgeNegativeQA.cs",
+      "sha256": "af6262b70a83f0f00a8e709e8d3e53a0dd8f47c193ed51a4bfc25ddff6a0fe87",
+      "bytes": 1400
+    }
+  ],
+  "frozenDependencies": [
+    {
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\commander-one-integration-r78\\reviews\\durable\\local-owner-auth\\native-consent-aot-j\\OwnerConsentCore.cs",
+      "sha256": "684dd5d8efdc9a90c6d00e1ee6adb7a04bdf3563d716fa9e2dc76c8fab28d663",
+      "copyIntoPackage": false
+    },
+    {
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\commander-one-integration-r78\\reviews\\durable\\local-owner-auth\\native-consent-aot-j\\SystemDllPolicy.cs",
+      "sha256": "916e611fd3dfbd23614e774b134f0a5f90fcbecbdc385e53b15d03e32a6d2347",
+      "copyIntoPackage": false
+    },
+    {
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\commander-one-integration-r78\\reviews\\independent-final\\full-qualification\\overlay-i\\tools\\one-install\\native-ui-source\\DashboardChrome.cs",
+      "sha256": "f7fec0135233a42f6690bd53b7a106bfce8f5b98af656cd179153ab1bd474f21",
+      "copyIntoPackage": false
+    },
+    {
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\commander-one-integration-r78\\reviews\\independent-final\\full-qualification\\overlay-i\\tools\\one-install\\native-ui-source\\IsolatedProfileInventory.cs",
+      "sha256": "02a378e63eed2070ee04f7f2caf4b2c5c89ccc997862f5d49d7464591bd58d13",
+      "copyIntoPackage": false
+    },
+    {
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\commander-one-integration-r78\\reviews\\independent-final\\full-qualification\\overlay-i\\tools\\one-install\\native-ui-source\\NotionSetupForm.cs",
+      "sha256": "a1defb781a2aba02c4b2f2b09b1572b831adf743689b318fd16ead2b19d28a96",
+      "copyIntoPackage": false
+    },
+    {
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\commander-one-integration-r78\\reviews\\independent-final\\full-qualification\\overlay-i\\tools\\one-install\\native-ui-source\\ProfileHealthEvidence.cs",
+      "sha256": "78d4b5a7ffb06a038b42abff047af6e10e87e8aaa85dabe67e017efba57d4afa",
+      "copyIntoPackage": false
+    },
+    {
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\commander-one-integration-r78\\reviews\\independent-final\\full-qualification\\overlay-i\\tools\\one-install\\native-ui-source\\Program.cs",
+      "sha256": "7c1e635cc4eac71ccd2fa9b1fd8ae908afa0acc45e3fbe51cef642a9919e5fab",
+      "copyIntoPackage": false
+    },
+    {
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\commander-one-native-issuer-r79\\src\\HostPolicy.cs",
+      "sha256": "facd7e6d66b8fc280806d997b1063eac312c74861162564a2f9be132bd418302",
+      "copyIntoPackage": false
+    },
+    {
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\commander-one-native-issuer-r79\\src\\IssuerProtocol.cs",
+      "sha256": "3e89674ed8590a54fd08b570d897ac0ceca17ceb4e2ed355fb5e5e436d37cb3f",
+      "copyIntoPackage": false
+    },
+    {
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\commander-one-owner-enrollment-r80\\acceptance-probe\\src-c\\ProbeAuthority.cs",
+      "sha256": "b608c6c6ef2961e46edfe09cc4b8789d9223e943183b8873fc1a2b3a2b090d86",
+      "copyIntoPackage": false
+    },
+    {
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\commander-one-owner-enrollment-r80\\acceptance-probe\\src\\ProbeCrypto.cs",
+      "sha256": "d45e50cefebf2327f3b637c293f8da1f0a182d7221e0a8103499f6de551bd8b7",
+      "copyIntoPackage": false
+    },
+    {
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\commander-one-owner-enrollment-r80\\auth\\src\\WindowsGuard.cs",
+      "sha256": "6ffd5e017ac734572d564ddf4268d02abbee9adecc4e0527081b0b5d0cc331e9",
+      "copyIntoPackage": false
+    },
+    {
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\commander-one-owner-enrollment-r80\\client\\src\\ClientPolicy.cs",
+      "sha256": "a623a0068f1bc717b04a903070488d772db7b090cff3366c2cddad0757bd2d72",
+      "copyIntoPackage": false
+    }
+  ],
+  "runners": [
+    {
+      "path": "COMPILE_NATIVE_A_ONCE.py",
+      "sha256": "7a01ad07b6265c9bb267bae4fd43d4483ae2e1b26e0b3b2b88ecc854592688a2",
+      "replay": "DO_NOT_RUN_CONSUMED"
+    },
+    {
+      "path": "QUALIFY_LG1_B_ONCE.py",
+      "sha256": "64bca6cefb649920dc1ca078c4794f2059b61e210586900247da714fe317f183",
+      "replay": "DO_NOT_RUN_CONSUMED"
+    },
+    {
+      "path": "QUALIFY_LG1_UI_C_ONCE.py",
+      "sha256": "2e3bc97cdb8a48748494dd8807218aab0f14747eaeeba3f03ef6e65b277bbcc5",
+      "replay": "DO_NOT_RUN_CONSUMED"
+    }
+  ],
+  "qualification": [
+    {
+      "path": "qa/native-a/RECEIPT.json",
+      "sha256": "0e4e5fc78872f6856e645c6f26d3235797ae52cfc476ba5c16b89c76b87c46ae"
+    },
+    {
+      "path": "qa/lg1-b/RECEIPT.json",
+      "sha256": "2cb1f25b67b3ce3c9da023c3e871577957c6ceba8d5001a4552a201ad763af1d"
+    },
+    {
+      "path": "qa/ui-c/RECEIPT.json",
+      "sha256": "77c1fe317a95a511d141ef0e7f80d522d1b88566847dc77ee2b974687d1a866a"
+    }
+  ],
+  "sourceOnly": true,
+  "ownerAuthAcceptance": "UNPROVEN",
+  "installed": false
+}

@@ -1,0 +1,48 @@
+{
+  "schema": "RC_R82_CONSTRUCTOR_NATIVE_D_ARTIFACT_MANIFEST_V1",
+  "sourceManifestSha256": "1d4e0a38f0ca7af95df8ef8587d88d00ff2721dab8468759183cdf2b7cc0fbc8",
+  "artifacts": [
+    {
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\owner-auth-task-readback-r82\\review-r81\\constructor-delta\\native-d\\out\\CommanderOwnerLocalSession.exe",
+      "sha256": "8e82ee2b3eeb39da2ae63b9d8d4736b10861efb1db48332d6ed1322f43034fa9",
+      "bytes": 4257792
+    },
+    {
+      "path": "G:\\CodexWork\\RC1R81LocalSession\\ui-c\\RemoteCommander.deps.json",
+      "sha256": "9c48a295dd52ff12dc4e02b12c1a18fd7468469ac856c88f6bbe9c518a0b3777",
+      "bytes": 455
+    },
+    {
+      "path": "G:\\CodexWork\\RC1R81LocalSession\\ui-c\\RemoteCommander.dll",
+      "sha256": "049050a491f24460d370c96b47e819490ea739fecc2b2114c1410648201ca4ca",
+      "bytes": 157184
+    },
+    {
+      "path": "G:\\CodexWork\\RC1R81LocalSession\\ui-c\\RemoteCommander.exe",
+      "sha256": "87f968206dd172f0f22eb9126cc6284117ea67028e3dcd3075d6f38b216fa338",
+      "bytes": 162816
+    },
+    {
+      "path": "G:\\CodexWork\\RC1R81LocalSession\\ui-c\\RemoteCommander.pdb",
+      "sha256": "3d456dce69160386c3173dada9dc06c907c5cadf2b9d680a8fa57d9afb42cbbb",
+      "bytes": 42384
+    },
+    {
+      "path": "G:\\CodexWork\\RC1R81LocalSession\\ui-c\\RemoteCommander.runtimeconfig.json",
+      "sha256": "83700769456052f3b926c4abcc69b939879f4baf77762b5d3c1154d95faa205d",
+      "bytes": 521
+    }
+  ],
+  "nativeInstalledNames": [
+    "CommanderOwnerLocalSession.exe",
+    "CommanderOwnerLocalApproval.exe"
+  ],
+  "nativeRoleCopies": "same new D bytes would later be copied under fixed roles by reviewed protected deployment; no installed copies made",
+  "protectedUiFiles": "same UI C apphost + DLL + deps/runtimeconfig; both apphost and DLL pins required",
+  "nativePeClrDirectoryZero": true,
+  "nativeDependentLoadFlags": 2048,
+  "nativeAsInvoker": true,
+  "productNativeImageExecuted": false,
+  "installed": false,
+  "actualAuthAccepted": false
+}

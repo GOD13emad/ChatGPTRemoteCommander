@@ -1,0 +1,63 @@
+{
+  "schema": "r81-native-compile-a-v1",
+  "utc": "2026-11-06T10:08:37.185536+00:00",
+  "status": "NATIVE_COMPILE_ONLY_NOT_AUTH_ACCEPTANCE",
+  "failure": null,
+  "phases": [
+    {
+      "phase": "restore",
+      "exitCode": 0
+    },
+    {
+      "phase": "publish",
+      "exitCode": 0
+    }
+  ],
+  "sourceInputs": [
+    {
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\commander-one-local-owner-session-r81\\native\\ApprovalBinding.cs",
+      "sha256": "bb73048c861ae4d57f8c43489cab4625b66765a967ec142c10cd016a63e3034f"
+    },
+    {
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\commander-one-local-owner-session-r81\\native\\Contracts.cs",
+      "sha256": "89a3580b06575fe72c395499e9fc7da45d3e5c680e8f7ef6de230056165c35e4"
+    },
+    {
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\commander-one-local-owner-session-r81\\native\\FixedAuth.cs",
+      "sha256": "622a8cfeb6f566ba0bb93ad2bcb68353e67052bc743c63ac182051220b6abc7f"
+    },
+    {
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\commander-one-local-owner-session-r81\\native\\LocalProcess.cs",
+      "sha256": "4770fbc404047b80e0e23b18b131197fc40c457c978e7558a3531a14b179ebb9"
+    },
+    {
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\commander-one-local-owner-session-r81\\native\\LocalTransaction.cs",
+      "sha256": "28b59b0a0968659d2355b93e68cdef1b05aad51de3662c147c1e7df976df06bc"
+    },
+    {
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\commander-one-local-owner-session-r81\\native\\NativeOwnerPeer.cs",
+      "sha256": "be64d8bfa256f812c43816b7100c738119f60cdca84cb360baddc2873b9b22cb"
+    },
+    {
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\commander-one-local-owner-session-r81\\native\\OwnerLocalSession.csproj",
+      "sha256": "2e23976ad2ef90259b81abe9024e94623f852bd0a96939d8522179de50a2f31b"
+    },
+    {
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\commander-one-local-owner-session-r81\\native\\OwnerSession.cs",
+      "sha256": "47bc5747f38137c7631267cf2417fede97698ea91d7deaa1535f7df6a20b7302"
+    },
+    {
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\commander-one-local-owner-session-r81\\native\\Program.cs",
+      "sha256": "3522bf9b48332d98898157c59e250fe42290b080bc37f09da178fb01983b616d"
+    },
+    {
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\commander-one-local-owner-session-r81\\native\\SessionPolicy.cs",
+      "sha256": "d29fd816a4fdc2a1c6cca12da4f859dafafa0ad4935e0a6498a40524a8a1d035"
+    },
+    {
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\commander-one-local-owner-session-r81\\native\\TransactionFiles.cs",
+      "sha256": "cf9010837b3fa56ada1a307fe881f868948f630f221e5a01e1c641669a0b7273"
+    }
+  ],
+  "authRuntimePrivateKeysUacDeployment": false
+}

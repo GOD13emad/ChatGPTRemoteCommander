@@ -1,0 +1,34 @@
+{
+  "schema": "RC_R81_NON_AUTHORITY_DEPLOYMENT_TEMPLATE_V1",
+  "status": "DO_NOT_INSTALL_WITHOUT_REVIEWED_PROTECTED_WRITER_AND_REAL_ACCEPTANCE",
+  "parentKAndNoProjectE2EGates": "UNPROVEN_OWNER_LOCAL_ACTION_PENDING",
+  "publicPolicyTemplate": {
+    "schema": "RC_LOCAL_OWNER_PROVIDER_POLICY_V1",
+    "ownerSid": "<actual-owner-SID-from-reviewed-protected-enrollment>",
+    "ownerSessionId": "<actual-session-int-not-placeholder>",
+    "enrollmentEpoch": "<same-existing-admitted-I-enrollment-epoch>",
+    "providerSha256": "543f377dbc7892b3400c2d281f78928baa095a28332d66bf0a04e8fef5828d96",
+    "approvalSha256": "543f377dbc7892b3400c2d281f78928baa095a28332d66bf0a04e8fef5828d96",
+    "controlCenterSha256": "87f968206dd172f0f22eb9126cc6284117ea67028e3dcd3075d6f38b216fa338",
+    "controlCenterAssemblySha256": "049050a491f24460d370c96b47e819490ea739fecc2b2114c1410648201ca4ca",
+    "sourceManifestSha256": "de3073a301a14d4134736fae6607b3f1a657ef864c8f691b38c97c721be8f35e",
+    "nativePolicySha256": "<held-existing-native-policy-bytes-SHA256>",
+    "oauthPolicySha256": "<held-existing-oauth-policy-bytes-SHA256>",
+    "hostPolicySha256": "<held-existing-host-policy-bytes-SHA256>",
+    "clientPolicySha256": "<held-existing-client-policy-bytes-SHA256>",
+    "consentSha256": "b5ff1b8fdc5aea05e338b2a2ff4ec71146136c22b66728e5bf25b108016c4020",
+    "proxySha256": "166d18588a746b0b01da8a606645ff00d2d577eaa5d456792a04f39979f47905",
+    "privateRoot": "G:\\CodexWork\\RC1R81OwnerSessions",
+    "approvalRoot": "<native-ProgramData>/ChatGPTRemoteCommander/owner-auth/local-owner-approval",
+    "scope": "no-project-selftest-only"
+  },
+  "writerRequirements": [
+    "same-owner reviewed UAC and exact staged protected root ownership; no generic elevated launcher",
+    "create-only new policy and two new image roles; no overwrite/regen of current I/C keys, peers or policies",
+    "protected images and UI managed DLL hash pins with rollback source/identity",
+    "owner-private fresh G metadata root with exact owner+SYSTEM ACL; no token/assertion/verifier there",
+    "protected per-tx approval handoff BA/SY write and owner read; exact no-project schema and bindings",
+    "real owner ceremony and signed token/state+UI native process acceptance before installed/verified claim"
+  ],
+  "operationalProjectGrants": "NOT_ADMITTED_LG2_SEPARATE"
+}

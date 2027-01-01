@@ -1,0 +1,86 @@
+{
+  "schema": "RC_R82_NATIVE_D_CONSTRUCTOR_CLEANUP_SOURCE_COMPILE_V1",
+  "utc": "2027-01-01T18:00:01.168051+00:00",
+  "status": "PASS_NATIVE_D_SOURCE_COMPILE_ONLY_NOT_INSTALLED_OR_AUTH_ACCEPTED",
+  "failure": null,
+  "phases": [
+    {
+      "phase": "native-d-publish-with-offline-implicit-restore",
+      "exitCode": 0
+    },
+    {
+      "phase": "extract-native-d-manifest",
+      "exitCode": 0
+    }
+  ],
+  "facts": {
+    "dotnetSha256": "64a0b49be5cce1c90c1d980fc195eb851be503fc6c66a314df5ccfd06308b0cd",
+    "verifiedSharedBuildPackageFiles": 687,
+    "runtimeFrameworkVersion": "10.0.14",
+    "ilcPackageVersion": "10.0.14",
+    "onlyProductionCsReplacement": "native/LocalTransaction.cs",
+    "baselineFileSha256": "de4d3bc18af26d92c5fe72512bcf405a7bf1e93409b2accaf3826b502ee8a8e3",
+    "candidateFileSha256": "d836743f72d6c910e5376384674b5d0920aee7db627d9aa29db6758f71b175c8",
+    "freshQualification": "constructor baseline7fail/1pass -> candidate8pass/0fail + full managed production source compile in qa-b/RECEIPT.json",
+    "inheritedUnchangedQualification": {
+      "nativeBReceiptSha256": "2cb1f25b67b3ce3c9da023c3e871577957c6ceba8d5001a4552a201ad763af1d",
+      "localCases": 26,
+      "frozenCryptoCases": 23,
+      "sum": 49,
+      "uiCReceiptSha256": "77c1fe317a95a511d141ef0e7f80d522d1b88566847dc77ee2b974687d1a866a",
+      "uiAbsenceCloseCases": 7,
+      "replayed": false,
+      "scope": "prior native49 and UI7 remain frozen-C evidence for unchanged mechanisms, not execution/positive auth proof of D"
+    },
+    "publishArguments": [
+      "C:\\Program Files\\dotnet\\dotnet.exe",
+      "publish",
+      "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\owner-auth-task-readback-r82\\review-r81\\constructor-delta\\OwnerLocalSession.NativeD.csproj",
+      "-c",
+      "Release",
+      "-o",
+      "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\owner-auth-task-readback-r82\\review-r81\\constructor-delta\\native-d\\out",
+      "-m:1",
+      "-p:IlcOptimizationPreference=Size",
+      "-p:NuGetAudit=false",
+      "-p:RestoreConfigFile=G:\\CodexWork\\RC1R81LocalSession\\NuGet.offline.config",
+      "-p:BaseIntermediateOutputPath=G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\owner-auth-task-readback-r82\\review-r81\\constructor-delta\\native-d\\obj\\",
+      "-p:BaseOutputPath=G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\owner-auth-task-readback-r82\\review-r81\\constructor-delta\\native-d\\bin\\"
+    ],
+    "nativeArtifact": {
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\owner-auth-task-readback-r82\\review-r81\\constructor-delta\\native-d\\out\\CommanderOwnerLocalSession.exe",
+      "sha256": "8e82ee2b3eeb39da2ae63b9d8d4736b10861efb1db48332d6ed1322f43034fa9",
+      "bytes": 4257792,
+      "clrDirectoryZero": true,
+      "dependentLoadFlags": 2048,
+      "executed": false
+    },
+    "nativeAsInvoker": true,
+    "extractedManifestSha256": "def1d462ae6ad3b894f6b477823bba3c604183b919df28716953d30ca34e7708"
+  },
+  "sourceFiles": [
+    {
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\owner-auth-task-readback-r82\\review-r81\\constructor-delta\\OwnerLocalSession.NativeD.csproj",
+      "sha256": "ae0b7bfaff7c42ec00118f362848e61f1f7721068175a115c36e8b6365e2b860",
+      "bytes": 6072
+    },
+    {
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\owner-auth-task-readback-r82\\review-r81\\constructor-delta\\LocalTransaction.cs",
+      "sha256": "d836743f72d6c910e5376384674b5d0920aee7db627d9aa29db6758f71b175c8",
+      "bytes": 4515
+    },
+    {
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\owner-auth-task-readback-r82\\review-r81\\constructor-delta\\COMPILE_NATIVE_D_ONCE.py",
+      "sha256": "26109d2944b7ae5531585d4ee53054122e0f479c44bcc2886e8a6ecb47203bbb",
+      "bytes": 6968
+    }
+  ],
+  "candidateManagedFixtureManifestSha256": "529389cfca9af662c45f86041eea61f0b8568e9bc20414f5c7f7d93d3d9569df",
+  "frozenR81DeliveryUnchanged": true,
+  "candidateInputsUnchanged": true,
+  "productImageExecuted": false,
+  "uacTaskKeyPolicyAuthJobCoreOrNetworkOperation": false,
+  "realOwnerAuthenticationVisualRuntime": "UNPROVEN",
+  "deployed": false,
+  "completeProviderUacPendingLifetime": "UNPROVEN_ACCEPTANCE_DEBT"
+}

@@ -1,0 +1,42 @@
+{
+  "schema": "r81-ui-frozen-inputs-v1",
+  "files": [
+    {
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\commander-one-integration-r78\\reviews\\independent-final\\full-qualification\\overlay-i\\tools\\one-install\\native-ui-source\\Program.cs",
+      "sha256": "7c1e635cc4eac71ccd2fa9b1fd8ae908afa0acc45e3fbe51cef642a9919e5fab"
+    },
+    {
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\commander-one-integration-r78\\reviews\\independent-final\\full-qualification\\overlay-i\\tools\\one-install\\native-ui-source\\ProfileHealthEvidence.cs",
+      "sha256": "78d4b5a7ffb06a038b42abff047af6e10e87e8aaa85dabe67e017efba57d4afa"
+    },
+    {
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\commander-one-integration-r78\\reviews\\independent-final\\full-qualification\\overlay-i\\tools\\one-install\\native-ui-source\\NotionSetupForm.cs",
+      "sha256": "a1defb781a2aba02c4b2f2b09b1572b831adf743689b318fd16ead2b19d28a96"
+    },
+    {
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\commander-one-integration-r78\\reviews\\independent-final\\full-qualification\\overlay-i\\tools\\one-install\\native-ui-source\\IsolatedProfileInventory.cs",
+      "sha256": "02a378e63eed2070ee04f7f2caf4b2c5c89ccc997862f5d49d7464591bd58d13"
+    },
+    {
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\commander-one-integration-r78\\reviews\\independent-final\\full-qualification\\overlay-i\\tools\\one-install\\native-ui-source\\DashboardChrome.cs",
+      "sha256": "f7fec0135233a42f6690bd53b7a106bfce8f5b98af656cd179153ab1bd474f21"
+    },
+    {
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\commander-one-owner-enrollment-r80\\auth\\src\\WindowsGuard.cs",
+      "sha256": "6ffd5e017ac734572d564ddf4268d02abbee9adecc4e0527081b0b5d0cc331e9"
+    },
+    {
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\commander-one-integration-r78\\reviews\\durable\\local-owner-auth\\native-consent-aot-j\\OwnerConsentCore.cs",
+      "sha256": "684dd5d8efdc9a90c6d00e1ee6adb7a04bdf3563d716fa9e2dc76c8fab28d663"
+    },
+    {
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\commander-one-native-issuer-r79\\src\\HostPolicy.cs",
+      "sha256": "facd7e6d66b8fc280806d997b1063eac312c74861162564a2f9be132bd418302"
+    }
+  ],
+  "nativeModuleInitializerNotLinkedToManagedUi": true,
+  "overlayTarget": "existing accepted ControlCenter source only",
+  "controllerBaselineSha256": "21f65e85918d84603ec868dda60b37663425bfc65d913aa29853f63a0c31cd29",
+  "controllerOverlaySha256": "214cf37c03406da0b78b63160ee6d12e27565290307716161061047153fc3bf7",
+  "adapterSha256": "a3ee2dbd8347ca81247bab9033f9d293ba0b25c8560f2922fb9282f9c2e1b330"
+}

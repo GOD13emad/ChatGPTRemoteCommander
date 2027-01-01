@@ -1,0 +1,107 @@
+[
+  {
+    "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\commander-one-local-owner-session-r81\\native\\ApprovalBinding.cs",
+    "sha256": "bb73048c861ae4d57f8c43489cab4625b66765a967ec142c10cd016a63e3034f",
+    "bytes": 7511
+  },
+  {
+    "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\commander-one-local-owner-session-r81\\native\\Contracts.cs",
+    "sha256": "139bf0d1ad72020aba9d473d0559fee234ac55f677e28c468e6341fc7247725f",
+    "bytes": 3412
+  },
+  {
+    "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\commander-one-local-owner-session-r81\\native\\FixedAuth.cs",
+    "sha256": "622a8cfeb6f566ba0bb93ad2bcb68353e67052bc743c63ac182051220b6abc7f",
+    "bytes": 2046
+  },
+  {
+    "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\commander-one-local-owner-session-r81\\native\\FreshnessWindow.cs",
+    "sha256": "9262a312b9195e4b85339ed89386b27c0d3551e69d5397fd1c0e64d72cc2212e",
+    "bytes": 753
+  },
+  {
+    "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\commander-one-local-owner-session-r81\\native\\LocalCommands.cs",
+    "sha256": "64f2222aed4f7cf3062ed6cdc13af87f0d365125ae0c780aa64b4fd457797ad8",
+    "bytes": 1708
+  },
+  {
+    "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\commander-one-local-owner-session-r81\\native\\LocalProcess.cs",
+    "sha256": "4770fbc404047b80e0e23b18b131197fc40c457c978e7558a3531a14b179ebb9",
+    "bytes": 6738
+  },
+  {
+    "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\commander-one-local-owner-session-r81\\native\\LocalSessionQA.cs",
+    "sha256": "68f5e6c6041b34ab2dd5a5e27d0c2e302eea7ca54762044bd2a32309b7d649ca",
+    "bytes": 6506
+  },
+  {
+    "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\commander-one-local-owner-session-r81\\native\\LocalTransaction.cs",
+    "sha256": "de4d3bc18af26d92c5fe72512bcf405a7bf1e93409b2accaf3826b502ee8a8e3",
+    "bytes": 4228
+  },
+  {
+    "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\commander-one-local-owner-session-r81\\native\\NativeOwnerPeer.cs",
+    "sha256": "be64d8bfa256f812c43816b7100c738119f60cdca84cb360baddc2873b9b22cb",
+    "bytes": 5817
+  },
+  {
+    "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\commander-one-local-owner-session-r81\\native\\OwnerLocalSession.csproj",
+    "sha256": "31383ee984fb3956c50089fb1a7a9a967273ace31520fd04d47bd5c4090d6b3d",
+    "bytes": 4678
+  },
+  {
+    "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\commander-one-local-owner-session-r81\\native\\OwnerSession.cs",
+    "sha256": "1e8dc3e3a58a2c39d0a0be62e4b5d4f3ef044f279966b49e764e0ad72f888db1",
+    "bytes": 10335
+  },
+  {
+    "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\commander-one-local-owner-session-r81\\native\\Program.cs",
+    "sha256": "4d060c9edddf74b2760d280e081eba391cf6421b2188b9eb18fd0dc366aef26a",
+    "bytes": 3560
+  },
+  {
+    "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\commander-one-local-owner-session-r81\\native\\SessionPolicy.cs",
+    "sha256": "9a2489976c2b3927c57205ce40b91acd4cd32c6a3fb4f1906405168ee45fe79e",
+    "bytes": 3972
+  },
+  {
+    "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\commander-one-local-owner-session-r81\\native\\TransactionFiles.cs",
+    "sha256": "da2a3c6e29e0f944fbaa08045c437a1bf34b61ac6f004415f99e79b1e29ecb48",
+    "bytes": 6499
+  },
+  {
+    "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\commander-one-local-owner-session-r81\\overlay\\builder-frozen\\installer-core.cjs",
+    "sha256": "214cf37c03406da0b78b63160ee6d12e27565290307716161061047153fc3bf7",
+    "bytes": 61566
+  },
+  {
+    "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\commander-one-local-owner-session-r81\\overlay\\src\\owner-local-session-adapter.mjs",
+    "sha256": "a3ee2dbd8347ca81247bab9033f9d293ba0b25c8560f2922fb9282f9c2e1b330",
+    "bytes": 4790
+  },
+  {
+    "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\commander-one-local-owner-session-r81\\overlay\\tools\\one-install\\native-ui-source\\ManagedPreviewForm.cs",
+    "sha256": "6c87252a4e429cc4b9e1a58d4fd288120c1ee8881948832b51cc521df1ba558f",
+    "bytes": 44287
+  },
+  {
+    "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\commander-one-local-owner-session-r81\\overlay\\tools\\one-install\\native-ui-source\\NativeOwnerSessionClient.cs",
+    "sha256": "0f433b65d5cb55633c33dfdafda1a3d4859028d09331c900735cc4b8b64c3193",
+    "bytes": 13510
+  },
+  {
+    "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\commander-one-local-owner-session-r81\\overlay\\tools\\one-install\\native-ui-source\\OwnerCloseDrain.cs",
+    "sha256": "f1f7d2dd408e153c4aef4710551152d873643b6b55020be46fe5185c97cabc02",
+    "bytes": 586
+  },
+  {
+    "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\commander-one-local-owner-session-r81\\overlay\\tools\\one-install\\native-ui-source\\RemoteCommanderLG1.csproj",
+    "sha256": "773d748e2033c4e491556cf48b91d96ecb4170990a4d3fc9aeb58e8277d949dd",
+    "bytes": 4683
+  },
+  {
+    "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\commander-one-local-owner-session-r81\\overlay\\tools\\one-install\\native-ui-source\\UiBridgeNegativeQA.cs",
+    "sha256": "af6262b70a83f0f00a8e709e8d3e53a0dd8f47c193ed51a4bfc25ddff6a0fe87",
+    "bytes": 1400
+  }
+]

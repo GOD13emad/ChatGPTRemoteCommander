@@ -1,0 +1,13 @@
+{
+  "schema": "r81-existing-ui-overlay-change-v1",
+  "preSha256": "d4d9537836eb0ff3f0aa8682fe649e48cd2421bc6b4316abb3922aae1efdf546",
+  "postSha256": "f118c4ec9acf4d60714c2bb6ee2ed92c63eb45680b904b5e44bc09980278c602",
+  "baseFeedsPreserved": 12,
+  "nativeAuthUsesExistingReadCliAsync": false,
+  "nativeAuthProcessTreeKill": false,
+  "openingRefreshingCausesUac": false,
+  "newExplicitBeginButton": true,
+  "nativeStatusFreshnessProjectionTimerMs": 1000,
+  "statusOnlyPollMs": 2000,
+  "newProjectGrant": false
+}

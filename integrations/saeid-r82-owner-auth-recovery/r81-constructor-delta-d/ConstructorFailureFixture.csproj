@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <RuntimeFrameworkVersion>10.0.14</RuntimeFrameworkVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <AssemblyName>ConstructorFailureFixture</AssemblyName>
+    <StartupObject>CommanderOwnerLocal.Fixture</StartupObject>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="LocalTransaction.cs" />
+    <Compile Include="ConstructorFailureFixture.cs" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,245 @@
+{
+  "schema": "RC_OWNER_L_PROTECTED_RECORD_SCHEMAS_V1",
+  "root": "C:\\ProgramData\\ChatGPTRemoteCommander\\owner-auth",
+  "allWrites": "CreateNew/no overwrite; protected BA/SYSTEM full ownerRX ACL; owner-readable public evidence",
+  "lId": "recover-l:<32 lowercase hex>",
+  "records": {
+    "finalization-l.intent.json": {
+      "schema": "RC_OWNER_L_INTENT_V1",
+      "fields": [
+        "schema",
+        "ownerSid",
+        "ownerSessionId",
+        "enrollmentId",
+        "bundleSha256",
+        "priorKId",
+        "lId",
+        "selfSha256",
+        "scriptSha256",
+        "clientPolicySha256",
+        "kInputPins",
+        "taskMutationAllowed",
+        "privateKeyReadAllowed"
+      ],
+      "invariants": {
+        "taskMutationAllowed": false,
+        "privateKeyReadAllowed": false,
+        "kInputPins": "exact five consumed K record hashes held and validated against frozen pins"
+      }
+    },
+    "finalization-l.ps1": {
+      "format": "raw embedded TaskVerifierL.ps1 bytes",
+      "sha256": "2e4c53f4fb728b7d9dc476f5ed461a237cdde39d5501b0c737691c6e2116ff95"
+    },
+    "client-policy-l.created.json": {
+      "schema": "RC_OWNER_L_POLICY_CREATED_V1",
+      "fields": [
+        "schema",
+        "ownerSid",
+        "lId",
+        "selfSha256",
+        "clientPolicySha256",
+        "volume",
+        "fileIndexHigh",
+        "fileIndexLow",
+        "creationLow",
+        "creationHigh",
+        "bytes",
+        "sameExclusiveCreateHandle"
+      ],
+      "invariants": {
+        "sameExclusiveCreateHandle": true,
+        "identityNumbers": "volume/index/creation uint32; bytes exact int64 policy length",
+        "ownershipProof": "captured from original exclusive CreateNew handle; protected creation record persisted before releasing that same handle"
+      }
+    },
+    "finalization-l.complete.json": {
+      "schema": "RC_OWNER_L_COMPLETION_V1",
+      "fields": [
+        "schema",
+        "ownerSid",
+        "ownerSessionId",
+        "lId",
+        "priorKId",
+        "enrollmentId",
+        "selfSha256",
+        "intentSha256",
+        "attestedSha256",
+        "postAttestedSha256",
+        "clientPolicySha256",
+        "policyCreationReceiptSha256",
+        "taskMutationRequested",
+        "privateKeysOpened",
+        "allEarlierEvidencePreserved"
+      ],
+      "invariants": {
+        "taskMutationRequested": false,
+        "privateKeysOpened": false,
+        "allEarlierEvidencePreserved": true
+      }
+    },
+    "finalization-l.rollback.intent.json": {
+      "schema": "RC_OWNER_L_RETRACTION_INTENT_V1",
+      "fields": [
+        "schema",
+        "lId",
+        "priorKId",
+        "selfSha256",
+        "sourcePolicySha256",
+        "preservedName",
+        "clientPolicyWasPresent",
+        "taskMutationAllowed"
+      ],
+      "invariants": {
+        "taskMutationAllowed": false,
+        "preservedName": "client-policy.retracted-l-<32hex>.json; no overwrite"
+      }
+    },
+    "finalization-l.rollback.complete.json": {
+      "schema": "RC_OWNER_L_RETRACTION_COMPLETION_V1",
+      "fields": [
+        "schema",
+        "lId",
+        "status",
+        "taskMutationRequested",
+        "privateKeysOpened",
+        "clientPolicyPresent"
+      ],
+      "optionalOnlyAfterRename": [
+        "preservedPath",
+        "sha256",
+        "volume",
+        "fileIndexHigh",
+        "fileIndexLow"
+      ],
+      "status": [
+        "EXACT_L_CLIENT_POLICY_PRESERVED_RENAMED",
+        "CLIENT_POLICY_ALREADY_ABSENT_STAGED_KEYS_TASK_PRESERVED"
+      ],
+      "invariants": {
+        "taskMutationRequested": false,
+        "privateKeysOpened": false,
+        "clientPolicyPresent": false
+      }
+    },
+    "task-l.attested.json": {
+      "schema": "RC_OWNER_L_TASK_ATTESTED_V1",
+      "fields": [
+        "schema",
+        "status",
+        "taskName",
+        "kId",
+        "xml",
+        "sddl",
+        "nativeSystemSid",
+        "nativeLogonType",
+        "started"
+      ],
+      "invariants": {
+        "status": "EXISTING_K_TASK_ATTESTED_NOT_STARTED",
+        "nativeSystemSid": "S-1-5-18",
+        "nativeLogonType": 5,
+        "started": false,
+        "prePost": "XML and SDDL must exactly agree after read-only post-publication attestation"
+      }
+    },
+    "task-l.post-attested.json": {
+      "schema": "RC_OWNER_L_TASK_ATTESTED_V1",
+      "fields": [
+        "schema",
+        "status",
+        "taskName",
+        "kId",
+        "xml",
+        "sddl",
+        "nativeSystemSid",
+        "nativeLogonType",
+        "started"
+      ],
+      "invariants": {
+        "status": "EXISTING_K_TASK_ATTESTED_NOT_STARTED",
+        "nativeSystemSid": "S-1-5-18",
+        "nativeLogonType": 5,
+        "started": false,
+        "prePost": "XML and SDDL must exactly agree after read-only post-publication attestation"
+      }
+    },
+    "finalization-l.outcome.json": {
+      "schema": "RC_OWNER_L_OUTCOME_V1",
+      "fields": [
+        "schema",
+        "status",
+        "code",
+        "phase",
+        "hresult",
+        "hresultHex",
+        "exceptionType",
+        "win32ErrorCode",
+        "lId",
+        "automaticRetryAllowed",
+        "ownedHelperCleanupUncertain",
+        "privateKeysOpened",
+        "taskMutationRequested",
+        "taskStarted",
+        "clientPolicyPublicationObserved",
+        "installedCommanderChanged",
+        "jobsStoppedOrReplayed"
+      ],
+      "status": [
+        "COMPLETE",
+        "FAILED_NO_RETRY"
+      ],
+      "invariants": {
+        "automaticRetryAllowed": false,
+        "privateKeysOpened": false,
+        "taskMutationRequested": false,
+        "taskStarted": false,
+        "installedCommanderChanged": false,
+        "jobsStoppedOrReplayed": false,
+        "hresult": "signed int32 plus corresponding 0x8hex string",
+        "win32ErrorCode": "native int or null",
+        "clientPolicyPublicationObserved": "true only after successful creation plus creation receipt. False does NOT prove absent after partial failure."
+      }
+    },
+    "finalization-l.rollback.outcome.json": {
+      "schema": "RC_OWNER_L_OUTCOME_V1",
+      "fields": [
+        "schema",
+        "status",
+        "code",
+        "phase",
+        "hresult",
+        "hresultHex",
+        "exceptionType",
+        "win32ErrorCode",
+        "lId",
+        "automaticRetryAllowed",
+        "ownedHelperCleanupUncertain",
+        "privateKeysOpened",
+        "taskMutationRequested",
+        "taskStarted",
+        "clientPolicyPublicationObserved",
+        "installedCommanderChanged",
+        "jobsStoppedOrReplayed"
+      ],
+      "status": [
+        "COMPLETE",
+        "FAILED_NO_RETRY"
+      ],
+      "invariants": {
+        "automaticRetryAllowed": false,
+        "privateKeysOpened": false,
+        "taskMutationRequested": false,
+        "taskStarted": false,
+        "installedCommanderChanged": false,
+        "jobsStoppedOrReplayed": false,
+        "hresult": "signed int32 plus corresponding 0x8hex string",
+        "win32ErrorCode": "native int or null",
+        "clientPolicyPublicationObserved": "true only after successful creation plus creation receipt. False does NOT prove absent after partial failure."
+      }
+    }
+  },
+  "existingClientPolicy": "Exact existing KContract.ClientPolicy bytes only. No key/grant/project API added.",
+  "unprovenOwnershipRefusal": "Missing client-policy-l.created.json at phase RequireSameCreateHandleLPolicyOwnershipReceipt means UNPROVEN/manual reconciliation. No rollback intent or retraction is performed; retain original error class/HRESULT.",
+  "policyCreateFailure": "Do not infer ownership. Partial file or receipt may exist; preserve and reconcile manually. No automatic cleanup/retry."
+}

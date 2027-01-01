@@ -1,0 +1,52 @@
+{
+  "schema": "RC_R81_LG1_ARTIFACTS_C_V1",
+  "sourceManifestSha256": "de3073a301a14d4134736fae6607b3f1a657ef864c8f691b38c97c721be8f35e",
+  "artifacts": [
+    {
+      "path": "G:\\CodexWork\\RC1R81LocalSession\\native-b\\CommanderOwnerLocalSession.exe",
+      "sha256": "543f377dbc7892b3400c2d281f78928baa095a28332d66bf0a04e8fef5828d96",
+      "bytes": 4257280,
+      "clrDirectoryZero": true,
+      "dependentLoadFlags": 2048
+    },
+    {
+      "path": "G:\\CodexWork\\RC1R81LocalSession\\ui-c\\RemoteCommander.deps.json",
+      "sha256": "9c48a295dd52ff12dc4e02b12c1a18fd7468469ac856c88f6bbe9c518a0b3777",
+      "bytes": 455
+    },
+    {
+      "path": "G:\\CodexWork\\RC1R81LocalSession\\ui-c\\RemoteCommander.dll",
+      "sha256": "049050a491f24460d370c96b47e819490ea739fecc2b2114c1410648201ca4ca",
+      "bytes": 157184
+    },
+    {
+      "path": "G:\\CodexWork\\RC1R81LocalSession\\ui-c\\RemoteCommander.exe",
+      "sha256": "87f968206dd172f0f22eb9126cc6284117ea67028e3dcd3075d6f38b216fa338",
+      "bytes": 162816
+    },
+    {
+      "path": "G:\\CodexWork\\RC1R81LocalSession\\ui-c\\RemoteCommander.pdb",
+      "sha256": "3d456dce69160386c3173dada9dc06c907c5cadf2b9d680a8fa57d9afb42cbbb",
+      "bytes": 42384
+    },
+    {
+      "path": "G:\\CodexWork\\RC1R81LocalSession\\ui-c\\RemoteCommander.runtimeconfig.json",
+      "sha256": "83700769456052f3b926c4abcc69b939879f4baf77762b5d3c1154d95faa205d",
+      "bytes": 521
+    }
+  ],
+  "providerAndApproval": "Same qualified native bytes under two distinct protected fixed role names; never trust role chosen by caller.",
+  "nativeInstalledNames": [
+    "CommanderOwnerLocalSession.exe",
+    "CommanderOwnerLocalApproval.exe"
+  ],
+  "protectedUiFiles": [
+    "RemoteCommander.exe",
+    "RemoteCommander.dll",
+    "RemoteCommander.deps.json",
+    "RemoteCommander.runtimeconfig.json"
+  ],
+  "pdbNeededAtRuntime": false,
+  "installed": false,
+  "actualAuthAccepted": false
+}

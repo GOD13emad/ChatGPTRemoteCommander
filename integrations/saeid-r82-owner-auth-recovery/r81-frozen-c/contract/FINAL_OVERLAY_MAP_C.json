@@ -1,0 +1,52 @@
+{
+  "schema": "RC_R81_LG1_FINAL_OVERLAY_MAP_C_V1",
+  "sourceManifestSha256": "de3073a301a14d4134736fae6607b3f1a657ef864c8f691b38c97c721be8f35e",
+  "changedTargets": [
+    {
+      "target": "tools/one-install/native-ui-source/ManagedPreviewForm.cs",
+      "baselineSha256": "d4d9537836eb0ff3f0aa8682fe649e48cd2421bc6b4316abb3922aae1efdf546",
+      "candidateSha256": "6c87252a4e429cc4b9e1a58d4fd288120c1ee8881948832b51cc521df1ba558f",
+      "change": "explicit native sign-in controls; pending/expiry presentation; close defers message-loop exit until bounded native observation disposal"
+    },
+    {
+      "target": "builder-frozen/installer-core.cjs",
+      "baselineSha256": "21f65e85918d84603ec868dda60b37663425bfc65d913aa29853f63a0c31cd29",
+      "candidateSha256": "214cf37c03406da0b78b63160ee6d12e27565290307716161061047153fc3bf7",
+      "change": "add only owner-local-readiness option and fixed readiness adapter; never claim verified shared session"
+    }
+  ],
+  "noBaselineEdited": true,
+  "newFiles": [
+    "native/ApprovalBinding.cs",
+    "native/Contracts.cs",
+    "native/FixedAuth.cs",
+    "native/FreshnessWindow.cs",
+    "native/LocalCommands.cs",
+    "native/LocalProcess.cs",
+    "native/LocalSessionQA.cs",
+    "native/LocalTransaction.cs",
+    "native/NativeOwnerPeer.cs",
+    "native/OwnerLocalSession.csproj",
+    "native/OwnerSession.cs",
+    "native/Program.cs",
+    "native/SessionPolicy.cs",
+    "native/TransactionFiles.cs",
+    "overlay/src/owner-local-session-adapter.mjs",
+    "overlay/tools/one-install/native-ui-source/NativeOwnerSessionClient.cs",
+    "overlay/tools/one-install/native-ui-source/OwnerCloseDrain.cs",
+    "overlay/tools/one-install/native-ui-source/RemoteCommanderLG1.csproj",
+    "overlay/tools/one-install/native-ui-source/UiBridgeNegativeQA.cs"
+  ],
+  "approvedContractDelta": [
+    "public policy requires controlCenterAssemblySha256 as well as apphost pin; executable apphost hash alone cannot authenticate managed UI code",
+    "Windows-only Node CLI readiness presently default C layout; unsupported layout returns UNAVAILABLE, native UI uses native known-folder paths",
+    "long-lived PKCE bytes zeroed; transient managed strings/JsonDocuments reference release is not guaranteed memory erasure"
+  ],
+  "BtoC": {
+    "blocker": "UI async FormClosed could outlive Application.Run, losing observation drain",
+    "scope": "OwnerCloseDrain single-owner cancelled FormClosing; queue second Close only after drain complete",
+    "nativeAndControllerChanged": false,
+    "qaC": "seven source lifecycle/absence checks, no real UI/provider/UAC"
+  },
+  "oldMap": "contract/UI_OVERLAY_CHANGE.json is historical pre-C; this final map supersedes current post hashes only"
+}

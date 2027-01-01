@@ -1,0 +1,50 @@
+{
+  "schema": "r82-l-source-a-frozen-before-ownership-b-delta-v1",
+  "authorityEffects": false,
+  "nativeCompiled": false,
+  "qualification": "qa-native-a/RECEIPT.json",
+  "files": [
+    {
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\owner-auth-task-readback-r82\\native\\AdmittedKStage.cs",
+      "frozenSha256": "7b3662474e213a83e3b66efea8c75b1691b8bb7702a928175e0f44689a3e5618",
+      "sha256": "7b3662474e213a83e3b66efea8c75b1691b8bb7702a928175e0f44689a3e5618",
+      "frozen": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\owner-auth-task-readback-r82\\native\\frozen-a\\AdmittedKStage.cs"
+    },
+    {
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\owner-auth-task-readback-r82\\native\\LContracts.cs",
+      "frozenSha256": "723dc43749ac621ae672dcb76056ee4149cd79173bb28991d6f9c2e149e3d246",
+      "sha256": "723dc43749ac621ae672dcb76056ee4149cd79173bb28991d6f9c2e149e3d246",
+      "frozen": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\owner-auth-task-readback-r82\\native\\frozen-a\\LContracts.cs"
+    },
+    {
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\owner-auth-task-readback-r82\\native\\LQA.cs",
+      "frozenSha256": "1e14b522a77d8b83de71c7d1144e7d610a9645a711b4befacc44c6c21697043d",
+      "sha256": "1e14b522a77d8b83de71c7d1144e7d610a9645a711b4befacc44c6c21697043d",
+      "frozen": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\owner-auth-task-readback-r82\\native\\frozen-a\\LQA.cs"
+    },
+    {
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\owner-auth-task-readback-r82\\native\\OwnerRecoverL.csproj",
+      "frozenSha256": "8eae27a3408d051dd5be4eb2b669d8d49b1f367168d464da1071322543c3dade",
+      "sha256": "8eae27a3408d051dd5be4eb2b669d8d49b1f367168d464da1071322543c3dade",
+      "frozen": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\owner-auth-task-readback-r82\\native\\frozen-a\\OwnerRecoverL.csproj"
+    },
+    {
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\owner-auth-task-readback-r82\\native\\PolicyRetraction.cs",
+      "frozenSha256": "9c3541b9cf43205e865c66ae73f2cb532a25075a98ac26b283b82c2d346d4c5d",
+      "sha256": "9c3541b9cf43205e865c66ae73f2cb532a25075a98ac26b283b82c2d346d4c5d",
+      "frozen": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\owner-auth-task-readback-r82\\native\\frozen-a\\PolicyRetraction.cs"
+    },
+    {
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\owner-auth-task-readback-r82\\native\\Program.cs",
+      "frozenSha256": "d686495114a4a508dc3ed6944b1a5444d6fc980e9a084fba7e1ffb717c9a3804",
+      "sha256": "d686495114a4a508dc3ed6944b1a5444d6fc980e9a084fba7e1ffb717c9a3804",
+      "frozen": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\owner-auth-task-readback-r82\\native\\frozen-a\\Program.cs"
+    },
+    {
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\owner-auth-task-readback-r82\\native\\QUALIFY_L_A_ONCE.py",
+      "frozenSha256": "eee46729e032ba6c9f298e4c9de04347434f3846c78485fc2d7ae50fc600604c",
+      "sha256": "eee46729e032ba6c9f298e4c9de04347434f3846c78485fc2d7ae50fc600604c",
+      "frozen": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\owner-auth-task-readback-r82\\native\\frozen-a\\QUALIFY_L_A_ONCE.py"
+    }
+  ]
+}

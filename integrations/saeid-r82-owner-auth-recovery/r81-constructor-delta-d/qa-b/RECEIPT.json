@@ -1,0 +1,153 @@
+{
+  "schema": "RC_R82_CONSTRUCTOR_CLEANUP_DELTA_QUALIFICATION_B_V1",
+  "utc": "2027-01-01T17:56:13.992505+00:00",
+  "status": "PASS_SOURCE_COMPILE_ISOLATED_CONSTRUCTOR_FAILURE_DELTA_ONLY",
+  "failure": null,
+  "phases": [
+    {
+      "phase": "baseline-fixture-restore",
+      "exitCode": 0,
+      "expected": 0
+    },
+    {
+      "phase": "baseline-fixture-compile",
+      "exitCode": 0,
+      "expected": 0
+    },
+    {
+      "phase": "baseline-constructor-failure-cases",
+      "exitCode": 2,
+      "expected": 2
+    },
+    {
+      "phase": "delta-fixture-restore",
+      "exitCode": 0,
+      "expected": 0
+    },
+    {
+      "phase": "delta-fixture-compile",
+      "exitCode": 0,
+      "expected": 0
+    },
+    {
+      "phase": "delta-constructor-failure-cases",
+      "exitCode": 0,
+      "expected": 0
+    },
+    {
+      "phase": "production-source-compile-restore",
+      "exitCode": 0,
+      "expected": 0
+    },
+    {
+      "phase": "production-source-compile-compile",
+      "exitCode": 0,
+      "expected": 0
+    }
+  ],
+  "facts": {
+    "verifiedExistingCompilerPackageFiles": 687,
+    "dotnetSha256": "64a0b49be5cce1c90c1d980fc195eb851be503fc6c66a314df5ccfd06308b0cd",
+    "buildScope": "Current installed SDK 10.0.405; managed C# source compile only; UseAppHost=false, SelfContained=false, PublishAot=false; fixture dotnet DLL runs with installed runtime patch roll-forward. No native AOT output or unchanged native qualification replay.",
+    "baselineFixture": {
+      "schema": "RC_R82_CONSTRUCTOR_FAILURE_FIXTURE_V1",
+      "pass": 1,
+      "fail": 7,
+      "cases": [
+        {
+          "name": "constructor_generation",
+          "pass": false,
+          "error": "VERIFIER_NOT_ZEROED"
+        },
+        {
+          "name": "constructor_create",
+          "pass": false,
+          "error": "VERIFIER_NOT_ZEROED"
+        },
+        {
+          "name": "constructor_write",
+          "pass": false,
+          "error": "VERIFIER_NOT_ZEROED"
+        },
+        {
+          "name": "constructor_open",
+          "pass": false,
+          "error": "VERIFIER_NOT_ZEROED"
+        },
+        {
+          "name": "constructor_readback",
+          "pass": false,
+          "error": "VERIFIER_NOT_ZEROED"
+        },
+        {
+          "name": "constructor_mismatch",
+          "pass": false,
+          "error": "VERIFIER_NOT_ZEROED"
+        },
+        {
+          "name": "constructor_primary_survives_cleanup_failure",
+          "pass": false,
+          "error": "VERIFIER_NOT_ZEROED"
+        },
+        {
+          "name": "success_then_dispose_zeroes_and_closes",
+          "pass": true
+        }
+      ],
+      "realOwnerLogin": false,
+      "protectedPolicyRootAuthIo": false,
+      "productionRootCreated": false
+    },
+    "deltaFixture": {
+      "schema": "RC_R82_CONSTRUCTOR_FAILURE_FIXTURE_V1",
+      "pass": 8,
+      "fail": 0,
+      "cases": [
+        {
+          "name": "constructor_generation",
+          "pass": true
+        },
+        {
+          "name": "constructor_create",
+          "pass": true
+        },
+        {
+          "name": "constructor_write",
+          "pass": true
+        },
+        {
+          "name": "constructor_open",
+          "pass": true
+        },
+        {
+          "name": "constructor_readback",
+          "pass": true
+        },
+        {
+          "name": "constructor_mismatch",
+          "pass": true
+        },
+        {
+          "name": "constructor_primary_survives_cleanup_failure",
+          "pass": true
+        },
+        {
+          "name": "success_then_dispose_zeroes_and_closes",
+          "pass": true
+        }
+      ],
+      "realOwnerLogin": false,
+      "protectedPolicyRootAuthIo": false,
+      "productionRootCreated": false
+    }
+  },
+  "frozenR81DeliveryUnchanged": true,
+  "candidateLocalTransactionSha256": "d836743f72d6c910e5376384674b5d0920aee7db627d9aa29db6758f71b175c8",
+  "baselineLocalTransactionSha256": "de4d3bc18af26d92c5fe72512bcf405a7bf1e93409b2accaf3826b502ee8a8e3",
+  "productNativeImageExecuted": false,
+  "protectedPolicyRootAuthIo": false,
+  "realOwnerLoginVisualRuntime": "UNPROVEN",
+  "deployed": false,
+  "nativeAotPublished": false,
+  "fixtureMeaning": "Exact changed LocalTransaction compiled with fixture-only local non-authority dependencies. Real production source compiled separately; no synthetic login acceptance."
+}

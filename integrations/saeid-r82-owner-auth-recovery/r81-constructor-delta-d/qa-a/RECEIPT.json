@@ -1,0 +1,26 @@
+{
+  "schema": "RC_R82_CONSTRUCTOR_CLEANUP_DELTA_QUALIFICATION_V1",
+  "utc": "2027-01-01T17:55:28.799775+00:00",
+  "status": "FAIL",
+  "failure": "AssertionError:baseline-fixture-restore",
+  "phases": [
+    {
+      "phase": "baseline-fixture-restore",
+      "exitCode": 1,
+      "expected": 0
+    }
+  ],
+  "facts": {
+    "verifiedExistingCompilerPackageFiles": 687,
+    "dotnetSha256": "64a0b49be5cce1c90c1d980fc195eb851be503fc6c66a314df5ccfd06308b0cd"
+  },
+  "frozenR81DeliveryUnchanged": true,
+  "candidateLocalTransactionSha256": "d836743f72d6c910e5376384674b5d0920aee7db627d9aa29db6758f71b175c8",
+  "baselineLocalTransactionSha256": "de4d3bc18af26d92c5fe72512bcf405a7bf1e93409b2accaf3826b502ee8a8e3",
+  "productNativeImageExecuted": false,
+  "protectedPolicyRootAuthIo": false,
+  "realOwnerLoginVisualRuntime": "UNPROVEN",
+  "deployed": false,
+  "nativeAotPublished": false,
+  "fixtureMeaning": "Exact changed LocalTransaction compiled with fixture-only local non-authority dependencies. Real production source compiled separately; no synthetic login acceptance."
+}

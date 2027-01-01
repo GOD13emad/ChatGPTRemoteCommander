@@ -1,0 +1,40 @@
+{
+  "schema": "RC_OWNER_L_REVIEW_MANIFEST_V1",
+  "files": [
+    {
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\owner-auth-task-readback-r82\\native\\HANDOFF_C.json",
+      "sha256": "6fcaf86dd8e735f27ea9e73db98095d8f464d67eacb199f3262fac218a24c38b",
+      "bytes": 2971
+    },
+    {
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\owner-auth-task-readback-r82\\native\\RECORD_SCHEMAS.json",
+      "sha256": "b141f3cdc7aceeb55e103ea7cb2092de6f84c129c91e4d3fb55d85fa890fbb15",
+      "bytes": 7869
+    },
+    {
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\owner-auth-task-readback-r82\\native\\SOURCE_C_FROZEN.json",
+      "sha256": "6ac984d3a7957d8a8d2fa177446a1c9243763ea415eb09e35b2465d00f88ddcc",
+      "bytes": 3395
+    },
+    {
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\owner-auth-task-readback-r82\\native\\B_PRODUCT_C_QA_LINKAGE.json",
+      "sha256": "3e241aef7b8d2435957daa52df4b91180c10bcfa8762be68d05224592b2a1837",
+      "bytes": 7026
+    },
+    {
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\owner-auth-task-readback-r82\\qa-native-c\\inherited-b-native.manifest",
+      "sha256": "def1d462ae6ad3b894f6b477823bba3c604183b919df28716953d30ca34e7708",
+      "bytes": 458
+    },
+    {
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\owner-auth-task-readback-r82\\qa-native-c\\RECEIPT.json",
+      "sha256": "2793974fd0b732572a41c272edd5572369bcde4961c169a11e365e61f4b6298b",
+      "bytes": 12932
+    },
+    {
+      "path": "G:\\CodexWork\\RC1R82RecoverL\\native-b\\CommanderOwnerRecoverL.exe",
+      "sha256": "93dbd421d0aa50e101248e1dcdf46895227176f5cddc7459b284a93630ade7a1",
+      "bytes": 4180992
+    }
+  ]
+}

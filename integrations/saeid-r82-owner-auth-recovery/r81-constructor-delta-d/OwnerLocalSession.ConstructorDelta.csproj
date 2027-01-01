@@ -1,0 +1,56 @@
+<?xml version='1.0' encoding='utf-8'?>
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <PublishAot>true</PublishAot>
+    <SelfContained>true</SelfContained>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <RuntimeFrameworkVersion>10.0.14</RuntimeFrameworkVersion>
+    <IlcPackageVersion>10.0.14</IlcPackageVersion>
+    <DisableTransitiveFrameworkReferenceDownloads>true</DisableTransitiveFrameworkReferenceDownloads>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <AssemblyName>CommanderOwnerLocalSession</AssemblyName>
+    <ApplicationManifest>G:\CodexWork\RemoteCommander_ConnectionRecovery_20261027\commander-one-native-issuer-r79\src\host.manifest</ApplicationManifest>
+  <AssemblyName>CommanderOwnerLocalSessionConstructorDelta</AssemblyName></PropertyGroup>
+  <Target Name="VerifyFrozenDependencies" BeforeTargets="CoreCompile">
+    <ItemGroup>
+      <_Pin Include="@(Compile)" Condition="'%(Compile.ExpectedHash)'!=''" />
+    </ItemGroup>
+    <GetFileHash Files="@(_Pin)" Algorithm="SHA256" MetadataName="ActualHash">
+      <Output TaskParameter="Items" ItemName="_Actual" />
+    </GetFileHash>
+    <Error Condition="'%(_Actual.ActualHash)'!='%(_Actual.ExpectedHash)'" Text="Frozen authority dependency changed. Stop; do not silently repin." />
+  </Target>
+  <ItemGroup>
+    <Compile Include="G:\CodexWork\RemoteCommander_ConnectionRecovery_20261027\commander-one-local-owner-session-r81\native\ApprovalBinding.cs" />
+    <Compile Include="G:\CodexWork\RemoteCommander_ConnectionRecovery_20261027\commander-one-local-owner-session-r81\native\Contracts.cs" />
+    <Compile Include="G:\CodexWork\RemoteCommander_ConnectionRecovery_20261027\commander-one-local-owner-session-r81\native\FixedAuth.cs" />
+    <Compile Include="G:\CodexWork\RemoteCommander_ConnectionRecovery_20261027\commander-one-local-owner-session-r81\native\LocalProcess.cs" />
+    <Compile Include="G:\CodexWork\RemoteCommander_ConnectionRecovery_20261027\owner-auth-task-readback-r82\review-r81\constructor-delta\LocalTransaction.cs" />
+    <Compile Include="G:\CodexWork\RemoteCommander_ConnectionRecovery_20261027\commander-one-local-owner-session-r81\native\NativeOwnerPeer.cs" />
+    <Compile Include="G:\CodexWork\RemoteCommander_ConnectionRecovery_20261027\commander-one-local-owner-session-r81\native\OwnerSession.cs" />
+    <Compile Include="G:\CodexWork\RemoteCommander_ConnectionRecovery_20261027\commander-one-local-owner-session-r81\native\Program.cs" />
+    <Compile Include="G:\CodexWork\RemoteCommander_ConnectionRecovery_20261027\commander-one-local-owner-session-r81\native\SessionPolicy.cs" />
+    <Compile Include="G:\CodexWork\RemoteCommander_ConnectionRecovery_20261027\commander-one-local-owner-session-r81\native\TransactionFiles.cs" />
+    <Compile Include="G:\CodexWork\RemoteCommander_ConnectionRecovery_20261027\commander-one-owner-enrollment-r80\acceptance-probe\src-c\ProbeAuthority.cs" ExpectedHash="B608C6C6EF2961E46EDFE09CC4B8789D9223E943183B8873FC1A2B3A2B090D86" Link="Frozen/ProbeAuthority.cs" />
+    <Compile Include="G:\CodexWork\RemoteCommander_ConnectionRecovery_20261027\commander-one-owner-enrollment-r80\acceptance-probe\src\ProbeCrypto.cs" ExpectedHash="D45E50CEFEBF2327F3B637C293F8DA1F0A182D7221E0A8103499F6DE551BD8B7" Link="Frozen/ProbeCrypto.cs" />
+    <Compile Include="G:\CodexWork\RemoteCommander_ConnectionRecovery_20261027\commander-one-owner-enrollment-r80\client\src\ClientPolicy.cs" ExpectedHash="A623A0068F1BC717B04A903070488D772DB7B090CFF3366C2CDDAD0757BD2D72" Link="Frozen/ClientPolicy.cs" />
+    <Compile Include="G:\CodexWork\RemoteCommander_ConnectionRecovery_20261027\commander-one-owner-enrollment-r80\auth\src\WindowsGuard.cs" ExpectedHash="6FFD5E017AC734572D564DDF4268D02ABBEE9ADECC4E0527081B0B5D0CC331E9" Link="Frozen/WindowsGuard.cs" />
+    <Compile Include="G:\CodexWork\RemoteCommander_ConnectionRecovery_20261027\commander-one-native-issuer-r79\src\HostPolicy.cs" ExpectedHash="FACD7E6D66B8FC280806D997B1063EAC312C74861162564A2F9BE132BD418302" Link="Frozen/HostPolicy.cs" />
+    <Compile Include="G:\CodexWork\RemoteCommander_ConnectionRecovery_20261027\commander-one-native-issuer-r79\src\IssuerProtocol.cs" ExpectedHash="3E89674ED8590A54FD08B570D897AC0CECA17CEB4E2ED355FB5E5E436D37CB3F" Link="Frozen/IssuerProtocol.cs" />
+    <Compile Include="G:\CodexWork\RemoteCommander_ConnectionRecovery_20261027\commander-one-integration-r78\reviews\durable\local-owner-auth\native-consent-aot-j\OwnerConsentCore.cs" ExpectedHash="684DD5D8EFDC9A90C6D00E1EE6ADB7A04BDF3563D716FA9E2DC76C8FAB28D663" Link="Frozen/OwnerConsentCore.cs" />
+    <Compile Include="G:\CodexWork\RemoteCommander_ConnectionRecovery_20261027\commander-one-integration-r78\reviews\durable\local-owner-auth\native-consent-aot-j\SystemDllPolicy.cs" ExpectedHash="916E611FD3DFBD23614E774B134F0A5F90FCBECBDC385E53B15D03E32A6D2347" Link="Frozen/SystemDllPolicy.cs" />
+    <LinkerArg Include="/DEPENDENTLOADFLAG:0x800" />
+    <Compile Include="G:\CodexWork\RemoteCommander_ConnectionRecovery_20261027\commander-one-local-owner-session-r81\native\LocalCommands.cs" />
+    <Compile Include="G:\CodexWork\RemoteCommander_ConnectionRecovery_20261027\commander-one-local-owner-session-r81\native\FreshnessWindow.cs" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(LocalSessionFixtureOnly)'=='true'">
+    <Compile Include="G:\CodexWork\RemoteCommander_ConnectionRecovery_20261027\commander-one-local-owner-session-r81\native\LocalSessionQA.cs" />
+    <Compile Include="G:\CodexWork\RemoteCommander_ConnectionRecovery_20261027\commander-one-owner-enrollment-r80\acceptance-probe\src\ProbeQA.cs" ExpectedHash="03B04E4A83E729685A9FAA7A26B1C9D2BB7CE13D7FEA4941235446FAD4C160C8" Link="FrozenQa/ProbeQA.cs" />
+  </ItemGroup>
+</Project>

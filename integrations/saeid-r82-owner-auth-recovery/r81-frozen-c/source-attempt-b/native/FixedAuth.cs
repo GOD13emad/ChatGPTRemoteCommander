@@ -1,0 +1,10 @@
+using CommanderOwnerConsent;using CommanderOwnerAcceptance;using CommanderNativeIssuer;using CommanderOwnerProxy;using System.Text;using System.Text.Json;
+namespace CommanderOwnerLocal;
+internal static class FixedAuth
+{
+ internal static async Task<byte[]> Rpc(SessionPolicy policy,byte[] request,CancellationToken cancellation)
+ {
+  cancellation.ThrowIfCancellationRequested();policy.Revalidate();var a=policy.Authority;var image=Path.Combine(Contracts.ProgramRoot,ClientPolicy.ProxyName);using var held=NativeImage.OpenPinned(image,a.ClientPolicy.ProxySha256,Contracts.ProgramRoot);try{var result=await LocalProcess.Child(image,["--rpc"],request,30000,cancellation);if(result.Exit!=0){using var d=ConsentCore.Strict(result.Error);var code=ConsentCore.Text(d.RootElement,"code",100);ConsentCore.Need(System.Text.RegularExpressions.Regex.IsMatch(code,"^[A-Z0-9_]+$"),"LOCAL_PROXY_ERROR_SCHEMA");throw new ConsentFault("LOCAL_PROXY_"+code);}ConsentCore.Need(result.Error.Length==0,"LOCAL_PROXY_STDERR");using var reply=ConsentCore.Strict(result.Output);using var sent=ConsentCore.Strict(request);var e=reply.RootElement;ConsentCore.Need(e.GetProperty("version").GetInt32()==1&&ConsentCore.Text(e,"id")==ConsentCore.Text(sent.RootElement,"id"),"LOCAL_RPC_CORRELATION");ConsentCore.Need(e.GetProperty("ok").GetBoolean(),"LOCAL_ISSUER_REJECTED_NO_RETRY");ConsentCore.Fields(e,"version","id","ok","result");return Encoding.UTF8.GetBytes(e.GetProperty("result").GetRawText());}finally{System.Security.Cryptography.CryptographicOperations.ZeroMemory(request);}
+ }
+ internal static async Task HumanConsent(SessionPolicy p,string requestId,CancellationToken cancel){p.Revalidate();WindowsGuard.RequireOwner(WindowsGuard.Inspect(),p.Owner);var image=Path.Combine(Contracts.ProgramRoot,"CommanderOwnerConsent.exe");using var held=NativeImage.OpenPinned(image,ProbeAuthority.ConsentPin,Contracts.ProgramRoot);var r=await LocalProcess.Child(image,["--request",requestId],null,90000,cancel);ConsentCore.Need(r.Exit==0,"LOCAL_HUMAN_CONSENT_FAILED_NO_RETRY");}
+}

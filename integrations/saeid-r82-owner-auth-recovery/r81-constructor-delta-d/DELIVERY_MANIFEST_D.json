@@ -1,0 +1,98 @@
+{
+  "schema": "RC_R82_CONSTRUCTOR_NATIVE_D_DELIVERY_MANIFEST_V1",
+  "status": "SOURCE_ONLY_NOT_DEPLOYED",
+  "files": [
+    {
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\owner-auth-task-readback-r82\\review-r81\\constructor-delta\\SOURCE_MANIFEST_D.json",
+      "sha256": "1d4e0a38f0ca7af95df8ef8587d88d00ff2721dab8468759183cdf2b7cc0fbc8",
+      "bytes": 19216
+    },
+    {
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\owner-auth-task-readback-r82\\review-r81\\constructor-delta\\ARTIFACT_MANIFEST_D.json",
+      "sha256": "2d062f24648ecc749669a381401d14f2aa6062ab7d11b679facc7afc227ad20d",
+      "bytes": 2078
+    },
+    {
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\owner-auth-task-readback-r82\\review-r81\\constructor-delta\\NATIVE_D_HANDOFF.md",
+      "sha256": "1d31ab091493b6c8e856e5b7941d6bf77c94a81345e965c6bb426d517f4cf53d",
+      "bytes": 3978
+    },
+    {
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\owner-auth-task-readback-r82\\review-r81\\constructor-delta\\OwnerLocalSession.NativeD.csproj",
+      "sha256": "ae0b7bfaff7c42ec00118f362848e61f1f7721068175a115c36e8b6365e2b860",
+      "bytes": 6072
+    },
+    {
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\owner-auth-task-readback-r82\\review-r81\\constructor-delta\\COMPILE_NATIVE_D_ONCE.py",
+      "sha256": "26109d2944b7ae5531585d4ee53054122e0f479c44bcc2886e8a6ecb47203bbb",
+      "bytes": 6968
+    },
+    {
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\owner-auth-task-readback-r82\\review-r81\\constructor-delta\\LocalTransaction.cs",
+      "sha256": "d836743f72d6c910e5376384674b5d0920aee7db627d9aa29db6758f71b175c8",
+      "bytes": 4515
+    },
+    {
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\owner-auth-task-readback-r82\\review-r81\\constructor-delta\\LocalTransaction.diff",
+      "sha256": "9e1a525ff66f7664c26388a1133e2b420a5634668fd341534aaf69967b2a6e7c",
+      "bytes": 5083
+    },
+    {
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\owner-auth-task-readback-r82\\review-r81\\constructor-delta\\CANDIDATE_MANIFEST.json",
+      "sha256": "529389cfca9af662c45f86041eea61f0b8568e9bc20414f5c7f7d93d3d9569df",
+      "bytes": 7986
+    },
+    {
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\owner-auth-task-readback-r82\\review-r81\\constructor-delta\\CANDIDATE_HANDOFF.md",
+      "sha256": "baa87b6edbf1dd19c0a583af79bc001306482df05832e59a0ef66ce3bec7b965",
+      "bytes": 4168
+    },
+    {
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\owner-auth-task-readback-r82\\review-r81\\constructor-delta\\qa-a\\RECEIPT.json",
+      "sha256": "64ffe6a62594cf50ff706d5e561999d80d58392e427df4a125255c61cca01669",
+      "bytes": 1093
+    },
+    {
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\owner-auth-task-readback-r82\\review-r81\\constructor-delta\\qa-b\\RECEIPT.json",
+      "sha256": "22e329ac89a48d4f62dbeb18fe30a37007f5bb3c28f2d749ba2b6783a41210b6",
+      "bytes": 4480
+    },
+    {
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\owner-auth-task-readback-r82\\review-r81\\constructor-delta\\native-d\\extract-native-d-manifest.stderr.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    {
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\owner-auth-task-readback-r82\\review-r81\\constructor-delta\\native-d\\extract-native-d-manifest.stdout.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    {
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\owner-auth-task-readback-r82\\review-r81\\constructor-delta\\native-d\\native-d-publish-with-offline-implicit-restore.stderr.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    {
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\owner-auth-task-readback-r82\\review-r81\\constructor-delta\\native-d\\native-d-publish-with-offline-implicit-restore.stdout.log",
+      "sha256": "042832ae4ca2364b2d9cad42f9a5d3d034b89973e70fb912f2a9e089d417ea4b",
+      "bytes": 621
+    },
+    {
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\owner-auth-task-readback-r82\\review-r81\\constructor-delta\\native-d\\native.manifest",
+      "sha256": "def1d462ae6ad3b894f6b477823bba3c604183b919df28716953d30ca34e7708",
+      "bytes": 458
+    },
+    {
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\owner-auth-task-readback-r82\\review-r81\\constructor-delta\\native-d\\RECEIPT.json",
+      "sha256": "578b285bbba8689b531405ad1a31de61e6f60f96fc1f526d8682db451d6ac91d",
+      "bytes": 4402
+    }
+  ],
+  "buildArtifactsReference": {
+    "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\owner-auth-task-readback-r82\\review-r81\\constructor-delta\\ARTIFACT_MANIFEST_D.json",
+    "sha256": "2d062f24648ecc749669a381401d14f2aa6062ab7d11b679facc7afc227ad20d",
+    "bytes": 2078
+  },
+  "excludes": "compiler intermediates and shared compiler/dependency trees; reference actual artifacts rather than duplicate",
+  "parentOwnsCumulativeArchive": true
+}

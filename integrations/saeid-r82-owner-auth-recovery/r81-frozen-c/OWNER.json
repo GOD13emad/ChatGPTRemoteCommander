@@ -1,0 +1,7 @@
+{
+  "owner": "saeed",
+  "scope": "R81 source-only LG1 candidate; parent retains actual deployment/control/Git",
+  "sourceRoot": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\commander-one-local-owner-session-r81",
+  "sourceBaseline": "R78 overlay-i frozen; R80 K C/E frozen",
+  "actualRuntimeAllowed": false
+}

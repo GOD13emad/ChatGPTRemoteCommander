@@ -1,0 +1,50 @@
+{
+  "schema": "RC_OWNER_L_REVIEW_HANDOFF_C_V1",
+  "selectedNative": {
+    "path": "G:\\CodexWork\\RC1R82RecoverL\\native-b\\CommanderOwnerRecoverL.exe",
+    "sha256": "93dbd421d0aa50e101248e1dcdf46895227176f5cddc7459b284a93630ade7a1"
+  },
+  "sourceManifest": {
+    "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\owner-auth-task-readback-r82\\native\\SOURCE_C_FROZEN.json",
+    "sha256": "6ac984d3a7957d8a8d2fa177446a1c9243763ea415eb09e35b2465d00f88ddcc"
+  },
+  "sourceLinkage": {
+    "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\owner-auth-task-readback-r82\\native\\B_PRODUCT_C_QA_LINKAGE.json",
+    "sha256": "3e241aef7b8d2435957daa52df4b91180c10bcfa8762be68d05224592b2a1837"
+  },
+  "qa": {
+    "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\owner-auth-task-readback-r82\\qa-native-c\\RECEIPT.json",
+    "sha256": "2793974fd0b732572a41c272edd5572369bcde4961c169a11e365e61f4b6298b",
+    "pass": 43,
+    "fail": 0
+  },
+  "finiteActions": [
+    "--diagnose (ordinary token metadata only)",
+    "--attest-existing <same-owner-SID> <reviewed-self-SHA256> (real same-owner UAC required)",
+    "--retract-client-policy <same-owner-SID> <same reviewed-self-SHA256> (real same-owner UAC; exact creation identity proof required)"
+  ],
+  "effectBoundary": {
+    "task": "inspect existing exact K task only; never Register/Run/Delete/Stop/SetSecurityDescriptor",
+    "keys": "no private key IO or mutation; held exact old public chain only",
+    "coreJobsConfigRoute": "unchanged; no start/stop/replay",
+    "recovery": "create-only L namespace; publish exact existing KContract client policy",
+    "retraction": "rename only exact L-created policy by original file handle to fixed same-directory no-overwrite preserved name"
+  },
+  "ordinaryBProof": "native AMD64/CLR0/dep-load0x800/asInvoker; ordinary diagnosis and UAC refusal before authority pass",
+  "unproven": [
+    "actual elevated L admission and publication",
+    "actual protected ACL publication/retraction",
+    "local owner login and auth task runtime",
+    "all11 product sections and final installation"
+  ],
+  "failuresPreserved": [
+    "A standalone restore unused managed apphost pack NU1101",
+    "B QA build rejected anonymous JsonSerializer for NativeAOT; no fixture ran",
+    "C redundant product compile/ordinary checks occurred before parent reuse message arrived; B selected"
+  ],
+  "reviewNote": "Parent accepted frozen B with phase-based fail-closed refusal. Missing creation receipt at RequireSameCreateHandleLPolicyOwnershipReceipt means UNPROVEN/manual reconciliation; no rollback intent or retraction; preserve actual exception/HRESULT.",
+  "recordSchemas": {
+    "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\owner-auth-task-readback-r82\\native\\RECORD_SCHEMAS.json",
+    "sha256": "b141f3cdc7aceeb55e103ea7cb2092de6f84c129c91e4d3fb55d85fa890fbb15"
+  }
+}

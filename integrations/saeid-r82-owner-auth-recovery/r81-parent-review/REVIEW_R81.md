@@ -1,0 +1,51 @@
+# Independent frozen R81 C review
+
+Decision: **INTEGRITY_PASS / SOURCE_REVIEW_WITH_FINDINGS / NOT_DEPLOYMENT_APPROVAL**.
+
+This is a read-only review of the frozen R81 source and existing qualification evidence. No native image, managed UI, test runner, UAC, proxy, task, issuer, key, policy writer, project job or network operation was executed. Only this review directory was written. The installed Commander version/configuration was not changed or independently re-accepted.
+
+## Findings requiring a bounded parent decision
+
+1. **R81-REVIEW-01 — medium, failed-constructor PKCE cleanup gap.** `native/LocalTransaction.cs:8` allocates `verifierBytes` before OS process-generation capture, quota/ACL admission, directory creation and the first durable write. The constructor has no cleanup catch/finally. `OwnerSession.Begin` constructs the transaction before its own try block (`native/OwnerSession.cs:10`), so a thrown constructor cannot assign the new object to `transaction`; later `DropVerifier`/`Dispose` cannot reach the new byte array. A first metadata readback failure can likewise leave a newly opened handle unowned. The failure remains unauthorized and this review found no corresponding persisted verifier, but all-path zeroing/disposal of owned buffers/handles is not established. Correct in a new revision before claiming complete failure-path privacy qualification; preserve the original exception and consumed metadata. No runtime reproduction was attempted.
+
+2. **R81-REVIEW-02 — informational acceptance debt, bounded observation is not a universal child-lifetime guarantee.** `native/OwnerSession.cs:15` calls synchronous shell `Process.Start` with `Verb="runas"` without a cancellation/deadline. The 120-second token in `native/Program.cs:11` begins in the approved helper after launch; it does not bound the OS approval wait. The 150-second UI command deadline and at most 8-second provider-exit observation make UI observation finite, but do not prove that the original provider exits while the UAC prompt is unanswered. Separately, `overlay/src/owner-local-session-adapter.mjs:44-47` destroys pipes/unrefs its readiness child after 8 seconds; this is deliberately not reap evidence. Keep these paths marked outcome/exit UNPROVEN and do not replay uncertain launches. The three historical owned-child cases qualify `LocalProcess.Child`, not these two launch paths. HANDOFF_C:28 and :47 already describe bounded background/observation drain and leave real provider shutdown acceptance open. This review therefore does not call that handoff claim false or propose redesigning the OS RunAs boundary. Carry full-provider lifetime as acceptance debt and retain no replay while approval is pending. No UAC or child was opened here.
+
+Neither finding establishes an authority bypass, a persistent bearer leak, or a real authentication failure. Finding 01 prevents an unconditional all-path buffer/handle cleanup PASS. Finding 02 preserves the existing runtime-lifecycle acceptance debt; actual authentication and deployment were already open gates.
+
+## Verified integrity and compilation scope
+
+- All 122 delivery entries matched current SHA-256 and length. All 40 path/hash records in Source C and all 6 compiled artifact entries matched. All 6 INTEGRITY_COMPLETE_C cross-links matched.
+- Source C plus `contract/BUILD_INPUTS_ANNEX_C.json` cover all 36 explicit production/fixture compile and application-manifest inputs in the two projects; all build `ExpectedHash` values matched. The Annex covers both application manifests, frozen ProbeQA, offline NuGet configuration and compiler-cache map. Its five input hash/length checks matched. The package is complete only when this Annex is retained alongside Source C; the manifests are not absent from the delivery.
+- The native production project explicitly excludes fixture sources unless `LocalSessionFixtureOnly=true`; the UI project similarly guards `UiBridgeNegativeQA` with `UiOwnerFixtureOnly=true`. The actual production includes the native peer/policy/session protocol and actual managed UI bridge/close coordinator, rather than a fixture identity callback.
+- Read-only PE parsing independently confirms the pinned native B image has a zero CLR directory and dependent-load flags `0x800`. The preserved extracted manifest declares `asInvoker`, `uiAccess=false`. No image was executed to repeat this qualification.
+- B receipt: historical native compile and protocol/privacy/crypto/owned-child qualification, 26 local cases plus 23 frozen crypto cases, with three original-child timeout/output/EOF cases and primary error preservation. C receipt: managed UI compile, zero warnings/errors and seven no-window/no-provider absence/close-coordinator cases. These receipts are preserved qualification evidence, not new executions or positive OS-authority/UI tests.
+- The three B-to-C UI source differences are expected and preserved under `source-attempt-b`; C is the current UI evidence. Current `C:/Program Files/dotnet/dotnet.exe` is `64a0b49be5cce1c90c1d980fc195eb851be503fc6c66a314df5ccfd06308b0cd`, different from the historical receipt pin `1e881ec1786c31ba712d052258b4ad4202ac155df5965794030037878abb822f`. This is present tool drift, not an artifact hash mismatch; no fresh rebuild/reproducibility claim is made.
+
+## Bounded source assessment
+
+- Ordinary entry points require real ordinary owner token state. `--approve` requires a same-owner real elevated token before authority load. Distinct fixed protected provider/approval paths and policy pins select the role; request data cannot select arbitrary executable, scope, key or signer.
+- Protected policy validation binds owner SID/session, enrollment epoch, fixed roots, native/oauth/host/client policy hashes, consent/proxy pins, native provider/approval pins, source manifest, and both UI apphost and managed DLL. Native actual-parent validation and UI original-child validation retain process handles, creation generation, image path/hash, SID/session, ordinary elevation/admin state and integrity. Provider status operations revalidate policy and the held parent generation.
+- The approval path binds ordinary private transaction metadata to an actual pinned ordinary provider generation and the actual protected issuer pending request, challenge/state/digest. It invokes only the fixed human consent helper and reads the fixed selftest client private key only after validating the actual consent receipt. Protected assertion output is create-only and explicitly outside the ordinary G metadata root.
+- The finite stdio schema contains only version, fresh canonical ID and one of three commands. Native count/byte limits and UI command/response limits are explicit. RPC correlation and sanitized errors are present. Actual provider/approval success remains UNPROVEN.
+- PKCE, code and bearer remain transient process memory; ordinary metadata rejects secret field names/JWT shapes. Mutable PKCE bytes are cleared on normal completion, drop and reachable post-construction failures, subject to finding 01. The handoff correctly does not promise secure erasure of immutable managed strings/JsonDocument copies. The protected short-lived assertion file is a deliberate persisted authority handoff, not a RAM-only artifact.
+- Token/state validation pins the exact selftest client/resource/profile, `no-project` root, selftest-only actions/scopes, epoch, signature, fixed 300-second token, fresh active signed state, and increasing state sequence. UTC plus monotonic bounds limit token/state presentation. A revoked/non-active state fails validation; local sign-out drops observation/RAM and does not claim issuer revocation. No project/admin/remote ChatGPT identity follows from `OWNER_VERIFIED_NO_PROJECT`.
+- Only the explicit owner sign-in button calls `BeginAsync`, starts a provider if needed and sends `begin-owner-sign-in`. Refresh and the status timer do not start a provider or UAC. The Node adapter is separately readiness-only and returns unknown authentication. The controller contains the embedded readiness implementation and its CLI dispatch. The managed entry flow reaches the existing Control Center through the Managed Profiles modal, with the bridge buttons wired there; final deployment/configuration and discoverability remain unproven.
+- C cancels the first FormClosing event, keeps the message loop alive during one awaited close coordinator and queues a second Close afterward; duplicate closing cannot start a second drain. UI/provider disposal has bounded observation and does not kill a project/process tree or SYSTEM issuer. Actual close/render/UAC cancellation acceptance remains UNPROVEN; see finding 02.
+
+## Exact current pins
+
+| Item | SHA-256 |
+|---|---|
+| SOURCE_MANIFEST_C.json | de3073a301a14d4134736fae6607b3f1a657ef864c8f691b38c97c721be8f35e |
+| ARTIFACT_MANIFEST_C.json | e28d9c7d7ab25ae982029cbae6b566a44438dc2b0949297e02e0a12e54cbbcff |
+| DELIVERY_MANIFEST_C.json | 2d65704c346c6f0679d7c812bb3d2b04a0d23134fb8b11f45478a81770630f1e |
+| INTEGRITY_COMPLETE_C.json | 0b3a757a7fe49318064dd46055489c44b333491d4cdd23c71b0dd5908d594466 |
+| HANDOFF_C.md | d736a03dcf1bc2b085cae30dd7bf8c601a924a5e9a962c39f0bf39beb82918d2 |
+| BUILD_INPUTS_ANNEX_C.json | 001360a5f54ea5558af72eab64dd88aa862101045f92df5c1bb1f1c5feae75e6 |
+| native-b/CommanderOwnerLocalSession.exe | 543f377dbc7892b3400c2d281f78928baa095a28332d66bf0a04e8fef5828d96 |
+| ui-c/RemoteCommander.exe | 87f968206dd172f0f22eb9126cc6284117ea67028e3dcd3075d6f38b216fa338 |
+| ui-c/RemoteCommander.dll | 049050a491f24460d370c96b47e819490ea739fecc2b2114c1410648201ca4ca |
+| qa/lg1-b/RECEIPT.json | 2cb1f25b67b3ce3c9da023c3e871577957c6ceba8d5001a4552a201ad763af1d |
+| qa/ui-c/RECEIPT.json | 77c1fe317a95a511d141ef0e7f80d522d1b88566847dc77ee2b974687d1a866a |
+
+Remaining chain: parent source disposition -> actual R80 K/E acceptance -> reviewed create-only R81 deployment/rollback writer -> actual same-owner sign-in/native peer-positive/privacy/UI/close acceptance -> separately admitted LG2 operational grants -> integrated installer/rollback/product acceptance. None of those gates is promoted by this review. R81 remains not installed, real owner authentication/visual runtime UNPROVEN, whole product NOT FINAL.

@@ -1,0 +1,43 @@
+{
+  "schema": "RC_R81_LG1_ADDITIONAL_BUILD_INPUTS_C_V1",
+  "sourceManifestSha256": "de3073a301a14d4134736fae6607b3f1a657ef864c8f691b38c97c721be8f35e",
+  "role": "additional non-code build manifest/offline recipe and guarded fixture dependency inventory; not a new source revision",
+  "inputs": [
+    {
+      "role": "nativeManifest",
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\commander-one-native-issuer-r79\\src\\host.manifest",
+      "sha256": "d7ae7f3adbdecb783102a9423e57d41f0c1d13075bfbd2b0dde9485804d02103",
+      "bytes": 395,
+      "copyDependencyTree": false
+    },
+    {
+      "role": "managedUiManifest",
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\commander-one-integration-r78\\reviews\\independent-final\\full-qualification\\overlay-i\\tools\\one-install\\native-ui-source\\app.manifest",
+      "sha256": "5ef25d64a8892862459e69ee5c6b13940fb322f3fc4c0ffaf2b88e4522b7eb58",
+      "bytes": 630,
+      "copyDependencyTree": false
+    },
+    {
+      "role": "pureFrozenQa",
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\commander-one-owner-enrollment-r80\\acceptance-probe\\src\\ProbeQA.cs",
+      "sha256": "03b04e4a83e729685a9faa7a26b1c9d2bb7ce13d7fea4941235446fad4c160c8",
+      "bytes": 6087,
+      "copyDependencyTree": false
+    },
+    {
+      "role": "offlineNugetConfig",
+      "path": "G:\\CodexWork\\RC1R81LocalSession\\NuGet.offline.config",
+      "sha256": "be3ffb28d99261fafb8b5384ddf24ba6961369b85defb6680f96beb466bf0ec7",
+      "bytes": 134,
+      "copyDependencyTree": false
+    },
+    {
+      "role": "verifiedCompilerCacheMap",
+      "path": "G:\\CodexWork\\RemoteCommander_ConnectionRecovery_20261027\\commander-one-integration-r78\\reviews\\durable\\local-owner-auth\\native-consent-aot\\qa-f\\TRANSFER.json",
+      "sha256": "056e4d0f7a8c8ddf49532c4d4d2417e1613d2f9d8badb81e218df9789ab1e57f",
+      "bytes": 415205,
+      "copyDependencyTree": false
+    }
+  ],
+  "nativeArtifactManifestIndependentlyExtractedInB": true
+}
